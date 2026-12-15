@@ -1,0 +1,322 @@
+// Package jobs runs slow work in the background so no request ever waits on
+// it. Jobs are rows in SQLite (they survive restarts) and are executed by a
+// fixed pool of workers inside the server. Every change to a job is passed to
+// a Notifier, which turns it into a `job` event on the live stream.
+//
+// Feature code registers a Handler per job kind:
+//
+//	m.Register("import", jobs.Kind{Title: "Import", Run: importer.Run})
+//
+// and starts work with m.Enqueue. Inside Run, call r.Progress often; it is
+// cheap (throttled).
+package jobs
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"runtime/debug"
+	"sync"
+	"time"
+
+	"bookserver/internal/store"
+	"bookserver/internal/store/dbq"
+)
+
+// Handler does the work. Return a JSON-serialisable result (or nil).
+// Return ctx.Err() (or any error wrapping it) when ctx is cancelled.
+type Handler func(ctx context.Context, r *Run) (result any, err error)
+
+type Kind struct {
+	Title string // default title for jobs of this kind
+	Run   Handler
+}
+
+type Notifier func(job dbq.Job)
+
+var ErrUnknownKind = errors.New("unknown job kind")
+
+const (
+	eventEvery = 100 * time.Millisecond // max progress events per job
+	dbEvery    = time.Second            // max progress writes per job
+	keepFor    = 7 * 24 * time.Hour     // finished jobs are pruned after this
+)
+
+type Manager struct {
+	store   *store.Store
+	notify  Notifier
+	workers int
+
+	mu      sync.Mutex
+	kinds   map[string]Kind
+	running map[int64]context.CancelFunc
+	wake    chan struct{}
+	stopped bool
+}
+
+func NewManager(s *store.Store, workers int, notify Notifier) *Manager {
+	if workers < 1 {
+		workers = 1
+	}
+	if notify == nil {
+		notify = func(dbq.Job) {}
+	}
+	return &Manager{
+		store:   s,
+		notify:  notify,
+		workers: workers,
+		kinds:   map[string]Kind{},
+		running: map[int64]context.CancelFunc{},
+		wake:    make(chan struct{}, 1),
+	}
+}
+
+func (m *Manager) Register(kind string, k Kind) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kinds[kind] = k
+}
+
+// Enqueue stores a new job and wakes a worker. params is marshalled to JSON.
+func (m *Manager) Enqueue(ctx context.Context, kind, title string, params any) (dbq.Job, error) {
+	m.mu.Lock()
+	k, ok := m.kinds[kind]
+	m.mu.Unlock()
+	if !ok {
+		return dbq.Job{}, fmt.Errorf("%w: %q", ErrUnknownKind, kind)
+	}
+	if title == "" {
+		title = k.Title
+	}
+	p := []byte("{}")
+	if params != nil {
+		var err error
+		if p, err = json.Marshal(params); err != nil {
+			return dbq.Job{}, err
+		}
+	}
+	j, err := m.store.WQ.CreateJob(ctx, dbq.CreateJobParams{
+		Kind: kind, Title: title, Params: string(p), CreatedAt: now(),
+	})
+	if err != nil {
+		return dbq.Job{}, err
+	}
+	m.notify(j)
+	m.poke()
+	return j, nil
+}
+
+// Cancel stops a running job or drops a queued one. It returns the job as it
+// is after the request (a running job turns "canceled" shortly after).
+func (m *Manager) Cancel(ctx context.Context, id int64) (dbq.Job, error) {
+	m.mu.Lock()
+	cancel := m.running[id]
+	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+		return m.store.RQ.GetJob(ctx, id)
+	}
+	j, err := m.store.WQ.CancelQueuedJob(ctx, dbq.CancelQueuedJobParams{
+		FinishedAt: sql.NullTime{Time: now(), Valid: true}, ID: id,
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return m.store.RQ.GetJob(ctx, id) // already finished, or not found
+	}
+	if err == nil {
+		m.notify(j)
+	}
+	return j, err
+}
+
+// Run starts the workers and blocks until ctx is cancelled. Jobs that were
+// running when the server stopped are queued again first. On shutdown,
+// running jobs are interrupted and left "running", so the next start picks
+// them up again.
+func (m *Manager) Run(ctx context.Context) {
+	if n, err := m.store.WQ.RequeueRunningJobs(ctx); err != nil {
+		slog.Error("jobs: requeue", "err", err)
+	} else if n > 0 {
+		slog.Info("jobs: resumed interrupted jobs", "count", n)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < m.workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.worker(ctx)
+		}()
+	}
+	go m.pruneLoop(ctx)
+	m.poke()
+	<-ctx.Done()
+	m.mu.Lock()
+	m.stopped = true
+	m.mu.Unlock()
+	wg.Wait()
+}
+
+func (m *Manager) poke() {
+	select {
+	case m.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Manager) worker(ctx context.Context) {
+	for {
+		j, err := m.store.WQ.ClaimNextJob(ctx, sql.NullTime{Time: now(), Valid: true})
+		switch {
+		case err == nil:
+			m.poke() // there may be more; let another idle worker look
+			m.execute(ctx, j)
+			continue
+		case errors.Is(err, sql.ErrNoRows):
+		case ctx.Err() != nil:
+			return
+		default:
+			slog.Error("jobs: claim", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.wake:
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func (m *Manager) execute(parent context.Context, j dbq.Job) {
+	m.mu.Lock()
+	k, ok := m.kinds[j.Kind]
+	ctx, cancel := context.WithCancel(parent)
+	m.running[j.ID] = cancel
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.running, j.ID)
+		m.mu.Unlock()
+		cancel()
+	}()
+
+	m.notify(j)
+	r := &Run{m: m, job: j, Params: json.RawMessage(j.Params)}
+
+	var result any
+	var err error
+	if !ok {
+		err = fmt.Errorf("%w: %q", ErrUnknownKind, j.Kind)
+	} else {
+		result, err = safeRun(ctx, k.Run, r)
+	}
+
+	if parent.Err() != nil {
+		return // shutting down: stays "running", requeued on next start
+	}
+
+	status := "done"
+	var errText sql.NullString
+	switch {
+	case err != nil && ctx.Err() != nil:
+		status = "canceled"
+	case err != nil:
+		status = "failed"
+		errText = sql.NullString{String: err.Error(), Valid: true}
+		slog.Warn("jobs: failed", "id", j.ID, "kind", j.Kind, "err", err)
+	}
+	var res sql.NullString
+	if result != nil {
+		if b, merr := json.Marshal(result); merr == nil {
+			res = sql.NullString{String: string(b), Valid: true}
+		}
+	}
+	r.mu.Lock()
+	progress, message := r.job.Progress, r.job.Message
+	r.mu.Unlock()
+	if status == "done" {
+		progress = 1
+	}
+	fin, ferr := m.store.WQ.FinishJob(context.Background(), dbq.FinishJobParams{
+		Status: status, Result: res, Error: errText, Progress: progress, Message: message,
+		FinishedAt: sql.NullTime{Time: now(), Valid: true}, ID: j.ID,
+	})
+	if ferr != nil {
+		slog.Error("jobs: finish", "id", j.ID, "err", ferr)
+		return
+	}
+	m.notify(fin)
+}
+
+func safeRun(ctx context.Context, h Handler, r *Run) (res any, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("jobs: panic", "kind", r.job.Kind, "panic", p, "stack", string(debug.Stack()))
+			err = fmt.Errorf("internal error: %v", p)
+		}
+	}()
+	return h(ctx, r)
+}
+
+func (m *Manager) pruneLoop(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		if _, err := m.store.WQ.PruneFinishedJobs(ctx, sql.NullTime{Time: now().Add(-keepFor), Valid: true}); err != nil && ctx.Err() == nil {
+			slog.Error("jobs: prune", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// Run is the handle a Handler gets for its job.
+type Run struct {
+	Params json.RawMessage
+
+	m         *Manager
+	mu        sync.Mutex
+	job       dbq.Job
+	lastEvent time.Time
+	lastDB    time.Time
+}
+
+func (r *Run) ID() int64 { return r.job.ID }
+
+// Decode unmarshals the job's params into v.
+func (r *Run) Decode(v any) error { return json.Unmarshal(r.Params, v) }
+
+// Progress reports how far the job is (0..1) and what it is doing. Calls are
+// throttled, so it is fine to call it for every item.
+func (r *Run) Progress(fraction float64, message string) {
+	fraction = min(max(fraction, 0), 1)
+	r.mu.Lock()
+	r.job.Progress, r.job.Message = fraction, message
+	t := time.Now()
+	sendEvent := t.Sub(r.lastEvent) >= eventEvery
+	writeDB := t.Sub(r.lastDB) >= dbEvery
+	if sendEvent {
+		r.lastEvent = t
+	}
+	if writeDB {
+		r.lastDB = t
+	}
+	snapshot := r.job
+	r.mu.Unlock()
+
+	if sendEvent {
+		r.m.notify(snapshot)
+	}
+	if writeDB {
+		_ = r.m.store.WQ.UpdateJobProgress(context.Background(), dbq.UpdateJobProgressParams{
+			Progress: fraction, Message: message, ID: snapshot.ID,
+		})
+	}
+}
+
+func now() time.Time { return time.Now().UTC() }

@@ -1,0 +1,14 @@
+# Generates Go types and a strict server interface from api/openapi.yaml.
+# The SSE stream and binary cover endpoint are written by hand (see routes.go).
+package: api
+output: gen.go
+generate:
+  std-http-server: true
+  strict-server: true
+  models: true
+  embedded-spec: true
+output-options:
+  exclude-operation-ids:
+    - streamEvents
+    - getBookCover
+  skip-prune: true

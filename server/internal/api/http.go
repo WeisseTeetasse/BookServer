@@ -1,0 +1,152 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"time"
+
+	"bookserver/internal/store/dbq"
+)
+
+// Handler returns the API mounted at /api/ (generated routes plus the
+// hand-written stream and cover endpoints).
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/events", s.streamEvents)
+	mux.HandleFunc("GET /api/books/{bookId}/cover", s.bookCover)
+	mux.HandleFunc("GET /api/openapi.json", s.openapiSpec)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusNotFound, errBody("no such endpoint: %s %s", r.Method, r.URL.Path))
+	})
+
+	strict := NewStrictHandlerWithOptions(s, nil, StrictHTTPServerOptions{
+		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
+		},
+		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			slog.Error("api", "method", r.Method, "path", r.URL.Path, "err", err)
+			writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
+		},
+	})
+	return HandlerWithOptions(strict, StdHTTPServerOptions{
+		BaseURL:    "/api",
+		BaseRouter: mux,
+		ErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
+		},
+	})
+}
+
+// NotifyJob publishes a job change on the event stream. Pass it to jobs.NewManager.
+func (s *Server) NotifyJob(j dbq.Job) {
+	s.Events.Publish("job", JobEvent{Job: JobFromDB(j)})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func (s *Server) openapiSpec(w http.ResponseWriter, r *http.Request) {
+	spec, err := GetSwagger()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, errBody("%v", err))
+		return
+	}
+	writeJSON(w, http.StatusOK, spec)
+}
+
+// streamEvents serves GET /api/events as Server-Sent Events.
+func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
+		return
+	}
+	lastID, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	if lastID == 0 {
+		lastID, _ = strconv.ParseInt(r.URL.Query().Get("lastEventId"), 10, 64)
+	}
+	replay, resync, ch, cancel := s.Events.Subscribe(lastID)
+	defer cancel()
+
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("Connection", "keep-alive")
+	h.Set("X-Accel-Buffering", "no") // let nginx pass events through unbuffered
+	w.WriteHeader(http.StatusOK)
+
+	// The stream outlives the server's write timeout.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	hello, _ := json.Marshal(HelloEvent{Version: s.Version, LastEventId: s.Events.LastID()})
+	fmt.Fprintf(w, "retry: 2000\nevent: hello\ndata: %s\n\n", hello)
+	if resync {
+		fmt.Fprintf(w, "event: resync\ndata: {}\n\n")
+	}
+	for _, ev := range replay {
+		fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.ID, ev.Name, ev.Data)
+	}
+	flusher.Flush()
+
+	ping := time.NewTicker(20 * time.Second)
+	defer ping.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+		case ev, ok := <-ch:
+			if !ok {
+				return // fell behind; the client reconnects and catches up
+			}
+			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.ID, ev.Name, ev.Data)
+		}
+		flusher.Flush()
+	}
+}
+
+// bookCover serves GET /api/books/{bookId}/cover?size=thumb|full.
+func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("bookId"), 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, errBody("bad book id"))
+		return
+	}
+	size := r.URL.Query().Get("size")
+	if size == "" {
+		size = "thumb"
+	}
+	if !slices.Contains([]string{"thumb", "full"}, size) {
+		writeJSON(w, http.StatusBadRequest, errBody("size must be thumb or full"))
+		return
+	}
+	info, err := s.Store.RQ.GetBookCoverInfo(r.Context(), id)
+	if err != nil || info.CoverVersion == 0 {
+		writeJSON(w, http.StatusNotFound, errBody("no cover"))
+		return
+	}
+	f, err := os.Open(s.Paths.CoverPath(info.Uuid, size))
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, errBody("no cover"))
+		return
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	if r.URL.Query().Get("v") == strconv.FormatInt(info.CoverVersion, 10) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	} else {
+		w.Header().Set("Cache-Control", "no-cache")
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	http.ServeContent(w, r, "", st.ModTime(), f)
+}

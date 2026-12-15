@@ -1,0 +1,171 @@
+// Command bookserver is the BookServer server: API, background jobs and the
+// default web UI in one binary.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"bookserver/internal/api"
+	"bookserver/internal/config"
+	"bookserver/internal/events"
+	"bookserver/internal/jobs"
+	"bookserver/internal/store"
+	"bookserver/internal/webui"
+)
+
+var version = "dev" // set with -ldflags "-X main.version=..."
+
+func main() {
+	cfg := config.Config{}
+	flag.StringVar(&cfg.Addr, "addr", env("BOOKSERVER_ADDR", ":8200"), "listen address")
+	flag.StringVar(&cfg.DataDir, "data", env("BOOKSERVER_DATA", "./data"), "data directory (database, books, covers)")
+	flag.StringVar(&cfg.UIDir, "ui-dir", env("BOOKSERVER_UI_DIR", ""), `serve the UI from this folder instead of the built-in one ("-" = API only)`)
+	cors := flag.String("cors", env("BOOKSERVER_CORS", ""), `comma separated origins allowed to use the API from another host ("*" = any)`)
+	flag.IntVar(&cfg.Workers, "workers", envInt("BOOKSERVER_WORKERS", 2), "background job workers")
+	debug := flag.Bool("debug", os.Getenv("BOOKSERVER_DEBUG") != "", "debug logging")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+	if *showVersion {
+		println(version)
+		return
+	}
+	if *cors != "" {
+		cfg.CORSOrigins = strings.Split(*cors, ",")
+	}
+	level := slog.LevelInfo
+	if *debug {
+		level = slog.LevelDebug
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+
+	if err := run(cfg); err != nil {
+		slog.Error("fatal", "err", err)
+		os.Exit(1)
+	}
+}
+
+func run(cfg config.Config) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	dataDir, err := filepath.Abs(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	paths := config.NewPaths(dataDir)
+	if err := paths.Ensure(); err != nil {
+		return err
+	}
+	st, err := store.Open(ctx, paths.DB)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	broker := events.NewBroker()
+	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC()}
+	jm := jobs.NewManager(st, cfg.Workers, srv.NotifyJob)
+	srv.Jobs = jm
+	jm.Register("demo", jobs.Demo)
+	// Feature packages register their job kinds here.
+
+	mux := http.NewServeMux()
+	mux.Handle("/api/", srv.Handler())
+	if cfg.UIDir != "-" {
+		mux.Handle("/", webui.Handler(cfg.UIDir))
+	}
+
+	hs := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           withCORS(cfg.CORSOrigins, logRequests(mux)),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+
+	jobsCtx, stopJobs := context.WithCancel(context.Background())
+	jobsDone := make(chan struct{})
+	go func() { jm.Run(jobsCtx); close(jobsDone) }()
+
+	errc := make(chan error, 1)
+	go func() {
+		slog.Info("bookserver listening", "addr", cfg.Addr, "data", dataDir, "version", version)
+		errc <- hs.ListenAndServe()
+	}()
+
+	select {
+	case err := <-errc:
+		stopJobs()
+		<-jobsDone
+		return err
+	case <-ctx.Done():
+	}
+	slog.Info("shutting down")
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = hs.Shutdown(shutCtx) // event streams are cut at the deadline
+	stopJobs()
+	<-jobsDone
+	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func withCORS(origins []string, next http.Handler) http.Handler {
+	if len(origins) == 0 {
+		return next
+	}
+	allowed := map[string]bool{}
+	for _, o := range origins {
+		allowed[strings.TrimSpace(o)] = true
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); o != "" && (allowed["*"] || allowed[o]) {
+			h := w.Header()
+			h.Set("Access-Control-Allow-Origin", o)
+			h.Set("Vary", "Origin")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Last-Event-ID")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func logRequests(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		next.ServeHTTP(w, r)
+		if r.URL.Path != "/api/events" {
+			slog.Debug("http", "method", r.Method, "path", r.URL.Path, "dur", time.Since(start))
+		}
+	})
+}
+
+func env(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return n
+	}
+	return def
+}

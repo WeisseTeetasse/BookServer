@@ -1,0 +1,495 @@
+openapi: 3.0.3
+info:
+  title: BookServer API
+  version: 0.1.0
+  description: |
+    The complete contract between the BookServer server and any UI.
+    A UI needs nothing but this file: every feature is an endpoint here,
+    and every live update is an event on `GET /api/events`.
+
+    Conventions
+    - JSON everywhere, field names in camelCase, timestamps RFC 3339 in UTC.
+    - Slow work never blocks a request. Endpoints that start slow work return
+      `202` with a `Job`; progress arrives as `job` events on the event stream.
+    - Errors use the `Error` schema.
+    - Single user: there are no accounts and no login.
+servers:
+  - url: /api
+tags:
+  - name: system
+  - name: jobs
+  - name: events
+  - name: library
+  - name: prefs
+
+paths:
+  /health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Server status and version
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /events:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live event stream (Server-Sent Events)
+      description: |
+        A `text/event-stream` of live updates. Each message has an `id`
+        (increasing integer), an `event` name and a JSON `data` payload; the
+        payload schemas are the `*Event` schemas below, listed under
+        `EventEnvelope`.
+
+        Event names: `hello`, `job`, `library`, `prefs`, `resync`.
+
+        On reconnect, the browser sends `Last-Event-ID` and the server
+        replays what was missed. If it can no longer replay (the client was
+        away too long), it sends `resync`, and the client should refetch
+        whatever it shows. A comment line is sent every 20 s as keep-alive.
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "200":
+          description: Event stream
+          content:
+            text/event-stream:
+              schema: { $ref: "#/components/schemas/EventEnvelope" }
+
+  /jobs:
+    get:
+      tags: [jobs]
+      operationId: listJobs
+      summary: Recent and active background jobs, newest first
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Only jobs in these states (comma separated)
+          schema: { type: string, example: "queued,running" }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Job" }
+    post:
+      tags: [jobs]
+      operationId: createJob
+      summary: Start a background job by kind
+      description: |
+        For maintenance jobs that are not started by another endpoint.
+        Kinds available now: `demo` (counts through `steps` steps, about one
+        per `delayMs`; used to test progress reporting).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobCreate" }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /jobs/{jobId}:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    get:
+      tags: [jobs]
+      operationId: getJob
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /jobs/{jobId}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/JobId"
+    post:
+      tags: [jobs]
+      operationId: cancelJob
+      summary: Cancel a queued or running job
+      responses:
+        "200":
+          description: The job after the cancel request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /books:
+    get:
+      tags: [library]
+      operationId: listBooks
+      summary: Page through the library
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Free-text search over title, author and series
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [added, title, author, series, published]
+            default: added
+        - name: order
+          in: query
+          required: false
+          schema: { type: string, enum: [asc, desc], default: desc }
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/ReadingStatus" }
+        - name: authorId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: seriesId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookPage" }
+
+  /books/{bookId}:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [library]
+      operationId: getBook
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /books/{bookId}/cover:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [library]
+      operationId: getBookCover
+      summary: Cover image
+      description: |
+        `size=thumb` is a pre-made small JPEG for grids, `size=full` the
+        original. Responses carry long-lived cache headers; the `coverUrl`
+        in `Book` changes when the cover changes.
+      parameters:
+        - name: size
+          in: query
+          required: false
+          schema: { type: string, enum: [thumb, full], default: thumb }
+      responses:
+        "200":
+          description: Image
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /prefs/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: Any name a UI chooses, e.g. `web.home.layout`.
+        schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,100}$" }
+    get:
+      tags: [prefs]
+      operationId: getPref
+      summary: Read a UI preference blob
+      description: |
+        Opaque JSON a UI stores for itself (widget layouts, view options).
+        The server never interprets it.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pref" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [prefs]
+      operationId: putPref
+      summary: Store a UI preference blob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [value]
+              properties:
+                value: {}
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Pref" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+components:
+  parameters:
+    JobId:
+      name: jobId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    BookId:
+      name: bookId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+
+  responses:
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string, description: Human readable message }
+
+    Health:
+      type: object
+      required: [status, version, startedAt, time]
+      properties:
+        status: { type: string, enum: [ok] }
+        version: { type: string }
+        startedAt: { type: string, format: date-time }
+        time: { type: string, format: date-time }
+
+    JobStatus:
+      type: string
+      enum: [queued, running, done, failed, canceled]
+
+    Job:
+      type: object
+      required: [id, kind, status, progress, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, description: "e.g. demo, import, kepubify, hardcover.match" }
+        title: { type: string, description: Short human label for a job tray }
+        status: { $ref: "#/components/schemas/JobStatus" }
+        progress:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+        message: { type: string, description: What the job is doing right now }
+        error: { type: string }
+        params:
+          type: object
+          additionalProperties: true
+        result:
+          type: object
+          additionalProperties: true
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+
+    JobCreate:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, example: demo }
+        title: { type: string }
+        params:
+          type: object
+          additionalProperties: true
+          example: { steps: 20, delayMs: 250 }
+
+    ReadingStatus:
+      type: string
+      enum: [unread, want, reading, read, dnf]
+
+    AuthorRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+
+    SeriesRef:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        index:
+          type: number
+          format: double
+          description: Position in the series (may be fractional, e.g. 2.5)
+
+    BookSummary:
+      description: What a grid or list needs; kept small on purpose.
+      type: object
+      required: [id, uuid, title, authors, status, addedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        uuid: { type: string, format: uuid }
+        title: { type: string }
+        authors:
+          type: array
+          items: { $ref: "#/components/schemas/AuthorRef" }
+        series: { $ref: "#/components/schemas/SeriesRef" }
+        coverUrl:
+          type: string
+          description: Thumbnail URL; absent when the book has no cover. Add `size=full` for the original.
+        coverColor:
+          type: string
+          description: Dominant cover colour (#rrggbb) for placeholders and tints
+        status: { $ref: "#/components/schemas/ReadingStatus" }
+        progress: { type: number, format: double, minimum: 0, maximum: 1 }
+        rating: { type: number, format: double, minimum: 0, maximum: 5 }
+        addedAt: { type: string, format: date-time }
+
+    Book:
+      allOf:
+        - $ref: "#/components/schemas/BookSummary"
+        - type: object
+          properties:
+            subtitle: { type: string }
+            description: { type: string, description: HTML allowed (sanitised by the server) }
+            language: { type: string }
+            publisher: { type: string }
+            publishedDate: { type: string, description: "YYYY, YYYY-MM or YYYY-MM-DD" }
+            isbn: { type: string }
+            pageCount: { type: integer }
+            hardcoverId: { type: integer, format: int64 }
+            tags:
+              type: array
+              items: { type: string }
+            files:
+              type: array
+              items: { $ref: "#/components/schemas/BookFile" }
+            startedAt: { type: string, format: date-time }
+            finishedAt: { type: string, format: date-time }
+            updatedAt: { type: string, format: date-time }
+
+    BookFile:
+      type: object
+      required: [id, format, size]
+      properties:
+        id: { type: integer, format: int64 }
+        format: { type: string, enum: [epub, kepub] }
+        size: { type: integer, format: int64 }
+
+    BookPage:
+      type: object
+      required: [items, total, offset]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/BookSummary" }
+        total: { type: integer, description: Number of matches for the query }
+        offset: { type: integer }
+
+    Pref:
+      type: object
+      required: [key, value, updatedAt]
+      properties:
+        key: { type: string }
+        value: {}
+        updatedAt: { type: string, format: date-time }
+
+    # ---- event payloads (data of SSE messages) ----
+    EventEnvelope:
+      description: Documentation only; the SSE `event` name selects the payload.
+      oneOf:
+        - $ref: "#/components/schemas/HelloEvent"
+        - $ref: "#/components/schemas/JobEvent"
+        - $ref: "#/components/schemas/LibraryEvent"
+        - $ref: "#/components/schemas/PrefsEvent"
+        - $ref: "#/components/schemas/ResyncEvent"
+    HelloEvent:
+      description: "event: hello. First message on every connection."
+      type: object
+      required: [version, lastEventId]
+      properties:
+        version: { type: string }
+        lastEventId: { type: integer, format: int64 }
+    JobEvent:
+      description: "event: job. A job was created or changed; carries the whole job."
+      type: object
+      required: [job]
+      properties:
+        job: { $ref: "#/components/schemas/Job" }
+    LibraryEvent:
+      description: "event: library. Books changed; refetch those ids (or lists)."
+      type: object
+      required: [action, bookIds]
+      properties:
+        action: { type: string, enum: [added, updated, removed] }
+        bookIds:
+          type: array
+          items: { type: integer, format: int64 }
+    PrefsEvent:
+      description: "event: prefs. A preference blob changed (another tab or UI)."
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+    ResyncEvent:
+      description: "event: resync. Missed events cannot be replayed; refetch everything shown."
+      type: object
+      properties: {}
