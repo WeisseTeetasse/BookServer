@@ -19,9 +19,10 @@ import (
 	"bookserver/internal/api"
 	"bookserver/internal/config"
 	"bookserver/internal/events"
-	"bookserver/internal/importer"
 	"bookserver/internal/hardcover"
+	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
+	"bookserver/internal/palette"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/webui"
@@ -121,6 +122,7 @@ func run(cfg config.Config) error {
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
 	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
 	go srv.Hardcover.Start(jobsCtx)
+	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 
 	errc := make(chan error, 1)
 	go func() {

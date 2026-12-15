@@ -58,6 +58,12 @@ type BookTag struct {
 	TagID  int64
 }
 
+type CoverPalette struct {
+	BookID       int64
+	CoverVersion int64
+	Colors       string
+}
+
 type HcBook struct {
 	ID             int64
 	Title          string

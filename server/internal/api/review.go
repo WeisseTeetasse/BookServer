@@ -46,8 +46,15 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 		if err != nil {
 			return nil, err
 		}
-		for _, it := range items {
-			books[it.ID] = bookSummary(it)
+		sums := make([]BookSummary, len(items))
+		for i, it := range items {
+			sums[i] = bookSummary(it)
+		}
+		if err := s.addPalettes(ctx, sums); err != nil {
+			return nil, err
+		}
+		for _, b := range sums {
+			books[b.Id] = b
 		}
 	}
 

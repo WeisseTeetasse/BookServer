@@ -1,25 +1,52 @@
-import { NavLink, Outlet, ScrollRestoration } from "react-router";
+import { useState } from "react";
+import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { useConnection } from "../state/connection";
+import { Landscape } from "../home/Vista";
+import { Icon } from "./Icon";
 import { JobTray } from "./JobTray";
 import { UploadDropZone } from "../library/UploadDropZone";
+import { TopbarSlot } from "./TopbarActions";
 
+// The top bar floats over the landscape (the Vista look): no bar of its own,
+// just the brand and glass pills. On the home page the landscape is the big
+// picture; on other pages a low band of it sits behind the bar.
 export function Shell() {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const home = useLocation().pathname === "/";
   return (
-    <div className="shell">
+    <div className={`shell ${home ? "shell-home" : ""}`}>
+      {!home && (
+        <div className="shell-band" aria-hidden="true">
+          <Landscape />
+        </div>
+      )}
       <header className="topbar">
         <NavLink to="/" className="brand">
-          <img src="/favicon.svg" alt="" width={26} height={26} />
+          <img src="/favicon.svg" alt="" width={28} height={28} />
           <span>BookServer</span>
         </NavLink>
-        <nav className="nav">
-          <NavLink to="/" end>Home</NavLink>
-          <NavLink to="/library">Library</NavLink>
-          <NavLink to="/jobs">Activity</NavLink>
+        <nav className="nav glass">
+          <NavLink to="/" end>
+            <Icon name="home" size={16} stroke={2.1} />
+            <span>Home</span>
+          </NavLink>
+          <NavLink to="/library">
+            <Icon name="books" size={16} stroke={2.1} />
+            <span>Library</span>
+          </NavLink>
+          <NavLink to="/jobs">
+            <Icon name="bolt" size={16} stroke={2.1} />
+            <span>Activity</span>
+          </NavLink>
         </nav>
+        <span className="grow" />
+        <div className="topbar-actions" ref={setSlot} />
         <LinkBadge />
       </header>
       <main className="page">
-        <Outlet />
+        <TopbarSlot.Provider value={slot}>
+          <Outlet />
+        </TopbarSlot.Provider>
       </main>
       <JobTray />
       <UploadDropZone />
@@ -32,8 +59,8 @@ function LinkBadge() {
   const link = useConnection((s) => s.link);
   const label = { connecting: "Connecting", live: "Live", offline: "Reconnecting" }[link];
   return (
-    <span className={`link-badge link-${link}`} title="Live updates from the server">
-      <span className="dot" /> {label}
+    <span className={`link-badge glass link-${link}`} title="Live updates from the server">
+      <span className="dot" /> <span className="link-label">{label}</span>
     </span>
   );
 }

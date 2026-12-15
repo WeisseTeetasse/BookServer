@@ -696,6 +696,12 @@ export interface components {
             coverUrl?: string;
             /** @description Dominant cover colour (#rrggbb) for placeholders and tints */
             coverColor?: string;
+            /**
+             * @description Main colours of the cover (#rrggbb), most prominent first, up to 5.
+             *     For tinting a page or picture to match the book. Absent while it is
+             *     still being worked out (a `library` event follows) or without a cover.
+             */
+            coverPalette?: string[];
             status: components["schemas"]["ReadingStatus"];
             /** Format: double */
             progress?: number;

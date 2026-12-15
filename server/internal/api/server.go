@@ -176,6 +176,9 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	for i, it := range items {
 		out.Items[i] = bookSummary(it)
 	}
+	if err := s.addPalettes(ctx, out.Items); err != nil {
+		return nil, err
+	}
 	return out, nil
 }
 
@@ -231,6 +234,11 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 		fs[i] = BookFile{Id: f.ID, Format: BookFileFormat(f.Format), Size: f.Size}
 	}
 	b.Files = &fs
+	pal, err := s.coverPalettes(ctx, []int64{r.ID})
+	if err != nil {
+		return nil, err
+	}
+	b.CoverPalette = pal[r.ID]
 	return GetBook200JSONResponse(b), nil
 }
 

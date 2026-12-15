@@ -113,6 +113,9 @@ Web: `web/src/api/uploads.ts` (`useUploadBooks`, `uploadBooks` with byte
 progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`
 (uploads still sending).
 
+**Home widgets.** The widget board, its layout storage and how to add a
+widget are described in [widgets.md](widgets.md).
+
 ## Working in parallel (Phase 1+)
 
 Each chunk is a branch in its own worktree inside the BookServer folder:
