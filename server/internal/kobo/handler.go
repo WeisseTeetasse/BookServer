@@ -22,7 +22,7 @@ import (
 	"bookserver/internal/store"
 )
 
-// Handler serves the Kobo protocol under prefix (e.g. "/kobo/"): a device
+// Handler serves the Kobo protocol under prefix (Prefix): a device
 // uses <prefix><token>/ as its api_endpoint.
 func (s *Service) Handler(prefix string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -157,6 +157,8 @@ func (c *call) initialization() {
 		}
 	} else if err != nil {
 		slog.Warn("kobo: store initialization unavailable", "err", err)
+	} else {
+		slog.Warn("kobo: store initialization", "status", resp.Status)
 	}
 	if res == nil {
 		if cached, _ := c.s.setting(c.ctx(), settingResources); cached != "" {
@@ -228,6 +230,12 @@ func (c *call) sync() {
 		switch {
 		case err != nil:
 			slog.Warn("kobo: store sync failed", "err", err)
+		case resp.StatusCode == http.StatusUnauthorized && c.r.Header.Get("Authorization") != "":
+			// The Kobo's store sign-in expired: tell it, so it renews it
+			// (through us) and syncs again. Nothing is recorded as sent.
+			slog.Info("kobo: store sign-in expired, device will renew it", "device", c.dev.Name)
+			c.relay(resp, body)
+			return
 		case resp.StatusCode != http.StatusOK:
 			slog.Warn("kobo: store sync", "status", resp.Status)
 		default:

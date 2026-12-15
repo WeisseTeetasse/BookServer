@@ -113,7 +113,7 @@ func run(cfg config.Config) error {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
-	mux.Handle("/kobo/", srv.Kobo.Handler("/kobo/")) // Kobo eReader sync (api_endpoint)
+	mux.Handle(kobo.Prefix, srv.Kobo.Handler(kobo.Prefix)) // Kobo eReader sync (api_endpoint)
 	if cfg.UIDir != "-" {
 		mux.Handle("/", webui.Handler(cfg.UIDir))
 	}

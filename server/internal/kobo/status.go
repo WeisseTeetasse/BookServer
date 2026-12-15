@@ -37,7 +37,7 @@ func (s *Service) Endpoints(token string) []string {
 	}
 	out := make([]string, len(hosts))
 	for i, h := range hosts {
-		out[i] = "http://" + net.JoinHostPort(h, port) + "/kobo/" + token
+		out[i] = "http://" + net.JoinHostPort(h, port) + Prefix + token
 	}
 	return out
 }

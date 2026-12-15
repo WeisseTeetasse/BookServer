@@ -36,12 +36,14 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("library", (e) => {
       const ev = parse<LibraryEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.books });
+      qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
       ev.bookIds.forEach((id) => qc.invalidateQueries({ queryKey: keys.book(id) }));
     });
     es.addEventListener("prefs", (e) => {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });
     });
     es.addEventListener("review", () => qc.invalidateQueries({ queryKey: keys.review }));
+    es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });

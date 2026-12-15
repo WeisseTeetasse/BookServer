@@ -7,4 +7,5 @@ export const keys = {
   book: (id: number) => ["books", "detail", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,
+  kobo: ["kobo"] as const,
 };

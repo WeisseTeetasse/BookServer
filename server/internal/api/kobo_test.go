@@ -86,7 +86,7 @@ func TestKoboEndToEnd(t *testing.T) {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
-	mux.Handle("/kobo/", srv.Kobo.Handler("/kobo/"))
+	mux.Handle(kobo.Prefix, srv.Kobo.Handler(kobo.Prefix))
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
@@ -111,14 +111,14 @@ func TestKoboEndToEnd(t *testing.T) {
 	// Add a Kobo.
 	var dev KoboDevice
 	res := doJSON(t, "POST", ts.URL+"/api/kobo/devices", `{"name":"Libra"}`, &dev)
-	if res.StatusCode != http.StatusCreated || len(dev.ApiEndpoints) == 0 || !strings.Contains(dev.ApiEndpoints[0], "/kobo/") {
+	if res.StatusCode != http.StatusCreated || len(dev.ApiEndpoints) == 0 || !strings.Contains(dev.ApiEndpoints[0], "/kobo-sync/") {
 		t.Fatalf("create device: %d %+v", res.StatusCode, dev)
 	}
 	token := dev.ApiEndpoints[0][strings.LastIndex(dev.ApiEndpoints[0], "/")+1:]
-	base := ts.URL + "/kobo/" + token
+	base := ts.URL + "/kobo-sync/" + token
 
 	// Unknown token.
-	if r, _ := http.Get(ts.URL + "/kobo/nope/v1/initialization"); r.StatusCode != http.StatusUnauthorized {
+	if r, _ := http.Get(ts.URL + "/kobo-sync/nope/v1/initialization"); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("unknown token: %d", r.StatusCode)
 	}
 
@@ -232,7 +232,7 @@ func TestKoboEndToEnd(t *testing.T) {
 	// A second Kobo starts where the first one is (Finished).
 	var dev2 KoboDevice
 	doJSON(t, "POST", ts.URL+"/api/kobo/devices", `{"name":"Clara"}`, &dev2)
-	base2 := ts.URL + "/kobo/" + dev2.ApiEndpoints[0][strings.LastIndex(dev2.ApiEndpoints[0], "/")+1:]
+	base2 := ts.URL + "/kobo-sync/" + dev2.ApiEndpoints[0][strings.LastIndex(dev2.ApiEndpoints[0], "/")+1:]
 	entries, _, _ = koboSync(t, base2, "")
 	rs := entries[0]["NewEntitlement"].(map[string]any)["ReadingState"].(map[string]any)
 	if rs["StatusInfo"].(map[string]any)["Status"] != "Finished" {

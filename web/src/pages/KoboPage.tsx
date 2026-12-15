@@ -1,0 +1,209 @@
+// Kobo eReaders: add a device, copy its sync address, the setup steps, the
+// store proxy switch and the KEPUB conversion state. Everything comes from
+// GET /api/kobo; the page only shows it.
+import { useState } from "react";
+import { Link } from "react-router";
+import {
+  useAddKobo,
+  useConvertKepubs,
+  useKobo,
+  useKoboSettings,
+  useRemoveKobo,
+  useResetKobo,
+  useUpdateKobo,
+  type KoboDevice,
+} from "../api/kobo";
+import "./kobo.css";
+
+export function KoboPage() {
+  const { data, isPending, error } = useKobo();
+  const add = useAddKobo();
+  const settings = useKoboSettings();
+  const [name, setName] = useState("");
+
+  return (
+    <div className="kobo-page">
+      <div className="toolbar">
+        <h1>Kobo</h1>
+        <form
+          className="kobo-add"
+          onSubmit={(e) => {
+            e.preventDefault();
+            add.mutate(name.trim() || "Kobo", { onSuccess: () => setName("") });
+          }}
+        >
+          <input className="search" placeholder="Name, e.g. Libra Colour" value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="btn" disabled={add.isPending}>
+            Add a Kobo
+          </button>
+        </form>
+      </div>
+      {error && <p className="error">Could not load the Kobo settings.</p>}
+
+      <div className="kobo-grid">
+        <section className="kobo-devices">
+          {!isPending && data?.devices.length === 0 && (
+            <div className="card kobo-empty">
+              <h2>No Kobo yet</h2>
+              <p className="muted">Add your Kobo to get its sync address, then follow the steps on the right.</p>
+            </div>
+          )}
+          {data?.devices.map((d) => <DeviceCard key={d.id} device={d} />)}
+        </section>
+
+        <aside className="kobo-side">
+          <div className="card">
+            <h2>Set up a Kobo</h2>
+            <ol className="kobo-steps">{data?.setupSteps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+          </div>
+
+          <div className="card">
+            <h2>Kobo store</h2>
+            <label className="kobo-switch">
+              <input
+                type="checkbox"
+                checked={data?.settings.proxyStore ?? true}
+                disabled={!data}
+                onChange={(e) => settings.mutate({ proxyStore: e.target.checked })}
+              />
+              <span>Keep the Kobo store working</span>
+            </label>
+            <p className="muted small">
+              On: your Kobo account, the store, purchases and Kobo Plus keep working, and your store books sync next to the
+              library. Off: only the library's books; no Kobo account needed.
+            </p>
+          </div>
+
+          {data && <KepubCard kepub={data.kepub} />}
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+function DeviceCard({ device: d }: { device: KoboDevice }) {
+  const update = useUpdateKobo();
+  const reset = useResetKobo();
+  const remove = useRemoveKobo();
+  const [pick, setPick] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const endpoint = d.apiEndpoints[Math.min(pick, d.apiEndpoints.length - 1)] ?? "";
+  const line = `api_endpoint=${endpoint}`;
+
+  return (
+    <div className="card kobo-device">
+      <div className="kobo-device-head">
+        <input
+          className="kobo-name"
+          defaultValue={d.name}
+          aria-label="Name"
+          onBlur={(e) => {
+            const v = e.target.value.trim();
+            if (v && v !== d.name) update.mutate({ id: d.id, name: v });
+          }}
+        />
+        <span className="muted small">
+          {d.lastSyncAt ? `Last sync ${ago(d.lastSyncAt)}` : "Never synced"} · {d.bookCount} books on it
+          {d.onlyShelves ? ` · only ${d.onlyShelves.length} shelves` : ""}
+        </span>
+      </div>
+
+      <div className="card-label">Line for Kobo eReader.conf</div>
+      <div className="kobo-endpoint">
+        <code>{line}</code>
+        <button
+          className="btn"
+          onClick={() => {
+            navigator.clipboard?.writeText(line).then(() => {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          {copied ? "Copied" : "Copy"}
+        </button>
+      </div>
+      {d.apiEndpoints.length > 1 && (
+        <div className="kobo-hosts small">
+          <span className="muted">Address:</span>
+          {d.apiEndpoints.map((e, i) => (
+            <button key={e} className={`chip ${i === pick ? "on" : ""}`} onClick={() => setPick(i)}>
+              {new URL(e).host}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="muted small">Keep this address private: anyone who has it can download your books.</p>
+
+      <div className="kobo-actions">
+        <button
+          className="link-btn"
+          onClick={() => {
+            if (confirm(`Send every book to ${d.name} again on its next sync, including books you removed on it?`)) reset.mutate(d.id);
+          }}
+        >
+          Send all books again
+        </button>
+        <button
+          className="link-btn"
+          onClick={() => {
+            if (confirm(`Remove ${d.name}? Its sync address stops working. Books stay in the library.`)) remove.mutate(d.id);
+          }}
+        >
+          Remove
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function KepubCard({ kepub }: { kepub: { books: number; ready: number; pending: number; failed: { bookId: number; title: string; error: string }[] } }) {
+  const convert = useConvertKepubs();
+  return (
+    <div className="card">
+      <h2>KEPUB conversion</h2>
+      <p className="muted small">Every book is converted for the Kobo right after it is added, and again when its details change.</p>
+      <div className="kobo-counts">
+        <div>
+          <div className="card-value">{kepub.ready}</div>
+          <div className="card-label">Ready</div>
+        </div>
+        <div>
+          <div className="card-value">{kepub.pending}</div>
+          <div className="card-label">Waiting</div>
+        </div>
+        <div>
+          <div className="card-value">{kepub.failed.length}</div>
+          <div className="card-label">Failed</div>
+        </div>
+      </div>
+      {kepub.failed.length > 0 && (
+        <ul className="kobo-failed small">
+          {kepub.failed.map((f) => (
+            <li key={f.bookId}>
+              <Link to={`/books/${f.bookId}`}>{f.title}</Link>
+              <span className="muted"> — {f.error} (sent as EPUB)</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <button
+        className="link-btn"
+        disabled={convert.isPending}
+        onClick={() => {
+          if (confirm("Convert every book again? This runs in the background.")) convert.mutate(true);
+        }}
+      >
+        Convert all again
+      </button>
+    </div>
+  );
+}
+
+function ago(iso: string): string {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(iso).toLocaleDateString();
+}

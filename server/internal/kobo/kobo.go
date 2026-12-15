@@ -2,7 +2,7 @@
 //
 // A Kobo talks to the Kobo store at the address in its configuration
 // (api_endpoint in "Kobo eReader.conf"). Pointing that address at
-// /kobo/<token> on this server makes the Kobo ask us instead: we answer
+// /kobo-sync/<token> on this server makes the Kobo ask us instead: we answer
 // library sync, book downloads, covers and reading state for the library's
 // books, and pass everything else on to the real Kobo store (when the store
 // proxy is on), so purchases, the store and Kobo Plus keep working and the
@@ -39,6 +39,10 @@ import (
 	"bookserver/internal/config"
 	"bookserver/internal/store"
 )
+
+// Prefix is where the Kobo protocol is served: a device's api_endpoint is
+// http://<server>:<port>/kobo-sync/<token>. (/kobo is the web page.)
+const Prefix = "/kobo-sync/"
 
 // StoreURL is the real Kobo store API.
 const StoreURL = "https://storeapi.kobo.com"
