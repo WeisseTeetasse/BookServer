@@ -1,0 +1,11 @@
+# build output
+/dist/
+/server/bin/
+/web/dist/
+node_modules/
+# local dev data
+/data/
+*.db
+*.db-shm
+*.db-wal
+.DS_Store
