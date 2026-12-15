@@ -247,7 +247,9 @@ export interface paths {
         put?: never;
         /**
          * Sync lists, statuses and ratings from Hardcover now
-         * @description Also runs on its own every few hours. Returns the queued (or already queued) job.
+         * @description A full sync (also picks up deletions). A quick sync of changed lists
+         *     and statuses runs on its own every 30 minutes, a full one every 6
+         *     hours. Returns the queued (or already queued) job.
          */
         post: operations["refreshHardcover"];
         delete?: never;

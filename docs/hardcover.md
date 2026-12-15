@@ -9,8 +9,11 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
   starts a `hardcover.refresh` job, which checks it.
 - **Cache.** Lists, list books, reading statuses/ratings and book details
   live in `hc_*` tables (migration `20261215130000_hardcover.sql`). The API
-  reads only the cache. `hardcover.refresh` runs at startup when stale and
-  every 6 hours; `POST /api/hardcover/refresh` runs it now.
+  reads only the cache. `hardcover.refresh` runs every 30 minutes as a quick
+  sync (lists, plus only lists and statuses that changed: about 3 requests
+  when nothing changed, ~150 a day) and every 6 hours as a full sync, which
+  also picks up books removed on Hardcover. `POST /api/hardcover/refresh`
+  runs a full sync now.
 - **Matching.** `hardcover.match` jobs look a library book up by ISBN
   (editions), then search by title, then title + author. Candidates are
   scored (`match.go`): title 60 %, author 30 %, year and popularity 5 % each,
@@ -24,6 +27,24 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
   request; cached a day; ISBN queries look up the edition.
 - **Events:** `hardcover` with `what` = status | lists | userBooks | matches,
   plus `library` `updated` when a match links a book.
+
+## Decisions (owner, 2026-12-15)
+
+- Confident matches are linked automatically; only uncertain ones go to the
+  review queue.
+- Applying Hardcover metadata (cover, description, series, …) to library
+  books is not done here. It belongs to the Phase 2 metadata review chunk,
+  which builds on `hc_matches` and the cached `hc_books`.
+- Sync every 30 minutes (quick), full every 6 hours.
+
+## Where the ISBN comes from
+
+Matching reads `books.isbn`. The import chunk fills it from the EPUB's OPF
+metadata (`dc:identifier`, e.g. `urn:isbn:…` or `opf:scheme="ISBN"`).
+Many EPUBs have none, or carry the print edition's or a wrong one, so the
+ISBN is only the first try: without it the title and author search runs, and
+an ISBN hit whose title and author do not fit goes to review instead of
+being linked.
 
 ## Limits (from Hardcover's response headers, 2026-12)
 

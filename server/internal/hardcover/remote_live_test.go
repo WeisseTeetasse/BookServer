@@ -51,11 +51,15 @@ func TestLive(t *testing.T) {
 		break
 	}
 
-	ubs, err := c.UserBooks(ctx, me.ID, nil)
+	ubs, err := c.UserBooks(ctx, me.ID, nil, nil)
 	if err != nil {
 		t.Fatalf("user books: %v", err)
 	}
 	t.Logf("%d user books", len(ubs))
+	recent := time.Now().Add(-time.Hour)
+	if _, err := c.UserBooks(ctx, me.ID, &recent, nil); err != nil {
+		t.Fatalf("user books since: %v", err)
+	}
 	for _, u := range ubs {
 		if u.Status == "" || u.BookID == 0 {
 			t.Errorf("bad user book %+v", u)

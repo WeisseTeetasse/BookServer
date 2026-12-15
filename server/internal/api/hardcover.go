@@ -46,7 +46,7 @@ func (s *Server) DeleteHardcoverToken(ctx context.Context, _ DeleteHardcoverToke
 }
 
 func (s *Server) RefreshHardcover(ctx context.Context, _ RefreshHardcoverRequestObject) (RefreshHardcoverResponseObject, error) {
-	j, err := s.Hardcover.EnqueueRefresh(ctx)
+	j, err := s.Hardcover.EnqueueRefresh(ctx, true)
 	if errors.Is(err, hardcover.ErrNoToken) {
 		return RefreshHardcover409JSONResponse{hcNotConfigured()}, nil
 	}

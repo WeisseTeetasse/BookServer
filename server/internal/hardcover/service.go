@@ -31,7 +31,8 @@ const (
 )
 
 const (
-	defaultRefreshEvery = 6 * time.Hour
+	defaultRefreshEvery = 30 * time.Minute // quick sync: lists + changed statuses, ~3 requests
+	fullRefreshEvery    = 6 * time.Hour    // full sync: also catches deletions
 	bookDetailsTTL      = 30 * 24 * time.Hour
 	searchTTL           = 24 * time.Hour
 )
@@ -49,7 +50,8 @@ type Service struct {
 	Events *events.Broker
 
 	// RefreshEvery is how often lists and statuses are refreshed in the
-	// background (default 6 h). Zero keeps the default.
+	// background (default 30 min; every 6 h the refresh is a full one).
+	// Zero keeps the default.
 	RefreshEvery time.Duration
 
 	stateMu sync.Mutex
@@ -94,10 +96,14 @@ func (s *Service) publishLibrary(ids []int64) {
 // ---- settings and status ----
 
 type syncState struct {
-	LastRefreshAt *time.Time `json:"lastRefreshAt,omitempty"`
-	LastError     string     `json:"lastError,omitempty"`
-	LastErrorAt   *time.Time `json:"lastErrorAt,omitempty"`
-	TokenRejected bool       `json:"tokenRejected,omitempty"`
+	LastRefreshAt     *time.Time `json:"lastRefreshAt,omitempty"`
+	LastFullRefreshAt *time.Time `json:"lastFullRefreshAt,omitempty"`
+	// UserBooksSince is when the last status fetch started; the next quick
+	// sync asks only for statuses changed after it.
+	UserBooksSince *time.Time `json:"userBooksSince,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
+	TokenRejected  bool       `json:"tokenRejected,omitempty"`
 }
 
 func (s *Service) setting(ctx context.Context, key string) (string, error) {
@@ -203,7 +209,7 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 	}
 	s.Client.SetToken(token)
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
-	return s.EnqueueRefresh(ctx)
+	return s.EnqueueRefresh(ctx, true)
 }
 
 // ClearToken forgets the token. The cache stays until another account's
@@ -233,16 +239,26 @@ func (s *Service) activeJob(ctx context.Context, kind string, match func(json.Ra
 	return dbq.Job{}, false
 }
 
+// RefreshParams are a refresh job's params.
+type RefreshParams struct {
+	// Full refetches every list and status (catching deletions) instead of
+	// only what changed.
+	Full bool `json:"full,omitempty"`
+}
+
 // EnqueueRefresh starts a sync of lists, statuses and ratings, or returns
-// the one already queued or running.
-func (s *Service) EnqueueRefresh(ctx context.Context) (dbq.Job, error) {
+// the one already queued (a queued quick sync is upgraded by a full one).
+func (s *Service) EnqueueRefresh(ctx context.Context, full bool) (dbq.Job, error) {
 	if !s.Client.HasToken() {
 		return dbq.Job{}, ErrNoToken
 	}
-	if j, ok := s.activeJob(ctx, KindRefresh, func(p json.RawMessage) bool { return true }); ok && j.Status == "queued" {
+	if j, ok := s.activeJob(ctx, KindRefresh, func(raw json.RawMessage) bool {
+		var p RefreshParams
+		return json.Unmarshal(raw, &p) == nil && (p.Full || !full)
+	}); ok && j.Status == "queued" {
 		return j, nil
 	}
-	return s.Jobs.Enqueue(ctx, KindRefresh, "", nil)
+	return s.Jobs.Enqueue(ctx, KindRefresh, "", RefreshParams{Full: full})
 }
 
 // MatchParams selects the books a match job looks at.
@@ -296,8 +312,9 @@ func (s *Service) Start(ctx context.Context) {
 		if st.TokenRejected {
 			return
 		}
-		if st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
-			if _, err := s.EnqueueRefresh(ctx); err != nil && ctx.Err() == nil {
+		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery
+		if full || st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
+			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
 				slog.Warn("hardcover: schedule refresh", "err", err)
 			}
 		}
@@ -309,7 +326,7 @@ func (s *Service) Start(ctx context.Context) {
 		}
 	}
 	check()
-	t := time.NewTicker(10 * time.Minute)
+	t := time.NewTicker(min(every/3, 10*time.Minute))
 	defer t.Stop()
 	for {
 		select {
@@ -383,7 +400,11 @@ func (s *Service) failState(ctx context.Context, err error) {
 }
 
 func (s *Service) runRefresh(ctx context.Context, r *jobs.Run) (any, error) {
-	res, err := s.refresh(ctx, r.Progress)
+	var p RefreshParams
+	if err := r.Decode(&p); err != nil {
+		return nil, err
+	}
+	res, err := s.refresh(ctx, p.Full, r.Progress)
 	if err != nil {
 		s.failState(ctx, err)
 		return nil, err
@@ -392,23 +413,38 @@ func (s *Service) runRefresh(ctx context.Context, r *jobs.Run) (any, error) {
 }
 
 type refreshResult struct {
+	Full      bool   `json:"full"`
 	User      string `json:"user"`
 	Lists     int    `json:"lists"`
 	UserBooks int    `json:"userBooks"`
 	Books     int    `json:"booksFetched"`
 }
 
-func (s *Service) refresh(ctx context.Context, progress func(float64, string)) (refreshResult, error) {
-	var res refreshResult
-	progress(0.02, "Checking the Hardcover account")
-	me, err := s.Client.Me(ctx)
-	if err != nil {
-		return res, err
+// refresh syncs the cache. A quick refresh (the 30-minute one) costs about
+// three requests when nothing changed: it refetches only lists whose count
+// or update time changed and only statuses changed since the last sync. A
+// full one also checks the account and picks up deletions.
+func (s *Service) refresh(ctx context.Context, full bool, progress func(float64, string)) (refreshResult, error) {
+	st := s.state(ctx)
+	var me User
+	if v, _ := s.setting(ctx, keyUser); v != "" {
+		_ = json.Unmarshal([]byte(v), &me)
+	}
+	if me.ID == 0 || st.UserBooksSince == nil {
+		full = true
+	}
+	res := refreshResult{Full: full}
+	if full {
+		progress(0.02, "Checking the Hardcover account")
+		var err error
+		if me, err = s.Client.Me(ctx); err != nil {
+			return res, err
+		}
+		if err := s.switchUser(ctx, me); err != nil {
+			return res, err
+		}
 	}
 	res.User = me.Username
-	if err := s.switchUser(ctx, me); err != nil {
-		return res, err
-	}
 
 	progress(0.08, "Fetching lists")
 	lists, err := s.Client.MyLists(ctx)
@@ -427,7 +463,11 @@ func (s *Service) refresh(ctx context.Context, progress func(float64, string)) (
 	for i, l := range lists {
 		progress(0.1+0.3*float64(i)/float64(max(len(lists), 1)), "Fetching list “"+l.Name+"”")
 		if l.BooksCount == 0 {
+			entries[l.ID] = nil
 			continue
+		}
+		if !full && listUnchanged(ctx, s.Store.RQ, l) {
+			continue // keep the cached books
 		}
 		e, err := s.Client.ListBooks(ctx, l.ID)
 		if err != nil {
@@ -447,17 +487,24 @@ func (s *Service) refresh(ctx context.Context, progress func(float64, string)) (
 
 	progress(0.4, "Fetching reading statuses and ratings")
 	started := now()
-	ubs, err := s.Client.UserBooks(ctx, me.ID, func(n int) {
+	var since *time.Time
+	if !full {
+		t := st.UserBooksSince.Add(-2 * time.Minute) // overlap against clock skew
+		since = &t
+	}
+	ubs, err := s.Client.UserBooks(ctx, me.ID, since, func(n int) {
 		progress(0.45, fmt.Sprintf("Fetched %d reading statuses", n))
 	})
 	if err != nil {
 		return res, err
 	}
-	if err := s.saveUserBooks(ctx, ubs, started); err != nil {
+	if err := s.saveUserBooks(ctx, ubs, started, full); err != nil {
 		return res, err
 	}
 	res.UserBooks = len(ubs)
-	s.publish(Event{What: "userBooks"})
+	if full || len(ubs) > 0 {
+		s.publish(Event{What: "userBooks"})
+	}
 
 	n, err := s.fetchMissingBooks(ctx, func(done int) {
 		progress(0.6+0.35*min(float64(done)/500, 1), fmt.Sprintf("Fetched details for %d books", done))
@@ -473,8 +520,16 @@ func (s *Service) refresh(ctx context.Context, progress func(float64, string)) (
 	t := now()
 	s.updateState(ctx, func(st *syncState) {
 		st.LastRefreshAt, st.LastError, st.LastErrorAt, st.TokenRejected = &t, "", nil, false
+		st.UserBooksSince = &started
+		if full {
+			st.LastFullRefreshAt = &t
+		}
 	})
-	progress(1, fmt.Sprintf("%d lists, %d statuses", res.Lists, res.UserBooks))
+	if full {
+		progress(1, fmt.Sprintf("%d lists, %d statuses", res.Lists, res.UserBooks))
+	} else {
+		progress(1, fmt.Sprintf("%d lists, %d changed statuses", res.Lists, res.UserBooks))
+	}
 	return res, nil
 }
 
@@ -521,10 +576,14 @@ func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64
 			}); err != nil {
 				return err
 			}
+			es, refetched := entries[l.ID]
+			if !refetched {
+				continue
+			}
 			if err := q.DeleteHCListBooks(ctx, l.ID); err != nil {
 				return err
 			}
-			for _, e := range entries[l.ID] {
+			for _, e := range es {
 				if err := q.InsertHCListBook(ctx, dbq.InsertHCListBookParams{ListID: l.ID, HcBookID: e.BookID, Position: int64(e.Position)}); err != nil {
 					return err
 				}
@@ -537,7 +596,9 @@ func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64
 	})
 }
 
-func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started time.Time) error {
+// saveUserBooks stores statuses. After a full fetch, rows not seen again
+// were removed on Hardcover and are deleted.
+func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started time.Time, full bool) error {
 	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		t := now()
 		for _, u := range ubs {
@@ -554,8 +615,20 @@ func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started tim
 				return err
 			}
 		}
+		if !full {
+			return nil
+		}
 		return q.DeleteHCUserBooksFetchedBefore(ctx, started)
 	})
+}
+
+// listUnchanged reports whether the cached copy of a list is current.
+func listUnchanged(ctx context.Context, q *dbq.Queries, l List) bool {
+	c, err := q.GetHCList(ctx, l.ID)
+	if err != nil || c.BooksCount != int64(l.BooksCount) || !c.RemoteUpdatedAt.Valid || l.UpdatedAt == nil {
+		return false
+	}
+	return c.RemoteUpdatedAt.Time.Equal(l.UpdatedAt.UTC())
 }
 
 // fetchMissingBooks loads details for books we know only by id (or whose

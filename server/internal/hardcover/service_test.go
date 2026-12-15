@@ -70,6 +70,8 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"id":5,"book_id":427401,"status_id":3,"rating":"4.5","date_added":"2026-12-15","updated_at":"2026-12-15T16:32:51.331274+00:00","user_book_reads":[{"started_at":"2026-11-01","finished_at":"2026-11-20","progress":100,"progress_pages":183}]},
 			{"id":6,"book_id":37746,"status_id":2,"rating":null,"date_added":"2026-12-15","updated_at":"2026-12-15T16:32:50.900089+00:00","user_book_reads":[{"started_at":null,"finished_at":"2025-01-01","progress":100,"progress_pages":null},{"started_at":"2026-12-15","finished_at":null,"progress":40.5,"progress_pages":73}]},
 			{"id":7,"book_id":99,"status_id":42,"rating":null,"user_book_reads":[]}]}}`)
+	case "BookServerUserBooksSince":
+		io.WriteString(w, `{"data":{"user_books":[]}}`)
 	case "BookServerBooks":
 		var parts []string
 		for _, id := range req.Variables["ids"].([]any) {
@@ -182,7 +184,7 @@ func TestRefreshCachesListsAndStatuses(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 
-	if _, err := f.svc.EnqueueRefresh(ctx); err != ErrNoToken {
+	if _, err := f.svc.EnqueueRefresh(ctx, true); err != ErrNoToken {
 		t.Fatalf("refresh without token: %v", err)
 	}
 	j, err := f.svc.SetToken(ctx, "Bearer good")
@@ -236,19 +238,36 @@ func TestRefreshCachesListsAndStatuses(t *testing.T) {
 		t.Fatalf("status filter: %d", len(only))
 	}
 
-	// A second refresh does not refetch book details it already has.
-	before := f.mock.count("BookServerBooks")
-	j, _ = f.svc.EnqueueRefresh(ctx)
-	f.wait(t, j)
-	if f.mock.count("BookServerBooks") != before {
-		t.Fatalf("book details refetched")
+	// A quick refresh asks only for lists and changed statuses: no account
+	// check, no unchanged list, no book details.
+	before := map[string]int{}
+	for _, op := range []string{"BookServerMe", "BookServerListBooks", "BookServerBooks", "BookServerUserBooks"} {
+		before[op] = f.mock.count(op)
+	}
+	j, _ = f.svc.EnqueueRefresh(ctx, false)
+	if j = f.wait(t, j); j.Status != "done" || !strings.Contains(j.Result.String, `"full":false`) {
+		t.Fatalf("quick refresh: %s %s %s", j.Status, j.Error.String, j.Result.String)
+	}
+	for op, n := range before {
+		if f.mock.count(op) != n {
+			t.Errorf("quick refresh called %s", op)
+		}
+	}
+	if f.mock.count("BookServerUserBooksSince") != 1 {
+		t.Errorf("quick refresh did not fetch changed statuses")
+	}
+	if ubs, _ := f.svc.UserBooks(ctx, ""); len(ubs) != 2 {
+		t.Errorf("quick refresh dropped statuses: %d", len(ubs))
+	}
+	if _, entries, _ := f.svc.List(ctx, 10); len(entries) != 3 {
+		t.Errorf("quick refresh dropped list books: %d", len(entries))
 	}
 
 	// Another account's token replaces the cache.
 	f.mock.mu.Lock()
 	f.mock.user = 43
 	f.mock.mu.Unlock()
-	j, _ = f.svc.EnqueueRefresh(ctx)
+	j, _ = f.svc.EnqueueRefresh(ctx, true)
 	f.wait(t, j)
 	st, _ = f.svc.Status(ctx)
 	if st.User.ID != 43 || st.Lists != 2 {

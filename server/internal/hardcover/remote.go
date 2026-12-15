@@ -46,6 +46,14 @@ const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset:
   }
 }`
 
+// Only statuses changed since a time (the quick 30-minute sync).
+const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $offset: Int!) {
+  user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
+    id book_id status_id rating date_added updated_at
+    user_book_reads(order_by: {id: desc}, limit: 3) { started_at finished_at progress progress_pages }
+  }
+}`
+
 const qBooks = `query BookServerBooks($ids: [Int!]!) {
   books(where: {id: {_in: $ids}}) {
     id title subtitle slug release_year pages description rating users_count
@@ -241,9 +249,10 @@ func (c *Client) ListBooks(ctx context.Context, listID int64) ([]ListEntry, erro
 	}
 }
 
-// UserBooks returns every book on the user's Hardcover shelves.
-// progress (callback) is called after each page with the count so far.
-func (c *Client) UserBooks(ctx context.Context, userID int64, progress func(n int)) ([]UserBook, error) {
+// UserBooks returns the books on the user's Hardcover shelves: all of
+// them, or with since set only those changed after it. progress (optional)
+// is called after each page with the count so far.
+func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, progress func(n int)) ([]UserBook, error) {
 	var all []UserBook
 	for offset := 0; ; offset += pageSize {
 		var out struct {
@@ -263,7 +272,12 @@ func (c *Client) UserBooks(ctx context.Context, userID int64, progress func(n in
 			} `json:"user_books"`
 		}
 		vars := map[string]any{"uid": userID, "limit": pageSize, "offset": offset}
-		if err := c.Do(ctx, Background, "BookServerUserBooks", qUserBooks, vars, &out); err != nil {
+		op, q := "BookServerUserBooks", qUserBooks
+		if since != nil {
+			op, q = "BookServerUserBooksSince", qUserBooksSince
+			vars["since"] = since.UTC().Format(time.RFC3339Nano)
+		}
+		if err := c.Do(ctx, Background, op, q, vars, &out); err != nil {
 			return nil, err
 		}
 		for _, r := range out.UserBooks {
