@@ -1,14 +1,89 @@
-# build output
-/dist/
-/server/bin/
-/web/dist/
-node_modules/
-# local dev data
+# ---------------------------------------------------------------
+# Secrets, tokens and keys: never commit these
+# ---------------------------------------------------------------
+.secrets/
+secrets/
+*.token
+*.secret
+*.secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+*_deploy_key
+*_deploy_key.pub
+deploy_key*
+known_hosts
+.netrc
+.npmrc
+credentials.json
+*credentials*.json
+service-account*.json
+*.kdbx
+.claude/settings.local.json
+
+# ---------------------------------------------------------------
+# Local data, libraries and databases
+# ---------------------------------------------------------------
 /data/
+/library/
 *.db
 *.db-shm
 *.db-wal
-.DS_Store
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.bak
+*.backup
+# books and covers belong in the data folder, not in git
+*.epub
+*.kepub
+*.kepub.epub
+!/server/**/testdata/**/*.epub
+!/server/**/testdata/**/*.kepub
+
+# ---------------------------------------------------------------
+# Build output
+# ---------------------------------------------------------------
+/dist/
+/server/bin/
+/web/dist/
 /server/internal/webui/dist/*
 !/server/internal/webui/dist/.gitkeep
+node_modules/
 *.tsbuildinfo
+*.test
+*.out
+coverage/
+.vite/
+
+# ---------------------------------------------------------------
+# Caches, temp files, logs
+# ---------------------------------------------------------------
+/tmp/
+*.tmp
+*.log
+.cache/
+.eslintcache
+
+# ---------------------------------------------------------------
+# OS and editor junk
+# ---------------------------------------------------------------
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
