@@ -245,7 +245,7 @@ paths:
       operationId: uploadBooks
       summary: Upload EPUB files and import them in the background
       description: |
-        Send one or many EPUB files as `multipart/form-data`, each in a part
+        Send one or many EPUB (or Kobo KEPUB) files as `multipart/form-data`, each in a part
         named `files` (drag and drop of a whole folder is one request). The
         files are stored as they stream in, then one `import` job reads them:
         metadata, cover, thumbnail and duplicate check. The response is that

@@ -106,8 +106,8 @@ func (im *Importer) loadBatch(id string) (Batch, error) {
 // stageOne writes one part to the incoming folder. A non-empty reason means
 // the part was refused (and nothing was kept); err is for broken uploads.
 func (im *Importer) stageOne(r io.Reader, dir, rel, name string) (StagedFile, string, error) {
-	if !strings.EqualFold(filepath.Ext(name), ".epub") {
-		return StagedFile{}, "not an EPUB file (only .epub can be imported)", nil
+	if !Importable(name) {
+		return StagedFile{}, "not an EPUB file (only .epub and .kepub can be imported)", nil
 	}
 	br := bufio.NewReader(r)
 	head, _ := br.Peek(4)
@@ -203,6 +203,14 @@ func (im *Importer) SweepLoop(ctx context.Context, interval time.Duration) {
 		case <-t.C:
 		}
 	}
+}
+
+// Importable reports whether a file name is one the import accepts: EPUB,
+// or Kobo's KEPUB (an EPUB with extra markup; it is stored as the book's
+// EPUB and works everywhere an EPUB does).
+func Importable(name string) bool {
+	ext := strings.ToLower(filepath.Ext(name))
+	return ext == ".epub" || ext == ".kepub"
 }
 
 func cleanUploadName(name string) string {

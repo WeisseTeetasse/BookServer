@@ -137,7 +137,7 @@ func JobTitle(p Batch) string {
 		} else {
 			name = p.Rejected[0].File
 		}
-		return "Importing " + strings.TrimSuffix(name, filepath.Ext(name))
+		return "Importing " + bookName(name)
 	}
 	return fmt.Sprintf("Importing %d books", n)
 }
@@ -427,11 +427,22 @@ func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadat
 	return id, itemID, err
 }
 
+// bookName is a file name without its book extensions ("X.kepub.epub" -> "X").
+func bookName(name string) string {
+	for {
+		ext := strings.ToLower(filepath.Ext(name))
+		if ext != ".epub" && ext != ".kepub" {
+			return strings.TrimSpace(name)
+		}
+		name = name[:len(name)-len(ext)]
+	}
+}
+
 // cleanMetadata fills gaps and tidies values before they are stored.
 func cleanMetadata(md epub.Metadata, uploadName string) epub.Metadata {
 	md.Title = strings.Join(strings.Fields(md.Title), " ")
 	if md.Title == "" {
-		md.Title = strings.TrimSpace(strings.TrimSuffix(uploadName, filepath.Ext(uploadName)))
+		md.Title = bookName(uploadName)
 	}
 	md.Description = htmlclean.Clean(md.Description)
 	authors := md.Authors[:0]
