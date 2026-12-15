@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -655,6 +655,133 @@ export interface paths {
         patch: operations["updateReadingState"];
         trace?: never;
     };
+    "/kobo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kobo settings, devices and KEPUB conversion state */
+        get: operations["getKoboStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kobo/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Change the Kobo settings */
+        put: operations["setKoboSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kobo/devices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add a Kobo and get its sync address
+         * @description Each Kobo gets its own secret sync address (`apiEndpoints`) and its
+         *     own sync state. Put the address in the Kobo's configuration as
+         *     `api_endpoint` (see `setupSteps`).
+         */
+        post: operations["createKoboDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kobo/devices/{deviceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: components["parameters"]["KoboDeviceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget a Kobo (its sync address stops working) */
+        delete: operations["deleteKoboDevice"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a Kobo or choose which books it gets
+         * @description `onlyShelves`: the Kobo gets only the books on these shelves (their
+         *     collections too); `allBooks: true` = every book again. Books that no
+         *     longer qualify are removed from the Kobo on its next sync.
+         */
+        patch: operations["updateKoboDevice"];
+        trace?: never;
+    };
+    "/kobo/devices/{deviceId}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: components["parameters"]["KoboDeviceId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send every book to this Kobo again on its next sync
+         * @description Forgets what the Kobo was sent, including books removed on it. The
+         *     next sync sends every book again, with its reading state.
+         */
+        post: operations["resetKoboDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/kobo/kepub/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert books to KEPUB now
+         * @description KEPUBs are made on their own after every import and whenever a
+         *     book's metadata or EPUB changes. This queues every book whose KEPUB
+         *     is out of date or failed; with `force`, every book. Conversion runs
+         *     as `kepubify` jobs.
+         */
+        post: operations["convertKepubs"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1118,7 +1245,7 @@ export interface components {
             force?: boolean;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -1155,6 +1282,71 @@ export interface components {
             /** @description Library books whose match changed (what = matches) */
             bookIds?: number[];
         };
+        /** @description event: kobo. Kobo settings or devices changed (a device synced, was added, ...); refetch GET /kobo. */
+        KoboEvent: {
+            /** @enum {string} */
+            what: "settings" | "devices";
+        };
+        KoboSettings: {
+            /**
+             * @description Pass everything the server does not answer on to the Kobo store,
+             *     so the Kobo account, store, purchases and Kobo Plus keep working
+             *     and store books sync alongside the library (default on). Off:
+             *     only the library's books, no Kobo account needed.
+             */
+            proxyStore: boolean;
+        };
+        KoboStatus: {
+            settings: components["schemas"]["KoboSettings"];
+            devices: components["schemas"]["KoboDevice"][];
+            /** @description How to point a Kobo at this server, one step per item (plain text) */
+            setupSteps: string[];
+            kepub: components["schemas"]["KepubSummary"];
+        };
+        KepubSummary: {
+            /** @description Books with an EPUB */
+            books: number;
+            /** @description Books with a current KEPUB */
+            ready: number;
+            /** @description Books waiting for (re)conversion */
+            pending: number;
+            failed: {
+                /** Format: int64 */
+                bookId: number;
+                title: string;
+                error: string;
+            }[];
+        };
+        KoboDevice: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /**
+             * @description The device's sync address, once per address this server can be
+             *     reached at (LAN IPs first, then the host name). Use one as
+             *     `api_endpoint` in the Kobo's configuration. Secret: anyone with it
+             *     can read the library.
+             */
+            apiEndpoints: string[];
+            /** @description Only books on these shelves; null = every book */
+            onlyShelves?: number[] | null;
+            /** @description As the Kobo last identified itself */
+            userAgent?: string;
+            /** @description Library books on the Kobo */
+            bookCount: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            lastSyncAt?: string;
+        };
+        /** @description Only the fields sent change. */
+        KoboDeviceUpdate: {
+            name?: string;
+            /** @description true: the Kobo gets every book (clears onlyShelves) */
+            allBooks?: boolean;
+            /** @description The Kobo gets only the books on these shelves */
+            onlyShelves?: number[];
+        };
     };
     responses: {
         /** @description Not found */
@@ -1186,6 +1378,7 @@ export interface components {
         };
     };
     parameters: {
+        KoboDeviceId: number;
         JobId: number;
         BookId: number;
     };
@@ -2098,6 +2291,172 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getKoboStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboStatus"];
+                };
+            };
+        };
+    };
+    setKoboSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KoboSettings"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboSettings"];
+                };
+            };
+        };
+    };
+    createKoboDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description e.g. "Libra Colour"; default "Kobo" */
+                    name?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboDevice"];
+                };
+            };
+        };
+    };
+    deleteKoboDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: components["parameters"]["KoboDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateKoboDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: components["parameters"]["KoboDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KoboDeviceUpdate"];
+            };
+        };
+        responses: {
+            /** @description The device after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboDevice"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resetKoboDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                deviceId: components["parameters"]["KoboDeviceId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The device after the reset */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboDevice"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    convertKepubs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    force?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Queued (watch the job events) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
 }

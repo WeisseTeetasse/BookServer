@@ -9,6 +9,12 @@ const P = {
     </>
   ),
   plus: <path d="M12 5v14M5 12h14" />,
+  ereader: (
+    <>
+      <rect x="5" y="2.5" width="14" height="19" rx="2.5" />
+      <path d="M9 7h6M9 10.5h6M9 14h4" />
+    </>
+  ),
   x: <path d="M6 6l12 12M18 6L6 18" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   right: <path d="M9 5l7 7-7 7" />,

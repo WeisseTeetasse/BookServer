@@ -126,6 +126,36 @@ progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).
 
+## KEPUB and Kobo sync (feat/kobo)
+
+**KEPUBs.** `internal/kepub` converts with kepubify (a pinned Go module,
+`github.com/pgaskin/kepubify/v4`; bump it to take upstream fixes) and writes
+the library's metadata into the KEPUB's package document (`PatchOPF`). The
+`kepub.Service` watches `library` events: a new or changed book whose KEPUB
+is missing or stale (other EPUB, other metadata, other `ConverterVersion`)
+gets a `kepubify` job. No other feature has to call it: change a book,
+publish the usual `library` event, and its KEPUB follows. The KEPUB is the
+`book_files` row with format `kepub` (`books/<uuid>/<name>.kepub.epub`);
+`kepub_status` records how it was made or why it failed (then the Kobo gets
+the EPUB).
+
+**Kobo protocol.** `internal/kobo` serves a Kobo at `/kobo-sync/<token>/`
+(the device's `api_endpoint`; one token and sync state per device, tables
+`kobo_*`). It answers initialization, library sync, downloads, covers,
+reading state, removal on the device and collections (manual shelves, one
+way), and proxies everything else to `https://storeapi.kobo.com` when the
+store proxy setting is on (default). The sync token only carries the
+store's own token; what each device was sent lives in `kobo_device_books`.
+Behaviour follows Calibre-Web and Komga; no code is copied.
+
+Reading state rules: a Kobo's report updates `reading_states` (and
+`kobo_reading` keeps its exact position), then calls
+`kobo.Service.ReadingChanged` (wired to the Hardcover push). The server
+sends reading state to a Kobo only when it first sends a book (a new Kobo
+starts where the last one was), and afterwards only "Finished" for books
+that became read elsewhere. The web page is `/kobo`; the management API is
+`/api/kobo*`.
+
 ## Working in parallel (Phase 1+)
 
 Each chunk is a branch in its own worktree inside the BookServer folder:

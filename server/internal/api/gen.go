@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -211,6 +212,24 @@ func (e JobStatus) Valid() bool {
 	case Queued:
 		return true
 	case Running:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for KoboEventWhat.
+const (
+	Devices  KoboEventWhat = "devices"
+	Settings KoboEventWhat = "settings"
+)
+
+// Valid indicates whether the value is a known member of the KoboEventWhat enum.
+func (e KoboEventWhat) Valid() bool {
+	switch e {
+	case Devices:
+		return true
+	case Settings:
 		return true
 	default:
 		return false
@@ -893,6 +912,82 @@ type JobEvent struct {
 // JobStatus defines model for JobStatus.
 type JobStatus string
 
+// KepubSummary defines model for KepubSummary.
+type KepubSummary struct {
+	// Books Books with an EPUB
+	Books  int `json:"books"`
+	Failed []struct {
+		BookId int64  `json:"bookId"`
+		Error  string `json:"error"`
+		Title  string `json:"title"`
+	} `json:"failed"`
+
+	// Pending Books waiting for (re)conversion
+	Pending int `json:"pending"`
+
+	// Ready Books with a current KEPUB
+	Ready int `json:"ready"`
+}
+
+// KoboDevice defines model for KoboDevice.
+type KoboDevice struct {
+	// ApiEndpoints The device's sync address, once per address this server can be
+	// reached at (LAN IPs first, then the host name). Use one as
+	// `api_endpoint` in the Kobo's configuration. Secret: anyone with it
+	// can read the library.
+	ApiEndpoints []string `json:"apiEndpoints"`
+
+	// BookCount Library books on the Kobo
+	BookCount  int        `json:"bookCount"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	Id         int64      `json:"id"`
+	LastSyncAt *time.Time `json:"lastSyncAt,omitempty"`
+	Name       string     `json:"name"`
+
+	// OnlyShelves Only books on these shelves; null = every book
+	OnlyShelves *[]int64 `json:"onlyShelves"`
+
+	// UserAgent As the Kobo last identified itself
+	UserAgent *string `json:"userAgent,omitempty"`
+}
+
+// KoboDeviceUpdate Only the fields sent change.
+type KoboDeviceUpdate struct {
+	// AllBooks true: the Kobo gets every book (clears onlyShelves)
+	AllBooks *bool   `json:"allBooks,omitempty"`
+	Name     *string `json:"name,omitempty"`
+
+	// OnlyShelves The Kobo gets only the books on these shelves
+	OnlyShelves *[]int64 `json:"onlyShelves,omitempty"`
+}
+
+// KoboEvent event: kobo. Kobo settings or devices changed (a device synced, was added, ...); refetch GET /kobo.
+type KoboEvent struct {
+	What KoboEventWhat `json:"what"`
+}
+
+// KoboEventWhat defines model for KoboEvent.What.
+type KoboEventWhat string
+
+// KoboSettings defines model for KoboSettings.
+type KoboSettings struct {
+	// ProxyStore Pass everything the server does not answer on to the Kobo store,
+	// so the Kobo account, store, purchases and Kobo Plus keep working
+	// and store books sync alongside the library (default on). Off:
+	// only the library's books, no Kobo account needed.
+	ProxyStore bool `json:"proxyStore"`
+}
+
+// KoboStatus defines model for KoboStatus.
+type KoboStatus struct {
+	Devices  []KoboDevice `json:"devices"`
+	Kepub    KepubSummary `json:"kepub"`
+	Settings KoboSettings `json:"settings"`
+
+	// SetupSteps How to point a Kobo at this server, one step per item (plain text)
+	SetupSteps []string `json:"setupSteps"`
+}
+
 // LibraryCounts defines model for LibraryCounts.
 type LibraryCounts struct {
 	// Status Count per reading status (every status is present)
@@ -1034,6 +1129,9 @@ type BookId = int64
 // JobId defines model for JobId.
 type JobId = int64
 
+// KoboDeviceId defines model for KoboDeviceId.
+type KoboDeviceId = int64
+
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
 
@@ -1117,6 +1215,17 @@ type ListJobsParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// CreateKoboDeviceJSONBody defines body for CreateKoboDevice for application/json ContentType.
+type CreateKoboDeviceJSONBody struct {
+	// Name e.g. "Libra Colour"; default "Kobo"
+	Name *string `json:"name,omitempty"`
+}
+
+// ConvertKepubsJSONBody defines body for ConvertKepubs for application/json ContentType.
+type ConvertKepubsJSONBody struct {
+	Force *bool `json:"force,omitempty"`
+}
+
 // GetLibraryCountsParams defines parameters for GetLibraryCounts.
 type GetLibraryCountsParams struct {
 	Q        *string `form:"q,omitempty" json:"q,omitempty"`
@@ -1182,6 +1291,18 @@ type SetHardcoverTokenJSONRequestBody SetHardcoverTokenJSONBody
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobCreate
+
+// CreateKoboDeviceJSONRequestBody defines body for CreateKoboDevice for application/json ContentType.
+type CreateKoboDeviceJSONRequestBody CreateKoboDeviceJSONBody
+
+// UpdateKoboDeviceJSONRequestBody defines body for UpdateKoboDevice for application/json ContentType.
+type UpdateKoboDeviceJSONRequestBody = KoboDeviceUpdate
+
+// ConvertKepubsJSONRequestBody defines body for ConvertKepubs for application/json ContentType.
+type ConvertKepubsJSONRequestBody ConvertKepubsJSONBody
+
+// SetKoboSettingsJSONRequestBody defines body for SetKoboSettings for application/json ContentType.
+type SetKoboSettingsJSONRequestBody = KoboSettings
 
 // PutPrefJSONRequestBody defines body for PutPref for application/json ContentType.
 type PutPrefJSONRequestBody PutPrefJSONBody
@@ -1374,6 +1495,32 @@ func (t *EventEnvelope) MergeHardcoverEvent(v HardcoverEvent) error {
 	return err
 }
 
+// AsKoboEvent returns the union data inside the EventEnvelope as a KoboEvent
+func (t EventEnvelope) AsKoboEvent() (KoboEvent, error) {
+	var body KoboEvent
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromKoboEvent overwrites any union data inside the EventEnvelope as the provided KoboEvent
+func (t *EventEnvelope) FromKoboEvent(v KoboEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeKoboEvent performs a merge with any union data inside the EventEnvelope, using the provided KoboEvent
+func (t *EventEnvelope) MergeKoboEvent(v KoboEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t EventEnvelope) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -1464,6 +1611,27 @@ type ServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (POST /jobs/{jobId}/cancel)
 	CancelJob(w http.ResponseWriter, r *http.Request, jobId JobId)
+	// GetKoboStatus Kobo settings, devices and KEPUB conversion state
+	// (GET /kobo)
+	GetKoboStatus(w http.ResponseWriter, r *http.Request)
+	// CreateKoboDevice Add a Kobo and get its sync address
+	// (POST /kobo/devices)
+	CreateKoboDevice(w http.ResponseWriter, r *http.Request)
+	// DeleteKoboDevice Forget a Kobo (its sync address stops working)
+	// (DELETE /kobo/devices/{deviceId})
+	DeleteKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId)
+	// UpdateKoboDevice Rename a Kobo or choose which books it gets
+	// (PATCH /kobo/devices/{deviceId})
+	UpdateKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId)
+	// ResetKoboDevice Send every book to this Kobo again on its next sync
+	// (POST /kobo/devices/{deviceId}/reset)
+	ResetKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId)
+	// ConvertKepubs Convert books to KEPUB now
+	// (POST /kobo/kepub/convert)
+	ConvertKepubs(w http.ResponseWriter, r *http.Request)
+	// SetKoboSettings Change the Kobo settings
+	// (PUT /kobo/settings)
+	SetKoboSettings(w http.ResponseWriter, r *http.Request)
 	// GetLibraryCounts How many books match, in total and per reading status
 	// (GET /library/counts)
 	GetLibraryCounts(w http.ResponseWriter, r *http.Request, params GetLibraryCountsParams)
@@ -2253,6 +2421,140 @@ func (siw *ServerInterfaceWrapper) CancelJob(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetKoboStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetKoboStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKoboStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateKoboDevice operation middleware
+func (siw *ServerInterfaceWrapper) CreateKoboDevice(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateKoboDevice(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteKoboDevice operation middleware
+func (siw *ServerInterfaceWrapper) DeleteKoboDevice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "deviceId" -------------
+	var deviceId KoboDeviceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "deviceId", r.PathValue("deviceId"), &deviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deviceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteKoboDevice(w, r, deviceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateKoboDevice operation middleware
+func (siw *ServerInterfaceWrapper) UpdateKoboDevice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "deviceId" -------------
+	var deviceId KoboDeviceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "deviceId", r.PathValue("deviceId"), &deviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deviceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateKoboDevice(w, r, deviceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ResetKoboDevice operation middleware
+func (siw *ServerInterfaceWrapper) ResetKoboDevice(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "deviceId" -------------
+	var deviceId KoboDeviceId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "deviceId", r.PathValue("deviceId"), &deviceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "deviceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ResetKoboDevice(w, r, deviceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConvertKepubs operation middleware
+func (siw *ServerInterfaceWrapper) ConvertKepubs(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConvertKepubs(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetKoboSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetKoboSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetKoboSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetLibraryCounts operation middleware
 func (siw *ServerInterfaceWrapper) GetLibraryCounts(w http.ResponseWriter, r *http.Request) {
 
@@ -2695,6 +2997,13 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series", wrapper.ListSeries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series/{seriesId}", wrapper.GetSeries)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/books/{bookId}/reading", wrapper.UpdateReadingState)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kobo", wrapper.GetKoboStatus)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/kobo/settings", wrapper.SetKoboSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kobo/devices", wrapper.CreateKoboDevice)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/kobo/devices/{deviceId}", wrapper.DeleteKoboDevice)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/kobo/devices/{deviceId}", wrapper.UpdateKoboDevice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kobo/devices/{deviceId}/reset", wrapper.ResetKoboDevice)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kobo/kepub/convert", wrapper.ConvertKepubs)
 
 	return m
 }
@@ -3559,6 +3868,190 @@ func (response CancelJob404JSONResponse) VisitCancelJobResponse(w http.ResponseW
 	return err
 }
 
+type GetKoboStatusRequestObject struct {
+}
+
+type GetKoboStatusResponseObject interface {
+	VisitGetKoboStatusResponse(w http.ResponseWriter) error
+}
+
+type GetKoboStatus200JSONResponse KoboStatus
+
+func (response GetKoboStatus200JSONResponse) VisitGetKoboStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKoboDeviceRequestObject struct {
+	Body *CreateKoboDeviceJSONRequestBody
+}
+
+type CreateKoboDeviceResponseObject interface {
+	VisitCreateKoboDeviceResponse(w http.ResponseWriter) error
+}
+
+type CreateKoboDevice201JSONResponse KoboDevice
+
+func (response CreateKoboDevice201JSONResponse) VisitCreateKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteKoboDeviceRequestObject struct {
+	DeviceId KoboDeviceId `json:"deviceId"`
+}
+
+type DeleteKoboDeviceResponseObject interface {
+	VisitDeleteKoboDeviceResponse(w http.ResponseWriter) error
+}
+
+type DeleteKoboDevice204Response struct {
+}
+
+func (response DeleteKoboDevice204Response) VisitDeleteKoboDeviceResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteKoboDevice404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteKoboDevice404JSONResponse) VisitDeleteKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKoboDeviceRequestObject struct {
+	DeviceId KoboDeviceId `json:"deviceId"`
+	Body     *UpdateKoboDeviceJSONRequestBody
+}
+
+type UpdateKoboDeviceResponseObject interface {
+	VisitUpdateKoboDeviceResponse(w http.ResponseWriter) error
+}
+
+type UpdateKoboDevice200JSONResponse KoboDevice
+
+func (response UpdateKoboDevice200JSONResponse) VisitUpdateKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKoboDevice404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateKoboDevice404JSONResponse) VisitUpdateKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetKoboDeviceRequestObject struct {
+	DeviceId KoboDeviceId `json:"deviceId"`
+}
+
+type ResetKoboDeviceResponseObject interface {
+	VisitResetKoboDeviceResponse(w http.ResponseWriter) error
+}
+
+type ResetKoboDevice200JSONResponse KoboDevice
+
+func (response ResetKoboDevice200JSONResponse) VisitResetKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ResetKoboDevice404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ResetKoboDevice404JSONResponse) VisitResetKoboDeviceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConvertKepubsRequestObject struct {
+	Body *ConvertKepubsJSONRequestBody
+}
+
+type ConvertKepubsResponseObject interface {
+	VisitConvertKepubsResponse(w http.ResponseWriter) error
+}
+
+type ConvertKepubs202Response struct {
+}
+
+func (response ConvertKepubs202Response) VisitConvertKepubsResponse(w http.ResponseWriter) error {
+	w.WriteHeader(202)
+	return nil
+}
+
+type SetKoboSettingsRequestObject struct {
+	Body *SetKoboSettingsJSONRequestBody
+}
+
+type SetKoboSettingsResponseObject interface {
+	VisitSetKoboSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetKoboSettings200JSONResponse KoboSettings
+
+func (response SetKoboSettings200JSONResponse) VisitSetKoboSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetLibraryCountsRequestObject struct {
 	Params GetLibraryCountsParams
 }
@@ -3904,6 +4397,27 @@ type StrictServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (POST /jobs/{jobId}/cancel)
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
+	// GetKoboStatus Kobo settings, devices and KEPUB conversion state
+	// (GET /kobo)
+	GetKoboStatus(ctx context.Context, request GetKoboStatusRequestObject) (GetKoboStatusResponseObject, error)
+	// CreateKoboDevice Add a Kobo and get its sync address
+	// (POST /kobo/devices)
+	CreateKoboDevice(ctx context.Context, request CreateKoboDeviceRequestObject) (CreateKoboDeviceResponseObject, error)
+	// DeleteKoboDevice Forget a Kobo (its sync address stops working)
+	// (DELETE /kobo/devices/{deviceId})
+	DeleteKoboDevice(ctx context.Context, request DeleteKoboDeviceRequestObject) (DeleteKoboDeviceResponseObject, error)
+	// UpdateKoboDevice Rename a Kobo or choose which books it gets
+	// (PATCH /kobo/devices/{deviceId})
+	UpdateKoboDevice(ctx context.Context, request UpdateKoboDeviceRequestObject) (UpdateKoboDeviceResponseObject, error)
+	// ResetKoboDevice Send every book to this Kobo again on its next sync
+	// (POST /kobo/devices/{deviceId}/reset)
+	ResetKoboDevice(ctx context.Context, request ResetKoboDeviceRequestObject) (ResetKoboDeviceResponseObject, error)
+	// ConvertKepubs Convert books to KEPUB now
+	// (POST /kobo/kepub/convert)
+	ConvertKepubs(ctx context.Context, request ConvertKepubsRequestObject) (ConvertKepubsResponseObject, error)
+	// SetKoboSettings Change the Kobo settings
+	// (PUT /kobo/settings)
+	SetKoboSettings(ctx context.Context, request SetKoboSettingsRequestObject) (SetKoboSettingsResponseObject, error)
 	// GetLibraryCounts How many books match, in total and per reading status
 	// (GET /library/counts)
 	GetLibraryCounts(ctx context.Context, request GetLibraryCountsRequestObject) (GetLibraryCountsResponseObject, error)
@@ -4677,6 +5191,211 @@ func (sh *strictHandler) CancelJob(w http.ResponseWriter, r *http.Request, jobId
 	}
 }
 
+// GetKoboStatus operation middleware
+func (sh *strictHandler) GetKoboStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetKoboStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetKoboStatus(ctx, request.(GetKoboStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKoboStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKoboStatusResponseObject); ok {
+		if err := validResponse.VisitGetKoboStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateKoboDevice operation middleware
+func (sh *strictHandler) CreateKoboDevice(w http.ResponseWriter, r *http.Request) {
+	var request CreateKoboDeviceRequestObject
+
+	var body CreateKoboDeviceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateKoboDevice(ctx, request.(CreateKoboDeviceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateKoboDevice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateKoboDeviceResponseObject); ok {
+		if err := validResponse.VisitCreateKoboDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteKoboDevice operation middleware
+func (sh *strictHandler) DeleteKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId) {
+	var request DeleteKoboDeviceRequestObject
+
+	request.DeviceId = deviceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteKoboDevice(ctx, request.(DeleteKoboDeviceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteKoboDevice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteKoboDeviceResponseObject); ok {
+		if err := validResponse.VisitDeleteKoboDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateKoboDevice operation middleware
+func (sh *strictHandler) UpdateKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId) {
+	var request UpdateKoboDeviceRequestObject
+
+	request.DeviceId = deviceId
+
+	var body UpdateKoboDeviceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateKoboDevice(ctx, request.(UpdateKoboDeviceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateKoboDevice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateKoboDeviceResponseObject); ok {
+		if err := validResponse.VisitUpdateKoboDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResetKoboDevice operation middleware
+func (sh *strictHandler) ResetKoboDevice(w http.ResponseWriter, r *http.Request, deviceId KoboDeviceId) {
+	var request ResetKoboDeviceRequestObject
+
+	request.DeviceId = deviceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ResetKoboDevice(ctx, request.(ResetKoboDeviceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResetKoboDevice")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ResetKoboDeviceResponseObject); ok {
+		if err := validResponse.VisitResetKoboDeviceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConvertKepubs operation middleware
+func (sh *strictHandler) ConvertKepubs(w http.ResponseWriter, r *http.Request) {
+	var request ConvertKepubsRequestObject
+
+	var body ConvertKepubsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ConvertKepubs(ctx, request.(ConvertKepubsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConvertKepubs")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConvertKepubsResponseObject); ok {
+		if err := validResponse.VisitConvertKepubsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetKoboSettings operation middleware
+func (sh *strictHandler) SetKoboSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetKoboSettingsRequestObject
+
+	var body SetKoboSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetKoboSettings(ctx, request.(SetKoboSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetKoboSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetKoboSettingsResponseObject); ok {
+		if err := validResponse.VisitSetKoboSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetLibraryCounts operation middleware
 func (sh *strictHandler) GetLibraryCounts(w http.ResponseWriter, r *http.Request, params GetLibraryCountsParams) {
 	var request GetLibraryCountsRequestObject
@@ -4911,145 +5630,166 @@ func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, par
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

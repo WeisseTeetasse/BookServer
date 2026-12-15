@@ -1,0 +1,82 @@
+// Kobo devices, settings and KEPUB state (GET /api/kobo). Kept live by the
+// `kobo` event (a device synced, was added, ...) and `library` events
+// (KEPUB conversions).
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, unwrap } from "./client";
+import { keys } from "./keys";
+import type { components } from "./schema";
+
+export type KoboStatus = components["schemas"]["KoboStatus"];
+export type KoboDevice = components["schemas"]["KoboDevice"];
+export type KoboSettings = components["schemas"]["KoboSettings"];
+
+export function useKobo() {
+  return useQuery({
+    queryKey: keys.kobo,
+    queryFn: async () => unwrap(await api.GET("/kobo")),
+    staleTime: Infinity,
+  });
+}
+
+function patchDevices(qc: ReturnType<typeof useQueryClient>, fn: (d: KoboDevice[]) => KoboDevice[]) {
+  qc.setQueryData<KoboStatus>(keys.kobo, (old) => (old ? { ...old, devices: fn(old.devices) } : old));
+}
+
+export function useAddKobo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string) => unwrap(await api.POST("/kobo/devices", { body: { name } })),
+    onSuccess: (d) => patchDevices(qc, (list) => [...list.filter((x) => x.id !== d.id), d]),
+  });
+}
+
+export function useUpdateKobo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, name }: { id: number; name: string }) =>
+      unwrap(await api.PATCH("/kobo/devices/{deviceId}", { params: { path: { deviceId: id } }, body: { name } })),
+    onMutate: ({ id, name }) => patchDevices(qc, (list) => list.map((d) => (d.id === id ? { ...d, name } : d))),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
+  });
+}
+
+export function useResetKobo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) =>
+      unwrap(await api.POST("/kobo/devices/{deviceId}/reset", { params: { path: { deviceId: id } } })),
+    onSuccess: (d) => patchDevices(qc, (list) => list.map((x) => (x.id === d.id ? d : x))),
+  });
+}
+
+export function useRemoveKobo() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.DELETE("/kobo/devices/{deviceId}", { params: { path: { deviceId: id } } });
+      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+    },
+    onMutate: (id) => patchDevices(qc, (list) => list.filter((d) => d.id !== id)),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
+  });
+}
+
+export function useKoboSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (s: KoboSettings) => unwrap(await api.PUT("/kobo/settings", { body: s })),
+    onMutate: (s) => qc.setQueryData<KoboStatus>(keys.kobo, (old) => (old ? { ...old, settings: s } : old)),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
+  });
+}
+
+export function useConvertKepubs() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (force: boolean) => {
+      const res = await api.POST("/kobo/kepub/convert", { body: { force } });
+      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
+  });
+}

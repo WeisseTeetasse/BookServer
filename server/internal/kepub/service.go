@@ -1,0 +1,364 @@
+package kepub
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"bookserver/internal/config"
+	"bookserver/internal/events"
+	"bookserver/internal/jobs"
+	"bookserver/internal/store"
+)
+
+// KindKepubify is the job kind that converts books.
+const KindKepubify = "kepubify"
+
+// Service keeps every book's KEPUB current. It watches the library events:
+// a book that was added or changed is checked, and if its KEPUB is missing
+// or out of date (other EPUB, other metadata, other converter version) a
+// kepubify job converts it. Nothing else has to call it.
+type Service struct {
+	Store   *store.Store
+	Paths   config.Paths
+	Jobs    *jobs.Manager
+	Events  *events.Broker
+	Library func(action string, ids []int64) // publishes library events
+
+	mu      sync.Mutex
+	pending map[int64]bool
+	kick    chan struct{}
+}
+
+// Kind is the job kind to register as KindKepubify.
+func (s *Service) Kind() jobs.Kind { return jobs.Kind{Title: "Convert for Kobo", Run: s.run} }
+
+type jobParams struct {
+	BookIDs []int64 `json:"bookIds"`
+}
+
+// MetadataOf is what goes into a book's KEPUB.
+func MetadataOf(b *store.BookMeta) Metadata {
+	md := Metadata{
+		Title: b.Title, Series: b.Series, ISBN: b.ISBN, Description: b.Description,
+		Language: b.Language, Publisher: b.Publisher, Date: b.PublishedDate,
+	}
+	if b.SeriesIndex.Valid {
+		v := b.SeriesIndex.Float64
+		md.SeriesIndex = &v
+	}
+	for _, a := range b.Authors {
+		md.Authors = append(md.Authors, Author{Name: a.Name, FileAs: a.SortName})
+	}
+	return md
+}
+
+// MetaHash identifies the metadata written into a KEPUB.
+func MetaHash(md Metadata) string {
+	data, _ := json.Marshal(md)
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:16])
+}
+
+// Stale reports whether the book needs converting. A failed conversion is
+// not retried until its EPUB, metadata or the converter changes.
+func Stale(b *store.BookMeta) bool {
+	epub, ok := b.Files["epub"]
+	if !ok {
+		return false
+	}
+	k := b.Kepub
+	if k == nil || k.SourceSHA256 != epub.SHA256 || k.Converter != ConverterVersion || k.MetaHash != MetaHash(MetadataOf(b)) {
+		return true
+	}
+	_, has := b.Files["kepub"]
+	return !has && k.Error == ""
+}
+
+// Start checks the whole library once, then every book the library events
+// name, until ctx ends.
+func (s *Service) Start(ctx context.Context) {
+	s.mu.Lock()
+	s.pending = map[int64]bool{}
+	s.kick = make(chan struct{}, 1)
+	s.mu.Unlock()
+
+	go s.watch(ctx)
+	if ids, err := s.Store.BookIDs(ctx); err == nil {
+		s.Check(ids...)
+	} else if ctx.Err() == nil {
+		slog.Error("kepub: listing books", "err", err)
+	}
+
+	// Batch checks: an import publishes its books in small groups.
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.kick:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		s.mu.Lock()
+		ids := make([]int64, 0, len(s.pending))
+		for id := range s.pending {
+			ids = append(ids, id)
+		}
+		s.pending = map[int64]bool{}
+		s.mu.Unlock()
+		if err := s.enqueueStale(ctx, ids); err != nil && ctx.Err() == nil {
+			slog.Error("kepub: checking books", "err", err)
+		}
+	}
+}
+
+// Check queues books for a staleness check.
+func (s *Service) Check(ids ...int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		return
+	}
+	for _, id := range ids {
+		s.pending[id] = true
+	}
+	select {
+	case s.kick <- struct{}{}:
+	default:
+	}
+}
+
+// watch feeds library events into Check.
+func (s *Service) watch(ctx context.Context) {
+	for ctx.Err() == nil {
+		_, _, ch, cancel := s.Events.Subscribe(0)
+		func() {
+			defer cancel()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case ev, ok := <-ch:
+					if !ok {
+						return // fell behind: resubscribe and check everything
+					}
+					if ev.Name != "library" {
+						continue
+					}
+					var le struct {
+						Action  string  `json:"action"`
+						BookIDs []int64 `json:"bookIds"`
+					}
+					if json.Unmarshal(ev.Data, &le) == nil && le.Action != "removed" {
+						s.Check(le.BookIDs...)
+					}
+				}
+			}
+		}()
+		if ctx.Err() == nil {
+			if ids, err := s.Store.BookIDs(ctx); err == nil {
+				s.Check(ids...)
+			}
+		}
+	}
+}
+
+func (s *Service) enqueueStale(ctx context.Context, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	books, err := s.Store.LoadBookMeta(ctx, ids)
+	if err != nil {
+		return err
+	}
+	var stale []int64
+	for _, b := range books {
+		if Stale(b) {
+			stale = append(stale, b.ID)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	title := fmt.Sprintf("Converting %d books for Kobo", len(stale))
+	if len(stale) == 1 {
+		for _, b := range books {
+			if b.ID == stale[0] {
+				title = "Converting " + b.Title + " for Kobo"
+			}
+		}
+	}
+	_, err = s.Jobs.Enqueue(ctx, KindKepubify, title, jobParams{BookIDs: stale})
+	return err
+}
+
+// ConvertAll queues every book whose KEPUB is out of date; with force, every
+// book (for example after a kepubify fix the version check can't see).
+func (s *Service) ConvertAll(ctx context.Context, force bool) error {
+	if force {
+		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kepub_status SET converter = ''"); err != nil {
+			return err
+		}
+	}
+	ids, err := s.Store.BookIDs(ctx)
+	if err != nil {
+		return err
+	}
+	return s.enqueueStale(ctx, ids)
+}
+
+// run is the kepubify job. Safe to repeat: books already current are skipped.
+func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
+	var p jobParams
+	if err := r.Decode(&p); err != nil {
+		return nil, fmt.Errorf("bad params: %w", err)
+	}
+	type result struct {
+		Converted int      `json:"converted"`
+		Failed    []string `json:"failed"`
+	}
+	res := result{Failed: []string{}}
+	var changed []int64
+	flush := func() {
+		if len(changed) > 0 && s.Library != nil {
+			s.Library("updated", changed)
+		}
+		changed = nil
+	}
+	defer flush()
+	last := time.Now()
+
+	for i, id := range p.BookIDs {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		books, err := s.Store.LoadBookMeta(ctx, []int64{id})
+		if err != nil {
+			return res, err
+		}
+		if len(books) == 0 || !Stale(books[0]) {
+			continue
+		}
+		b := books[0]
+		r.Progress(float64(i)/float64(len(p.BookIDs)), fmt.Sprintf("%d of %d: %s", i+1, len(p.BookIDs), b.Title))
+		ok, err := s.convert(ctx, b)
+		if err != nil {
+			if ctx.Err() != nil {
+				return res, ctx.Err()
+			}
+			return res, err
+		}
+		if ok {
+			res.Converted++
+		} else {
+			res.Failed = append(res.Failed, b.Title)
+		}
+		changed = append(changed, b.ID)
+		if time.Since(last) > time.Second {
+			flush()
+			last = time.Now()
+		}
+	}
+	msg := fmt.Sprintf("%d converted", res.Converted)
+	if len(res.Failed) > 0 {
+		msg += fmt.Sprintf(", %d failed", len(res.Failed))
+	}
+	r.Progress(1, msg)
+	return res, nil
+}
+
+// convert makes one book's KEPUB. It returns false when the book could not
+// be converted (recorded on the book), and an error only for failures that
+// should stop the job.
+func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) {
+	epub := b.Files["epub"]
+	md := MetadataOf(b)
+	st := store.KepubStatus{SourceSHA256: epub.SHA256, MetaHash: MetaHash(md), Converter: ConverterVersion}
+	rel := strings.TrimSuffix(epub.Path, filepath.Ext(epub.Path)) + ".kepub.epub"
+	dst := filepath.Join(s.Paths.Root, rel)
+	now := time.Now().UTC()
+
+	res, err := Convert(ctx, filepath.Join(s.Paths.Root, epub.Path), dst, s.Paths.Tmp, md)
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		slog.Warn("kepub: conversion failed", "book", b.ID, "err", err)
+		st.Error = err.Error()
+		old, err := s.Store.SetKepubFailed(ctx, b.ID, st, now)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil // book deleted meanwhile
+		}
+		if old != "" {
+			os.Remove(filepath.Join(s.Paths.Root, old))
+		}
+		return false, err
+	}
+	old, err := s.Store.SetKepub(ctx, b.ID, store.MetaFile{Path: rel, Size: res.Size, SHA256: res.SHA256}, st, now)
+	if err != nil {
+		os.Remove(dst)
+		if errors.Is(err, sql.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	if old != "" {
+		os.Remove(filepath.Join(s.Paths.Root, old))
+	}
+	return true, nil
+}
+
+// Summary counts the library's books by KEPUB state.
+type Summary struct {
+	Books, Ready, Pending int
+	Failed                []Failure
+}
+
+type Failure struct {
+	BookID int64
+	Title  string
+	Error  string
+}
+
+func (s *Service) Summary(ctx context.Context) (Summary, error) {
+	out := Summary{Failed: []Failure{}}
+	ids, err := s.Store.BookIDs(ctx)
+	if err != nil {
+		return out, err
+	}
+	books, err := s.Store.LoadBookMeta(ctx, ids)
+	if err != nil {
+		return out, err
+	}
+	for _, b := range books {
+		if _, ok := b.Files["epub"]; !ok {
+			continue
+		}
+		out.Books++
+		_, has := b.Files["kepub"]
+		switch {
+		case Stale(b):
+			out.Pending++
+		case b.Kepub != nil && b.Kepub.Error != "":
+			out.Failed = append(out.Failed, Failure{BookID: b.ID, Title: b.Title, Error: b.Kepub.Error})
+		case has:
+			out.Ready++
+		default:
+			out.Pending++
+		}
+	}
+	return out, nil
+}

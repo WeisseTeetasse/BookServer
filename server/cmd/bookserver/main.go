@@ -22,6 +22,8 @@ import (
 	"bookserver/internal/hardcover"
 	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
+	"bookserver/internal/kepub"
+	"bookserver/internal/kobo"
 	"bookserver/internal/palette"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -105,9 +107,15 @@ func run(cfg config.Config) error {
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err
 	}
+	srv.Kepub = &kepub.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Library: srv.NotifyLibrary}
+	jm.Register(kepub.KindKepubify, srv.Kepub.Kind())
+	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
+	// Kobo reading progress goes on to Hardcover once feat/hc-sync is merged:
+	// srv.Kobo.ReadingChanged = srv.Hardcover.PushReading
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
+	mux.Handle(kobo.Prefix, srv.Kobo.Handler(kobo.Prefix)) // Kobo eReader sync (api_endpoint)
 	if cfg.UIDir != "-" {
 		mux.Handle("/", webui.Handler(cfg.UIDir))
 	}
@@ -124,6 +132,7 @@ func run(cfg config.Config) error {
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
 	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
 	go srv.Hardcover.Start(jobsCtx)
+	go srv.Kepub.Start(jobsCtx)                                             // KEPUBs for every book, kept current
 	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 
 	errc := make(chan error, 1)

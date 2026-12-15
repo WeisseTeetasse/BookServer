@@ -24,6 +24,7 @@ tags:
   - name: import
   - name: review
   - name: hardcover
+  - name: kobo
 
 paths:
   /health:
@@ -49,7 +50,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -898,8 +899,143 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+
+  # ---- Kobo (feat/kobo) ----
+
+  /kobo:
+    get:
+      tags: [kobo]
+      operationId: getKoboStatus
+      summary: Kobo settings, devices and KEPUB conversion state
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KoboStatus" }
+
+  /kobo/settings:
+    put:
+      tags: [kobo]
+      operationId: setKoboSettings
+      summary: Change the Kobo settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KoboSettings" }
+      responses:
+        "200":
+          description: The settings after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KoboSettings" }
+
+  /kobo/devices:
+    post:
+      tags: [kobo]
+      operationId: createKoboDevice
+      summary: Add a Kobo and get its sync address
+      description: |
+        Each Kobo gets its own secret sync address (`apiEndpoints`) and its
+        own sync state. Put the address in the Kobo's configuration as
+        `api_endpoint` (see `setupSteps`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, description: 'e.g. "Libra Colour"; default "Kobo"' }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KoboDevice" }
+
+  /kobo/devices/{deviceId}:
+    parameters:
+      - $ref: "#/components/parameters/KoboDeviceId"
+    patch:
+      tags: [kobo]
+      operationId: updateKoboDevice
+      summary: Rename a Kobo or choose which books it gets
+      description: |
+        `onlyShelves`: the Kobo gets only the books on these shelves (their
+        collections too); `allBooks: true` = every book again. Books that no
+        longer qualify are removed from the Kobo on its next sync.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/KoboDeviceUpdate" }
+      responses:
+        "200":
+          description: The device after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KoboDevice" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [kobo]
+      operationId: deleteKoboDevice
+      summary: Forget a Kobo (its sync address stops working)
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /kobo/devices/{deviceId}/reset:
+    parameters:
+      - $ref: "#/components/parameters/KoboDeviceId"
+    post:
+      tags: [kobo]
+      operationId: resetKoboDevice
+      summary: Send every book to this Kobo again on its next sync
+      description: |
+        Forgets what the Kobo was sent, including books removed on it. The
+        next sync sends every book again, with its reading state.
+      responses:
+        "200":
+          description: The device after the reset
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/KoboDevice" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /kobo/kepub/convert:
+    post:
+      tags: [kobo]
+      operationId: convertKepubs
+      summary: Convert books to KEPUB now
+      description: |
+        KEPUBs are made on their own after every import and whenever a
+        book's metadata or EPUB changes. This queues every book whose KEPUB
+        is out of date or failed; with `force`, every book. Conversion runs
+        as `kepubify` jobs.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                force: { type: boolean }
+      responses:
+        "202":
+          description: Queued (watch the job events)
+
 components:
   parameters:
+    KoboDeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
     JobId:
       name: jobId
       in: path
@@ -1463,6 +1599,7 @@ components:
         - $ref: "#/components/schemas/ReviewEvent"
         - $ref: "#/components/schemas/ResyncEvent"
         - $ref: "#/components/schemas/HardcoverEvent"
+        - $ref: "#/components/schemas/KoboEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -1516,4 +1653,91 @@ components:
         bookIds:
           description: Library books whose match changed (what = matches)
           type: array
+          items: { type: integer, format: int64 }
+
+    # ---- Kobo (feat/kobo) ----
+
+    KoboEvent:
+      description: "event: kobo. Kobo settings or devices changed (a device synced, was added, ...); refetch GET /kobo."
+      type: object
+      required: [what]
+      properties:
+        what: { type: string, enum: [settings, devices] }
+
+    KoboSettings:
+      type: object
+      required: [proxyStore]
+      properties:
+        proxyStore:
+          type: boolean
+          description: |
+            Pass everything the server does not answer on to the Kobo store,
+            so the Kobo account, store, purchases and Kobo Plus keep working
+            and store books sync alongside the library (default on). Off:
+            only the library's books, no Kobo account needed.
+
+    KoboStatus:
+      type: object
+      required: [settings, devices, setupSteps, kepub]
+      properties:
+        settings: { $ref: "#/components/schemas/KoboSettings" }
+        devices:
+          type: array
+          items: { $ref: "#/components/schemas/KoboDevice" }
+        setupSteps:
+          type: array
+          description: How to point a Kobo at this server, one step per item (plain text)
+          items: { type: string }
+        kepub: { $ref: "#/components/schemas/KepubSummary" }
+
+    KepubSummary:
+      type: object
+      required: [books, ready, pending, failed]
+      properties:
+        books: { type: integer, description: Books with an EPUB }
+        ready: { type: integer, description: Books with a current KEPUB }
+        pending: { type: integer, description: Books waiting for (re)conversion }
+        failed:
+          type: array
+          items:
+            type: object
+            required: [bookId, title, error]
+            properties:
+              bookId: { type: integer, format: int64 }
+              title: { type: string }
+              error: { type: string }
+
+    KoboDevice:
+      type: object
+      required: [id, name, apiEndpoints, bookCount, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        apiEndpoints:
+          type: array
+          description: |
+            The device's sync address, once per address this server can be
+            reached at (LAN IPs first, then the host name). Use one as
+            `api_endpoint` in the Kobo's configuration. Secret: anyone with it
+            can read the library.
+          items: { type: string }
+        onlyShelves:
+          type: array
+          nullable: true
+          description: Only books on these shelves; null = every book
+          items: { type: integer, format: int64 }
+        userAgent: { type: string, description: As the Kobo last identified itself }
+        bookCount: { type: integer, description: Library books on the Kobo }
+        createdAt: { type: string, format: date-time }
+        lastSyncAt: { type: string, format: date-time }
+
+    KoboDeviceUpdate:
+      type: object
+      description: Only the fields sent change.
+      properties:
+        name: { type: string }
+        allBooks: { type: boolean, description: "true: the Kobo gets every book (clears onlyShelves)" }
+        onlyShelves:
+          type: array
+          description: The Kobo gets only the books on these shelves
           items: { type: integer, format: int64 }

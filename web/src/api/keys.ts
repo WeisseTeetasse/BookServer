@@ -12,4 +12,5 @@ export const keys = {
   hcMatch: (bookId: number) => ["hardcover", "match", bookId] as const,
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
+  kobo: ["kobo"] as const,
 };

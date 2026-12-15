@@ -36,6 +36,7 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("library", (e) => {
       const ev = parse<LibraryEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.books });
+      qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
       ev.bookIds.forEach((id) => qc.invalidateQueries({ queryKey: keys.book(id) }));
     });
     es.addEventListener("prefs", (e) => {
@@ -46,6 +47,7 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("hardcover", () =>
       qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" }),
     );
+    es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });
