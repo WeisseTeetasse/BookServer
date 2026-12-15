@@ -13,6 +13,7 @@ func TestClean(t *testing.T) {
 		`<p>unclosed <i>italic`:                             "<p>unclosed <i>italic</i></p>",
 		`<p></p><p>&nbsp;</p><p>x</p>`:                      "<p>x</p>",
 		`<img src=x onerror=alert(1)>`:                      "",
+		"<div>\n<p>One</p><p>Two</p></div>":                 "<p>One</p><p>Two</p>",
 		`<h1>Title</h1>`:                                    "<h3>Title</h3>",
 	} {
 		if got := Clean(in); got != want {

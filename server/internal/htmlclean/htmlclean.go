@@ -24,6 +24,8 @@ var allowed = map[atom.Atom]string{
 	atom.Div: "p",
 }
 
+var blocks = map[string]bool{"p": true, "ul": true, "ol": true, "blockquote": true, "h3": true, "h4": true, "h5": true, "h6": true}
+
 var dropContent = map[atom.Atom]bool{
 	atom.Script: true, atom.Style: true, atom.Head: true, atom.Title: true,
 	atom.Iframe: true, atom.Object: true, atom.Noscript: true, atom.Template: true,
@@ -73,6 +75,19 @@ func Clean(s string) string {
 			}
 			if tt == xhtml.SelfClosingTagToken {
 				continue
+			}
+			if blocks[name] {
+				// A block inside a paragraph (Calibre's <div><p>): close the
+				// paragraph first, as a browser would.
+				for i := len(open) - 1; i >= 0; i-- {
+					if open[i] == "p" {
+						for j := len(open) - 1; j >= i; j-- {
+							b.WriteString("</" + open[j] + ">")
+						}
+						open = open[:i]
+						break
+					}
+				}
 			}
 			b.WriteString("<" + name + ">")
 			open = append(open, name)
