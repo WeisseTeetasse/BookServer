@@ -20,6 +20,7 @@ import (
 	"bookserver/internal/config"
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
+	"bookserver/internal/palette"
 	"bookserver/internal/store"
 	"bookserver/internal/webui"
 )
@@ -106,6 +107,7 @@ func run(cfg config.Config) error {
 	jobsCtx, stopJobs := context.WithCancel(context.Background())
 	jobsDone := make(chan struct{})
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
+	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 
 	errc := make(chan error, 1)
 	go func() {

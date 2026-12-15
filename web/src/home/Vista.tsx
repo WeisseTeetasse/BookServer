@@ -1,26 +1,13 @@
 // The top of the home page: a landscape tinted by the book you are reading,
 // with that book standing on its shore. Without a current book it shows a
 // greeting. Pure presentation; the data comes from GET /books?status=reading.
-import { memo, useMemo, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
 import { useBooks } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { BookCover, bookHref, coverSrc } from "../widgets/shared";
-
-function hueOf(hex?: string) {
-  const m = /^#?([0-9a-f]{6})$/i.exec(hex ?? "");
-  if (!m) return 30;
-  const n = parseInt(m[1], 16);
-  const r = ((n >> 16) & 255) / 255;
-  const g = ((n >> 8) & 255) / 255;
-  const b = (n & 255) / 255;
-  const max = Math.max(r, g, b);
-  const d = max - Math.min(r, g, b);
-  if (!d) return 30;
-  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return Math.round(h * 60 + 360) % 360;
-}
+import { sceneColors, type SceneColors } from "./sceneColors";
 
 const W = 3600;
 const H = 620;
@@ -31,10 +18,9 @@ const pine = (x: number, gy: number, s: number) => {
   return `M${x.toFixed(0)} ${(gy - 52 * s).toFixed(1)}l${f(-9)} ${f(20)}h${f(5)}l${f(-9)} ${f(18)}h${f(5)}l${f(-9)} ${f(16)}h${f(34)}l${f(-9)} ${f(-16)}h${f(5)}l${f(-9)} ${f(-18)}h${f(5)}z`;
 };
 
-/** Mountains over a lake with reflections; hue from the cover, sun position from reading progress. */
-const Panorama = memo(function Panorama({ hue, progress, seed }: { hue: number; progress: number; seed: number }) {
+/** Mountains over a lake with reflections; colours from the cover, sun position from reading progress. */
+const Panorama = memo(function Panorama({ colors: k, progress, seed }: { colors: SceneColors; progress: number; seed: number }) {
   const art = useMemo(() => {
-    const T = (l: number, sat = 30) => `hsl(${hue} ${sat}% ${l}%)`;
     const wave = (x: number, f: number, ph: number) =>
       Math.sin(x / f + ph + seed) * 0.55 + Math.sin(x / (f * 0.37) + ph * 2.1 + seed) * 0.22 + 0.55;
     const peak = (x: number, base: number, amp: number, f: number, ph: number) =>
@@ -63,33 +49,30 @@ const Panorama = memo(function Panorama({ hue, progress, seed }: { hue: number; 
       const x = sx - w / 2 + Math.sin(i * 1.9) * 26;
       return { d: `M${x.toFixed(0)} ${y}h${w}`, o: 0.55 - i * 0.032 };
     });
-    const ranges = [
-      { d: range(392, 250, 330, 0.2), fill: T(82, 30) },
-      { d: range(396, 180, 230, 1.9), fill: T(70, 30) },
-      { d: range(400, 110, 170, 3.7), fill: T(54, 28) },
-    ];
-    return { T, sx, sy, pines, ripples, ranges };
-  }, [hue, progress, seed]);
+    const ranges = [range(392, 250, 330, 0.2), range(396, 180, 230, 1.9), range(400, 110, 170, 3.7)];
+    return { sx, sy, pines, ripples, ranges };
+  }, [progress, seed]);
 
-  const { T, sx, sy, pines, ripples, ranges } = art;
-  const layers = ranges.map((r, i) => <path key={i} d={r.d} fill={r.fill} />);
+  const { sx, sy, pines, ripples, ranges } = art;
+  const fills = [k.far, k.mid, k.near];
+  const layers = ranges.map((d, i) => <path key={i} d={d} style={{ fill: fills[i] }} />);
   const bx = Math.round((sx - 330) / 1.5);
   const by = Math.round((sy + 6) / 1.5);
   return (
     <svg className="scene" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <defs>
         <linearGradient id="vista-sky" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor={T(88, 40)} />
-          <stop offset=".64" stopColor="#fbeed6" />
+          <stop offset="0" style={{ stopColor: k.skyTop }} />
+          <stop offset=".64" style={{ stopColor: k.skyBottom }} />
         </linearGradient>
         <linearGradient id="vista-water" x1="0" x2="0" y1="0" y2="1">
-          <stop offset="0" stopColor={T(84, 34)} />
+          <stop offset="0" style={{ stopColor: k.water }} />
           <stop offset="1" stopColor="var(--paper)" />
         </linearGradient>
       </defs>
       <rect width={W} height={H} fill="url(#vista-sky)" />
-      <circle cx={sx} cy={sy} r="118" fill="#f8dcae" opacity=".55" />
-      <circle cx={sx} cy={sy} r="68" fill="#ea7848" />
+      <circle cx={sx} cy={sy} r="118" style={{ fill: k.halo }} opacity=".55" />
+      <circle cx={sx} cy={sy} r="68" style={{ fill: k.sun }} />
       <g transform="scale(1.5)" style={{ color: "#5b5142" }}>
         <path
           d={`M${bx} ${by}q6-7 12 0q6-7 12 0M${bx + 34} ${by - 22}q5-6 10 0q5-6 10 0M${bx - 30} ${by - 14}q4-5 8 0q4-5 8 0`}
@@ -105,13 +88,13 @@ const Panorama = memo(function Panorama({ hue, progress, seed }: { hue: number; 
       <g transform={`translate(0 ${2 * HZ}) scale(1 -1)`} opacity=".22">
         {layers}
       </g>
-      <g strokeWidth="5" strokeLinecap="round" stroke="#ea7848">
+      <g strokeWidth="5" strokeLinecap="round" style={{ stroke: k.sun }}>
         {ripples.map((r, i) => (
           <path key={i} d={r.d} opacity={r.o} />
         ))}
       </g>
-      <path d={pines} fill={T(26, 30)} />
-      <rect y={HZ + 3} width={W} height="5" fill={T(26, 30)} />
+      <path d={pines} style={{ fill: k.pines }} />
+      <rect y={HZ + 3} width={W} height="5" style={{ fill: k.pines }} />
     </svg>
   );
 });
@@ -129,12 +112,21 @@ export function Vista({ actions }: { actions: ReactNode }) {
   const book = books[0];
   const others = books.slice(1);
   const pct = book?.progress != null ? Math.round(book.progress * 100) : undefined;
+  const colors = useMemo(() => sceneColors(book?.coverPalette, book?.coverColor), [book?.coverPalette, book?.coverColor]);
+  // Fade to a new book's colours, but paint the first book without a fade.
+  const [fade, setFade] = useState(false);
+  const hasBook = !!book;
+  useEffect(() => {
+    if (!hasBook || fade) return;
+    const t = window.setTimeout(() => setFade(true), 100);
+    return () => window.clearTimeout(t);
+  }, [hasBook, fade]);
   const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
     <section className="vista">
-      <div className="vista-art">
-        <Panorama hue={hueOf(book?.coverColor)} progress={book?.progress ?? 0.5} seed={book ? book.id * 1.7 : 2.4} />
+      <div className={`vista-art ${fade ? "fade" : ""}`}>
+        <Panorama colors={colors} progress={book?.progress ?? 0.5} seed={book ? book.id * 1.7 : 2.4} />
       </div>
       <div className="vista-actions">{actions}</div>
       <div className="vista-hero">

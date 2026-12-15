@@ -398,6 +398,13 @@ components:
         coverColor:
           type: string
           description: Dominant cover colour (#rrggbb) for placeholders and tints
+        coverPalette:
+          type: array
+          items: { type: string }
+          description: |
+            Main colours of the cover (#rrggbb), most prominent first, up to 5.
+            For tinting a page or picture to match the book. Absent while it is
+            still being worked out (a `library` event follows) or without a cover.
         status: { $ref: "#/components/schemas/ReadingStatus" }
         progress: { type: number, format: double, minimum: 0, maximum: 1 }
         rating: { type: number, format: double, minimum: 0, maximum: 5 }

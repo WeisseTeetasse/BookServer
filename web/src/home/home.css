@@ -35,6 +35,8 @@
 .vista { position: relative; height: var(--vh); overflow: hidden; isolation: isolate; }
 .vista-art { position: absolute; inset: 0; z-index: -1; }
 .vista-art .scene { width: 100%; height: 100%; display: block; }
+/* a new book fades the landscape to its colours */
+.vista-art.fade .scene :is(path, rect, circle, stop, g) { transition: fill .8s ease, stop-color .8s ease, stroke .8s ease; }
 .vista-art::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #f6f1e7d9 0, #f6f1e7a6 30%, transparent 58%); }
 .vista-art::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 90px; background: linear-gradient(transparent, var(--paper)); }
 .vista-actions { position: absolute; top: 18px; right: var(--home-px); display: flex; gap: 10px; z-index: 2; }

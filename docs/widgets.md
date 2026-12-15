@@ -20,6 +20,17 @@ resize it, Esc leaves arranging.
 | `web/src/home/Vista.tsx` | landscape and current book |
 | `web/src/home/home.css` | all home styles, including the shared widget parts |
 
+## Landscape colours
+
+The landscape at the top takes its colours from the cover of the book shown.
+The server works out each cover's main colours (`internal/palette`: k-means in
+OKLab over the thumbnail, up to 5 colours, most prominent first) and returns
+them as `coverPalette` on every book. A background worker fills them in at
+start and after every `library` event, then sends a `library` "updated" event.
+`web/src/home/sceneColors.ts` gives each part of the picture the hue of one
+palette colour but keeps the picture's own lightness and a muted share of the
+colour; grey covers keep the default warm scene. Changing book fades over.
+
 ## Layout storage
 
 The layout is a UI preference, stored with the existing prefs API under the
