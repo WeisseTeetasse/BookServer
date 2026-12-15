@@ -246,7 +246,7 @@ function Strip({
           </Link>
         )}
       </h4>
-      <div className="strip">{items.map((x) => x && <BookTile key={x.id} book={x} />)}</div>
+      <div className="bk-row">{items.map((x) => x && <BookTile key={x.id} book={x} />)}</div>
     </section>
   );
 }

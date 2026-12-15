@@ -52,7 +52,7 @@
 .hero-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .hero-cover .bc { height: 100%; width: 100%; border-radius: 0; box-shadow: none; }
 .hero-text { min-width: 0; max-width: 760px; padding-bottom: 8px; }
-.kick {
+.hero-text .kick {
   display: flex; align-items: center; gap: 8px;
   font-size: 11.5px; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; color: var(--ink-2);
 }
