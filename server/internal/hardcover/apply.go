@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -369,7 +370,9 @@ type details struct {
 }
 
 // merge picks each detail from the file or from Hardcover.
-func merge(fv fileValues, hc Book, set MetadataSettings) details {
+// confirmed means the user picked this Hardcover book themselves, so its
+// title is taken even when it reads quite differently.
+func merge(fv fileValues, hc Book, set MetadataSettings, confirmed bool) details {
 	d := details{fileValues: fv, cover: "file"}
 	pick := func(mode FieldMode, fileEmpty, hcEmpty bool) bool {
 		switch mode {
@@ -380,14 +383,20 @@ func merge(fv fileValues, hc Book, set MetadataSettings) details {
 		}
 		return false
 	}
-	if pick(set.Title, strings.TrimSpace(fv.Title) == "", strings.TrimSpace(hc.Title) == "") {
+	// A title in another language (a translation Hardcover keeps as its
+	// own book) is not taken over a title from the file on an automatic match.
+	if pick(set.Title, strings.TrimSpace(fv.Title) == "", strings.TrimSpace(hc.Title) == "") &&
+		(fv.Title == "" || confirmed || TitleSimilarity(fv.Title, fv.Subtitle, hc.Title, hc.Subtitle) >= minTitleSim) {
 		d.Title, d.SortTitle = hc.Title, "" // worked out with the language when written
 	}
 	if pick(set.Subtitle, fv.Subtitle == "", hc.Subtitle == "") {
 		d.Subtitle = hc.Subtitle
 	}
-	if pick(set.Authors, len(fv.Authors) == 0, len(hc.Authors) == 0) {
-		d.Authors = hc.Authors
+	// Hardcover sometimes lists only the first of several authors; then the
+	// file's list stays.
+	if hcAuthors := normalizeAuthors(hc.Authors); pick(set.Authors, len(fv.Authors) == 0, len(hcAuthors) == 0) &&
+		len(hcAuthors) >= len(fv.Authors) {
+		d.Authors = hcAuthors
 	}
 	if pick(set.Series, fv.Series == "", hc.SeriesName == "") {
 		d.Series, d.SeriesIndex = hc.SeriesName, hc.SeriesPosition
@@ -408,6 +417,31 @@ func merge(fv fileValues, hc Book, set MetadataSettings) details {
 		d.cover = "hardcover"
 	}
 	return d
+}
+
+// minTitleSim is how alike Hardcover's title must be to the file's to
+// replace it (spelling, punctuation and subtitles differ; languages don't).
+const minTitleSim = 0.5
+
+var (
+	spaces      = regexp.MustCompile(`\s+`)
+	joinedInits = regexp.MustCompile(`\b(\p{Lu})\.(\p{Lu})`)
+)
+
+// normalizeAuthors tidies names the way imported books have them, so the
+// same person is one author: "J.S.  Dewes" -> "J. S. Dewes".
+func normalizeAuthors(names []string) []string {
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		n = spaces.ReplaceAllString(strings.TrimSpace(n), " ")
+		for joinedInits.MatchString(n) {
+			n = joinedInits.ReplaceAllString(n, "$1. $2")
+		}
+		if n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // applyOne brings one book in line with its link, source and the settings.
@@ -457,7 +491,8 @@ func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, 
 		js, _ := json.Marshal(fv)
 		meta = dbq.BookMetadatum{BookID: id, Source: "hardcover", FileValues: string(js)}
 	}
-	if err := s.write(ctx, b, meta, merge(fv, bookFromRow(row), set), true); err != nil {
+	m, _ := s.Store.RQ.GetHCMatch(ctx, id)
+	if err := s.write(ctx, b, meta, merge(fv, bookFromRow(row), set, m.State == "confirmed"), true); err != nil {
 		return false, err
 	}
 	return true, nil

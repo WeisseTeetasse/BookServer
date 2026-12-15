@@ -276,3 +276,18 @@ func TestCoverKeptWhenSharper(t *testing.T) {
 		t.Fatal("the sharper file cover was replaced")
 	}
 }
+
+func TestMergeGuards(t *testing.T) {
+	fv := fileValues{Title: "The Dread Wyrm", Authors: []string{"Margaret Weis", "Tracy Hickman"}}
+	d := merge(fv, Book{Title: "Straszny Smok", Authors: []string{"Margaret Weis"}}, DefaultMetadataSettings(), false)
+	if d.Title != "The Dread Wyrm" || len(d.Authors) != 2 {
+		t.Fatalf("guards: %+v", d)
+	}
+	d = merge(fileValues{Title: "Ender’s Game", Authors: []string{"J. S. Dewes"}}, Book{Title: "Ender's Game", Authors: []string{"J.S.  Dewes"}}, DefaultMetadataSettings(), false)
+	if d.Title != "Ender's Game" || d.Authors[0] != "J. S. Dewes" {
+		t.Fatalf("normalize: %+v", d)
+	}
+	if got := normalizeAuthors([]string{"M.R.  Carey", "qntm", "A.G.R. Martin"}); got[0] != "M. R. Carey" || got[1] != "qntm" || got[2] != "A. G. R. Martin" {
+		t.Fatalf("names: %v", got)
+	}
+}
