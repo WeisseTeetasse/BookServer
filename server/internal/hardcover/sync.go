@@ -982,7 +982,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 	defer s.syncMu.Unlock()
 	type item struct {
 		id       int64
-		queuedAt string
+		queuedAt time.Time
 		attempts int
 	}
 	for round := 0; round < 1000; round++ {
@@ -1011,7 +1011,8 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 			switch {
 			case err == nil && !pending:
 				done++
-				_, _ = s.Store.W.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at = ?`, it.id, it.queuedAt)
+				// Unless it changed again meanwhile (a later queued_at).
+				_, _ = s.Store.W.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at <= ?`, it.id, it.queuedAt)
 			case isAccountError(err):
 				s.failState(ctx, err)
 				return

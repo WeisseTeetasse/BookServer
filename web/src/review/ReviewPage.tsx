@@ -20,6 +20,8 @@ import {
 import { Icon } from "../library/icons";
 import { Cover, Empty, statusLabel } from "../library/parts";
 import { MatchReview } from "./MatchReview";
+import { ConflictReview, KIND_CONFLICT } from "../settings/ConflictReview";
+import "../settings/settings.css";
 import { MetadataSettingsButton } from "./MetadataSettings";
 import "../library/library.css";
 import "./review.css";
@@ -28,6 +30,7 @@ const FILTERS = [
   { key: "", label: "All" },
   { key: KIND_DUPLICATE, label: "Duplicates" },
   { key: KIND_MATCH, label: "Hardcover" },
+  { key: KIND_CONFLICT, label: "Sync conflicts" },
 ] as const;
 
 export function ReviewPage() {
@@ -35,7 +38,7 @@ export function ReviewPage() {
   const kind = params.get("kind") ?? "";
   const { data, isPending, isError } = useReviewQueue();
   const items = useMemo(
-    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH)),
+    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH || i.kind === KIND_CONFLICT)),
     [data, kind],
   );
   const [pos, setPos] = useState(0);
@@ -117,6 +120,8 @@ export function ReviewPage() {
         <div className="rv-card" key={item.id}>
           {item.kind === KIND_DUPLICATE ? (
             <DuplicateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+          ) : item.kind === KIND_CONFLICT ? (
+            <ConflictReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : (
             <MatchReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           )}

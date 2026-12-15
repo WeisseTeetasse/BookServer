@@ -425,6 +425,11 @@ func TestSyncEndToEnd(t *testing.T) {
 	if ub == nil || ub.Status != 1 {
 		t.Fatalf("new book on Hardcover: %+v", ub)
 	}
+	var queued int
+	_ = f.st.R.QueryRow(`SELECT count(*) FROM hc_sync_queue`).Scan(&queued)
+	if queued != 0 {
+		t.Fatalf("queue not emptied: %d", queued)
+	}
 
 	// Reading here with progress and a rating: status, rating and pages go out,
 	// and the rating does not turn the book into "read".

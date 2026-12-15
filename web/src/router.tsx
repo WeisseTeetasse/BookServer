@@ -6,6 +6,7 @@ import { BookPage } from "./library/BookPage";
 import { AuthorPage, SeriesPage } from "./library/GroupPage";
 import { JobsPage } from "./pages/JobsPage";
 import { ReviewPage } from "./review/ReviewPage";
+import { HardcoverSyncPage } from "./settings/HardcoverSyncPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
 export const router = createBrowserRouter([
@@ -21,6 +22,7 @@ export const router = createBrowserRouter([
       { path: "/series/:seriesId", element: <SeriesPage /> },
       { path: "/jobs", element: <JobsPage /> },
       { path: "/review", element: <ReviewPage /> },
+      { path: "/settings/hardcover", element: <HardcoverSyncPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
