@@ -1,0 +1,617 @@
+[
+ {
+  "title": "The Way of Kings",
+  "author": "Brandon Sanderson",
+  "isbn": "9780765326355",
+  "year": 2010,
+  "pages": 1007,
+  "series": "The Stormlight Archive",
+  "index": 1,
+  "status": "reading",
+  "progress": 0.38,
+  "tags": [
+   "Fantasy",
+   "Epic"
+  ],
+  "added": "2026-12-11",
+  "description": "A slave, a scholar and a highprince are pulled into a war on a world scoured by storms. The opening of a very large epic.",
+  "color": "#8e7379"
+ },
+ {
+  "title": "Children of Time",
+  "author": "Adrian Tchaikovsky",
+  "isbn": "9780316452502",
+  "year": 2015,
+  "pages": 600,
+  "series": "Children of Time",
+  "index": 1,
+  "status": "reading",
+  "progress": 0.72,
+  "tags": [
+   "Sci-Fi"
+  ],
+  "added": "2026-12-08",
+  "description": "The last humans flee toward a terraformed planet that something else has already inherited.",
+  "color": "#334237"
+ },
+ {
+  "title": "Piranesi",
+  "author": "Susanna Clarke",
+  "isbn": "9781635575637",
+  "year": 2020,
+  "pages": 272,
+  "status": "reading",
+  "progress": 0.15,
+  "tags": [
+   "Fantasy",
+   "Mystery"
+  ],
+  "added": "2026-12-10",
+  "description": "A man keeps careful journals in an endless house of halls, statues and tides. The journals begin to disagree with him.",
+  "color": "#201916"
+ },
+ {
+  "title": "Thinking, Fast and Slow",
+  "author": "Daniel Kahneman",
+  "isbn": "9780374533557",
+  "year": 2011,
+  "pages": 499,
+  "status": "reading",
+  "progress": 0.09,
+  "tags": [
+   "Non-Fiction",
+   "Psychology"
+  ],
+  "added": "2026-11-30",
+  "description": "Two systems run your mind: one fast and intuitive, one slow and deliberate. A tour of where each goes wrong.",
+  "color": "#f4f2ed"
+ },
+ {
+  "title": "Project Hail Mary",
+  "author": "Andy Weir",
+  "isbn": "9780593135204",
+  "year": 2021,
+  "pages": 476,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Sci-Fi",
+   "Space"
+  ],
+  "added": "2026-09-12",
+  "finished": "2026-10-03",
+  "description": "A lone astronaut wakes with no memory, far from home, and has to science his way to saving Earth.",
+  "color": "#433d25"
+ },
+ {
+  "title": "Dune",
+  "author": "Frank Herbert",
+  "isbn": "9780441172719",
+  "year": 1965,
+  "pages": 688,
+  "series": "Dune",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi",
+   "Classic"
+  ],
+  "added": "2026-03-02",
+  "finished": "2026-04-11",
+  "description": "Politics, ecology and prophecy on the desert planet that holds the most valuable substance in the universe.",
+  "color": "#b2593d"
+ },
+ {
+  "title": "The Fifth Season",
+  "author": "N. K. Jemisin",
+  "isbn": "9780316229296",
+  "year": 2015,
+  "pages": 468,
+  "series": "The Broken Earth",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Fantasy"
+  ],
+  "added": "2026-05-20",
+  "finished": "2026-06-14",
+  "description": "On a continent that regularly tries to kill everyone on it, a woman who can move the earth looks for her daughter.",
+  "color": "#475348"
+ },
+ {
+  "title": "Leviathan Wakes",
+  "author": "James S. A. Corey",
+  "isbn": "9780316129084",
+  "year": 2011,
+  "pages": 561,
+  "series": "The Expanse",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi",
+   "Space"
+  ],
+  "added": "2026-06-22",
+  "finished": "2026-07-19",
+  "description": "An ice-hauler captain and a burned-out detective chase the same missing woman across the solar system.",
+  "color": "#616f86"
+ },
+ {
+  "title": "Circe",
+  "author": "Madeline Miller",
+  "isbn": "9780316556347",
+  "year": 2018,
+  "pages": 393,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Mythology",
+   "Literary"
+  ],
+  "added": "2026-02-01",
+  "finished": "2026-02-20",
+  "description": "The witch of the Odyssey tells her own story, from a lonely childhood among gods to an island of her own.",
+  "color": "#62471b"
+ },
+ {
+  "title": "The Three-Body Problem",
+  "author": "Cixin Liu",
+  "isbn": "9780765382030",
+  "year": 2008,
+  "pages": 400,
+  "series": "Remembrance of Earth’s Past",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi"
+  ],
+  "added": "2026-04-15",
+  "finished": "2026-05-09",
+  "description": "A secret military project sends a signal into space. Something answers.",
+  "color": "#3d758f"
+ },
+ {
+  "title": "Station Eleven",
+  "author": "Emily St. John Mandel",
+  "isbn": "9780804172448",
+  "year": 2014,
+  "pages": 333,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Literary",
+   "Post-Apocalyptic"
+  ],
+  "added": "2026-01-10",
+  "finished": "2026-01-28",
+  "description": "A travelling Shakespeare company crosses what is left of the Great Lakes region twenty years after a pandemic.",
+  "color": "#433c3d"
+ },
+ {
+  "title": "Gideon the Ninth",
+  "author": "Tamsyn Muir",
+  "isbn": "9781250313188",
+  "year": 2019,
+  "pages": 448,
+  "series": "The Locked Tomb",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi",
+   "Fantasy"
+  ],
+  "added": "2026-07-30",
+  "finished": "2026-08-21",
+  "description": "Necromancers and their sworn swordswomen compete in a decaying palace. One of them really does not want to be there.",
+  "color": "#2f2b2a"
+ },
+ {
+  "title": "Hyperion",
+  "author": "Dan Simmons",
+  "isbn": "9780553283686",
+  "year": 1989,
+  "pages": 482,
+  "series": "Hyperion Cantos",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Sci-Fi",
+   "Classic"
+  ],
+  "added": "2026-08-02",
+  "finished": "2026-09-01",
+  "description": "Seven pilgrims travel to meet the Shrike, and each tells the story of why.",
+  "color": "#0e0d1b"
+ },
+ {
+  "title": "The Left Hand of Darkness",
+  "author": "Ursula K. Le Guin",
+  "isbn": "9780441478125",
+  "year": 1969,
+  "pages": 304,
+  "series": "Hainish Cycle",
+  "index": 4,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Sci-Fi",
+   "Classic"
+  ],
+  "added": "2026-01-05",
+  "finished": "2026-01-19",
+  "description": "An envoy is sent alone to a winter world whose people have no fixed gender.",
+  "color": "#c2c4d6"
+ },
+ {
+  "title": "The Hobbit",
+  "author": "J. R. R. Tolkien",
+  "isbn": "9780547928227",
+  "year": 1937,
+  "pages": 300,
+  "status": "read",
+  "progress": 0,
+  "rating": 5,
+  "tags": [
+   "Fantasy",
+   "Classic"
+  ],
+  "added": "2025-12-24",
+  "finished": "2026-01-02",
+  "description": "A comfortable hobbit is talked into a burglary involving a dragon.",
+  "color": "#2c2525"
+ },
+ {
+  "title": "The Martian",
+  "author": "Andy Weir",
+  "isbn": "9780553418026",
+  "year": 2011,
+  "pages": 387,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi",
+   "Space"
+  ],
+  "added": "2025-11-03",
+  "finished": "2025-11-15",
+  "description": "An astronaut is left behind on Mars with a habitat, some potatoes and a very good attitude.",
+  "color": "#c56929"
+ },
+ {
+  "title": "The Song of Achilles",
+  "author": "Madeline Miller",
+  "isbn": "9780062060624",
+  "year": 2011,
+  "pages": 378,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Mythology",
+   "Literary"
+  ],
+  "added": "2026-02-21",
+  "finished": "2026-03-08",
+  "description": "The Trojan War, told by Patroclus.",
+  "color": "#638865"
+ },
+ {
+  "title": "Educated",
+  "author": "Tara Westover",
+  "isbn": "9780399590504",
+  "year": 2018,
+  "pages": 334,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Memoir",
+   "Non-Fiction"
+  ],
+  "added": "2026-09-20",
+  "finished": "2026-10-22",
+  "description": "A girl raised by survivalists in Idaho sets foot in a classroom for the first time at seventeen.",
+  "color": "#d2aa94"
+ },
+ {
+  "title": "Ancillary Justice",
+  "author": "Ann Leckie",
+  "isbn": "9780316246620",
+  "year": 2013,
+  "pages": 386,
+  "series": "Imperial Radch",
+  "index": 1,
+  "status": "read",
+  "progress": 0,
+  "rating": 4,
+  "tags": [
+   "Sci-Fi",
+   "Space"
+  ],
+  "added": "2026-10-25",
+  "finished": "2026-11-18",
+  "description": "What used to be a starship, now reduced to a single body, goes looking for revenge.",
+  "color": "#62746e"
+ },
+ {
+  "title": "Words of Radiance",
+  "author": "Brandon Sanderson",
+  "isbn": "9780765326362",
+  "year": 2014,
+  "pages": 1087,
+  "series": "The Stormlight Archive",
+  "index": 2,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Fantasy",
+   "Epic"
+  ],
+  "added": "2026-12-11",
+  "description": "The second Stormlight book. The war on the Shattered Plains comes to a head.",
+  "color": "#806949"
+ },
+ {
+  "title": "A Memory Called Empire",
+  "author": "Arkady Martine",
+  "isbn": "9781250186430",
+  "year": 2019,
+  "pages": 462,
+  "series": "Teixcalaan",
+  "index": 1,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Political"
+  ],
+  "added": "2026-12-08",
+  "description": "A new ambassador arrives at the heart of an empire to find her predecessor dead.",
+  "color": "#4d483d"
+ },
+ {
+  "title": "Caliban’s War",
+  "author": "James S. A. Corey",
+  "isbn": "9780316129060",
+  "year": 2012,
+  "pages": 595,
+  "series": "The Expanse",
+  "index": 2,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Space"
+  ],
+  "added": "2026-07-20",
+  "description": "A botanist looks for his daughter on Ganymede while Earth and Mars edge toward war.",
+  "color": "#786462"
+ },
+ {
+  "title": "Klara and the Sun",
+  "author": "Kazuo Ishiguro",
+  "isbn": "9780593318171",
+  "year": 2021,
+  "pages": 303,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Literary",
+   "Sci-Fi"
+  ],
+  "added": "2026-11-02",
+  "description": "An artificial friend watches the world from a shop window and waits to be chosen.",
+  "color": "#f45c50"
+ },
+ {
+  "title": "Tomorrow, and Tomorrow, and Tomorrow",
+  "author": "Gabrielle Zevin",
+  "isbn": "9780593321201",
+  "year": 2022,
+  "pages": 416,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Literary"
+  ],
+  "added": "2026-11-21",
+  "description": "Two friends make video games together for thirty years and never quite say the thing.",
+  "color": "#9ba192"
+ },
+ {
+  "title": "Mistborn: The Final Empire",
+  "author": "Brandon Sanderson",
+  "isbn": "9780765311788",
+  "year": 2006,
+  "pages": 541,
+  "series": "Mistborn",
+  "index": 1,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Fantasy"
+  ],
+  "added": "2026-10-30",
+  "description": "A heist crew tries to rob, and overthrow, an immortal emperor.",
+  "color": "#886c84"
+ },
+ {
+  "title": "Recursion",
+  "author": "Blake Crouch",
+  "isbn": "9781524759780",
+  "year": 2019,
+  "pages": 336,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Thriller"
+  ],
+  "added": "2026-10-11",
+  "description": "People start remembering lives they never lived.",
+  "color": "#cfc93b"
+ },
+ {
+  "title": "Atomic Habits",
+  "author": "James Clear",
+  "isbn": "9780735211292",
+  "year": 2018,
+  "pages": 320,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Non-Fiction"
+  ],
+  "added": "2026-09-05",
+  "description": "Small changes, compounding. A practical system for building habits that stick.",
+  "color": "#eae2d3"
+ },
+ {
+  "title": "Neuromancer",
+  "author": "William Gibson",
+  "isbn": "9780441569595",
+  "year": 1984,
+  "pages": 271,
+  "series": "Sprawl",
+  "index": 1,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Classic",
+   "Cyberpunk"
+  ],
+  "added": "2026-08-14",
+  "description": "A washed-up hacker gets one last job. The book that named cyberspace.",
+  "color": "#9a8e8c"
+ },
+ {
+  "title": "Snow Crash",
+  "author": "Neal Stephenson",
+  "isbn": "9780553380958",
+  "year": 1992,
+  "pages": 440,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Cyberpunk"
+  ],
+  "added": "2026-08-14",
+  "description": "A pizza-delivering swordsman chases a virus that works on computers and on brains.",
+  "color": "#655a5e"
+ },
+ {
+  "title": "The Midnight Library",
+  "author": "Matt Haig",
+  "isbn": "9780525559474",
+  "year": 2020,
+  "pages": 304,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Literary"
+  ],
+  "added": "2026-06-01",
+  "description": "Between life and death there is a library, and every book is a life you could have lived.",
+  "color": "#2a3442"
+ },
+ {
+  "title": "The Overstory",
+  "author": "Richard Powers",
+  "isbn": "9780393356687",
+  "year": 2018,
+  "pages": 502,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Literary"
+  ],
+  "added": "2026-05-11",
+  "description": "Nine strangers are each summoned, in different ways, by trees.",
+  "color": "#815a2f"
+ },
+ {
+  "title": "The Dispossessed",
+  "author": "Ursula K. Le Guin",
+  "isbn": "9780061054884",
+  "year": 1974,
+  "pages": 387,
+  "series": "Hainish Cycle",
+  "index": 6,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Sci-Fi",
+   "Classic"
+  ],
+  "added": "2026-01-19",
+  "description": "A physicist leaves his anarchist moon for the rich planet it broke away from.",
+  "color": "#bc5839"
+ },
+ {
+  "title": "Jonathan Strange & Mr Norrell",
+  "author": "Susanna Clarke",
+  "isbn": "9780765356154",
+  "year": 2004,
+  "pages": 1006,
+  "status": "want",
+  "progress": 0,
+  "tags": [
+   "Fantasy",
+   "Historical"
+  ],
+  "added": "2026-12-10",
+  "description": "Two magicians bring English magic back during the Napoleonic wars, and fall out.",
+  "color": "#b34b50"
+ },
+ {
+  "title": "The Name of the Wind",
+  "author": "Patrick Rothfuss",
+  "isbn": "9780756404741",
+  "year": 2007,
+  "pages": 662,
+  "series": "The Kingkiller Chronicle",
+  "index": 1,
+  "status": "dnf",
+  "progress": 0.41,
+  "tags": [
+   "Fantasy"
+  ],
+  "added": "2026-04-02",
+  "description": "An innkeeper with a past tells the story of how he became a legend.",
+  "color": "#6c6f71"
+ },
+ {
+  "title": "Anathem",
+  "author": "Neal Stephenson",
+  "isbn": "9780061474095",
+  "year": 2008,
+  "pages": 937,
+  "status": "dnf",
+  "progress": 0.12,
+  "tags": [
+   "Sci-Fi"
+  ],
+  "added": "2026-03-18",
+  "description": "Mathematician-monks behind walls are called out when something appears in the sky.",
+  "color": "#242320"
+ }
+]

@@ -106,6 +106,8 @@ scripts/dev.sh       # server on :8200 + Vite on :5173 with hot reload
 scripts/build.sh     # dist/bookserver-linux-arm64 with the UI embedded
 scripts/deploy.sh    # build, copy to bookhost, restart the service
 cd server && go test ./...
+# sample library for UI work (prototype books + 3000 generated ones), in an empty data folder:
+cd server && go run ./cmd/devseed -data $BS_ROOT/tmp/devdata -covers $BS_ROOT/prototypes/r3-fable/covers -extra 3000
 ```
 
 ## Running another UI

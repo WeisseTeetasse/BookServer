@@ -132,6 +132,27 @@ func (e ReadingStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListAuthorsParamsSort.
+const (
+	ListAuthorsParamsSortAdded ListAuthorsParamsSort = "added"
+	ListAuthorsParamsSortBooks ListAuthorsParamsSort = "books"
+	ListAuthorsParamsSortName  ListAuthorsParamsSort = "name"
+)
+
+// Valid indicates whether the value is a known member of the ListAuthorsParamsSort enum.
+func (e ListAuthorsParamsSort) Valid() bool {
+	switch e {
+	case ListAuthorsParamsSortAdded:
+		return true
+	case ListAuthorsParamsSortBooks:
+		return true
+	case ListAuthorsParamsSortName:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListBooksParamsSort.
 const (
 	ListBooksParamsSortAdded     ListBooksParamsSort = "added"
@@ -177,10 +198,47 @@ func (e ListBooksParamsOrder) Valid() bool {
 	}
 }
 
+// Defines values for ListSeriesParamsSort.
+const (
+	ListSeriesParamsSortAdded ListSeriesParamsSort = "added"
+	ListSeriesParamsSortBooks ListSeriesParamsSort = "books"
+	ListSeriesParamsSortName  ListSeriesParamsSort = "name"
+)
+
+// Valid indicates whether the value is a known member of the ListSeriesParamsSort enum.
+func (e ListSeriesParamsSort) Valid() bool {
+	switch e {
+	case ListSeriesParamsSortAdded:
+		return true
+	case ListSeriesParamsSortBooks:
+		return true
+	case ListSeriesParamsSortName:
+		return true
+	default:
+		return false
+	}
+}
+
 // AuthorRef defines model for AuthorRef.
 type AuthorRef struct {
 	Id   int64  `json:"id"`
 	Name string `json:"name"`
+}
+
+// AuthorSummary defines model for AuthorSummary.
+type AuthorSummary struct {
+	BookCount int `json:"bookCount"`
+
+	// Covers Up to 4 covers, series order first, then newest
+	Covers []CoverRef `json:"covers"`
+	Id     int64      `json:"id"`
+	Name   string     `json:"name"`
+
+	// ReadCount Books with status `read`
+	ReadCount int `json:"readCount"`
+
+	// SortName "Le Guin, Ursula K."
+	SortName string `json:"sortName"`
 }
 
 // Book defines model for Book.
@@ -257,6 +315,17 @@ type BookSummary struct {
 	Uuid     openapi_types.UUID `json:"uuid"`
 }
 
+// CoverRef defines model for CoverRef.
+type CoverRef struct {
+	BookId int64 `json:"bookId"`
+
+	// Color #rrggbb placeholder colour
+	Color *string `json:"color,omitempty"`
+
+	// Url Thumbnail URL; absent when the book has no cover
+	Url *string `json:"url,omitempty"`
+}
+
 // Error defines model for Error.
 type Error struct {
 	// Error Human readable message
@@ -325,6 +394,19 @@ type JobEvent struct {
 // JobStatus defines model for JobStatus.
 type JobStatus string
 
+// LibraryCounts defines model for LibraryCounts.
+type LibraryCounts struct {
+	// Status Count per reading status (every status is present)
+	Status struct {
+		Dnf     int `json:"dnf"`
+		Read    int `json:"read"`
+		Reading int `json:"reading"`
+		Unread  int `json:"unread"`
+		Want    int `json:"want"`
+	} `json:"status"`
+	Total int `json:"total"`
+}
+
 // LibraryEvent event: library. Books changed; refetch those ids (or lists).
 type LibraryEvent struct {
 	Action  LibraryEventAction `json:"action"`
@@ -346,6 +428,15 @@ type PrefsEvent struct {
 	Key string `json:"key"`
 }
 
+// ReadingStateUpdate defines model for ReadingStateUpdate.
+type ReadingStateUpdate struct {
+	Progress *float64 `json:"progress,omitempty"`
+
+	// Rating Half steps; 0 clears the rating
+	Rating *float64       `json:"rating,omitempty"`
+	Status *ReadingStatus `json:"status,omitempty"`
+}
+
 // ReadingStatus defines model for ReadingStatus.
 type ReadingStatus string
 
@@ -361,6 +452,18 @@ type SeriesRef struct {
 	Name  string   `json:"name"`
 }
 
+// SeriesSummary defines model for SeriesSummary.
+type SeriesSummary struct {
+	Authors   []AuthorRef `json:"authors"`
+	BookCount int         `json:"bookCount"`
+
+	// Covers Up to 4 covers in series order
+	Covers    []CoverRef `json:"covers"`
+	Id        int64      `json:"id"`
+	Name      string     `json:"name"`
+	ReadCount int        `json:"readCount"`
+}
+
 // BookId defines model for BookId.
 type BookId = int64
 
@@ -372,6 +475,18 @@ type BadRequest = Error
 
 // NotFound defines model for NotFound.
 type NotFound = Error
+
+// ListAuthorsParams defines parameters for ListAuthors.
+type ListAuthorsParams struct {
+	// Q Only authors whose name contains this text
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Sort `name` sorts by last name; `books` by number of books; `added` by the newest book.
+	Sort *ListAuthorsParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+}
+
+// ListAuthorsParamsSort defines parameters for ListAuthors.
+type ListAuthorsParamsSort string
 
 // ListBooksParams defines parameters for ListBooks.
 type ListBooksParams struct {
@@ -399,10 +514,30 @@ type ListJobsParams struct {
 	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
+// GetLibraryCountsParams defines parameters for GetLibraryCounts.
+type GetLibraryCountsParams struct {
+	Q        *string `form:"q,omitempty" json:"q,omitempty"`
+	AuthorId *int64  `form:"authorId,omitempty" json:"authorId,omitempty"`
+	SeriesId *int64  `form:"seriesId,omitempty" json:"seriesId,omitempty"`
+}
+
 // PutPrefJSONBody defines body for PutPref for application/json ContentType.
 type PutPrefJSONBody struct {
 	Value any `json:"value"`
 }
+
+// ListSeriesParams defines parameters for ListSeries.
+type ListSeriesParams struct {
+	// Q Only series whose name or author contains this text
+	Q    *string               `form:"q,omitempty" json:"q,omitempty"`
+	Sort *ListSeriesParamsSort `form:"sort,omitempty" json:"sort,omitempty"`
+}
+
+// ListSeriesParamsSort defines parameters for ListSeries.
+type ListSeriesParamsSort string
+
+// UpdateReadingStateJSONRequestBody defines body for UpdateReadingState for application/json ContentType.
+type UpdateReadingStateJSONRequestBody = ReadingStateUpdate
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobCreate
@@ -552,12 +687,21 @@ func (t *EventEnvelope) UnmarshalJSON(b []byte) error {
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAuthors Every author with at least one book
+	// (GET /authors)
+	ListAuthors(w http.ResponseWriter, r *http.Request, params ListAuthorsParams)
+
+	// (GET /authors/{authorId})
+	GetAuthor(w http.ResponseWriter, r *http.Request, authorId int64)
 	// ListBooks Page through the library
 	// (GET /books)
 	ListBooks(w http.ResponseWriter, r *http.Request, params ListBooksParams)
 
 	// (GET /books/{bookId})
 	GetBook(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// UpdateReadingState Change reading status, progress or rating
+	// (PATCH /books/{bookId}/reading)
+	UpdateReadingState(w http.ResponseWriter, r *http.Request, bookId BookId)
 	// GetHealth Server status and version
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -573,12 +717,21 @@ type ServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (POST /jobs/{jobId}/cancel)
 	CancelJob(w http.ResponseWriter, r *http.Request, jobId JobId)
+	// GetLibraryCounts How many books match, in total and per reading status
+	// (GET /library/counts)
+	GetLibraryCounts(w http.ResponseWriter, r *http.Request, params GetLibraryCountsParams)
 	// GetPref Read a UI preference blob
 	// (GET /prefs/{key})
 	GetPref(w http.ResponseWriter, r *http.Request, key string)
 	// PutPref Store a UI preference blob
 	// (PUT /prefs/{key})
 	PutPref(w http.ResponseWriter, r *http.Request, key string)
+	// ListSeries Every series with at least one book
+	// (GET /series)
+	ListSeries(w http.ResponseWriter, r *http.Request, params ListSeriesParams)
+
+	// (GET /series/{seriesId})
+	GetSeries(w http.ResponseWriter, r *http.Request, seriesId int64)
 }
 
 // ServerInterfaceWrapper converts contexts to parameters.
@@ -589,6 +742,78 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAuthors operation middleware
+func (siw *ServerInterfaceWrapper) ListAuthors(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAuthorsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAuthors(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAuthor operation middleware
+func (siw *ServerInterfaceWrapper) GetAuthor(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "authorId" -------------
+	var authorId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "authorId", r.PathValue("authorId"), &authorId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "authorId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAuthor(w, r, authorId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListBooks operation middleware
 func (siw *ServerInterfaceWrapper) ListBooks(w http.ResponseWriter, r *http.Request) {
@@ -740,6 +965,32 @@ func (siw *ServerInterfaceWrapper) GetBook(w http.ResponseWriter, r *http.Reques
 	handler.ServeHTTP(w, r)
 }
 
+// UpdateReadingState operation middleware
+func (siw *ServerInterfaceWrapper) UpdateReadingState(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bookId" -------------
+	var bookId BookId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bookId", r.PathValue("bookId"), &bookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateReadingState(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetHealth operation middleware
 func (siw *ServerInterfaceWrapper) GetHealth(w http.ResponseWriter, r *http.Request) {
 
@@ -866,6 +1117,65 @@ func (siw *ServerInterfaceWrapper) CancelJob(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// GetLibraryCounts operation middleware
+func (siw *ServerInterfaceWrapper) GetLibraryCounts(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params GetLibraryCountsParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "authorId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "authorId", r.URL.Query(), &params.AuthorId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "authorId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "authorId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "seriesId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "seriesId", r.URL.Query(), &params.SeriesId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "seriesId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seriesId", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetLibraryCounts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetPref operation middleware
 func (siw *ServerInterfaceWrapper) GetPref(w http.ResponseWriter, r *http.Request) {
 
@@ -909,6 +1219,78 @@ func (siw *ServerInterfaceWrapper) PutPref(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PutPref(w, r, key)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListSeries operation middleware
+func (siw *ServerInterfaceWrapper) ListSeries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListSeriesParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "sort" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "sort", r.URL.Query(), &params.Sort, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "sort"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "sort", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListSeries(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetSeries operation middleware
+func (siw *ServerInterfaceWrapper) GetSeries(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "seriesId" -------------
+	var seriesId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "seriesId", r.PathValue("seriesId"), &seriesId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "seriesId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetSeries(w, r, seriesId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1047,6 +1429,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/books/{bookId}", wrapper.GetBook)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prefs/{key}", wrapper.GetPref)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/prefs/{key}", wrapper.PutPref)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/counts", wrapper.GetLibraryCounts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors", wrapper.ListAuthors)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors/{authorId}", wrapper.GetAuthor)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series", wrapper.ListSeries)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series/{seriesId}", wrapper.GetSeries)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/books/{bookId}/reading", wrapper.UpdateReadingState)
 
 	return m
 }
@@ -1054,6 +1442,66 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 type BadRequestJSONResponse Error
 
 type NotFoundJSONResponse Error
+
+type ListAuthorsRequestObject struct {
+	Params ListAuthorsParams
+}
+
+type ListAuthorsResponseObject interface {
+	VisitListAuthorsResponse(w http.ResponseWriter) error
+}
+
+type ListAuthors200JSONResponse struct {
+	Items []AuthorSummary `json:"items"`
+}
+
+func (response ListAuthors200JSONResponse) VisitListAuthorsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthorRequestObject struct {
+	AuthorId int64 `json:"authorId"`
+}
+
+type GetAuthorResponseObject interface {
+	VisitGetAuthorResponse(w http.ResponseWriter) error
+}
+
+type GetAuthor200JSONResponse AuthorSummary
+
+func (response GetAuthor200JSONResponse) VisitGetAuthorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetAuthor404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetAuthor404JSONResponse) VisitGetAuthorResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListBooksRequestObject struct {
 	Params ListBooksParams
@@ -1102,6 +1550,57 @@ func (response GetBook200JSONResponse) VisitGetBookResponse(w http.ResponseWrite
 type GetBook404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetBook404JSONResponse) VisitGetBookResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateReadingStateRequestObject struct {
+	BookId BookId `json:"bookId"`
+	Body   *UpdateReadingStateJSONRequestBody
+}
+
+type UpdateReadingStateResponseObject interface {
+	VisitUpdateReadingStateResponse(w http.ResponseWriter) error
+}
+
+type UpdateReadingState200JSONResponse Book
+
+func (response UpdateReadingState200JSONResponse) VisitUpdateReadingStateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateReadingState400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateReadingState400JSONResponse) VisitUpdateReadingStateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateReadingState404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateReadingState404JSONResponse) VisitUpdateReadingStateResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -1266,6 +1765,28 @@ func (response CancelJob404JSONResponse) VisitCancelJobResponse(w http.ResponseW
 	return err
 }
 
+type GetLibraryCountsRequestObject struct {
+	Params GetLibraryCountsParams
+}
+
+type GetLibraryCountsResponseObject interface {
+	VisitGetLibraryCountsResponse(w http.ResponseWriter) error
+}
+
+type GetLibraryCounts200JSONResponse LibraryCounts
+
+func (response GetLibraryCounts200JSONResponse) VisitGetLibraryCountsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetPrefRequestObject struct {
 	Key string `json:"key"`
 }
@@ -1339,14 +1860,83 @@ func (response PutPref400JSONResponse) VisitPutPrefResponse(w http.ResponseWrite
 	return err
 }
 
+type ListSeriesRequestObject struct {
+	Params ListSeriesParams
+}
+
+type ListSeriesResponseObject interface {
+	VisitListSeriesResponse(w http.ResponseWriter) error
+}
+
+type ListSeries200JSONResponse struct {
+	Items []SeriesSummary `json:"items"`
+}
+
+func (response ListSeries200JSONResponse) VisitListSeriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSeriesRequestObject struct {
+	SeriesId int64 `json:"seriesId"`
+}
+
+type GetSeriesResponseObject interface {
+	VisitGetSeriesResponse(w http.ResponseWriter) error
+}
+
+type GetSeries200JSONResponse SeriesSummary
+
+func (response GetSeries200JSONResponse) VisitGetSeriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetSeries404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetSeries404JSONResponse) VisitGetSeriesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// ListAuthors Every author with at least one book
+	// (GET /authors)
+	ListAuthors(ctx context.Context, request ListAuthorsRequestObject) (ListAuthorsResponseObject, error)
+
+	// (GET /authors/{authorId})
+	GetAuthor(ctx context.Context, request GetAuthorRequestObject) (GetAuthorResponseObject, error)
 	// ListBooks Page through the library
 	// (GET /books)
 	ListBooks(ctx context.Context, request ListBooksRequestObject) (ListBooksResponseObject, error)
 
 	// (GET /books/{bookId})
 	GetBook(ctx context.Context, request GetBookRequestObject) (GetBookResponseObject, error)
+	// UpdateReadingState Change reading status, progress or rating
+	// (PATCH /books/{bookId}/reading)
+	UpdateReadingState(ctx context.Context, request UpdateReadingStateRequestObject) (UpdateReadingStateResponseObject, error)
 	// GetHealth Server status and version
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -1362,12 +1952,21 @@ type StrictServerInterface interface {
 	// CancelJob Cancel a queued or running job
 	// (POST /jobs/{jobId}/cancel)
 	CancelJob(ctx context.Context, request CancelJobRequestObject) (CancelJobResponseObject, error)
+	// GetLibraryCounts How many books match, in total and per reading status
+	// (GET /library/counts)
+	GetLibraryCounts(ctx context.Context, request GetLibraryCountsRequestObject) (GetLibraryCountsResponseObject, error)
 	// GetPref Read a UI preference blob
 	// (GET /prefs/{key})
 	GetPref(ctx context.Context, request GetPrefRequestObject) (GetPrefResponseObject, error)
 	// PutPref Store a UI preference blob
 	// (PUT /prefs/{key})
 	PutPref(ctx context.Context, request PutPrefRequestObject) (PutPrefResponseObject, error)
+	// ListSeries Every series with at least one book
+	// (GET /series)
+	ListSeries(ctx context.Context, request ListSeriesRequestObject) (ListSeriesResponseObject, error)
+
+	// (GET /series/{seriesId})
+	GetSeries(ctx context.Context, request GetSeriesRequestObject) (GetSeriesResponseObject, error)
 }
 
 // StrictHandlerFunc and StrictMiddlewareFunc are type aliases rather than
@@ -1410,6 +2009,58 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// ListAuthors operation middleware
+func (sh *strictHandler) ListAuthors(w http.ResponseWriter, r *http.Request, params ListAuthorsParams) {
+	var request ListAuthorsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListAuthors(ctx, request.(ListAuthorsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAuthors")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAuthorsResponseObject); ok {
+		if err := validResponse.VisitListAuthorsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetAuthor operation middleware
+func (sh *strictHandler) GetAuthor(w http.ResponseWriter, r *http.Request, authorId int64) {
+	var request GetAuthorRequestObject
+
+	request.AuthorId = authorId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetAuthor(ctx, request.(GetAuthorRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetAuthor")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetAuthorResponseObject); ok {
+		if err := validResponse.VisitGetAuthorResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListBooks operation middleware
@@ -1457,6 +2108,39 @@ func (sh *strictHandler) GetBook(w http.ResponseWriter, r *http.Request, bookId 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBookResponseObject); ok {
 		if err := validResponse.VisitGetBookResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateReadingState operation middleware
+func (sh *strictHandler) UpdateReadingState(w http.ResponseWriter, r *http.Request, bookId BookId) {
+	var request UpdateReadingStateRequestObject
+
+	request.BookId = bookId
+
+	var body UpdateReadingStateJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateReadingState(ctx, request.(UpdateReadingStateRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateReadingState")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateReadingStateResponseObject); ok {
+		if err := validResponse.VisitUpdateReadingStateResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -1597,6 +2281,32 @@ func (sh *strictHandler) CancelJob(w http.ResponseWriter, r *http.Request, jobId
 	}
 }
 
+// GetLibraryCounts operation middleware
+func (sh *strictHandler) GetLibraryCounts(w http.ResponseWriter, r *http.Request, params GetLibraryCountsParams) {
+	var request GetLibraryCountsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetLibraryCounts(ctx, request.(GetLibraryCountsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetLibraryCounts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetLibraryCountsResponseObject); ok {
+		if err := validResponse.VisitGetLibraryCountsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetPref operation middleware
 func (sh *strictHandler) GetPref(w http.ResponseWriter, r *http.Request, key string) {
 	var request GetPrefRequestObject
@@ -1656,59 +2366,124 @@ func (sh *strictHandler) PutPref(w http.ResponseWriter, r *http.Request, key str
 	}
 }
 
+// ListSeries operation middleware
+func (sh *strictHandler) ListSeries(w http.ResponseWriter, r *http.Request, params ListSeriesParams) {
+	var request ListSeriesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListSeries(ctx, request.(ListSeriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListSeries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListSeriesResponseObject); ok {
+		if err := validResponse.VisitListSeriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetSeries operation middleware
+func (sh *strictHandler) GetSeries(w http.ResponseWriter, r *http.Request, seriesId int64) {
+	var request GetSeriesRequestObject
+
+	request.SeriesId = seriesId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetSeries(ctx, request.(GetSeriesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetSeries")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetSeriesResponseObject); ok {
+		if err := validResponse.VisitGetSeriesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // Base64 encoded, compressed with deflate, json marshaled OpenAPI spec.
 // Stored as a slice of fixed-width chunks rather than one concatenated
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"8Ymh97vpF3p32t6mdyusvjxf/nsA",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

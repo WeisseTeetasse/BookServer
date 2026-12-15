@@ -1,0 +1,93 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"math"
+	"time"
+)
+
+// ReadingUpdate changes a book's reading state; nil fields stay as they are.
+type ReadingUpdate struct {
+	Status   *string  // unread | want | reading | read | dnf
+	Progress *float64 // 0..1
+	Rating   *float64 // 0..5 in half steps; 0 clears it
+}
+
+// UpdateReadingState applies u to the book's reading state and the rules
+// that keep it consistent. Returns sql.ErrNoRows if the book does not exist.
+func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingUpdate, now time.Time) error {
+	tx, err := s.W.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var exists int
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM books WHERE id = ?", bookID).Scan(&exists); err != nil {
+		return err
+	}
+
+	status := "unread"
+	var progress, rating sql.NullFloat64
+	var started, finished sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
+		FROM reading_states WHERE book_id = ?`, bookID).Scan(&status, &progress, &rating, &started, &finished)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+
+	setNow := func(t *sql.NullTime) {
+		if !t.Valid {
+			*t = sql.NullTime{Time: now, Valid: true}
+		}
+	}
+
+	if u.Status != nil && *u.Status != status {
+		prev := status
+		status = *u.Status
+		switch status {
+		case "unread", "want":
+			progress, started, finished = sql.NullFloat64{}, sql.NullTime{}, sql.NullTime{}
+		case "reading":
+			if prev == "read" { // reading again
+				progress, started = sql.NullFloat64{}, sql.NullTime{}
+			}
+			setNow(&started)
+			finished = sql.NullTime{}
+		case "read":
+			progress = sql.NullFloat64{Float64: 1, Valid: true}
+			setNow(&started)
+			finished = sql.NullTime{Time: now, Valid: true}
+		case "dnf":
+			setNow(&started)
+			finished = sql.NullTime{}
+		}
+	}
+
+	if u.Progress != nil {
+		p := math.Min(math.Max(*u.Progress, 0), 1)
+		progress = sql.NullFloat64{Float64: p, Valid: true}
+		if p > 0 && (status == "unread" || status == "want") {
+			status = "reading"
+			setNow(&started)
+		}
+	}
+
+	if u.Rating != nil {
+		r := math.Round(math.Min(math.Max(*u.Rating, 0), 5)*2) / 2
+		rating = sql.NullFloat64{Float64: r, Valid: r > 0}
+	}
+
+	_, err = tx.ExecContext(ctx, `INSERT INTO reading_states
+			(book_id, status, progress, rating, started_at, finished_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET status = excluded.status, progress = excluded.progress,
+			rating = excluded.rating, started_at = excluded.started_at,
+			finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
+		bookID, status, progress, rating, started, finished, now)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}

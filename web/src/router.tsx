@@ -1,7 +1,9 @@
 import { createBrowserRouter } from "react-router";
 import { Shell } from "./components/Shell";
 import { HomePage } from "./pages/HomePage";
-import { LibraryPage } from "./pages/LibraryPage";
+import { LibraryPage } from "./library/LibraryPage";
+import { BookPage } from "./library/BookPage";
+import { AuthorPage, SeriesPage } from "./library/GroupPage";
 import { JobsPage } from "./pages/JobsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -10,7 +12,12 @@ export const router = createBrowserRouter([
     element: <Shell />,
     children: [
       { path: "/", element: <HomePage /> },
-      { path: "/library", element: <LibraryPage /> },
+      { path: "/library", element: <LibraryPage tab="books" /> },
+      { path: "/library/authors", element: <LibraryPage tab="authors" /> },
+      { path: "/library/series", element: <LibraryPage tab="series" /> },
+      { path: "/books/:bookId", element: <BookPage /> },
+      { path: "/authors/:authorId", element: <AuthorPage /> },
+      { path: "/series/:seriesId", element: <SeriesPage /> },
       { path: "/jobs", element: <JobsPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

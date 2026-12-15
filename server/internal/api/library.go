@@ -1,0 +1,152 @@
+package api
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"bookserver/internal/store"
+)
+
+// Library views (feat/library): counts, authors, series, reading state.
+
+func (s *Server) GetLibraryCounts(ctx context.Context, req GetLibraryCountsRequestObject) (GetLibraryCountsResponseObject, error) {
+	var q store.BookListQuery
+	if p := req.Params; p.Q != nil {
+		q.Q = *p.Q
+	}
+	if req.Params.AuthorId != nil {
+		q.AuthorID = *req.Params.AuthorId
+	}
+	if req.Params.SeriesId != nil {
+		q.SeriesID = *req.Params.SeriesId
+	}
+	by, total, err := s.Store.LibraryCounts(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	var out LibraryCounts
+	out.Total = total
+	out.Status.Unread, out.Status.Want, out.Status.Reading = by["unread"], by["want"], by["reading"]
+	out.Status.Read, out.Status.Dnf = by["read"], by["dnf"]
+	return GetLibraryCounts200JSONResponse(out), nil
+}
+
+func (s *Server) ListAuthors(ctx context.Context, req ListAuthorsRequestObject) (ListAuthorsResponseObject, error) {
+	gq := store.GroupQuery{Sort: "name"}
+	if req.Params.Q != nil {
+		gq.Q = *req.Params.Q
+	}
+	if req.Params.Sort != nil {
+		gq.Sort = string(*req.Params.Sort)
+	}
+	items, err := s.Store.ListAuthors(ctx, gq)
+	if err != nil {
+		return nil, err
+	}
+	out := ListAuthors200JSONResponse{Items: make([]AuthorSummary, len(items))}
+	for i, it := range items {
+		out.Items[i] = authorFromStore(it)
+	}
+	return out, nil
+}
+
+func (s *Server) GetAuthor(ctx context.Context, req GetAuthorRequestObject) (GetAuthorResponseObject, error) {
+	items, err := s.Store.ListAuthors(ctx, store.GroupQuery{ID: req.AuthorId})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return GetAuthor404JSONResponse{NotFoundJSONResponse(errBody("author %d not found", req.AuthorId))}, nil
+	}
+	return GetAuthor200JSONResponse(authorFromStore(items[0])), nil
+}
+
+func (s *Server) ListSeries(ctx context.Context, req ListSeriesRequestObject) (ListSeriesResponseObject, error) {
+	gq := store.GroupQuery{Sort: "name"}
+	if req.Params.Q != nil {
+		gq.Q = *req.Params.Q
+	}
+	if req.Params.Sort != nil {
+		gq.Sort = string(*req.Params.Sort)
+	}
+	items, err := s.Store.ListSeries(ctx, gq)
+	if err != nil {
+		return nil, err
+	}
+	out := ListSeries200JSONResponse{Items: make([]SeriesSummary, len(items))}
+	for i, it := range items {
+		out.Items[i] = seriesFromStore(it)
+	}
+	return out, nil
+}
+
+func (s *Server) GetSeries(ctx context.Context, req GetSeriesRequestObject) (GetSeriesResponseObject, error) {
+	items, err := s.Store.ListSeries(ctx, store.GroupQuery{ID: req.SeriesId})
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		return GetSeries404JSONResponse{NotFoundJSONResponse(errBody("series %d not found", req.SeriesId))}, nil
+	}
+	return GetSeries200JSONResponse(seriesFromStore(items[0])), nil
+}
+
+func (s *Server) UpdateReadingState(ctx context.Context, req UpdateReadingStateRequestObject) (UpdateReadingStateResponseObject, error) {
+	if req.Body == nil {
+		return UpdateReadingState400JSONResponse{BadRequestJSONResponse(errBody("missing body"))}, nil
+	}
+	u := store.ReadingUpdate{Progress: req.Body.Progress, Rating: req.Body.Rating}
+	if st := req.Body.Status; st != nil {
+		if !st.Valid() {
+			return UpdateReadingState400JSONResponse{BadRequestJSONResponse(errBody("unknown status %q", *st))}, nil
+		}
+		v := string(*st)
+		u.Status = &v
+	}
+	err := s.Store.UpdateReadingState(ctx, req.BookId, u, time.Now().UTC())
+	if errors.Is(err, sql.ErrNoRows) {
+		return UpdateReadingState404JSONResponse{NotFoundJSONResponse(errBody("book %d not found", req.BookId))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.Events.Publish("library", LibraryEvent{Action: LibraryEventActionUpdated, BookIds: []int64{req.BookId}})
+
+	res, err := s.GetBook(ctx, GetBookRequestObject{BookId: req.BookId})
+	if err != nil {
+		return nil, err
+	}
+	b, ok := res.(GetBook200JSONResponse)
+	if !ok {
+		return UpdateReadingState404JSONResponse{NotFoundJSONResponse(errBody("book %d not found", req.BookId))}, nil
+	}
+	return UpdateReadingState200JSONResponse(b), nil
+}
+
+func coverRefs(cs []store.CoverItem) []CoverRef {
+	out := make([]CoverRef, len(cs))
+	for i, c := range cs {
+		out[i] = CoverRef{BookId: c.BookID, Url: coverURL(c.BookID, c.CoverVersion), Color: nullStrPtr(c.CoverColor)}
+	}
+	return out
+}
+
+func authorFromStore(it store.AuthorItem) AuthorSummary {
+	return AuthorSummary{
+		Id: it.ID, Name: it.Name, SortName: it.SortName,
+		BookCount: it.BookCount, ReadCount: it.ReadCount, Covers: coverRefs(it.Covers),
+	}
+}
+
+func seriesFromStore(it store.SeriesItem) SeriesSummary {
+	out := SeriesSummary{
+		Id: it.ID, Name: it.Name, BookCount: it.BookCount, ReadCount: it.ReadCount,
+		Covers: coverRefs(it.Covers), Authors: make([]AuthorRef, len(it.Authors)),
+	}
+	for i, a := range it.Authors {
+		out.Authors[i] = AuthorRef{Id: a.ID, Name: a.Name}
+	}
+	return out
+}

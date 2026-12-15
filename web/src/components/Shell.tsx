@@ -1,6 +1,7 @@
-import { NavLink, Outlet } from "react-router";
+import { NavLink, Outlet, ScrollRestoration } from "react-router";
 import { useConnection } from "../state/connection";
 import { JobTray } from "./JobTray";
+import { UploadDropZone } from "../library/UploadDropZone";
 
 export function Shell() {
   return (
@@ -21,6 +22,8 @@ export function Shell() {
         <Outlet />
       </main>
       <JobTray />
+      <UploadDropZone />
+      <ScrollRestoration />
     </div>
   );
 }

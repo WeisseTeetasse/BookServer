@@ -277,6 +277,156 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  # ---- library views (feat/library) ----
+  /library/counts:
+    get:
+      tags: [library]
+      operationId: getLibraryCounts
+      summary: How many books match, in total and per reading status
+      description: |
+        Takes the same filters as `listBooks` (except `status`), so a UI can
+        show counts next to its status filters for the current search.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema: { type: string }
+        - name: authorId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: seriesId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryCounts" }
+
+  /authors:
+    get:
+      tags: [library]
+      operationId: listAuthors
+      summary: Every author with at least one book
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Only authors whose name contains this text
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: false
+          description: "`name` sorts by last name; `books` by number of books; `added` by the newest book."
+          schema: { type: string, enum: [name, books, added], default: name }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuthorSummary" }
+
+  /authors/{authorId}:
+    parameters:
+      - name: authorId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    get:
+      tags: [library]
+      operationId: getAuthor
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthorSummary" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /series:
+    get:
+      tags: [library]
+      operationId: listSeries
+      summary: Every series with at least one book
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Only series whose name or author contains this text
+          schema: { type: string }
+        - name: sort
+          in: query
+          required: false
+          schema: { type: string, enum: [name, books, added], default: name }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SeriesSummary" }
+
+  /series/{seriesId}:
+    parameters:
+      - name: seriesId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    get:
+      tags: [library]
+      operationId: getSeries
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesSummary" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /books/{bookId}/reading:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    patch:
+      tags: [library]
+      operationId: updateReadingState
+      summary: Change reading status, progress or rating
+      description: |
+        Only the fields sent change. The server applies the rules: `read`
+        sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
+        first time; going back to `unread` or `want` clears progress.
+        Publishes a `library` event (`updated`) and returns the whole book.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReadingStateUpdate" }
+      responses:
+        "200":
+          description: The book after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Book" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   parameters:
     JobId:
@@ -443,6 +593,73 @@ components:
           items: { $ref: "#/components/schemas/BookSummary" }
         total: { type: integer, description: Number of matches for the query }
         offset: { type: integer }
+
+    # ---- library views (feat/library) ----
+    CoverRef:
+      type: object
+      required: [bookId]
+      properties:
+        bookId: { type: integer, format: int64 }
+        url: { type: string, description: Thumbnail URL; absent when the book has no cover }
+        color: { type: string, description: "#rrggbb placeholder colour" }
+
+    AuthorSummary:
+      type: object
+      required: [id, name, sortName, bookCount, readCount, covers]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        sortName: { type: string, description: '"Le Guin, Ursula K."' }
+        bookCount: { type: integer }
+        readCount: { type: integer, description: Books with status `read` }
+        covers:
+          type: array
+          description: Up to 4 covers, series order first, then newest
+          items: { $ref: "#/components/schemas/CoverRef" }
+
+    SeriesSummary:
+      type: object
+      required: [id, name, bookCount, readCount, authors, covers]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        bookCount: { type: integer }
+        readCount: { type: integer }
+        authors:
+          type: array
+          items: { $ref: "#/components/schemas/AuthorRef" }
+        covers:
+          type: array
+          description: Up to 4 covers in series order
+          items: { $ref: "#/components/schemas/CoverRef" }
+
+    LibraryCounts:
+      type: object
+      required: [total, status]
+      properties:
+        total: { type: integer }
+        status:
+          type: object
+          description: Count per reading status (every status is present)
+          required: [unread, want, reading, read, dnf]
+          properties:
+            unread: { type: integer }
+            want: { type: integer }
+            reading: { type: integer }
+            read: { type: integer }
+            dnf: { type: integer }
+
+    ReadingStateUpdate:
+      type: object
+      properties:
+        status: { $ref: "#/components/schemas/ReadingStatus" }
+        progress: { type: number, format: double, minimum: 0, maximum: 1 }
+        rating:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 5
+          description: Half steps; 0 clears the rating
 
     Pref:
       type: object
