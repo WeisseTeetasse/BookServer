@@ -15,6 +15,7 @@ import (
 	"bookserver/internal/events"
 	"bookserver/internal/isbnscan"
 	"bookserver/internal/jobs"
+	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
@@ -55,12 +56,20 @@ type Service struct {
 	// set, matching also reads the ISBNs printed inside the EPUB.
 	DataDir string
 
+	// Review is the shared review queue; uncertain and missing matches wait
+	// there as ReviewKind items. Optional (tests).
+	Review *review.Queue
+
 	// RefreshEvery is how often lists and statuses are refreshed in the
 	// background (default 30 min; every 6 h the refresh is a full one).
 	// Zero keeps the default.
 	RefreshEvery time.Duration
 
 	stateMu sync.Mutex
+
+	applyMu      sync.Mutex
+	applyPending []int64
+	applyTimer   *time.Timer
 }
 
 // New wires the service and registers its job kinds.
@@ -68,6 +77,7 @@ func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broke
 	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker}
 	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh})
 	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch})
+	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply})
 	return s
 }
 
@@ -323,6 +333,13 @@ func (s *Service) Start(ctx context.Context) {
 			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
 				slog.Warn("hardcover: schedule refresh", "err", err)
 			}
+		}
+	}
+	// Linked books whose Hardcover details were never applied, and
+	// unlinked ones still showing them.
+	if ids, err := s.Store.RQ.BooksNeedingMetadata(ctx); err == nil && len(ids) > 0 {
+		if _, err := s.EnqueueApply(ctx, ApplyParams{All: true}); err != nil && ctx.Err() == nil {
+			slog.Warn("hardcover: queue metadata", "err", err)
 		}
 	}
 	// Books imported while the server was down or the token was missing.
@@ -729,7 +746,8 @@ func (s *Service) runMatch(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 	}
 	var res matchResult
-	var changedBooks, changedMatches []int64
+	var changedBooks, changedMatches, apply []int64
+	defer func() { s.enqueueApplyQuietly(context.WithoutCancel(ctx), apply) }()
 	flush := func() {
 		s.publishLibrary(changedBooks)
 		if len(changedMatches) > 0 {
@@ -769,6 +787,9 @@ func (s *Service) runMatch(ctx context.Context, r *jobs.Run) (any, error) {
 			continue
 		}
 		changedMatches = append(changedMatches, id)
+		if d == DecideAuto {
+			apply = append(apply, id) // skipped there when already applied
+		}
 		if linked {
 			changedBooks = append(changedBooks, id)
 		}
@@ -875,9 +896,28 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		m.Score = ranked[0].Score
 	}
 	linked := false
+	var added, removed []int64
 	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		if err := q.UpsertHCMatch(ctx, m); err != nil {
 			return err
+		}
+		// Uncertain and missing matches wait in the review queue.
+		if d == DecideAuto {
+			ids, err := review.RemoveTx(ctx, q, ReviewKind, id)
+			if err != nil {
+				return err
+			}
+			removed = ids
+		} else {
+			reason := ReasonUncertain
+			if d == DecideNone {
+				reason = ReasonNotFound
+			}
+			item, err := review.AddTx(ctx, q, review.Item{Kind: ReviewKind, BookID: id, Reason: reason})
+			if err != nil {
+				return err
+			}
+			added = []int64{item.ID}
 		}
 		if d == DecideAuto && (!row.HardcoverID.Valid || row.HardcoverID.Int64 != ranked[0].BookID) {
 			linked = true
@@ -887,6 +927,10 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		}
 		return nil
 	})
+	if err == nil && s.Review != nil {
+		s.Review.Added(added...)
+		s.Review.Resolved(removed...)
+	}
 	return d, linked, err
 }
 
@@ -1329,8 +1373,12 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 		m.HcBookID = sql.NullInt64{Int64: hcBookID, Valid: true}
 		link = m.HcBookID
 	}
+	var resolved []int64
 	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		if err := q.UpsertHCMatch(ctx, m); err != nil {
+			return err
+		}
+		if resolved, err = review.RemoveTx(ctx, q, ReviewKind, bookID); err != nil {
 			return err
 		}
 		return q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID})
@@ -1338,6 +1386,11 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 	if err != nil {
 		return MatchView{}, err
 	}
+	if s.Review != nil {
+		s.Review.Resolved(resolved...)
+	}
+	// Apply (or take back) Hardcover's details in the background.
+	s.applySoon([]int64{bookID})
 	if hcBookID > 0 {
 		if _, err := s.Store.RQ.GetHCBook(ctx, hcBookID); errors.Is(err, sql.ErrNoRows) && s.Client.HasToken() {
 			// Not cached: fetch it in the background.

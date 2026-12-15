@@ -1,0 +1,303 @@
+// /review: the shared review queue, one book at a time. Duplicates are shown
+// side by side; uncertain Hardcover matches show the book next to its
+// candidates and a Hardcover search. Decisions are optimistic: the next item
+// appears at once and the server confirms in the background. The next item's
+// data and covers are fetched ahead, so moving on never waits.
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import { absoluteUrl, api, unwrap, type Book, type BookSummary } from "../api/client";
+import { keys } from "../api/keys";
+import { useBook } from "../api/library";
+import {
+  KIND_DUPLICATE,
+  KIND_MATCH,
+  prefetchHardcoverMatch,
+  useReviewQueue,
+  useResolveReview,
+  type ReviewItem,
+} from "../api/review";
+import { Icon } from "../library/icons";
+import { Cover, Empty, statusLabel } from "../library/parts";
+import { MatchReview } from "./MatchReview";
+import { MetadataSettingsButton } from "./MetadataSettings";
+import "../library/library.css";
+import "./review.css";
+
+const FILTERS = [
+  { key: "", label: "All" },
+  { key: KIND_DUPLICATE, label: "Duplicates" },
+  { key: KIND_MATCH, label: "Hardcover" },
+] as const;
+
+export function ReviewPage() {
+  const [params, setParams] = useSearchParams();
+  const kind = params.get("kind") ?? "";
+  const { data, isPending, isError } = useReviewQueue();
+  const items = useMemo(
+    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH)),
+    [data, kind],
+  );
+  const [pos, setPos] = useState(0);
+  const at = Math.min(pos, Math.max(0, items.length - 1));
+  const item = items[at];
+  const resolve = useResolveReview();
+
+  // Decided: the list shrinks, so the same position shows the next item.
+  const decide = (action: string, choice?: number | null) => {
+    if (!item) return;
+    resolve.mutate({ id: item.id, action, choice });
+    if (at >= items.length - 1) setPos(0);
+  };
+  const go = (d: number) => items.length && setPos((at + d + items.length) % items.length);
+
+  usePrefetch(items[(at + 1) % Math.max(1, items.length)]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.closest("input, textarea, select, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "ArrowRight") go(1);
+      else if (e.key === "ArrowLeft") go(-1);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+
+  const count = (k: string) => (k ? (data?.byKind[k] ?? 0) : (data?.byKind[KIND_DUPLICATE] ?? 0) + (data?.byKind[KIND_MATCH] ?? 0));
+  return (
+    <div className="lib rv">
+      <header className="lib-head rv-head">
+        <div className="lib-title">
+          <h1>Review</h1>
+          {data && <span className="lib-total">{count("") === 0 ? "nothing waiting" : `${count("")} waiting`}</span>}
+        </div>
+        <nav className="seg" aria-label="Show">
+          {FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              className={kind === f.key ? "on" : ""}
+              onClick={() => {
+                setParams(f.key ? { kind: f.key } : {}, { replace: true });
+                setPos(0);
+              }}
+            >
+              {f.label}
+              <span className="n">{count(f.key)}</span>
+            </button>
+          ))}
+        </nav>
+        <span className="grow" />
+        <MetadataSettingsButton />
+        {items.length > 1 && (
+          <div className="rv-pager">
+            <button type="button" className="ibtn" onClick={() => go(-1)} title="Previous (←)">
+              <Icon name="left" size={16} stroke={2.3} />
+            </button>
+            <span>
+              {at + 1} of {items.length}
+            </span>
+            <button type="button" className="ibtn" onClick={() => go(1)} title="Skip for now (→)">
+              <Icon name="right" size={16} stroke={2.3} />
+            </button>
+          </div>
+        )}
+      </header>
+
+      {isError ? (
+        <Empty icon="alert" title="The review queue could not be loaded">
+          It will load again when the server answers.
+        </Empty>
+      ) : isPending ? (
+        <div className="rv-card rv-loading" />
+      ) : !item ? (
+        <AllDone filtered={!!kind && count("") > 0} />
+      ) : (
+        <div className="rv-card" key={item.id}>
+          {item.kind === KIND_DUPLICATE ? (
+            <DuplicateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+          ) : (
+            <MatchReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AllDone({ filtered }: { filtered: boolean }) {
+  return (
+    <div className="rv-done">
+      <span className="rv-done-ic">
+        <Icon name="check" size={30} stroke={2.4} />
+      </span>
+      <h2>{filtered ? "Nothing of this kind waiting" : "All caught up"}</h2>
+      <p>
+        Suspected duplicates from uploads and books Hardcover could not place on its own show up here, one at a time.
+      </p>
+      <Link className="lnk" to="/library">
+        Back to the library
+      </Link>
+    </div>
+  );
+}
+
+/** Fetches the next item's details and covers while the current one is shown. */
+function usePrefetch(next: ReviewItem | undefined) {
+  const qc = useQueryClient();
+  useEffect(() => {
+    if (!next) return;
+    const preload = (url?: string, full = false) => {
+      if (url) new Image().src = absoluteUrl(full ? `${url}${url.includes("?") ? "&" : "?"}size=full` : url);
+    };
+    if (next.kind === KIND_MATCH) {
+      preload(next.book.coverUrl, true);
+      void prefetchHardcoverMatch(qc, next.book.id).then(() => {
+        const m = qc.getQueryData<{ candidates: { book: { imageUrl?: string } }[] }>(keys.hcMatch(next.book.id));
+        m?.candidates.slice(0, 5).forEach((c) => c.book.imageUrl && (new Image().src = c.book.imageUrl));
+      });
+    } else {
+      for (const b of [next.book, next.otherBook]) {
+        if (!b) continue;
+        preload(b.coverUrl, true);
+        void qc.prefetchQuery({
+          queryKey: keys.book(b.id),
+          queryFn: async () => unwrap(await api.GET("/books/{bookId}", { params: { path: { bookId: b.id } } })),
+        });
+      }
+    }
+  }, [next?.id, qc]); // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+// ---- duplicates ----
+
+const REASONS: Record<string, string> = {
+  sameIsbn: "Both have the same ISBN.",
+  sameTitleAuthor: "Both have the same title and author.",
+};
+
+const fmtSize = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
+const fmtDate = (s?: string) =>
+  s ? new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : undefined;
+
+function facts(b: Book | BookSummary): [string, string | undefined][] {
+  const full = b as Book;
+  const epub = full.files?.find((f) => f.format === "epub");
+  return [
+    ["Series", b.series ? `${b.series.name}${b.series.index != null ? ` · ${b.series.index}` : ""}` : undefined],
+    ["Published", full.publishedDate],
+    ["Publisher", full.publisher],
+    ["ISBN", full.isbn],
+    ["Pages", full.pageCount ? full.pageCount.toLocaleString() : undefined],
+    ["Language", full.language?.toUpperCase()],
+    ["File", epub ? `EPUB · ${fmtSize(epub.size)}` : undefined],
+    ["Added", fmtDate(b.addedAt)],
+    ["Reading", b.status !== "want" ? statusLabel(b.status) : undefined],
+  ];
+}
+
+function DuplicateReview({
+  item,
+  decide,
+  skip,
+}: {
+  item: ReviewItem;
+  decide: (action: string) => void;
+  skip?: () => void;
+}) {
+  const fresh = useBook(item.book.id).data ?? item.book;
+  const old = useBook(item.otherBook?.id ?? 0).data ?? item.otherBook;
+  if (!old) {
+    // The book it looked like is gone; only "keep both" makes sense.
+    return (
+      <div className="rv-solo">
+        <p>The book this upload looked like is no longer in the library.</p>
+        <button type="button" className="btn-dark" onClick={() => decide("keepBoth")}>
+          Keep it
+        </button>
+      </div>
+    );
+  }
+  const a = facts(old);
+  const b = facts(fresh);
+  const shownKeys = a.map(([k]) => k).filter((_, i) => a[i][1] || b[i][1]);
+  const val = (rows: [string, string | undefined][], k: string) => rows.find(([x]) => x === k)?.[1];
+  const differs = (k: string) => k !== "Added" && k !== "File" && val(a, k) !== val(b, k);
+
+  return (
+    <>
+      <p className="rv-lead">
+        <Icon name="stack" size={18} />
+        <span>
+          <b>Is this the same book?</b> {REASONS[item.reason ?? ""] ?? "They look alike."}
+        </span>
+      </p>
+      <div className="rv-spread rv-dup">
+        {[
+          { label: "In your library", b: old, rows: a },
+          { label: "Just uploaded", b: fresh, rows: b },
+        ].map(({ label, b, rows }) => (
+          <section key={label} className="rv-page" style={{ ["--cc" as string]: b.coverColor ?? "#8c7f6a" }}>
+            <span className="kick">{label}</span>
+            <Link to={`/books/${b.id}`} className="rv-cover" title="Open the book">
+              <Cover url={b.coverUrl} color={b.coverColor} title={b.title} full />
+            </Link>
+            <h2>{b.title}</h2>
+            <p className="by">{b.authors.map((x) => x.name).join(", ") || "Unknown author"}</p>
+            <dl className="rv-facts">
+              {shownKeys.map((k) => (
+                <div key={k} className={differs(k) ? "diff" : ""}>
+                  <dt>{k}</dt>
+                  <dd>{val(rows, k) ?? "–"}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+        ))}
+      </div>
+      <div className="rv-choices">
+        <Choice icon="x" title="Keep the one I had" onClick={() => decide("keepOld")}>
+          The upload is removed.
+        </Choice>
+        <Choice icon="upload" title="Use the new file" onClick={() => decide("replaceOld")}>
+          The book you had gets the uploaded file and keeps its details and reading progress.
+        </Choice>
+        <Choice icon="stack" title="Keep both" onClick={() => decide("keepBoth")}>
+          They are different books or editions.
+        </Choice>
+        {skip && (
+          <button type="button" className="rv-skip" onClick={skip}>
+            Decide later
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+export function Choice({
+  icon,
+  title,
+  children,
+  onClick,
+  primary,
+  disabled,
+}: {
+  icon: Parameters<typeof Icon>[0]["name"];
+  title: string;
+  children?: React.ReactNode;
+  onClick: () => void;
+  primary?: boolean;
+  disabled?: boolean;
+}) {
+  return (
+    <button type="button" className={`rv-choice ${primary ? "primary" : ""}`} onClick={onClick} disabled={disabled}>
+      <Icon name={icon} size={18} stroke={2.2} />
+      <span>
+        <b>{title}</b>
+        {children && <small>{children}</small>}
+      </span>
+    </button>
+  );
+}

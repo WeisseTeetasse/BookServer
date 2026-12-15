@@ -1,0 +1,53 @@
+import { Link } from "react-router";
+import { KIND_DUPLICATE, KIND_MATCH, useReviewQueue } from "../../api/review";
+import { defineWidget, type WidgetProps } from "../types";
+import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink } from "../shared";
+
+// How many decisions wait, what kind, and the covers of the next few books.
+function ReviewQueue({ arranging }: WidgetProps) {
+  const { data, isPending } = useReviewQueue();
+  if (isPending) return <WidgetLoading />;
+  const dup = data?.byKind[KIND_DUPLICATE] ?? 0;
+  const hc = data?.byKind[KIND_MATCH] ?? 0;
+  const total = dup + hc;
+  const next = (data?.items ?? []).filter((i) => i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH).slice(0, 8);
+  return (
+    <>
+      <WidgetHeader icon="check" title="Review">
+        {total > 0 && <MoreLink to="/review">Start</MoreLink>}
+      </WidgetHeader>
+      {total === 0 ? (
+        <WidgetEmpty icon="check" title="All caught up">
+          Duplicates and books Hardcover could not place wait here.
+        </WidgetEmpty>
+      ) : (
+        <Link to="/review" className="rq" tabIndex={arranging ? -1 : 0}>
+          <span className="rq-n">
+            <b>{total}</b>
+            <small>
+              {[dup && `${dup} possible duplicate${dup === 1 ? "" : "s"}`, hc && `${hc} to match on Hardcover`]
+                .filter(Boolean)
+                .join(" · ")}
+            </small>
+          </span>
+          <span className="rq-covers">
+            {next.map((i, k) => (
+              <span key={i.id} style={{ ["--k" as string]: k }}>
+                <BookCover book={i.book} />
+              </span>
+            ))}
+          </span>
+        </Link>
+      )}
+    </>
+  );
+}
+
+export default defineWidget({
+  type: "review",
+  name: "Review queue",
+  desc: "Duplicates and Hardcover matches waiting for you",
+  icon: "check",
+  size: { w: 4, h: 3, minW: 3, minH: 2, maxH: 5 },
+  Component: ReviewQueue,
+});

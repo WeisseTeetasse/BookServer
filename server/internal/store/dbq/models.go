@@ -53,6 +53,16 @@ type BookFile struct {
 	CreatedAt time.Time
 }
 
+type BookMetadatum struct {
+	BookID     int64
+	Source     string
+	HcBookID   sql.NullInt64
+	FileValues string
+	FileCover  int64
+	HcCover    int64
+	AppliedAt  time.Time
+}
+
 type BookTag struct {
 	BookID int64
 	TagID  int64
