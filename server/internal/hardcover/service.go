@@ -65,17 +65,21 @@ type Service struct {
 	// Zero keeps the default.
 	RefreshEvery time.Duration
 
+
 	stateMu sync.Mutex
 
 	applyMu      sync.Mutex
 	applyPending []int64
 	applyTimer   *time.Timer
+	syncMu  sync.Mutex    // one comparison run at a time
+	wakeCh  chan struct{} // nudges the sync loop
 }
 
 // New wires the service and registers its job kinds.
 func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broker) *Service {
-	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker}
+	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker, wakeCh: make(chan struct{}, 1)}
 	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh})
+	jm.Register(KindSync, jobs.Kind{Title: "Sync with Hardcover", Run: s.runSync})
 	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch})
 	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply})
 	return s
@@ -86,7 +90,7 @@ func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broke
 // Event is the payload of `hardcover` events: something in the Hardcover
 // cache changed; refetch what is shown of that part.
 type Event struct {
-	What    string  `json:"what"` // status | lists | userBooks | matches
+	What    string  `json:"what"` // status | lists | userBooks | matches | sync
 	ListIDs []int64 `json:"listIds,omitempty"`
 	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches)
 }
@@ -319,6 +323,7 @@ func (s *Service) Start(ctx context.Context) {
 		every = defaultRefreshEvery
 	}
 	go s.watchLibrary(ctx)
+	go s.syncLoop(ctx)
 
 	check := func() {
 		if !s.Client.HasToken() {
@@ -524,6 +529,10 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	if err := s.saveUserBooks(ctx, ubs, started, full); err != nil {
 		return res, err
 	}
+	changedHC := make([]int64, 0, len(ubs))
+	for _, u := range ubs {
+		changedHC = append(changedHC, u.BookID)
+	}
 	res.UserBooks = len(ubs)
 	if full || len(ubs) > 0 {
 		s.publish(Event{What: "userBooks"})
@@ -540,6 +549,10 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		s.publish(Event{What: "lists", ListIDs: ids})
 		s.publish(Event{What: "userBooks"})
 	}
+	// Two-way sync: compare the books whose Hardcover entry changed.
+	progress(0.97, "Comparing with the library")
+	s.syncAfterRefresh(ctx, full, changedHC)
+
 	t := now()
 	s.updateState(ctx, func(st *syncState) {
 		st.LastRefreshAt, st.LastError, st.LastErrorAt, st.TokenRejected = &t, "", nil, false
@@ -625,16 +638,7 @@ func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started tim
 	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		t := now()
 		for _, u := range ubs {
-			p := dbq.UpsertHCUserBookParams{
-				HcBookID: u.BookID, UserBookID: u.ID, Status: u.Status,
-				Rating: nullFloat(u.Rating), Progress: nullFloat(u.Progress),
-				StartedAt: nullTime(u.StartedAt), FinishedAt: nullTime(u.FinishedAt),
-				DateAdded: nullTime(u.DateAdded), RemoteUpdatedAt: nullTime(u.UpdatedAt), FetchedAt: t,
-			}
-			if u.ProgressPages != nil {
-				p.ProgressPages = sql.NullInt64{Int64: int64(*u.ProgressPages), Valid: true}
-			}
-			if err := q.UpsertHCUserBook(ctx, p); err != nil {
+			if err := q.UpsertHCUserBook(ctx, userBookParams(u, t)); err != nil {
 				return err
 			}
 		}
@@ -643,6 +647,23 @@ func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started tim
 		}
 		return q.DeleteHCUserBooksFetchedBefore(ctx, started)
 	})
+}
+
+func userBookParams(u UserBook, t time.Time) dbq.UpsertHCUserBookParams {
+	p := dbq.UpsertHCUserBookParams{
+		HcBookID: u.BookID, UserBookID: u.ID, Status: u.Status,
+		Rating: nullFloat(u.Rating), Progress: nullFloat(u.Progress),
+		StartedAt: nullTime(u.StartedAt), FinishedAt: nullTime(u.FinishedAt),
+		DateAdded: nullTime(u.DateAdded), RemoteUpdatedAt: nullTime(u.UpdatedAt), FetchedAt: t,
+		ReadID: sql.NullInt64{Int64: u.ReadID, Valid: u.ReadID != 0},
+	}
+	if u.ProgressPages != nil {
+		p.ProgressPages = sql.NullInt64{Int64: int64(*u.ProgressPages), Valid: true}
+	}
+	if u.EditionPages != nil {
+		p.EditionPages = sql.NullInt64{Int64: int64(*u.EditionPages), Valid: true}
+	}
+	return p
 }
 
 // listUnchanged reports whether the cached copy of a list is current.

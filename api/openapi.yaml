@@ -748,6 +748,179 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  # ---- hardcover two-way sync (feat/hc-sync) ----
+  /hardcover/sync:
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverSync
+      summary: Two-way sync state, rules and counts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverSyncStatus" }
+
+  /hardcover/sync/settings:
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverSyncSettings
+      summary: The two-way sync rules
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverSyncSettings" }
+    put:
+      tags: [hardcover]
+      operationId: setHardcoverSyncSettings
+      summary: Change the two-way sync rules
+      description: |
+        Replaces all rules. Turning the sync on, or changing a rule while it
+        is on, queues every linked book for a comparison.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HardcoverSyncSettings" }
+      responses:
+        "200":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverSyncSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /hardcover/sync/run:
+    post:
+      tags: [hardcover]
+      operationId: runHardcoverSync
+      summary: Compare every linked book and send pending changes now
+      description: |
+        Whatever the push timing. Hardcover changes arrive with a refresh
+        (`POST /hardcover/refresh`), which also compares the books whose
+        Hardcover entry changed. 409 when no token is set or the sync is off.
+      responses:
+        "202":
+          description: Queued (or the one already queued)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "409":
+          description: No Hardcover token, or the sync is turned off
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /hardcover/sync/preview:
+    post:
+      tags: [hardcover]
+      operationId: previewHardcoverSync
+      summary: What a sync would do under these rules (changes nothing)
+      description: |
+        Compares every linked book with the cached Hardcover data under the
+        given rules (or the stored ones when the body is empty). Asks
+        Hardcover nothing and works while the sync is off.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HardcoverSyncSettings" }
+      responses:
+        "200":
+          description: OK, by book title
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverSyncChange" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /hardcover/sync/log:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverSyncLog
+      summary: What the sync did, newest first
+      parameters:
+        - name: before
+          in: query
+          required: false
+          description: Only entries with a smaller id (paging)
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverSyncLogEntry" }
+
+  /hardcover/sync/conflicts:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverSyncConflicts
+      summary: Conflicts waiting for a decision (rule "ask")
+      description: |
+        Each book with conflicts is also a review item of kind
+        `hardcover.conflict` with actions `keepLibrary` and `keepHardcover`
+        (resolve with `POST /review/{itemId}/resolve`).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverSyncConflict" }
+
+  /hardcover/sync/one-sided:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverOneSided
+      summary: Books on only one side (each list only when its rule is "list")
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 2000, default: 500 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hardcoverOnly, libraryOnly]
+                properties:
+                  hardcoverOnly:
+                    description: On Hardcover shelves, not in the library
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverOneSidedBook" }
+                  libraryOnly:
+                    description: In the library, not linked to Hardcover
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverOneSidedBook" }
+
   # ---- library views (feat/library) ----
   /library/counts:
     get:
@@ -1509,7 +1682,7 @@ components:
       type: object
       required: [what]
       properties:
-        what: { type: string, enum: [status, lists, userBooks, matches] }
+        what: { type: string, enum: [status, lists, userBooks, matches, sync] }
         listIds:
           type: array
           items: { type: integer, format: int64 }
@@ -1517,3 +1690,100 @@ components:
           description: Library books whose match changed (what = matches)
           type: array
           items: { type: integer, format: int64 }
+
+    # ---- hardcover two-way sync (feat/hc-sync) ----
+    HardcoverSyncDirection:
+      description: "both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)"
+      type: string
+    HardcoverSyncSettings:
+      description: |
+        The two-way sync rules. Fields compared per book: status, progress,
+        rating, started and finished dates. Library "unread" and "want to
+        read" are one status; Hardcover "paused" counts as reading.
+      type: object
+      required: [enabled, status, progress, rating, dates, lists, statusFromHardcover, conflicts, push, batchMinutes, addToHardcover, hardcoverOnly, libraryOnly]
+      properties:
+        enabled: { type: boolean, description: "Master switch. Off: nothing is pushed or pulled." }
+        status: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        progress: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        rating: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        dates: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        lists: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        statusFromHardcover:
+          type: string
+          enum: [all, readOnly]
+          description: Which Hardcover statuses are taken over (readOnly = only "read")
+        conflicts:
+          type: string
+          description: "What wins when both sides changed a field since the last sync: newest | hardcover | library | ask"
+        push:
+          type: string
+          enum: [instant, batched, manual]
+          description: When library changes go to Hardcover (instant = about 15 s later, edits combined)
+        batchMinutes: { type: integer, minimum: 5, maximum: 1440 }
+        addToHardcover: { type: boolean, description: "Linked books not on a Hardcover shelf are added (as want-to-read, or with their status here)" }
+        hardcoverOnly:
+          type: string
+          enum: [list, ignore]
+          description: Books on Hardcover shelves but not in the library
+        libraryOnly:
+          type: string
+          enum: [list, ignore]
+          description: Library books not linked to Hardcover
+    HardcoverSyncStatus:
+      type: object
+      required: [settings, queued, retrying, conflicts, linked, hardcoverOnly, libraryOnly]
+      properties:
+        settings: { $ref: "#/components/schemas/HardcoverSyncSettings" }
+        queued: { type: integer, description: Books waiting to be compared or pushed }
+        retrying: { type: integer, description: Of those, after a failed push }
+        lastError: { type: string, description: The latest push error still being retried }
+        conflicts: { type: integer, description: Books with conflicts waiting for a decision }
+        linked: { type: integer, description: Library books linked to Hardcover }
+        hardcoverOnly: { type: integer }
+        libraryOnly: { type: integer }
+        requestsLeft: { type: integer, description: "Hardcover requests left today, if known" }
+    HardcoverSyncField:
+      description: "status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants)"
+      type: string
+    HardcoverSyncChange:
+      description: One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none.
+      type: object
+      required: [bookId, hardcoverBookId, title, field, direction, from, to, outcome]
+      properties:
+        bookId: { type: integer, format: int64 }
+        hardcoverBookId: { type: integer, format: int64 }
+        title: { type: string }
+        field: { $ref: "#/components/schemas/HardcoverSyncField" }
+        direction: { type: string, enum: [toHardcover, fromHardcover, none] }
+        from: { type: string, description: "The receiving side's value before" }
+        to: { type: string, description: "Its value after" }
+        outcome: { type: string, description: "planned | done | failed | skipped | conflict" }
+        message: { type: string }
+    HardcoverSyncLogEntry:
+      type: object
+      required: [id, at, change]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        change: { $ref: "#/components/schemas/HardcoverSyncChange" }
+    HardcoverSyncConflict:
+      type: object
+      required: [bookId, title, field, libraryValue, hardcoverValue, detectedAt]
+      properties:
+        bookId: { type: integer, format: int64 }
+        title: { type: string }
+        field: { $ref: "#/components/schemas/HardcoverSyncField" }
+        libraryValue: { type: string }
+        hardcoverValue: { type: string }
+        detectedAt: { type: string, format: date-time }
+    HardcoverOneSidedBook:
+      type: object
+      required: [title, authors, status]
+      properties:
+        bookId: { type: integer, format: int64, description: Library book (library-only) }
+        hardcoverBookId: { type: integer, format: int64, description: Hardcover book (Hardcover-only) }
+        title: { type: string }
+        authors: { type: string }
+        status: { type: string, description: Reading status on that side }
+        match: { type: string, description: "Library-only: matching state (none, rejected, review, pending)" }

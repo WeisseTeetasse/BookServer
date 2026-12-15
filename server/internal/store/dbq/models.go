@@ -127,6 +127,47 @@ type HcSearchCache struct {
 	FetchedAt time.Time
 }
 
+type HcSyncBase struct {
+	BookID     int64
+	HcBookID   int64
+	Status     sql.NullString
+	Progress   sql.NullString
+	Rating     sql.NullString
+	StartedOn  sql.NullString
+	FinishedOn sql.NullString
+	SyncedAt   time.Time
+}
+
+type HcSyncConflict struct {
+	BookID         int64
+	Field          string
+	LibraryValue   sql.NullString
+	HardcoverValue sql.NullString
+	DetectedAt     time.Time
+}
+
+type HcSyncLog struct {
+	ID        int64
+	At        time.Time
+	BookID    sql.NullInt64
+	HcBookID  sql.NullInt64
+	Title     string
+	Field     string
+	Direction string
+	OldValue  sql.NullString
+	NewValue  sql.NullString
+	Outcome   string
+	Message   string
+}
+
+type HcSyncQueue struct {
+	BookID    int64
+	QueuedAt  time.Time
+	NextAt    time.Time
+	Attempts  int64
+	LastError sql.NullString
+}
+
 type HcUserBook struct {
 	HcBookID        int64
 	UserBookID      int64
@@ -139,6 +180,8 @@ type HcUserBook struct {
 	DateAdded       sql.NullTime
 	RemoteUpdatedAt sql.NullTime
 	FetchedAt       time.Time
+	ReadID          sql.NullInt64
+	EditionPages    sql.NullInt64
 }
 
 type Job struct {
@@ -160,6 +203,12 @@ type Pref struct {
 	Key       string
 	Value     string
 	UpdatedAt time.Time
+}
+
+type ReadingChange struct {
+	BookID    int64
+	Field     string
+	ChangedAt time.Time
 }
 
 type ReadingState struct {

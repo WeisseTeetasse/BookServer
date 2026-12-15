@@ -41,16 +41,16 @@ const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $offs
 
 const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset: Int!) {
   user_books(where: {user_id: {_eq: $uid}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
-    id book_id status_id rating date_added updated_at
-    user_book_reads(order_by: {id: desc}, limit: 3) { started_at finished_at progress progress_pages }
+    id book_id status_id rating date_added updated_at edition { pages }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
 
 // Only statuses changed since a time (the quick 30-minute sync).
 const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $offset: Int!) {
   user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
-    id book_id status_id rating date_added updated_at
-    user_book_reads(order_by: {id: desc}, limit: 3) { started_at finished_at progress progress_pages }
+    id book_id status_id rating date_added updated_at edition { pages }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
 
@@ -134,6 +134,8 @@ type UserBook struct {
 	FinishedAt    *time.Time
 	DateAdded     *time.Time
 	UpdatedAt     *time.Time
+	ReadID        int64 // the read the dates and progress come from (0: none)
+	EditionPages  *int  // pages of that read's edition (else the user book's)
 }
 
 // Hardcover status ids.
@@ -256,20 +258,7 @@ func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, 
 	var all []UserBook
 	for offset := 0; ; offset += pageSize {
 		var out struct {
-			UserBooks []struct {
-				ID        flexInt   `json:"id"`
-				BookID    flexInt   `json:"book_id"`
-				StatusID  flexInt   `json:"status_id"`
-				Rating    *flexNum  `json:"rating"`
-				DateAdded *flexTime `json:"date_added"`
-				UpdatedAt *flexTime `json:"updated_at"`
-				Reads     []struct {
-					StartedAt     *flexTime `json:"started_at"`
-					FinishedAt    *flexTime `json:"finished_at"`
-					Progress      *flexNum  `json:"progress"`
-					ProgressPages *flexNum  `json:"progress_pages"`
-				} `json:"user_book_reads"`
-			} `json:"user_books"`
+			UserBooks []rawUserBook `json:"user_books"`
 		}
 		vars := map[string]any{"uid": userID, "limit": pageSize, "offset": offset}
 		op, q := "BookServerUserBooks", qUserBooks
@@ -281,41 +270,9 @@ func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, 
 			return nil, err
 		}
 		for _, r := range out.UserBooks {
-			status, ok := statusByID[int(r.StatusID)]
-			if !ok {
-				continue
+			if ub, ok := r.userBook(); ok {
+				all = append(all, ub)
 			}
-			ub := UserBook{
-				ID: int64(r.ID), BookID: int64(r.BookID), Status: status,
-				Rating: r.Rating.ptr(), DateAdded: r.DateAdded.ptr(), UpdatedAt: r.UpdatedAt.ptr(),
-			}
-			if ub.Rating != nil && *ub.Rating <= 0 {
-				ub.Rating = nil // 0 means "no rating"
-			}
-			if len(r.Reads) > 0 {
-				// The newest read, unless an older one is still open.
-				rd := r.Reads[0]
-				for _, x := range r.Reads {
-					if x.FinishedAt.ptr() == nil {
-						rd = x
-						break
-					}
-				}
-				ub.StartedAt, ub.FinishedAt = rd.StartedAt.ptr(), rd.FinishedAt.ptr()
-				if p := rd.Progress.ptr(); p != nil {
-					v := *p
-					if v > 1 { // Hardcover reports percent
-						v /= 100
-					}
-					v = min(max(v, 0), 1)
-					ub.Progress = &v
-				}
-				if p := rd.ProgressPages.ptr(); p != nil {
-					n := int(*p)
-					ub.ProgressPages = &n
-				}
-			}
-			all = append(all, ub)
 		}
 		if progress != nil {
 			progress(len(all))
@@ -691,4 +648,231 @@ func dedupe(in []string) []string {
 		}
 	}
 	return out
+}
+
+// ---- user books: decoding shared by the list and single fetches ----
+
+type rawUserBook struct {
+	ID        flexInt   `json:"id"`
+	BookID    flexInt   `json:"book_id"`
+	StatusID  flexInt   `json:"status_id"`
+	Rating    *flexNum  `json:"rating"`
+	DateAdded *flexTime `json:"date_added"`
+	UpdatedAt *flexTime `json:"updated_at"`
+	Edition   *struct {
+		Pages *flexNum `json:"pages"`
+	} `json:"edition"`
+	Reads []struct {
+		ID            flexInt   `json:"id"`
+		StartedAt     *flexTime `json:"started_at"`
+		FinishedAt    *flexTime `json:"finished_at"`
+		Progress      *flexNum  `json:"progress"`
+		ProgressPages *flexNum  `json:"progress_pages"`
+		Edition       *struct {
+			Pages *flexNum `json:"pages"`
+		} `json:"edition"`
+	} `json:"user_book_reads"`
+}
+
+func (r rawUserBook) userBook() (UserBook, bool) {
+	status, ok := statusByID[int(r.StatusID)]
+	if !ok {
+		return UserBook{}, false
+	}
+	ub := UserBook{
+		ID: int64(r.ID), BookID: int64(r.BookID), Status: status,
+		Rating: r.Rating.ptr(), DateAdded: r.DateAdded.ptr(), UpdatedAt: r.UpdatedAt.ptr(),
+	}
+	if ub.Rating != nil && *ub.Rating <= 0 {
+		ub.Rating = nil // 0 means "no rating"
+	}
+	pages := func(p *flexNum) *int {
+		if v := p.ptr(); v != nil && *v > 0 {
+			n := int(*v)
+			return &n
+		}
+		return nil
+	}
+	if r.Edition != nil {
+		ub.EditionPages = pages(r.Edition.Pages)
+	}
+	if len(r.Reads) > 0 {
+		// The newest read, unless an older one is still open.
+		rd := r.Reads[0]
+		for _, x := range r.Reads {
+			if x.FinishedAt.ptr() == nil {
+				rd = x
+				break
+			}
+		}
+		ub.ReadID = int64(rd.ID)
+		ub.StartedAt, ub.FinishedAt = rd.StartedAt.ptr(), rd.FinishedAt.ptr()
+		if p := rd.Progress.ptr(); p != nil {
+			v := *p
+			if v > 1 { // Hardcover reports percent
+				v /= 100
+			}
+			v = min(max(v, 0), 1)
+			ub.Progress = &v
+		}
+		ub.ProgressPages = pages(rd.ProgressPages)
+		if rd.Edition != nil {
+			if p := pages(rd.Edition.Pages); p != nil {
+				ub.EditionPages = p
+			}
+		}
+	}
+	return ub, true
+}
+
+// ---- writes (two-way sync) ----
+//
+// Checked live on the test account (2026-12-15):
+//   - Setting status 2 (reading) creates a read started today; status 3
+//     (read) finishes the open read today with progress 100.
+//   - A read's progress is computed from progress_pages and the edition's
+//     page count; setting progress directly is ignored.
+//   - Changing a read bumps user_books.updated_at, so the quick sync sees it.
+//   - rating: null clears the rating.
+
+const qUserBookByID = `query BookServerUserBook($id: Int!) {
+  user_books(where: {id: {_eq: $id}}) {
+    id book_id status_id rating date_added updated_at edition { pages }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+  }
+}`
+
+const qUserBookByBook = `query BookServerUserBookByBook($uid: Int!, $bookId: Int!) {
+  user_books(where: {user_id: {_eq: $uid}, book_id: {_eq: $bookId}}) {
+    id book_id status_id rating date_added updated_at edition { pages }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+  }
+}`
+
+const mInsertUserBook = `mutation BookServerInsertUserBook($object: UserBookCreateInput!) {
+  insert_user_book(object: $object) { id error }
+}`
+
+const mUpdateUserBook = `mutation BookServerUpdateUserBook($id: Int!, $object: UserBookUpdateInput!) {
+  update_user_book(id: $id, object: $object) { id error }
+}`
+
+const mDeleteUserBook = `mutation BookServerDeleteUserBook($id: Int!) {
+  delete_user_book(id: $id) { id }
+}`
+
+const mInsertUserBookRead = `mutation BookServerInsertRead($ubId: Int!, $read: DatesReadInput!) {
+  insert_user_book_read(user_book_id: $ubId, user_book_read: $read) { id error }
+}`
+
+const mUpdateUserBookRead = `mutation BookServerUpdateRead($id: Int!, $read: DatesReadInput!) {
+  update_user_book_read(id: $id, object: $read) { id error }
+}`
+
+type writeResult struct {
+	ID    *flexInt `json:"id"`
+	Error *string  `json:"error"`
+}
+
+func (w writeResult) check(what string) (int64, error) {
+	if w.Error != nil && *w.Error != "" {
+		return 0, fmt.Errorf("hardcover: %s: %s", what, *w.Error)
+	}
+	if w.ID == nil {
+		return 0, nil
+	}
+	return int64(*w.ID), nil
+}
+
+// UserBook fetches one shelf entry by its id (found false if it is gone).
+func (c *Client) UserBook(ctx context.Context, id int64) (UserBook, bool, error) {
+	var out struct {
+		UserBooks []rawUserBook `json:"user_books"`
+	}
+	if err := c.Do(ctx, Background, "BookServerUserBook", qUserBookByID, map[string]any{"id": id}, &out); err != nil {
+		return UserBook{}, false, err
+	}
+	for _, r := range out.UserBooks {
+		ub, ok := r.userBook()
+		return ub, ok, nil
+	}
+	return UserBook{}, false, nil
+}
+
+// UserBookForBook fetches the user's shelf entry for a Hardcover book.
+func (c *Client) UserBookForBook(ctx context.Context, userID, bookID int64) (UserBook, bool, error) {
+	var out struct {
+		UserBooks []rawUserBook `json:"user_books"`
+	}
+	if err := c.Do(ctx, Background, "BookServerUserBookByBook", qUserBookByBook,
+		map[string]any{"uid": userID, "bookId": bookID}, &out); err != nil {
+		return UserBook{}, false, err
+	}
+	for _, r := range out.UserBooks {
+		ub, ok := r.userBook()
+		return ub, ok, nil
+	}
+	return UserBook{}, false, nil
+}
+
+// InsertUserBook puts a book on the user's shelf. object holds
+// UserBookCreateInput fields besides book_id (status_id, rating, ...).
+func (c *Client) InsertUserBook(ctx context.Context, bookID int64, object map[string]any) (int64, error) {
+	obj := map[string]any{"book_id": bookID}
+	for k, v := range object {
+		obj[k] = v
+	}
+	var out struct {
+		R writeResult `json:"insert_user_book"`
+	}
+	if err := c.Do(ctx, Background, "BookServerInsertUserBook", mInsertUserBook, map[string]any{"object": obj}, &out); err != nil {
+		return 0, err
+	}
+	return out.R.check("add book")
+}
+
+// UpdateUserBook changes UserBookUpdateInput fields (status_id, rating, ...).
+func (c *Client) UpdateUserBook(ctx context.Context, id int64, object map[string]any) error {
+	var out struct {
+		R writeResult `json:"update_user_book"`
+	}
+	if err := c.Do(ctx, Background, "BookServerUpdateUserBook", mUpdateUserBook, map[string]any{"id": id, "object": object}, &out); err != nil {
+		return err
+	}
+	_, err := out.R.check("update book")
+	return err
+}
+
+// DeleteUserBook removes a book from the user's shelves (with its reads).
+func (c *Client) DeleteUserBook(ctx context.Context, id int64) error {
+	var out struct {
+		R struct {
+			ID *flexInt `json:"id"`
+		} `json:"delete_user_book"`
+	}
+	return c.Do(ctx, Background, "BookServerDeleteUserBook", mDeleteUserBook, map[string]any{"id": id}, &out)
+}
+
+// InsertUserBookRead adds a read (DatesReadInput: started_at, finished_at
+// as YYYY-MM-DD, progress_pages, edition_id).
+func (c *Client) InsertUserBookRead(ctx context.Context, userBookID int64, read map[string]any) (int64, error) {
+	var out struct {
+		R writeResult `json:"insert_user_book_read"`
+	}
+	if err := c.Do(ctx, Background, "BookServerInsertRead", mInsertUserBookRead, map[string]any{"ubId": userBookID, "read": read}, &out); err != nil {
+		return 0, err
+	}
+	return out.R.check("add read")
+}
+
+// UpdateUserBookRead changes a read.
+func (c *Client) UpdateUserBookRead(ctx context.Context, readID int64, read map[string]any) error {
+	var out struct {
+		R writeResult `json:"update_user_book_read"`
+	}
+	if err := c.Do(ctx, Background, "BookServerUpdateRead", mUpdateUserBookRead, map[string]any{"id": readID, "read": read}, &out); err != nil {
+		return err
+	}
+	_, err := out.R.check("update read")
+	return err
 }

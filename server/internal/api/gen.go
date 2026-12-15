@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -66,6 +67,7 @@ const (
 	Lists     HardcoverEventWhat = "lists"
 	Matches   HardcoverEventWhat = "matches"
 	Status    HardcoverEventWhat = "status"
+	Sync      HardcoverEventWhat = "sync"
 	UserBooks HardcoverEventWhat = "userBooks"
 )
 
@@ -77,6 +79,8 @@ func (e HardcoverEventWhat) Valid() bool {
 	case Matches:
 		return true
 	case Status:
+		return true
+	case Sync:
 		return true
 	case UserBooks:
 		return true
@@ -136,6 +140,102 @@ func (e HardcoverReadingStatus) Valid() bool {
 	case HardcoverReadingStatusReading:
 		return true
 	case HardcoverReadingStatusWant:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverSyncChangeDirection.
+const (
+	HardcoverSyncChangeDirectionFromHardcover HardcoverSyncChangeDirection = "fromHardcover"
+	HardcoverSyncChangeDirectionNone          HardcoverSyncChangeDirection = "none"
+	HardcoverSyncChangeDirectionToHardcover   HardcoverSyncChangeDirection = "toHardcover"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverSyncChangeDirection enum.
+func (e HardcoverSyncChangeDirection) Valid() bool {
+	switch e {
+	case HardcoverSyncChangeDirectionFromHardcover:
+		return true
+	case HardcoverSyncChangeDirectionNone:
+		return true
+	case HardcoverSyncChangeDirectionToHardcover:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverSyncSettingsHardcoverOnly.
+const (
+	HardcoverSyncSettingsHardcoverOnlyIgnore HardcoverSyncSettingsHardcoverOnly = "ignore"
+	HardcoverSyncSettingsHardcoverOnlyList   HardcoverSyncSettingsHardcoverOnly = "list"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverSyncSettingsHardcoverOnly enum.
+func (e HardcoverSyncSettingsHardcoverOnly) Valid() bool {
+	switch e {
+	case HardcoverSyncSettingsHardcoverOnlyIgnore:
+		return true
+	case HardcoverSyncSettingsHardcoverOnlyList:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverSyncSettingsLibraryOnly.
+const (
+	HardcoverSyncSettingsLibraryOnlyIgnore HardcoverSyncSettingsLibraryOnly = "ignore"
+	HardcoverSyncSettingsLibraryOnlyList   HardcoverSyncSettingsLibraryOnly = "list"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverSyncSettingsLibraryOnly enum.
+func (e HardcoverSyncSettingsLibraryOnly) Valid() bool {
+	switch e {
+	case HardcoverSyncSettingsLibraryOnlyIgnore:
+		return true
+	case HardcoverSyncSettingsLibraryOnlyList:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverSyncSettingsPush.
+const (
+	Batched HardcoverSyncSettingsPush = "batched"
+	Instant HardcoverSyncSettingsPush = "instant"
+	Manual  HardcoverSyncSettingsPush = "manual"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverSyncSettingsPush enum.
+func (e HardcoverSyncSettingsPush) Valid() bool {
+	switch e {
+	case Batched:
+		return true
+	case Instant:
+		return true
+	case Manual:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverSyncSettingsStatusFromHardcover.
+const (
+	All      HardcoverSyncSettingsStatusFromHardcover = "all"
+	ReadOnly HardcoverSyncSettingsStatusFromHardcover = "readOnly"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverSyncSettingsStatusFromHardcover enum.
+func (e HardcoverSyncSettingsStatusFromHardcover) Valid() bool {
+	switch e {
+	case All:
+		return true
+	case ReadOnly:
 		return true
 	default:
 		return false
@@ -744,6 +844,24 @@ type HardcoverMetadataSettings struct {
 	Title MetadataFieldMode `json:"title"`
 }
 
+// HardcoverOneSidedBook defines model for HardcoverOneSidedBook.
+type HardcoverOneSidedBook struct {
+	Authors string `json:"authors"`
+
+	// BookId Library book (library-only)
+	BookId *int64 `json:"bookId,omitempty"`
+
+	// HardcoverBookId Hardcover book (Hardcover-only)
+	HardcoverBookId *int64 `json:"hardcoverBookId,omitempty"`
+
+	// Match Library-only: matching state (none, rejected, review, pending)
+	Match *string `json:"match,omitempty"`
+
+	// Status Reading status on that side
+	Status string `json:"status"`
+	Title  string `json:"title"`
+}
+
 // HardcoverQuota Hardcover's daily request allowance as last reported
 type HardcoverQuota struct {
 	DailyLimit     int        `json:"dailyLimit"`
@@ -772,6 +890,139 @@ type HardcoverStatus struct {
 	// TokenRejected Hardcover refused the token (wrong or expired; tokens last a year)
 	TokenRejected bool           `json:"tokenRejected"`
 	User          *HardcoverUser `json:"user,omitempty"`
+}
+
+// HardcoverSyncChange One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none.
+type HardcoverSyncChange struct {
+	BookId    int64                        `json:"bookId"`
+	Direction HardcoverSyncChangeDirection `json:"direction"`
+
+	// Field status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants)
+	Field HardcoverSyncField `json:"field"`
+
+	// From The receiving side's value before
+	From            string  `json:"from"`
+	HardcoverBookId int64   `json:"hardcoverBookId"`
+	Message         *string `json:"message,omitempty"`
+
+	// Outcome planned | done | failed | skipped | conflict
+	Outcome string `json:"outcome"`
+	Title   string `json:"title"`
+
+	// To Its value after
+	To string `json:"to"`
+}
+
+// HardcoverSyncChangeDirection defines model for HardcoverSyncChange.Direction.
+type HardcoverSyncChangeDirection string
+
+// HardcoverSyncConflict defines model for HardcoverSyncConflict.
+type HardcoverSyncConflict struct {
+	BookId     int64     `json:"bookId"`
+	DetectedAt time.Time `json:"detectedAt"`
+
+	// Field status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants)
+	Field          HardcoverSyncField `json:"field"`
+	HardcoverValue string             `json:"hardcoverValue"`
+	LibraryValue   string             `json:"libraryValue"`
+	Title          string             `json:"title"`
+}
+
+// HardcoverSyncDirection both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+type HardcoverSyncDirection = string
+
+// HardcoverSyncField status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants)
+type HardcoverSyncField = string
+
+// HardcoverSyncLogEntry defines model for HardcoverSyncLogEntry.
+type HardcoverSyncLogEntry struct {
+	At time.Time `json:"at"`
+
+	// Change One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none.
+	Change HardcoverSyncChange `json:"change"`
+	Id     int64               `json:"id"`
+}
+
+// HardcoverSyncSettings The two-way sync rules. Fields compared per book: status, progress,
+// rating, started and finished dates. Library "unread" and "want to
+// read" are one status; Hardcover "paused" counts as reading.
+type HardcoverSyncSettings struct {
+	// AddToHardcover Linked books not on a Hardcover shelf are added (as want-to-read, or with their status here)
+	AddToHardcover bool `json:"addToHardcover"`
+	BatchMinutes   int  `json:"batchMinutes"`
+
+	// Conflicts What wins when both sides changed a field since the last sync: newest | hardcover | library | ask
+	Conflicts string `json:"conflicts"`
+
+	// Dates both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+	Dates HardcoverSyncDirection `json:"dates"`
+
+	// Enabled Master switch. Off: nothing is pushed or pulled.
+	Enabled bool `json:"enabled"`
+
+	// HardcoverOnly Books on Hardcover shelves but not in the library
+	HardcoverOnly HardcoverSyncSettingsHardcoverOnly `json:"hardcoverOnly"`
+
+	// LibraryOnly Library books not linked to Hardcover
+	LibraryOnly HardcoverSyncSettingsLibraryOnly `json:"libraryOnly"`
+
+	// Lists both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+	Lists HardcoverSyncDirection `json:"lists"`
+
+	// Progress both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+	Progress HardcoverSyncDirection `json:"progress"`
+
+	// Push When library changes go to Hardcover (instant = about 15 s later, edits combined)
+	Push HardcoverSyncSettingsPush `json:"push"`
+
+	// Rating both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+	Rating HardcoverSyncDirection `json:"rating"`
+
+	// Status both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants)
+	Status HardcoverSyncDirection `json:"status"`
+
+	// StatusFromHardcover Which Hardcover statuses are taken over (readOnly = only "read")
+	StatusFromHardcover HardcoverSyncSettingsStatusFromHardcover `json:"statusFromHardcover"`
+}
+
+// HardcoverSyncSettingsHardcoverOnly Books on Hardcover shelves but not in the library
+type HardcoverSyncSettingsHardcoverOnly string
+
+// HardcoverSyncSettingsLibraryOnly Library books not linked to Hardcover
+type HardcoverSyncSettingsLibraryOnly string
+
+// HardcoverSyncSettingsPush When library changes go to Hardcover (instant = about 15 s later, edits combined)
+type HardcoverSyncSettingsPush string
+
+// HardcoverSyncSettingsStatusFromHardcover Which Hardcover statuses are taken over (readOnly = only "read")
+type HardcoverSyncSettingsStatusFromHardcover string
+
+// HardcoverSyncStatus defines model for HardcoverSyncStatus.
+type HardcoverSyncStatus struct {
+	// Conflicts Books with conflicts waiting for a decision
+	Conflicts     int `json:"conflicts"`
+	HardcoverOnly int `json:"hardcoverOnly"`
+
+	// LastError The latest push error still being retried
+	LastError   *string `json:"lastError,omitempty"`
+	LibraryOnly int     `json:"libraryOnly"`
+
+	// Linked Library books linked to Hardcover
+	Linked int `json:"linked"`
+
+	// Queued Books waiting to be compared or pushed
+	Queued int `json:"queued"`
+
+	// RequestsLeft Hardcover requests left today, if known
+	RequestsLeft *int `json:"requestsLeft,omitempty"`
+
+	// Retrying Of those
+	Retrying int `json:"retrying"`
+
+	// Settings The two-way sync rules. Fields compared per book: status, progress,
+	// rating, started and finished dates. Library "unread" and "want to
+	// read" are one status; Hardcover "paused" counts as reading.
+	Settings HardcoverSyncSettings `json:"settings"`
 }
 
 // HardcoverUser defines model for HardcoverUser.
@@ -1099,6 +1350,18 @@ type SearchHardcoverParams struct {
 	Page *int   `form:"page,omitempty" json:"page,omitempty"`
 }
 
+// ListHardcoverSyncLogParams defines parameters for ListHardcoverSyncLog.
+type ListHardcoverSyncLogParams struct {
+	// Before Only entries with a smaller id (paging)
+	Before *int64 `form:"before,omitempty" json:"before,omitempty"`
+	Limit  *int   `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// ListHardcoverOneSidedParams defines parameters for ListHardcoverOneSided.
+type ListHardcoverOneSidedParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
 // SetHardcoverTokenJSONBody defines body for SetHardcoverToken for application/json ContentType.
 type SetHardcoverTokenJSONBody struct {
 	// Token With or without the "Bearer " prefix
@@ -1176,6 +1439,12 @@ type SetHardcoverMatchJSONRequestBody SetHardcoverMatchJSONBody
 
 // SetHardcoverMetadataSettingsJSONRequestBody defines body for SetHardcoverMetadataSettings for application/json ContentType.
 type SetHardcoverMetadataSettingsJSONRequestBody = HardcoverMetadataSettings
+
+// PreviewHardcoverSyncJSONRequestBody defines body for PreviewHardcoverSync for application/json ContentType.
+type PreviewHardcoverSyncJSONRequestBody = HardcoverSyncSettings
+
+// SetHardcoverSyncSettingsJSONRequestBody defines body for SetHardcoverSyncSettings for application/json ContentType.
+type SetHardcoverSyncSettingsJSONRequestBody = HardcoverSyncSettings
 
 // SetHardcoverTokenJSONRequestBody defines body for SetHardcoverToken for application/json ContentType.
 type SetHardcoverTokenJSONRequestBody SetHardcoverTokenJSONBody
@@ -1440,6 +1709,30 @@ type ServerInterface interface {
 	// SearchHardcover Search Hardcover books (an ISBN looks up that edition)
 	// (GET /hardcover/search)
 	SearchHardcover(w http.ResponseWriter, r *http.Request, params SearchHardcoverParams)
+	// GetHardcoverSync Two-way sync state, rules and counts
+	// (GET /hardcover/sync)
+	GetHardcoverSync(w http.ResponseWriter, r *http.Request)
+	// ListHardcoverSyncConflicts Conflicts waiting for a decision (rule "ask")
+	// (GET /hardcover/sync/conflicts)
+	ListHardcoverSyncConflicts(w http.ResponseWriter, r *http.Request)
+	// ListHardcoverSyncLog What the sync did, newest first
+	// (GET /hardcover/sync/log)
+	ListHardcoverSyncLog(w http.ResponseWriter, r *http.Request, params ListHardcoverSyncLogParams)
+	// ListHardcoverOneSided Books on only one side (each list only when its rule is "list")
+	// (GET /hardcover/sync/one-sided)
+	ListHardcoverOneSided(w http.ResponseWriter, r *http.Request, params ListHardcoverOneSidedParams)
+	// PreviewHardcoverSync What a sync would do under these rules (changes nothing)
+	// (POST /hardcover/sync/preview)
+	PreviewHardcoverSync(w http.ResponseWriter, r *http.Request)
+	// RunHardcoverSync Compare every linked book and send pending changes now
+	// (POST /hardcover/sync/run)
+	RunHardcoverSync(w http.ResponseWriter, r *http.Request)
+	// GetHardcoverSyncSettings The two-way sync rules
+	// (GET /hardcover/sync/settings)
+	GetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request)
+	// SetHardcoverSyncSettings Change the two-way sync rules
+	// (PUT /hardcover/sync/settings)
+	SetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request)
 	// DeleteHardcoverToken Forget the Hardcover token
 	// (DELETE /hardcover/token)
 	DeleteHardcoverToken(w http.ResponseWriter, r *http.Request)
@@ -2057,6 +2350,169 @@ func (siw *ServerInterfaceWrapper) SearchHardcover(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SearchHardcover(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverSync operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverSync(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverSync(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverSyncConflicts operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverSyncConflicts(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverSyncConflicts(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverSyncLog operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverSyncLog(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListHardcoverSyncLogParams
+
+	// ------------- Optional query parameter "before" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "before", r.URL.Query(), &params.Before, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "before"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "before", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverSyncLog(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverOneSided operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverOneSided(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListHardcoverOneSidedParams
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverOneSided(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PreviewHardcoverSync operation middleware
+func (siw *ServerInterfaceWrapper) PreviewHardcoverSync(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PreviewHardcoverSync(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunHardcoverSync operation middleware
+func (siw *ServerInterfaceWrapper) RunHardcoverSync(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunHardcoverSync(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverSyncSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverSyncSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetHardcoverSyncSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetHardcoverSyncSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2689,6 +3145,14 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/metadata", wrapper.GetHardcoverMetadataSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/metadata", wrapper.SetHardcoverMetadataSettings)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/books/{bookId}/metadata", wrapper.SetBookMetadataSource)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/sync", wrapper.GetHardcoverSync)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/sync/settings", wrapper.GetHardcoverSyncSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/sync/settings", wrapper.SetHardcoverSyncSettings)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/hardcover/sync/run", wrapper.RunHardcoverSync)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/hardcover/sync/preview", wrapper.PreviewHardcoverSync)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/sync/log", wrapper.ListHardcoverSyncLog)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/sync/conflicts", wrapper.ListHardcoverSyncConflicts)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/sync/one-sided", wrapper.ListHardcoverOneSided)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/counts", wrapper.GetLibraryCounts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors", wrapper.ListAuthors)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors/{authorId}", wrapper.GetAuthor)
@@ -3325,6 +3789,232 @@ func (response SearchHardcover502JSONResponse) VisitSearchHardcoverResponse(w ht
 	return err
 }
 
+type GetHardcoverSyncRequestObject struct {
+}
+
+type GetHardcoverSyncResponseObject interface {
+	VisitGetHardcoverSyncResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverSync200JSONResponse HardcoverSyncStatus
+
+func (response GetHardcoverSync200JSONResponse) VisitGetHardcoverSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverSyncConflictsRequestObject struct {
+}
+
+type ListHardcoverSyncConflictsResponseObject interface {
+	VisitListHardcoverSyncConflictsResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverSyncConflicts200JSONResponse struct {
+	Items []HardcoverSyncConflict `json:"items"`
+}
+
+func (response ListHardcoverSyncConflicts200JSONResponse) VisitListHardcoverSyncConflictsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverSyncLogRequestObject struct {
+	Params ListHardcoverSyncLogParams
+}
+
+type ListHardcoverSyncLogResponseObject interface {
+	VisitListHardcoverSyncLogResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverSyncLog200JSONResponse struct {
+	Items []HardcoverSyncLogEntry `json:"items"`
+}
+
+func (response ListHardcoverSyncLog200JSONResponse) VisitListHardcoverSyncLogResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverOneSidedRequestObject struct {
+	Params ListHardcoverOneSidedParams
+}
+
+type ListHardcoverOneSidedResponseObject interface {
+	VisitListHardcoverOneSidedResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverOneSided200JSONResponse struct {
+	// HardcoverOnly On Hardcover shelves, not in the library
+	HardcoverOnly []HardcoverOneSidedBook `json:"hardcoverOnly"`
+
+	// LibraryOnly In the library, not linked to Hardcover
+	LibraryOnly []HardcoverOneSidedBook `json:"libraryOnly"`
+}
+
+func (response ListHardcoverOneSided200JSONResponse) VisitListHardcoverOneSidedResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewHardcoverSyncRequestObject struct {
+	Body *PreviewHardcoverSyncJSONRequestBody
+}
+
+type PreviewHardcoverSyncResponseObject interface {
+	VisitPreviewHardcoverSyncResponse(w http.ResponseWriter) error
+}
+
+type PreviewHardcoverSync200JSONResponse struct {
+	Items []HardcoverSyncChange `json:"items"`
+}
+
+func (response PreviewHardcoverSync200JSONResponse) VisitPreviewHardcoverSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PreviewHardcoverSync400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response PreviewHardcoverSync400JSONResponse) VisitPreviewHardcoverSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunHardcoverSyncRequestObject struct {
+}
+
+type RunHardcoverSyncResponseObject interface {
+	VisitRunHardcoverSyncResponse(w http.ResponseWriter) error
+}
+
+type RunHardcoverSync202JSONResponse Job
+
+func (response RunHardcoverSync202JSONResponse) VisitRunHardcoverSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunHardcoverSync409JSONResponse Error
+
+func (response RunHardcoverSync409JSONResponse) VisitRunHardcoverSyncResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverSyncSettingsRequestObject struct {
+}
+
+type GetHardcoverSyncSettingsResponseObject interface {
+	VisitGetHardcoverSyncSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverSyncSettings200JSONResponse HardcoverSyncSettings
+
+func (response GetHardcoverSyncSettings200JSONResponse) VisitGetHardcoverSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverSyncSettingsRequestObject struct {
+	Body *SetHardcoverSyncSettingsJSONRequestBody
+}
+
+type SetHardcoverSyncSettingsResponseObject interface {
+	VisitSetHardcoverSyncSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetHardcoverSyncSettings200JSONResponse HardcoverSyncSettings
+
+func (response SetHardcoverSyncSettings200JSONResponse) VisitSetHardcoverSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverSyncSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetHardcoverSyncSettings400JSONResponse) VisitSetHardcoverSyncSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type DeleteHardcoverTokenRequestObject struct {
 }
 
@@ -3880,6 +4570,30 @@ type StrictServerInterface interface {
 	// SearchHardcover Search Hardcover books (an ISBN looks up that edition)
 	// (GET /hardcover/search)
 	SearchHardcover(ctx context.Context, request SearchHardcoverRequestObject) (SearchHardcoverResponseObject, error)
+	// GetHardcoverSync Two-way sync state, rules and counts
+	// (GET /hardcover/sync)
+	GetHardcoverSync(ctx context.Context, request GetHardcoverSyncRequestObject) (GetHardcoverSyncResponseObject, error)
+	// ListHardcoverSyncConflicts Conflicts waiting for a decision (rule "ask")
+	// (GET /hardcover/sync/conflicts)
+	ListHardcoverSyncConflicts(ctx context.Context, request ListHardcoverSyncConflictsRequestObject) (ListHardcoverSyncConflictsResponseObject, error)
+	// ListHardcoverSyncLog What the sync did, newest first
+	// (GET /hardcover/sync/log)
+	ListHardcoverSyncLog(ctx context.Context, request ListHardcoverSyncLogRequestObject) (ListHardcoverSyncLogResponseObject, error)
+	// ListHardcoverOneSided Books on only one side (each list only when its rule is "list")
+	// (GET /hardcover/sync/one-sided)
+	ListHardcoverOneSided(ctx context.Context, request ListHardcoverOneSidedRequestObject) (ListHardcoverOneSidedResponseObject, error)
+	// PreviewHardcoverSync What a sync would do under these rules (changes nothing)
+	// (POST /hardcover/sync/preview)
+	PreviewHardcoverSync(ctx context.Context, request PreviewHardcoverSyncRequestObject) (PreviewHardcoverSyncResponseObject, error)
+	// RunHardcoverSync Compare every linked book and send pending changes now
+	// (POST /hardcover/sync/run)
+	RunHardcoverSync(ctx context.Context, request RunHardcoverSyncRequestObject) (RunHardcoverSyncResponseObject, error)
+	// GetHardcoverSyncSettings The two-way sync rules
+	// (GET /hardcover/sync/settings)
+	GetHardcoverSyncSettings(ctx context.Context, request GetHardcoverSyncSettingsRequestObject) (GetHardcoverSyncSettingsResponseObject, error)
+	// SetHardcoverSyncSettings Change the two-way sync rules
+	// (PUT /hardcover/sync/settings)
+	SetHardcoverSyncSettings(ctx context.Context, request SetHardcoverSyncSettingsRequestObject) (SetHardcoverSyncSettingsResponseObject, error)
 	// DeleteHardcoverToken Forget the Hardcover token
 	// (DELETE /hardcover/token)
 	DeleteHardcoverToken(ctx context.Context, request DeleteHardcoverTokenRequestObject) (DeleteHardcoverTokenResponseObject, error)
@@ -4463,6 +5177,219 @@ func (sh *strictHandler) SearchHardcover(w http.ResponseWriter, r *http.Request,
 	}
 }
 
+// GetHardcoverSync operation middleware
+func (sh *strictHandler) GetHardcoverSync(w http.ResponseWriter, r *http.Request) {
+	var request GetHardcoverSyncRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverSync(ctx, request.(GetHardcoverSyncRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverSync")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverSyncResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverSyncResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverSyncConflicts operation middleware
+func (sh *strictHandler) ListHardcoverSyncConflicts(w http.ResponseWriter, r *http.Request) {
+	var request ListHardcoverSyncConflictsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverSyncConflicts(ctx, request.(ListHardcoverSyncConflictsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverSyncConflicts")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverSyncConflictsResponseObject); ok {
+		if err := validResponse.VisitListHardcoverSyncConflictsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverSyncLog operation middleware
+func (sh *strictHandler) ListHardcoverSyncLog(w http.ResponseWriter, r *http.Request, params ListHardcoverSyncLogParams) {
+	var request ListHardcoverSyncLogRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverSyncLog(ctx, request.(ListHardcoverSyncLogRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverSyncLog")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverSyncLogResponseObject); ok {
+		if err := validResponse.VisitListHardcoverSyncLogResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverOneSided operation middleware
+func (sh *strictHandler) ListHardcoverOneSided(w http.ResponseWriter, r *http.Request, params ListHardcoverOneSidedParams) {
+	var request ListHardcoverOneSidedRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverOneSided(ctx, request.(ListHardcoverOneSidedRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverOneSided")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverOneSidedResponseObject); ok {
+		if err := validResponse.VisitListHardcoverOneSidedResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PreviewHardcoverSync operation middleware
+func (sh *strictHandler) PreviewHardcoverSync(w http.ResponseWriter, r *http.Request) {
+	var request PreviewHardcoverSyncRequestObject
+
+	var body PreviewHardcoverSyncJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.PreviewHardcoverSync(ctx, request.(PreviewHardcoverSyncRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PreviewHardcoverSync")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PreviewHardcoverSyncResponseObject); ok {
+		if err := validResponse.VisitPreviewHardcoverSyncResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunHardcoverSync operation middleware
+func (sh *strictHandler) RunHardcoverSync(w http.ResponseWriter, r *http.Request) {
+	var request RunHardcoverSyncRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunHardcoverSync(ctx, request.(RunHardcoverSyncRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunHardcoverSync")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunHardcoverSyncResponseObject); ok {
+		if err := validResponse.VisitRunHardcoverSyncResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverSyncSettings operation middleware
+func (sh *strictHandler) GetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetHardcoverSyncSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverSyncSettings(ctx, request.(GetHardcoverSyncSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverSyncSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverSyncSettingsResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverSyncSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetHardcoverSyncSettings operation middleware
+func (sh *strictHandler) SetHardcoverSyncSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetHardcoverSyncSettingsRequestObject
+
+	var body SetHardcoverSyncSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetHardcoverSyncSettings(ctx, request.(SetHardcoverSyncSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetHardcoverSyncSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetHardcoverSyncSettingsResponseObject); ok {
+		if err := validResponse.VisitSetHardcoverSyncSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // DeleteHardcoverToken operation middleware
 func (sh *strictHandler) DeleteHardcoverToken(w http.ResponseWriter, r *http.Request) {
 	var request DeleteHardcoverTokenRequestObject
@@ -4911,145 +5838,175 @@ func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, par
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
+	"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",
+	"x4Ncf7r+/wMA",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

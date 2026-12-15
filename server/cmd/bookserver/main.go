@@ -102,6 +102,7 @@ func run(cfg config.Config) error {
 	srv.Hardcover.DataDir = paths.Root
 	srv.Hardcover.Review = srv.Review
 	srv.Review.Register(hardcover.ReviewKind, srv.Hardcover.ReviewQueueKind())
+	srv.Review.Register(hardcover.KindConflict, srv.Hardcover.ConflictKind()) // two-way sync conflicts
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err
 	}
