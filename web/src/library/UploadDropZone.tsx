@@ -1,40 +1,19 @@
-// Drop EPUBs anywhere in the window. Files go to the server in the
-// background; a small card shows the upload until the import job takes
-// over in the job tray.
-import { useEffect } from "react";
-import { useQueryClient } from "@tanstack/react-query";
-import { isBookFile, setDragDepth, uploadBooks, useUploads, useWindowFileDrag } from "../api/library";
+// Drop EPUBs (or whole folders) anywhere in the window. Sending is the
+// import feature's useUploadBooks; a small card shows the bytes going up
+// until the import job takes over in the job tray.
+import { useEffect, useState } from "react";
+import { filesFromDrop, useUploadBooks } from "../api/uploads";
+import { useUploads } from "../state/uploads";
+import { isBookFile, setDragDepth, useWindowFileDrag } from "../api/library";
 import { Icon } from "./icons";
 import "./library.css";
 
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
-/** Collects files from a drop, including from dropped folders. */
-async function filesFrom(dt: DataTransfer): Promise<File[]> {
-  const entries = Array.from(dt.items ?? [])
-    .map((i) => (i.kind === "file" ? i.webkitGetAsEntry?.() : null))
-    .filter((e): e is FileSystemEntry => !!e);
-  if (entries.length === 0) return Array.from(dt.files);
-  const out: File[] = [];
-  const walk = async (e: FileSystemEntry): Promise<void> => {
-    if (e.isFile) {
-      out.push(await new Promise<File>((res, rej) => (e as FileSystemFileEntry).file(res, rej)));
-    } else if (e.isDirectory) {
-      const reader = (e as FileSystemDirectoryEntry).createReader();
-      for (;;) {
-        const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
-        if (batch.length === 0) break;
-        for (const c of batch) await walk(c);
-      }
-    }
-  };
-  for (const e of entries) await walk(e);
-  return out;
-}
-
 export function UploadDropZone() {
-  const qc = useQueryClient();
+  const upload = useUploadBooks();
   const dragging = useWindowFileDrag();
+  const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const enter = (e: DragEvent) => hasFiles(e) && setDragDepth((d) => d + 1);
@@ -48,9 +27,9 @@ export function UploadDropZone() {
       if (!hasFiles(e) || !e.dataTransfer) return;
       e.preventDefault();
       setDragDepth(() => 0);
-      const files = (await filesFrom(e.dataTransfer)).filter(isBookFile);
-      if (files.length) uploadBooks(qc, files);
-      else useUploads.getState().add({ id: -Date.now(), names: [], bytes: 0, sent: 0, state: "failed", error: "Only EPUB files can be added" });
+      const files = (await filesFromDrop(e.dataTransfer)).filter(isBookFile);
+      if (files.length) upload.mutate({ files });
+      else setNotice("Only EPUB files can be added.");
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);
@@ -62,7 +41,13 @@ export function UploadDropZone() {
       window.removeEventListener("dragover", over);
       window.removeEventListener("drop", drop);
     };
-  }, [qc]);
+  }, [upload.mutate]);
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = window.setTimeout(() => setNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [notice]);
 
   return (
     <>
@@ -75,33 +60,55 @@ export function UploadDropZone() {
           </div>
         </div>
       )}
-      <UploadCards />
+      <UploadCards notice={notice} onDismissNotice={() => setNotice(null)} />
     </>
   );
 }
 
-function UploadCards() {
+/** Uploads still sending, plus ones that failed. Sent ones leave after a moment. */
+function UploadCards({ notice, onDismissNotice }: { notice: string | null; onDismissNotice: () => void }) {
   const uploads = useUploads((s) => s.uploads);
-  const dismiss = useUploads((s) => s.dismiss);
-  if (uploads.length === 0) return null;
+  const remove = useUploads((s) => s.remove);
+
+  useEffect(() => {
+    const done = uploads.filter((u) => u.state === "sent" || u.state === "aborted");
+    if (!done.length) return;
+    const t = window.setTimeout(() => done.forEach((u) => remove(u.id)), 3500);
+    return () => window.clearTimeout(t);
+  }, [uploads, remove]);
+
+  if (uploads.length === 0 && !notice) return null;
   return (
     <div className="upcards">
+      {notice && (
+        <div className="upcard failed" role="status">
+          <Icon name="alert" size={18} />
+          <div className="upcard-t">
+            <b>Nothing to add</b>
+            <small>{notice}</small>
+          </div>
+          <button type="button" onClick={onDismissNotice} aria-label="Dismiss">
+            <Icon name="x" size={14} stroke={2.3} />
+          </button>
+        </div>
+      )}
       {uploads.map((u) => {
-        const label = u.names.length === 1 ? u.names[0] : `${u.names.length} books`;
-        const pct = u.bytes ? Math.round((u.sent / u.bytes) * 100) : 0;
+        const pct = u.total ? Math.round((u.loaded / u.total) * 100) : 0;
+        const failed = u.state === "failed";
         return (
-          <div key={u.id} className={`upcard ${u.state}`} role="status">
-            <Icon name={u.state === "failed" ? "alert" : u.state === "done" ? "check" : "upload"} size={18} />
+          <div key={u.id} className={`upcard ${failed ? "failed" : u.state === "sent" ? "done" : "sending"}`} role="status">
+            <Icon name={failed ? "alert" : u.state === "sent" ? "check" : "upload"} size={18} />
             <div className="upcard-t">
               <b>
-                {u.state === "sending" && `Sending ${label}`}
-                {u.state === "done" && `${label} received`}
-                {u.state === "failed" && (u.names.length ? `Could not send ${label}` : "Nothing to add")}
+                {u.state === "sending" && `Sending ${u.label}`}
+                {u.state === "sent" && `${u.label} received`}
+                {u.state === "aborted" && `Stopped sending ${u.label}`}
+                {failed && `Could not send ${u.label}`}
               </b>
               <small>
                 {u.state === "sending" && `${pct} %`}
-                {u.state === "done" && "Importing in the background"}
-                {u.state === "failed" && u.error}
+                {u.state === "sent" && "Importing in the background"}
+                {failed && u.error}
               </small>
               {u.state === "sending" && (
                 <span className="upcard-bar">
@@ -110,7 +117,7 @@ function UploadCards() {
               )}
             </div>
             {u.state !== "sending" && (
-              <button type="button" onClick={() => dismiss(u.id)} aria-label="Dismiss">
+              <button type="button" onClick={() => remove(u.id)} aria-label="Dismiss">
                 <Icon name="x" size={14} stroke={2.3} />
               </button>
             )}

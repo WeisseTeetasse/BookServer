@@ -10,11 +10,9 @@ import {
   useQueryClient,
   type QueryClient,
 } from "@tanstack/react-query";
-import { create } from "zustand";
-import { API_ORIGIN, api, unwrap, type Book, type BookPage, type BookSummary, type Job } from "./client";
+import { api, unwrap, type Book, type BookPage, type BookSummary } from "./client";
 import type { components } from "./schema";
 import { keys } from "./keys";
-import { upsertJob } from "./events";
 
 export type ReadingStatus = components["schemas"]["ReadingStatus"];
 export type AuthorSummary = components["schemas"]["AuthorSummary"];
@@ -207,74 +205,12 @@ export function useUpdateReading(id: number) {
 }
 
 // ---- uploads ----
-// The browser sends the files to POST /api/uploads (owned by the import
-// feature). Upload progress is the browser's own; once the server has the
-// files it answers with the import job, which the job tray then follows.
-
-export type Upload = {
-  id: number;
-  names: string[];
-  bytes: number;
-  sent: number;
-  state: "sending" | "done" | "failed";
-  error?: string;
-  job?: Job;
-};
-
-type UploadState = {
-  uploads: Upload[];
-  set: (id: number, u: Partial<Upload>) => void;
-  add: (u: Upload) => void;
-  dismiss: (id: number) => void;
-};
-
-export const useUploads = create<UploadState>((set) => ({
-  uploads: [],
-  set: (id, u) => set((s) => ({ uploads: s.uploads.map((x) => (x.id === id ? { ...x, ...u } : x)) })),
-  add: (u) => set((s) => ({ uploads: [...s.uploads, u] })),
-  dismiss: (id) => set((s) => ({ uploads: s.uploads.filter((x) => x.id !== id) })),
-}));
-
-let uploadSeq = 0;
+// Sending files is the import feature's (api/uploads.ts, state/uploads.ts).
+// Here only: which files count as books, and whether files are being
+// dragged over the window.
 
 export function isBookFile(f: File) {
   return /\.(epub|kepub)$/i.test(f.name) || f.type === "application/epub+zip";
-}
-
-/** Sends files to the server in the background. Returns at once. */
-export function uploadBooks(qc: QueryClient, files: File[]) {
-  if (files.length === 0) return;
-  const id = ++uploadSeq;
-  const bytes = files.reduce((s, f) => s + f.size, 0);
-  const store = useUploads.getState();
-  store.add({ id, names: files.map((f) => f.name), bytes, sent: 0, state: "sending" });
-
-  const form = new FormData();
-  files.forEach((f) => form.append("files", f, f.name));
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", `${API_ORIGIN}/api/uploads`);
-  xhr.upload.onprogress = (e) => useUploads.getState().set(id, { sent: e.loaded });
-  xhr.onload = () => {
-    let body: unknown;
-    try {
-      body = JSON.parse(xhr.responseText);
-    } catch {
-      body = undefined;
-    }
-    if (xhr.status >= 200 && xhr.status < 300 && body && typeof body === "object" && "id" in body) {
-      const job = body as Job;
-      upsertJob(qc, job);
-      useUploads.getState().set(id, { state: "done", sent: bytes, job });
-      window.setTimeout(() => useUploads.getState().dismiss(id), 4000);
-    } else {
-      const msg =
-        (body as { error?: string } | undefined)?.error ??
-        (xhr.status === 404 ? "The server cannot import books yet" : `${xhr.status} ${xhr.statusText}`);
-      useUploads.getState().set(id, { state: "failed", error: msg });
-    }
-  };
-  xhr.onerror = () => useUploads.getState().set(id, { state: "failed", error: "Could not reach the server" });
-  xhr.send(form);
 }
 
 /** True while the window is being dragged over with files. */

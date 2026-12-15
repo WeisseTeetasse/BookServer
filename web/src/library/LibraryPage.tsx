@@ -3,10 +3,9 @@
 // forward work and every view can be linked to.
 import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useUploadBooks } from "../api/uploads";
 import {
   isBookFile,
-  uploadBooks,
   useAuthors,
   useLibraryCounts,
   useSeriesList,
@@ -288,7 +287,7 @@ export function SeriesMeter({ read, total }: { read: number; total: number }) {
 
 /** Opens the file picker; the files go to the server in the background. */
 export function AddBooksButton() {
-  const qc = useQueryClient();
+  const upload = useUploadBooks();
   const input = useRef<HTMLInputElement>(null);
   return (
     <>
@@ -303,7 +302,8 @@ export function AddBooksButton() {
         multiple
         hidden
         onChange={(e) => {
-          uploadBooks(qc, Array.from(e.target.files ?? []).filter(isBookFile));
+          const files = Array.from(e.target.files ?? []).filter(isBookFile);
+          if (files.length) upload.mutate({ files });
           e.target.value = "";
         }}
       />
