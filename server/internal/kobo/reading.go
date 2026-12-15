@@ -186,7 +186,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 			lu.Status = ptr("read")
 		}
 	case "Reading":
-		if cur != "reading" && (statusChanged || cur == "unread" || cur == "want") {
+		if cur != "reading" && (statusChanged || cur == "want") {
 			lu.Status = ptr("reading")
 		}
 		if r.ProgressPercent != nil && (cur == "reading" || lu.Status != nil) {
@@ -197,7 +197,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		}
 	case "ReadyToRead":
 		if statusChanged && (cur == "reading" || cur == "read") {
-			lu.Status = ptr("unread") // marked unread on the Kobo
+			lu.Status = ptr("want") // marked unread on the Kobo
 		}
 	}
 	if lu.Status == nil && lu.Progress == nil {

@@ -107,7 +107,17 @@ Hardcover). `internal/review`: a feature registers its kind with
 `Queue.Added(ids...)`), and removes them with `review.RemoveTx` /
 `Queue.Resolved(ids...)`. Each kind keeps its details in its own tables.
 API: `GET /review`, `POST /review/{itemId}/resolve` `{action, choice?}`,
-event `review`. Web: `web/src/api/review.ts`.
+event `review`. Web: `web/src/api/review.ts`, the one-at-a-time screen at
+`/review` (`web/src/review/`), the "Review" entry with its count in the top
+bar (shown while something waits) and the `review` home widget.
+
+| Kind | Reason | Actions |
+|------|--------|---------|
+| `duplicate` | `sameIsbn`, `sameTitleAuthor` | `keepOld`, `replaceOld`, `keepBoth` |
+| `hardcover.match` | `uncertain`, `notFound` | `link` (choice = Hardcover book id), `noMatch` |
+
+A new kind needs a register call on the server and a view in
+`web/src/review/ReviewPage.tsx` (the page shows only kinds it knows).
 
 Web: `web/src/api/uploads.ts` (`useUploadBooks`, `uploadBooks` with byte
 progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`

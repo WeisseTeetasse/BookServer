@@ -32,10 +32,51 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
 
 - Confident matches are linked automatically; only uncertain ones go to the
   review queue.
-- Applying Hardcover metadata (cover, description, series, …) to library
-  books is not done here. It belongs to the Phase 2 metadata review chunk,
-  which builds on `hc_matches` and the cached `hc_books`.
+- Linked books show Hardcover's details (see "Metadata from Hardcover"
+  below, Phase 2 review chunk).
 - Sync every 30 minutes (quick), full every 6 hours.
+
+## Review queue
+
+Uncertain matches (`review`) and books with no plausible match (`none`)
+wait in the shared review queue as kind `hardcover.match` (reason
+`uncertain` or `notFound`). `matchOne` adds or removes the item in the same
+transaction as the `hc_matches` row, and `SetMatch` removes it, so the queue
+and the matches never disagree. Actions: `link` with `choice` = the
+Hardcover book id, or `noMatch`. Both go through `SetMatch` (state
+`confirmed` / `rejected`, which later runs keep). The web review screen is
+`/review` (`web/src/review/`).
+
+## Metadata from Hardcover
+
+`apply.go`. A linked book shows its Hardcover book's title, subtitle,
+authors, series and number, description, cover, page count and year, as
+`GET/PUT /api/hardcover/metadata` says per field:
+
+| Mode      | Meaning |
+|-----------|---------|
+| `replace` | Hardcover's value when it has one (default for every field) |
+| `fill`    | Hardcover's only when the file has none |
+| `off`     | always the file's |
+
+- The book file's own details are stored once in `book_metadata.file_values`
+  before anything is changed; the file's cover is copied to
+  `covers/<uuid>/file.jpg`. The EPUB itself is never changed.
+- `hardcover.metadata` jobs do the work: after a match job (for confident
+  matches), a few seconds after review decisions (batched), at start for
+  anything missed, and for every linked book when the settings change. Each
+  job first fetches the full details of the Hardcover books involved (one
+  request per 100 books); search results in the cache can lack page counts.
+- Unlinking (`noMatch`, or `PUT /hardcover/matches/{id}` with null) puts the
+  file's details and cover back and drops the `book_metadata` row.
+- `PUT /api/books/{id}/metadata {source: file|hardcover}` keeps one book on
+  its file's details while linked, or goes back to Hardcover's. `Book.metadataSource`
+  says which is shown; the book page offers the switch.
+- Hardcover's cover replaces the file's unless it is clearly smaller (under
+  3/4 of the height). Covers come from Hardcover's CDN, not the API, so they
+  do not count against the rate limit.
+- A year from Hardcover does not replace a fuller date of the same year from
+  the file.
 
 ## Where the ISBN comes from
 

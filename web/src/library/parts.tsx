@@ -9,8 +9,7 @@ export const STATUS: { key: ReadingStatus; label: string; icon: IconName }[] = [
   { key: "want", label: "Want to read", icon: "bookmark" },
   { key: "reading", label: "Reading", icon: "book" },
   { key: "read", label: "Finished", icon: "check" },
-  { key: "dnf", label: "Set aside", icon: "pause" },
-  { key: "unread", label: "Unread", icon: "circle" },
+  { key: "dnf", label: "DNF", icon: "pause" },
 ];
 export const statusLabel = (s: ReadingStatus) => STATUS.find((x) => x.key === s)?.label ?? s;
 
@@ -65,7 +64,7 @@ export const BookTile = memo(function BookTile({ book }: { book: BookSummary }) 
             <Icon name="check" size={12} stroke={3} />
           </span>
         )}
-        {book.status === "dnf" && <span className="flag">Set aside</span>}
+        {book.status === "dnf" && <span className="flag">DNF</span>}
         {book.status === "reading" && (
           <span className="pg" title={`${Math.round((book.progress ?? 0) * 100)} %`}>
             <i style={{ transform: `scaleX(${book.progress ?? 0})` }} />

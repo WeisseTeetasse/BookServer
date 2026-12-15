@@ -43,6 +43,10 @@ export function startEventStream(qc: QueryClient): () => void {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });
     });
     es.addEventListener("review", () => qc.invalidateQueries({ queryKey: keys.review }));
+    // Hardcover cache changed (matches, lists, statuses): refetch what is shown, but not searches.
+    es.addEventListener("hardcover", () =>
+      qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" }),
+    );
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {

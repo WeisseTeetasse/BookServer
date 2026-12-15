@@ -28,7 +28,7 @@ func (s *Server) GetLibraryCounts(ctx context.Context, req GetLibraryCountsReque
 	}
 	var out LibraryCounts
 	out.Total = total
-	out.Status.Unread, out.Status.Want, out.Status.Reading = by["unread"], by["want"], by["reading"]
+	out.Status.Want, out.Status.Reading = by["want"], by["reading"]
 	out.Status.Read, out.Status.Dnf = by["read"], by["dnf"]
 	return GetLibraryCounts200JSONResponse(out), nil
 }

@@ -206,7 +206,7 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 	if err != nil {
 		return nil, err
 	}
-	status := "unread"
+	status := "want"
 	if r.ReadingStatus.Valid {
 		status = r.ReadingStatus.String
 	}
@@ -226,6 +226,10 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 	}
 	if r.HardcoverID.Valid {
 		b.HardcoverId = &r.HardcoverID.Int64
+	}
+	if s.Hardcover != nil {
+		src := MetadataSource(s.Hardcover.MetadataSource(ctx, r.ID))
+		b.MetadataSource = &src
 	}
 	if r.SeriesID.Valid {
 		b.Series = &SeriesRef{Id: r.SeriesID.Int64, Name: r.SeriesName.String, Index: floatPtr(r.SeriesIndex)}

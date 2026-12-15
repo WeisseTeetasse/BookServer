@@ -252,7 +252,9 @@ export interface paths {
          *     `keepBoth` keeps both books; `keepOld` deletes the new book;
          *     `replaceOld` moves the new book's file onto the existing book
          *     (which keeps its metadata, cover, reading state and links) and
-         *     deletes the new book.
+         *     deletes the new book. For `hardcover.match`: `link` with `choice` =
+         *     the Hardcover book id links the book (and applies Hardcover's
+         *     details); `noMatch` says no Hardcover book fits.
          */
         post: operations["resolveReviewItem"];
         delete?: never;
@@ -491,6 +493,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hardcover/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which details of a linked book come from Hardcover */
+        get: operations["getHardcoverMetadataSettings"];
+        /**
+         * Change which details come from Hardcover
+         * @description Saves the settings and re-applies them to every linked book in a
+         *     background job (returned when one was started).
+         */
+        put: operations["setHardcoverMetadataSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/metadata": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Show a book with Hardcover's details or the file's own
+         * @description `file` puts back the details (and cover) the book file had and keeps
+         *     them, also when the book is linked; `hardcover` applies the linked
+         *     Hardcover book's details again. Runs as a background job.
+         */
+        put: operations["setBookMetadataSource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/counts": {
         parameters: {
             query?: never;
@@ -601,7 +649,7 @@ export interface paths {
          * Change reading status, progress or rating
          * @description Only the fields sent change. The server applies the rules: `read`
          *     sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
-         *     first time; going back to `unread` or `want` clears progress.
+         *     first time; going back to `want` clears progress and dates.
          *     Publishes a `library` event (`updated`) and returns the whole book.
          */
         patch: operations["updateReadingState"];
@@ -793,8 +841,12 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @enum {string} */
-        ReadingStatus: "unread" | "want" | "reading" | "read" | "dnf";
+        /**
+         * @description `want` is every book you have not started (Hardcover "Want to Read"),
+         *     `dnf` is "did not finish".
+         * @enum {string}
+         */
+        ReadingStatus: "want" | "reading" | "read" | "dnf";
         AuthorRef: {
             /** Format: int64 */
             id: number;
@@ -849,6 +901,7 @@ export interface components {
             pageCount?: number;
             /** Format: int64 */
             hardcoverId?: number;
+            metadataSource?: components["schemas"]["MetadataSource"];
             tags?: string[];
             files?: components["schemas"]["BookFile"][];
             /** Format: date-time */
@@ -906,7 +959,6 @@ export interface components {
             total: number;
             /** @description Count per reading status (every status is present) */
             status: {
-                unread: number;
                 want: number;
                 reading: number;
                 read: number;
@@ -976,7 +1028,7 @@ export interface components {
             kind: string;
             book: components["schemas"]["BookSummary"];
             otherBook?: components["schemas"]["BookSummary"];
-            /** @description Kind-specific, e.g. sameIsbn or sameTitleAuthor for duplicate */
+            /** @description Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match */
             reason?: string;
             /** @description What resolve accepts for this item, in the order to offer them */
             actions: string[];
@@ -1163,6 +1215,27 @@ export interface components {
             none: number;
             confirmed: number;
             rejected: number;
+        };
+        /**
+         * @description hardcover = details from the linked Hardcover book; file = the book file's own
+         * @enum {string}
+         */
+        MetadataSource: "file" | "hardcover";
+        /**
+         * @description replace = Hardcover's value wins when it has one; fill = only when the
+         *     file has none; off = always the file's.
+         * @enum {string}
+         */
+        MetadataFieldMode: "replace" | "fill" | "off";
+        HardcoverMetadataSettings: {
+            title: components["schemas"]["MetadataFieldMode"];
+            subtitle: components["schemas"]["MetadataFieldMode"];
+            authors: components["schemas"]["MetadataFieldMode"];
+            series: components["schemas"]["MetadataFieldMode"];
+            description: components["schemas"]["MetadataFieldMode"];
+            cover: components["schemas"]["MetadataFieldMode"];
+            pages: components["schemas"]["MetadataFieldMode"];
+            published: components["schemas"]["MetadataFieldMode"];
         };
         HardcoverMatchRun: {
             bookIds?: number[];
@@ -1990,6 +2063,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HardcoverMatch"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getHardcoverMetadataSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverMetadataSettings"];
+                };
+            };
+        };
+    };
+    setHardcoverMetadataSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HardcoverMetadataSettings"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverMetadataSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    setBookMetadataSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    source: components["schemas"]["MetadataSource"];
+                };
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
                 };
             };
             404: components["responses"]["NotFound"];

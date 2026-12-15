@@ -257,12 +257,50 @@ func (e LibraryEventAction) Valid() bool {
 	}
 }
 
+// Defines values for MetadataFieldMode.
+const (
+	Fill    MetadataFieldMode = "fill"
+	Off     MetadataFieldMode = "off"
+	Replace MetadataFieldMode = "replace"
+)
+
+// Valid indicates whether the value is a known member of the MetadataFieldMode enum.
+func (e MetadataFieldMode) Valid() bool {
+	switch e {
+	case Fill:
+		return true
+	case Off:
+		return true
+	case Replace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MetadataSource.
+const (
+	File      MetadataSource = "file"
+	Hardcover MetadataSource = "hardcover"
+)
+
+// Valid indicates whether the value is a known member of the MetadataSource enum.
+func (e MetadataSource) Valid() bool {
+	switch e {
+	case File:
+		return true
+	case Hardcover:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ReadingStatus.
 const (
 	ReadingStatusDnf     ReadingStatus = "dnf"
 	ReadingStatusRead    ReadingStatus = "read"
 	ReadingStatusReading ReadingStatus = "reading"
-	ReadingStatusUnread  ReadingStatus = "unread"
 	ReadingStatusWant    ReadingStatus = "want"
 )
 
@@ -274,8 +312,6 @@ func (e ReadingStatus) Valid() bool {
 	case ReadingStatusRead:
 		return true
 	case ReadingStatusReading:
-		return true
-	case ReadingStatusUnread:
 		return true
 	case ReadingStatusWant:
 		return true
@@ -453,21 +489,27 @@ type Book struct {
 	Id          int64       `json:"id"`
 	Isbn        *string     `json:"isbn,omitempty"`
 	Language    *string     `json:"language,omitempty"`
-	PageCount   *int        `json:"pageCount,omitempty"`
-	Progress    *float64    `json:"progress,omitempty"`
+
+	// MetadataSource hardcover = details from the linked Hardcover book; file = the book file's own
+	MetadataSource *MetadataSource `json:"metadataSource,omitempty"`
+	PageCount      *int            `json:"pageCount,omitempty"`
+	Progress       *float64        `json:"progress,omitempty"`
 
 	// PublishedDate YYYY, YYYY-MM or YYYY-MM-DD
-	PublishedDate *string            `json:"publishedDate,omitempty"`
-	Publisher     *string            `json:"publisher,omitempty"`
-	Rating        *float64           `json:"rating,omitempty"`
-	Series        *SeriesRef         `json:"series,omitempty"`
-	StartedAt     *time.Time         `json:"startedAt,omitempty"`
-	Status        ReadingStatus      `json:"status"`
-	Subtitle      *string            `json:"subtitle,omitempty"`
-	Tags          *[]string          `json:"tags,omitempty"`
-	Title         string             `json:"title"`
-	UpdatedAt     *time.Time         `json:"updatedAt,omitempty"`
-	Uuid          openapi_types.UUID `json:"uuid"`
+	PublishedDate *string    `json:"publishedDate,omitempty"`
+	Publisher     *string    `json:"publisher,omitempty"`
+	Rating        *float64   `json:"rating,omitempty"`
+	Series        *SeriesRef `json:"series,omitempty"`
+	StartedAt     *time.Time `json:"startedAt,omitempty"`
+
+	// Status `want` is every book you have not started (Hardcover "Want to Read"),
+	// `dnf` is "did not finish".
+	Status    ReadingStatus      `json:"status"`
+	Subtitle  *string            `json:"subtitle,omitempty"`
+	Tags      *[]string          `json:"tags,omitempty"`
+	Title     string             `json:"title"`
+	UpdatedAt *time.Time         `json:"updatedAt,omitempty"`
+	Uuid      openapi_types.UUID `json:"uuid"`
 }
 
 // BookFile defines model for BookFile.
@@ -503,14 +545,17 @@ type BookSummary struct {
 	CoverPalette *[]string `json:"coverPalette,omitempty"`
 
 	// CoverUrl Thumbnail URL; absent when the book has no cover. Add `size=full` for the original.
-	CoverUrl *string            `json:"coverUrl,omitempty"`
-	Id       int64              `json:"id"`
-	Progress *float64           `json:"progress,omitempty"`
-	Rating   *float64           `json:"rating,omitempty"`
-	Series   *SeriesRef         `json:"series,omitempty"`
-	Status   ReadingStatus      `json:"status"`
-	Title    string             `json:"title"`
-	Uuid     openapi_types.UUID `json:"uuid"`
+	CoverUrl *string    `json:"coverUrl,omitempty"`
+	Id       int64      `json:"id"`
+	Progress *float64   `json:"progress,omitempty"`
+	Rating   *float64   `json:"rating,omitempty"`
+	Series   *SeriesRef `json:"series,omitempty"`
+
+	// Status `want` is every book you have not started (Hardcover "Want to Read"),
+	// `dnf` is "did not finish".
+	Status ReadingStatus      `json:"status"`
+	Title  string             `json:"title"`
+	Uuid   openapi_types.UUID `json:"uuid"`
 }
 
 // CoverRef defines model for CoverRef.
@@ -682,6 +727,41 @@ type HardcoverMatchRun struct {
 // the user; none = nothing plausible found; confirmed / rejected = the
 // user decided.
 type HardcoverMatchState string
+
+// HardcoverMetadataSettings defines model for HardcoverMetadataSettings.
+type HardcoverMetadataSettings struct {
+	// Authors replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Authors MetadataFieldMode `json:"authors"`
+
+	// Cover replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Cover MetadataFieldMode `json:"cover"`
+
+	// Description replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Description MetadataFieldMode `json:"description"`
+
+	// Pages replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Pages MetadataFieldMode `json:"pages"`
+
+	// Published replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Published MetadataFieldMode `json:"published"`
+
+	// Series replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Series MetadataFieldMode `json:"series"`
+
+	// Subtitle replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Subtitle MetadataFieldMode `json:"subtitle"`
+
+	// Title replace = Hardcover's value wins when it has one; fill = only when the
+	// file has none; off = always the file's.
+	Title MetadataFieldMode `json:"title"`
+}
 
 // HardcoverQuota Hardcover's daily request allowance as last reported
 type HardcoverQuota struct {
@@ -915,7 +995,6 @@ type LibraryCounts struct {
 		Dnf     int `json:"dnf"`
 		Read    int `json:"read"`
 		Reading int `json:"reading"`
-		Unread  int `json:"unread"`
 		Want    int `json:"want"`
 	} `json:"status"`
 	Total int `json:"total"`
@@ -929,6 +1008,13 @@ type LibraryEvent struct {
 
 // LibraryEventAction defines model for LibraryEvent.Action.
 type LibraryEventAction string
+
+// MetadataFieldMode replace = Hardcover's value wins when it has one; fill = only when the
+// file has none; off = always the file's.
+type MetadataFieldMode string
+
+// MetadataSource hardcover = details from the linked Hardcover book; file = the book file's own
+type MetadataSource string
 
 // Pref defines model for Pref.
 type Pref struct {
@@ -947,11 +1033,15 @@ type ReadingStateUpdate struct {
 	Progress *float64 `json:"progress,omitempty"`
 
 	// Rating Half steps; 0 clears the rating
-	Rating *float64       `json:"rating,omitempty"`
+	Rating *float64 `json:"rating,omitempty"`
+
+	// Status `want` is every book you have not started (Hardcover "Want to Read"),
+	// `dnf` is "did not finish".
 	Status *ReadingStatus `json:"status,omitempty"`
 }
 
-// ReadingStatus defines model for ReadingStatus.
+// ReadingStatus `want` is every book you have not started (Hardcover "Want to Read"),
+// `dnf` is "did not finish".
 type ReadingStatus string
 
 // ResyncEvent event: resync. Missed events cannot be replayed; refetch everything shown.
@@ -982,7 +1072,7 @@ type ReviewItem struct {
 	// OtherBook What a grid or list needs; kept small on purpose.
 	OtherBook *BookSummary `json:"otherBook,omitempty"`
 
-	// Reason Kind-specific, e.g. sameIsbn or sameTitleAuthor for duplicate
+	// Reason Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match
 	Reason *string `json:"reason,omitempty"`
 }
 
@@ -1082,6 +1172,12 @@ type ListBooksParamsSort string
 // ListBooksParamsOrder defines parameters for ListBooks.
 type ListBooksParamsOrder string
 
+// SetBookMetadataSourceJSONBody defines body for SetBookMetadataSource for application/json ContentType.
+type SetBookMetadataSourceJSONBody struct {
+	// Source hardcover = details from the linked Hardcover book; file = the book file's own
+	Source MetadataSource `json:"source"`
+}
+
 // ListHardcoverMatchesParams defines parameters for ListHardcoverMatches.
 type ListHardcoverMatchesParams struct {
 	// State Comma separated states; default `review`
@@ -1175,6 +1271,9 @@ type UploadBooksParams struct {
 // UploadBooksParamsDuplicates defines parameters for UploadBooks.
 type UploadBooksParamsDuplicates string
 
+// SetBookMetadataSourceJSONRequestBody defines body for SetBookMetadataSource for application/json ContentType.
+type SetBookMetadataSourceJSONRequestBody SetBookMetadataSourceJSONBody
+
 // UpdateReadingStateJSONRequestBody defines body for UpdateReadingState for application/json ContentType.
 type UpdateReadingStateJSONRequestBody = ReadingStateUpdate
 
@@ -1183,6 +1282,9 @@ type RunHardcoverMatchJSONRequestBody = HardcoverMatchRun
 
 // SetHardcoverMatchJSONRequestBody defines body for SetHardcoverMatch for application/json ContentType.
 type SetHardcoverMatchJSONRequestBody SetHardcoverMatchJSONBody
+
+// SetHardcoverMetadataSettingsJSONRequestBody defines body for SetHardcoverMetadataSettings for application/json ContentType.
+type SetHardcoverMetadataSettingsJSONRequestBody = HardcoverMetadataSettings
 
 // SetHardcoverTokenJSONRequestBody defines body for SetHardcoverToken for application/json ContentType.
 type SetHardcoverTokenJSONRequestBody SetHardcoverTokenJSONBody
@@ -1443,6 +1545,9 @@ type ServerInterface interface {
 
 	// (GET /books/{bookId})
 	GetBook(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// SetBookMetadataSource Show a book with Hardcover's details or the file's own
+	// (PUT /books/{bookId}/metadata)
+	SetBookMetadataSource(w http.ResponseWriter, r *http.Request, bookId BookId)
 	// UpdateReadingState Change reading status, progress or rating
 	// (PATCH /books/{bookId}/reading)
 	UpdateReadingState(w http.ResponseWriter, r *http.Request, bookId BookId)
@@ -1470,6 +1575,12 @@ type ServerInterface interface {
 	// SetHardcoverMatch Decide a match by hand
 	// (PUT /hardcover/matches/{bookId})
 	SetHardcoverMatch(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// GetHardcoverMetadataSettings Which details of a linked book come from Hardcover
+	// (GET /hardcover/metadata)
+	GetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request)
+	// SetHardcoverMetadataSettings Change which details come from Hardcover
+	// (PUT /hardcover/metadata)
+	SetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request)
 	// RefreshHardcover Sync lists, statuses and ratings from Hardcover now
 	// (POST /hardcover/refresh)
 	RefreshHardcover(w http.ResponseWriter, r *http.Request)
@@ -1778,6 +1889,32 @@ func (siw *ServerInterfaceWrapper) GetBook(w http.ResponseWriter, r *http.Reques
 	handler.ServeHTTP(w, r)
 }
 
+// SetBookMetadataSource operation middleware
+func (siw *ServerInterfaceWrapper) SetBookMetadataSource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bookId" -------------
+	var bookId BookId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bookId", r.PathValue("bookId"), &bookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetBookMetadataSource(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UpdateReadingState operation middleware
 func (siw *ServerInterfaceWrapper) UpdateReadingState(w http.ResponseWriter, r *http.Request) {
 
@@ -2000,6 +2137,34 @@ func (siw *ServerInterfaceWrapper) SetHardcoverMatch(w http.ResponseWriter, r *h
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetHardcoverMatch(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverMetadataSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverMetadataSettings(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetHardcoverMetadataSettings operation middleware
+func (siw *ServerInterfaceWrapper) SetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetHardcoverMetadataSettings(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2823,6 +2988,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/hardcover/matches", wrapper.RunHardcoverMatch)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/matches/{bookId}", wrapper.GetHardcoverMatch)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/matches/{bookId}", wrapper.SetHardcoverMatch)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/metadata", wrapper.GetHardcoverMetadataSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/metadata", wrapper.SetHardcoverMetadataSettings)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/books/{bookId}/metadata", wrapper.SetBookMetadataSource)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/counts", wrapper.GetLibraryCounts)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors", wrapper.ListAuthors)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/authors/{authorId}", wrapper.GetAuthor)
@@ -2953,6 +3121,43 @@ func (response GetBook200JSONResponse) VisitGetBookResponse(w http.ResponseWrite
 type GetBook404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response GetBook404JSONResponse) VisitGetBookResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBookMetadataSourceRequestObject struct {
+	BookId BookId `json:"bookId"`
+	Body   *SetBookMetadataSourceJSONRequestBody
+}
+
+type SetBookMetadataSourceResponseObject interface {
+	VisitSetBookMetadataSourceResponse(w http.ResponseWriter) error
+}
+
+type SetBookMetadataSource202JSONResponse Job
+
+func (response SetBookMetadataSource202JSONResponse) VisitSetBookMetadataSourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetBookMetadataSource404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetBookMetadataSource404JSONResponse) VisitSetBookMetadataSourceResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -3277,6 +3482,63 @@ func (response SetHardcoverMatch404JSONResponse) VisitSetHardcoverMatchResponse(
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverMetadataSettingsRequestObject struct {
+}
+
+type GetHardcoverMetadataSettingsResponseObject interface {
+	VisitGetHardcoverMetadataSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverMetadataSettings200JSONResponse HardcoverMetadataSettings
+
+func (response GetHardcoverMetadataSettings200JSONResponse) VisitGetHardcoverMetadataSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverMetadataSettingsRequestObject struct {
+	Body *SetHardcoverMetadataSettingsJSONRequestBody
+}
+
+type SetHardcoverMetadataSettingsResponseObject interface {
+	VisitSetHardcoverMetadataSettingsResponse(w http.ResponseWriter) error
+}
+
+type SetHardcoverMetadataSettings200JSONResponse HardcoverMetadataSettings
+
+func (response SetHardcoverMetadataSettings200JSONResponse) VisitSetHardcoverMetadataSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverMetadataSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetHardcoverMetadataSettings400JSONResponse) VisitSetHardcoverMetadataSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -4069,6 +4331,9 @@ type StrictServerInterface interface {
 
 	// (GET /books/{bookId})
 	GetBook(ctx context.Context, request GetBookRequestObject) (GetBookResponseObject, error)
+	// SetBookMetadataSource Show a book with Hardcover's details or the file's own
+	// (PUT /books/{bookId}/metadata)
+	SetBookMetadataSource(ctx context.Context, request SetBookMetadataSourceRequestObject) (SetBookMetadataSourceResponseObject, error)
 	// UpdateReadingState Change reading status, progress or rating
 	// (PATCH /books/{bookId}/reading)
 	UpdateReadingState(ctx context.Context, request UpdateReadingStateRequestObject) (UpdateReadingStateResponseObject, error)
@@ -4096,6 +4361,12 @@ type StrictServerInterface interface {
 	// SetHardcoverMatch Decide a match by hand
 	// (PUT /hardcover/matches/{bookId})
 	SetHardcoverMatch(ctx context.Context, request SetHardcoverMatchRequestObject) (SetHardcoverMatchResponseObject, error)
+	// GetHardcoverMetadataSettings Which details of a linked book come from Hardcover
+	// (GET /hardcover/metadata)
+	GetHardcoverMetadataSettings(ctx context.Context, request GetHardcoverMetadataSettingsRequestObject) (GetHardcoverMetadataSettingsResponseObject, error)
+	// SetHardcoverMetadataSettings Change which details come from Hardcover
+	// (PUT /hardcover/metadata)
+	SetHardcoverMetadataSettings(ctx context.Context, request SetHardcoverMetadataSettingsRequestObject) (SetHardcoverMetadataSettingsResponseObject, error)
 	// RefreshHardcover Sync lists, statuses and ratings from Hardcover now
 	// (POST /hardcover/refresh)
 	RefreshHardcover(ctx context.Context, request RefreshHardcoverRequestObject) (RefreshHardcoverResponseObject, error)
@@ -4312,6 +4583,39 @@ func (sh *strictHandler) GetBook(w http.ResponseWriter, r *http.Request, bookId 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBookResponseObject); ok {
 		if err := validResponse.VisitGetBookResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetBookMetadataSource operation middleware
+func (sh *strictHandler) SetBookMetadataSource(w http.ResponseWriter, r *http.Request, bookId BookId) {
+	var request SetBookMetadataSourceRequestObject
+
+	request.BookId = bookId
+
+	var body SetBookMetadataSourceJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetBookMetadataSource(ctx, request.(SetBookMetadataSourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetBookMetadataSource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetBookMetadataSourceResponseObject); ok {
+		if err := validResponse.VisitSetBookMetadataSourceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4561,6 +4865,61 @@ func (sh *strictHandler) SetHardcoverMatch(w http.ResponseWriter, r *http.Reques
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetHardcoverMatchResponseObject); ok {
 		if err := validResponse.VisitSetHardcoverMatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverMetadataSettings operation middleware
+func (sh *strictHandler) GetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request) {
+	var request GetHardcoverMetadataSettingsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverMetadataSettings(ctx, request.(GetHardcoverMetadataSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverMetadataSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverMetadataSettingsResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverMetadataSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetHardcoverMetadataSettings operation middleware
+func (sh *strictHandler) SetHardcoverMetadataSettings(w http.ResponseWriter, r *http.Request) {
+	var request SetHardcoverMetadataSettingsRequestObject
+
+	var body SetHardcoverMetadataSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetHardcoverMetadataSettings(ctx, request.(SetHardcoverMetadataSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetHardcoverMetadataSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetHardcoverMetadataSettingsResponseObject); ok {
+		if err := validResponse.VisitSetHardcoverMetadataSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -5271,157 +5630,166 @@ func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, par
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"fmmyzls/Ygzk7v3d/xsA",
+	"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",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

@@ -338,7 +338,9 @@ paths:
         `keepBoth` keeps both books; `keepOld` deletes the new book;
         `replaceOld` moves the new book's file onto the existing book
         (which keeps its metadata, cover, reading state and links) and
-        deletes the new book.
+        deletes the new book. For `hardcover.match`: `link` with `choice` =
+        the Hardcover book id links the book (and applies Hardcover's
+        details); `noMatch` says no Hardcover book fits.
       requestBody:
         required: true
         content:
@@ -685,6 +687,68 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  # ---- Hardcover metadata on library books (feat/review) ----
+  /hardcover/metadata:
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverMetadataSettings
+      summary: Which details of a linked book come from Hardcover
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverMetadataSettings" }
+    put:
+      tags: [hardcover]
+      operationId: setHardcoverMetadataSettings
+      summary: Change which details come from Hardcover
+      description: |
+        Saves the settings and re-applies them to every linked book in a
+        background job (returned when one was started).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HardcoverMetadataSettings" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverMetadataSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /books/{bookId}/metadata:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    put:
+      tags: [hardcover]
+      operationId: setBookMetadataSource
+      summary: Show a book with Hardcover's details or the file's own
+      description: |
+        `file` puts back the details (and cover) the book file had and keeps
+        them, also when the book is linked; `hardcover` applies the linked
+        Hardcover book's details again. Runs as a background job.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source]
+              properties:
+                source: { $ref: "#/components/schemas/MetadataSource" }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   # ---- library views (feat/library) ----
   /library/counts:
     get:
@@ -817,7 +881,7 @@ paths:
       description: |
         Only the fields sent change. The server applies the rules: `read`
         sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
-        first time; going back to `unread` or `want` clears progress.
+        first time; going back to `want` clears progress and dates.
         Publishes a `library` event (`updated`) and returns the whole book.
       requestBody:
         required: true
@@ -1059,7 +1123,10 @@ components:
 
     ReadingStatus:
       type: string
-      enum: [unread, want, reading, read, dnf]
+      description: |
+        `want` is every book you have not started (Hardcover "Want to Read"),
+        `dnf` is "did not finish".
+      enum: [want, reading, read, dnf]
 
     AuthorRef:
       type: object
@@ -1122,6 +1189,8 @@ components:
             isbn: { type: string }
             pageCount: { type: integer }
             hardcoverId: { type: integer, format: int64 }
+            metadataSource:
+              $ref: "#/components/schemas/MetadataSource"
             tags:
               type: array
               items: { type: string }
@@ -1197,9 +1266,8 @@ components:
         status:
           type: object
           description: Count per reading status (every status is present)
-          required: [unread, want, reading, read, dnf]
+          required: [want, reading, read, dnf]
           properties:
-            unread: { type: integer }
             want: { type: integer }
             reading: { type: integer }
             read: { type: integer }
@@ -1283,7 +1351,9 @@ components:
         book: { $ref: "#/components/schemas/BookSummary" }
         otherBook:
           $ref: "#/components/schemas/BookSummary"
-        reason: { type: string, description: "Kind-specific, e.g. sameIsbn or sameTitleAuthor for duplicate" }
+        reason:
+          type: string
+          description: "Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match"
         actions:
           type: array
           items: { type: string }
@@ -1482,6 +1552,32 @@ components:
         none: { type: integer }
         confirmed: { type: integer }
         rejected: { type: integer }
+
+    # ---- Hardcover metadata (feat/review) ----
+    MetadataSource:
+      type: string
+      enum: [file, hardcover]
+      description: hardcover = details from the linked Hardcover book; file = the book file's own
+
+    MetadataFieldMode:
+      type: string
+      enum: [replace, fill, off]
+      description: |
+        replace = Hardcover's value wins when it has one; fill = only when the
+        file has none; off = always the file's.
+
+    HardcoverMetadataSettings:
+      type: object
+      required: [title, subtitle, authors, series, description, cover, pages, published]
+      properties:
+        title: { $ref: "#/components/schemas/MetadataFieldMode" }
+        subtitle: { $ref: "#/components/schemas/MetadataFieldMode" }
+        authors: { $ref: "#/components/schemas/MetadataFieldMode" }
+        series: { $ref: "#/components/schemas/MetadataFieldMode" }
+        description: { $ref: "#/components/schemas/MetadataFieldMode" }
+        cover: { $ref: "#/components/schemas/MetadataFieldMode" }
+        pages: { $ref: "#/components/schemas/MetadataFieldMode" }
+        published: { $ref: "#/components/schemas/MetadataFieldMode" }
 
     HardcoverMatchRun:
       type: object

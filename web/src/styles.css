@@ -176,3 +176,11 @@ a.card:hover { transform: translateY(-2px); box-shadow: 0 2px 4px rgba(60,50,30,
 .ring-live { animation: spin 2.4s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+/* Review count in the top bar (feat/review). */
+.nav-count {
+  display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: -2px; border-radius: 99px;
+  background: var(--warn); color: #fff; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.nav a.active .nav-count { background: var(--paper); color: var(--ink); }
+@media (max-width: 900px) { .nav a .nav-count { display: inline-grid; } }

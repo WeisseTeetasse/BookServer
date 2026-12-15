@@ -47,7 +47,7 @@ type KepubStatus struct {
 	Error        string
 }
 
-// Reading is the book's row in reading_states ("unread" when it has none).
+// Reading is the book's row in reading_states ("want" when it has none).
 type Reading struct {
 	Status     string
 	Progress   sql.NullFloat64
@@ -80,7 +80,7 @@ func (s *Store) loadBookMeta(ctx context.Context, ids []int64) ([]*BookMeta, err
 	rows, err := s.R.QueryContext(ctx, `SELECT b.id, b.uuid, b.title, COALESCE(b.subtitle, ''), COALESCE(b.description, ''),
 			COALESCE(b.language, ''), COALESCE(b.publisher, ''), COALESCE(b.published_date, ''), COALESCE(b.isbn, ''),
 			COALESCE(s.name, ''), b.series_index, b.cover_version, b.added_at, b.updated_at,
-			COALESCE(rs.status, 'unread'), rs.progress, rs.started_at, rs.finished_at, rs.updated_at,
+			COALESCE(rs.status, 'want'), rs.progress, rs.started_at, rs.finished_at, rs.updated_at,
 			ks.source_sha256, ks.meta_hash, ks.converter, COALESCE(ks.error, '')
 		FROM books b
 		LEFT JOIN series s ON s.id = b.series_id

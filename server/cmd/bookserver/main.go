@@ -102,6 +102,8 @@ func run(cfg config.Config) error {
 	jm.Register(importer.KindThumbnails, srv.Importer.ThumbnailsKind())
 	srv.Hardcover = hardcover.New(st, hardcover.NewClient(os.Getenv("BOOKSERVER_HARDCOVER_URL")), jm, broker)
 	srv.Hardcover.DataDir = paths.Root
+	srv.Hardcover.Review = srv.Review
+	srv.Review.Register(hardcover.ReviewKind, srv.Hardcover.ReviewQueueKind())
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err
 	}

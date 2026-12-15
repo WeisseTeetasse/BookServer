@@ -46,7 +46,7 @@ func TestOpenMigrateAndList(t *testing.T) {
 	if err != nil || total != 1 || items[0].ID != 1 {
 		t.Fatalf("search: %v %d %+v", err, total, items)
 	}
-	_, total, _ = s.ListBooks(ctx, BookListQuery{Status: "unread"})
+	_, total, _ = s.ListBooks(ctx, BookListQuery{Status: "want"})
 	if total != 1 {
 		t.Fatalf("status filter: %d", total)
 	}

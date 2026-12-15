@@ -7,5 +7,10 @@ export const keys = {
   book: (id: number) => ["books", "detail", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,
+  // Hardcover (feat/review): everything under ["hardcover"] refetches on `hardcover` events.
+  hardcover: ["hardcover"] as const,
+  hcMatch: (bookId: number) => ["hardcover", "match", bookId] as const,
+  hcSearch: (q: string) => ["hardcover", "search", q] as const,
+  hcMetadata: ["hardcover", "metadata"] as const,
   kobo: ["kobo"] as const,
 };

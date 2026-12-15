@@ -14,12 +14,12 @@ import (
 func (s *Store) LibraryCounts(ctx context.Context, lq BookListQuery) (map[string]int, int, error) {
 	lq.Status = ""
 	from, args := bookFilter(lq)
-	rows, err := s.R.QueryContext(ctx, "SELECT COALESCE(rs.status, 'unread'), COUNT(*)"+from+" GROUP BY 1", args...)
+	rows, err := s.R.QueryContext(ctx, "SELECT COALESCE(rs.status, 'want'), COUNT(*)"+from+" GROUP BY 1", args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
-	out := map[string]int{"unread": 0, "want": 0, "reading": 0, "read": 0, "dnf": 0}
+	out := map[string]int{"want": 0, "reading": 0, "read": 0, "dnf": 0}
 	total := 0
 	for rows.Next() {
 		var st string

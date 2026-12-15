@@ -7,6 +7,7 @@ import type { Book } from "../api/client";
 import { useBook, useBookWindow, useUpdateReading, type ReadingStatus } from "../api/library";
 import { Icon } from "./icons";
 import { BookTile, Cover, Empty, STATUS, fmtIndex } from "./parts";
+import { MetadataSourceNote } from "../review/MetadataSettings";
 import "./library.css";
 
 export function BookPage() {
@@ -66,6 +67,7 @@ export function BookPage() {
           {year && <> · {year}</>}
           {b.pageCount ? <> · {b.pageCount.toLocaleString()} pages</> : null}
         </p>
+        <MetadataSourceNote b={b} />
 
         <ReadingControls b={b} />
 
@@ -103,7 +105,7 @@ function ReadingControls({ b }: { b: Book }) {
   return (
     <div className="bk-reading">
       <div className="seg status" role="radiogroup" aria-label="Reading status">
-        {STATUS.filter((s) => s.key !== "unread" || b.status === "unread").map((s) => (
+        {STATUS.map((s) => (
           <button
             key={s.key}
             type="button"
@@ -116,11 +118,6 @@ function ReadingControls({ b }: { b: Book }) {
             {s.label}
           </button>
         ))}
-        {b.status !== "unread" && (
-          <button type="button" className="seg-x" onClick={() => set("unread")} title="Clear reading status">
-            <Icon name="x" size={14} stroke={2.3} />
-          </button>
-        )}
       </div>
       {(b.status === "reading" || b.status === "dnf") && (
         <ProgressSlider value={b.progress ?? 0} pages={b.pageCount} onCommit={(progress) => upd.mutate({ progress })} />
@@ -246,7 +243,7 @@ function Strip({
           </Link>
         )}
       </h4>
-      <div className="strip">{items.map((x) => x && <BookTile key={x.id} book={x} />)}</div>
+      <div className="bk-row">{items.map((x) => x && <BookTile key={x.id} book={x} />)}</div>
     </section>
   );
 }

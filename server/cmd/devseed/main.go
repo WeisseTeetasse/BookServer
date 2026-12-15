@@ -161,7 +161,7 @@ func main() {
 				log.Fatal(err)
 			}
 		}
-		if e.Status != "" && e.Status != "unread" {
+		if e.Status != "" && e.Status != "want" {
 			var fin any
 			if t, err := time.Parse("2006-01-02", e.Finished); err == nil {
 				fin = t
@@ -244,7 +244,7 @@ var (
 		"Kowalski", "Lindqvist", "Moreau", "Nakamura", "Okafor", "Petrov", "Quast", "Rahman", "Sato", "Tanaka", "Ueda", "Varga"}
 	palette = []string{"#bc5839", "#242320", "#638865", "#393837", "#68606d", "#322829", "#786462", "#616f86", "#475348",
 		"#62746e", "#334237", "#62471b", "#8a6f4d", "#2f4a5e", "#9a3b3b", "#c79a4a"}
-	statuses = []string{"unread", "unread", "unread", "want", "want", "read", "read", "reading", "dnf"}
+	statuses = []string{"want", "want", "want", "want", "want", "read", "read", "reading", "dnf"}
 )
 
 func generate(rng *rand.Rand, n int, covers []string) []entry {
