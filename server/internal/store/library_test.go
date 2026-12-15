@@ -42,11 +42,11 @@ func TestLibraryCounts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if total != 4 || by["read"] != 1 || by["reading"] != 1 || by["unread"] != 2 || by["dnf"] != 0 {
+	if total != 4 || by["read"] != 1 || by["reading"] != 1 || by["want"] != 2 || by["dnf"] != 0 {
 		t.Fatalf("counts = %v total %d", by, total)
 	}
 	by, total, _ = s.LibraryCounts(ctx, BookListQuery{AuthorID: 1, Status: "read"}) // status is ignored
-	if total != 3 || by["unread"] != 1 {
+	if total != 3 || by["want"] != 1 {
 		t.Fatalf("author counts = %v total %d", by, total)
 	}
 }
@@ -112,7 +112,7 @@ func TestUpdateReadingState(t *testing.T) {
 	str := func(v string) *string { return &v }
 	num := func(v float64) *float64 { return &v }
 
-	// Progress on an unread book starts reading it.
+	// Progress on a book you want to read starts reading it.
 	if err := s.UpdateReadingState(ctx, 3, ReadingUpdate{Progress: num(0.25)}, now); err != nil {
 		t.Fatal(err)
 	}

@@ -193,7 +193,7 @@ function facts(b: Book | BookSummary): [string, string | undefined][] {
     ["Language", full.language?.toUpperCase()],
     ["File", epub ? `EPUB · ${fmtSize(epub.size)}` : undefined],
     ["Added", fmtDate(b.addedAt)],
-    ["Reading", b.status !== "unread" ? statusLabel(b.status) : undefined],
+    ["Reading", b.status !== "want" ? statusLabel(b.status) : undefined],
   ];
 }
 

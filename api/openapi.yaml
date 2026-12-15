@@ -880,7 +880,7 @@ paths:
       description: |
         Only the fields sent change. The server applies the rules: `read`
         sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
-        first time; going back to `unread` or `want` clears progress.
+        first time; going back to `want` clears progress and dates.
         Publishes a `library` event (`updated`) and returns the whole book.
       requestBody:
         required: true
@@ -987,7 +987,10 @@ components:
 
     ReadingStatus:
       type: string
-      enum: [unread, want, reading, read, dnf]
+      description: |
+        `want` is every book you have not started (Hardcover "Want to Read"),
+        `dnf` is "did not finish".
+      enum: [want, reading, read, dnf]
 
     AuthorRef:
       type: object
@@ -1127,9 +1130,8 @@ components:
         status:
           type: object
           description: Count per reading status (every status is present)
-          required: [unread, want, reading, read, dnf]
+          required: [want, reading, read, dnf]
           properties:
-            unread: { type: integer }
             want: { type: integer }
             reading: { type: integer }
             read: { type: integer }

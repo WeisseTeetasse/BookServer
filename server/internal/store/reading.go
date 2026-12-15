@@ -9,7 +9,7 @@ import (
 
 // ReadingUpdate changes a book's reading state; nil fields stay as they are.
 type ReadingUpdate struct {
-	Status   *string  // unread | want | reading | read | dnf
+	Status   *string  // want | reading | read | dnf
 	Progress *float64 // 0..1
 	Rating   *float64 // 0..5 in half steps; 0 clears it
 }
@@ -28,7 +28,7 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 		return err
 	}
 
-	status := "unread"
+	status := "want"
 	var progress, rating sql.NullFloat64
 	var started, finished sql.NullTime
 	err = tx.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
@@ -47,7 +47,7 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 		prev := status
 		status = *u.Status
 		switch status {
-		case "unread", "want":
+		case "want":
 			progress, started, finished = sql.NullFloat64{}, sql.NullTime{}, sql.NullTime{}
 		case "reading":
 			if prev == "read" { // reading again
@@ -68,7 +68,7 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 	if u.Progress != nil {
 		p := math.Min(math.Max(*u.Progress, 0), 1)
 		progress = sql.NullFloat64{Float64: p, Valid: true}
-		if p > 0 && (status == "unread" || status == "want") {
+		if p > 0 && status == "want" {
 			status = "reading"
 			setNow(&started)
 		}
