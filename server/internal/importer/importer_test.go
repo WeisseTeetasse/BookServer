@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image/color"
 	"mime/multipart"
 	"os"
@@ -15,12 +16,14 @@ import (
 	"bookserver/internal/config"
 	"bookserver/internal/epub/epubtest"
 	"bookserver/internal/jobs"
+	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
 
 type env struct {
 	im    *Importer
+	rq    *review.Queue
 	jm    *jobs.Manager
 	st    *store.Store
 	paths config.Paths
@@ -46,6 +49,9 @@ func setup(t *testing.T) *env {
 		e.added = append(e.added, ids...)
 		e.mu.Unlock()
 	}}
+	e.rq = &review.Queue{Store: st}
+	e.im.Review = e.rq
+	e.rq.Register(KindDuplicate, e.im.DuplicateKind())
 	e.jm = jobs.NewManager(st, 2, nil)
 	e.jm.Register(KindImport, e.im.ImportKind())
 	e.jm.Register(KindThumbnails, e.im.ThumbnailsKind())
@@ -157,20 +163,26 @@ func TestImportBook(t *testing.T) {
 
 func TestDuplicates(t *testing.T) {
 	e := setup(t)
+	ctx := context.Background()
 	first := e.importFiles(t, "", upload{"Dune.epub", dune("a")})
 	id := first.Imported[0].BookID
 
-	// Same file, same ISBN, same title and author.
+	// The same file is skipped; the same ISBN, or title and author, is
+	// imported and queued for review.
 	other := epubtest.Make(epubtest.Book{Title: "dune", Authors: []string{"frank herbert"}, Extra: "b"})
 	r := e.importFiles(t, "", upload{"again.epub", dune("a")}, upload{"isbn.epub", dune("b")}, upload{"title.epub", other})
-	if len(r.Imported) != 0 || len(r.Duplicates) != 3 {
+	if len(r.Imported) != 2 || len(r.Duplicates) != 1 || r.Duplicates[0].Reason != ReasonSameFile || r.Duplicates[0].BookID != id {
 		t.Fatalf("result: %+v", r)
 	}
-	want := []string{ReasonSameFile, ReasonSameISBN, ReasonSameTitleAuthor}
-	for i, d := range r.Duplicates {
-		if d.BookID != id || d.Reason != want[i] {
-			t.Fatalf("duplicate %d: %+v", i, d)
+	want := []string{ReasonSameISBN, ReasonSameTitleAuthor}
+	for i, imp := range r.Imported {
+		if imp.DuplicateOf != id || imp.Reason != want[i] || imp.ReviewItemID == 0 {
+			t.Fatalf("imported %d: %+v", i, imp)
 		}
+	}
+	items, _ := e.st.RQ.ListReviewItems(ctx, 10)
+	if len(items) != 2 || items[0].Kind != KindDuplicate || items[0].OtherBookID.Int64 != id {
+		t.Fatalf("review items: %+v", items)
 	}
 
 	// The same new file twice in one upload: one book, one duplicate.
@@ -180,10 +192,76 @@ func TestDuplicates(t *testing.T) {
 		t.Fatalf("twins: %+v", r)
 	}
 
-	// duplicates=add imports another edition, but never the same file twice.
-	r = e.importFiles(t, DuplicatesAdd, upload{"again.epub", dune("a")}, upload{"isbn.epub", dune("b")})
-	if len(r.Imported) != 1 || len(r.Duplicates) != 1 || r.Duplicates[0].Reason != ReasonSameFile {
+	// duplicates=add imports without queueing.
+	r = e.importFiles(t, DuplicatesAdd, upload{"third.epub", dune("c")})
+	if len(r.Imported) != 1 || r.Imported[0].ReviewItemID != 0 {
 		t.Fatalf("add mode: %+v", r)
+	}
+}
+
+func TestResolveDuplicate(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	old := e.importFiles(t, "", upload{"Dune.epub", dune("a")}).Imported[0].BookID
+	oldBook, _ := e.st.RQ.GetBook(ctx, old)
+
+	// keepBoth: both stay, the item goes.
+	n := e.importFiles(t, "", upload{"b.epub", dune("b")}).Imported[0]
+	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, "nonsense", nil); !errors.Is(err, review.ErrBadAction) {
+		t.Fatalf("bad action: %v", err)
+	}
+	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionKeepBoth, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err != nil {
+		t.Fatal("keepBoth removed a book")
+	}
+
+	// keepOld: the new book and its files go.
+	n = e.importFiles(t, "", upload{"c.epub", dune("c")}).Imported[0]
+	nb, _ := e.st.RQ.GetBook(ctx, n.BookID)
+	kept, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionKeepOld, nil)
+	if err != nil || kept != old {
+		t.Fatalf("keepOld: %v %d", err, kept)
+	}
+	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err == nil {
+		t.Fatal("keepOld kept the new book")
+	}
+	if _, err := os.Stat(filepath.Join(e.paths.Books, nb.Uuid)); !os.IsNotExist(err) {
+		t.Fatal("keepOld left the new book's files")
+	}
+
+	// replaceOld: the old book gets the new file, the new book goes.
+	n = e.importFiles(t, "", upload{"d.epub", dune("d")}).Imported[0]
+	newFile, _ := e.st.RQ.EpubFileOf(ctx, n.BookID)
+	prevFile, _ := e.st.RQ.EpubFileOf(ctx, old)
+	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionReplaceOld, nil); err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.st.RQ.EpubFileOf(ctx, old)
+	if err != nil || got.Sha256 != newFile.Sha256 {
+		t.Fatalf("old book's file: %+v %v", got, err)
+	}
+	if _, err := os.Stat(filepath.Join(e.paths.Root, got.Path)); err != nil {
+		t.Fatalf("moved file missing: %v", err)
+	}
+	if prevFile.Path != got.Path {
+		if _, err := os.Stat(filepath.Join(e.paths.Root, prevFile.Path)); !os.IsNotExist(err) {
+			t.Fatal("previous file kept")
+		}
+	}
+	if b, _ := e.st.RQ.GetBook(ctx, old); b.Uuid != oldBook.Uuid || b.CoverVersion != oldBook.CoverVersion {
+		t.Fatalf("old book changed: %+v", b)
+	}
+	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err == nil {
+		t.Fatal("replaceOld kept the new book")
+	}
+	if items, _ := e.st.RQ.ListReviewItems(ctx, 10); len(items) != 0 {
+		t.Fatalf("items left: %+v", items)
+	}
+	// Authors still used by the old book survive the pruning.
+	if a, _ := e.st.RQ.AuthorsForBooks(ctx, []int64{old}); len(a) != 1 {
+		t.Fatalf("authors: %+v", a)
 	}
 }
 

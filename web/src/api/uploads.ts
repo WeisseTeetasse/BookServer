@@ -11,10 +11,10 @@ import { useUploads } from "../state/uploads";
 import type { components } from "./schema";
 
 export type ImportResult = components["schemas"]["ImportResult"];
-export type DuplicatePolicy = "skip" | "add";
+export type DuplicatePolicy = "review" | "add";
 
 export interface UploadOptions {
-  /** What the server does with books already in the library (default skip). */
+  /** Books that look like one already in the library: queue for review (default) or just add. */
   duplicates?: DuplicatePolicy;
   onProgress?: (loaded: number, total: number) => void;
   signal?: AbortSignal;

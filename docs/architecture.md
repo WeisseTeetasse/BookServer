@@ -85,14 +85,29 @@ computed value, the API provides it.
 `incoming/<batch>/` (hashing them on the way), writes a manifest and queues
 one `import` job; the response is that job. The job
 (`internal/importer`) reads each EPUB with `internal/epub`, cleans the
-description (`internal/htmlclean`), checks for duplicates (same file hash
-always; same ISBN or same title and first author unless `duplicates=add`),
+description (`internal/htmlclean`), checks for duplicates (an identical file
+is skipped; a book with the same ISBN, or the same title and first author, is
+imported and queued for review unless `duplicates=add`),
 stores the cover and a 360x540 thumbnail with its dominant colour
 (`internal/covers`), files the book as `books/<uuid>/<title>.epub` and writes
 it to the database in one transaction. Added books go out as `library`
 events in batches. A rerun after a restart reports already imported files as
 imported. Leftover batches of cancelled jobs are swept after a day. The
 `thumbnails` job rebuilds every thumbnail and bumps `cover_version`.
+
+EPUB subjects are not turned into tags (Hardcover provides genres).
+
+## Review queue
+
+`review_items` is the one queue of things waiting for the user's decision,
+whatever produced them (`duplicate` from import, `hardcover.match` from
+Hardcover). `internal/review`: a feature registers its kind with
+`Queue.Register(kind, review.Kind{Actions, Resolve})`, adds items with
+`review.AddTx(ctx, q, item)` inside its own transaction (then
+`Queue.Added(ids...)`), and removes them with `review.RemoveTx` /
+`Queue.Resolved(ids...)`. Each kind keeps its details in its own tables.
+API: `GET /review`, `POST /review/{itemId}/resolve` `{action, choice?}`,
+event `review`. Web: `web/src/api/review.ts`.
 
 Web: `web/src/api/uploads.ts` (`useUploadBooks`, `uploadBooks` with byte
 progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`

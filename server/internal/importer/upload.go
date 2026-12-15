@@ -32,7 +32,7 @@ var ErrNoFiles = errors.New("no files in the upload (send them as multipart part
 func (im *Importer) Stage(ctx context.Context, mr *multipart.Reader, duplicates string) (Batch, error) {
 	b := Batch{ID: randomID(), Duplicates: duplicates, StagedAt: time.Now().UTC(), Files: []StagedFile{}, Rejected: []Failure{}}
 	if b.Duplicates != DuplicatesAdd {
-		b.Duplicates = DuplicatesSkip
+		b.Duplicates = DuplicatesReview
 	}
 	dir := im.batchDir(b.ID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {

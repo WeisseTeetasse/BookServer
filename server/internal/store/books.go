@@ -13,9 +13,10 @@ type BookListQuery struct {
 	Q        string
 	Sort     string // added | title | author | series | published
 	Desc     bool
-	Status   string // "" = any
-	AuthorID int64  // 0 = any
-	SeriesID int64  // 0 = any
+	Status   string  // "" = any
+	AuthorID int64   // 0 = any
+	SeriesID int64   // 0 = any
+	IDs      []int64 // nil = any; only these books
 	Offset   int
 	Limit    int
 }
@@ -56,6 +57,16 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 	if lq.AuthorID != 0 {
 		where = append(where, "EXISTS (SELECT 1 FROM book_authors ba WHERE ba.book_id = b.id AND ba.author_id = ?)")
 		args = append(args, lq.AuthorID)
+	}
+	if lq.IDs != nil {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(lq.IDs)), ",")
+		if ph == "" {
+			ph = "NULL"
+		}
+		where = append(where, "b.id IN ("+ph+")")
+		for _, id := range lq.IDs {
+			args = append(args, id)
+		}
 	}
 	if lq.SeriesID != 0 {
 		where = append(where, "b.series_id = ?")

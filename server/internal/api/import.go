@@ -13,7 +13,7 @@ func (s *Server) UploadBooks(ctx context.Context, req UploadBooksRequestObject) 
 	if req.Body == nil {
 		return UploadBooks400JSONResponse{BadRequestJSONResponse(errBody("send the files as multipart/form-data"))}, nil
 	}
-	dup := importer.DuplicatesSkip
+	dup := importer.DuplicatesReview
 	if req.Params.Duplicates != nil {
 		dup = string(*req.Params.Duplicates)
 	}

@@ -41,6 +41,7 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("prefs", (e) => {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });
     });
+    es.addEventListener("review", () => qc.invalidateQueries({ queryKey: keys.review }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });

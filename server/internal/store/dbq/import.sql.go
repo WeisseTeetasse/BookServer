@@ -40,6 +40,40 @@ func (q *Queries) AddBookTag(ctx context.Context, arg AddBookTagParams) error {
 	return err
 }
 
+const bookFilePaths = `-- name: BookFilePaths :many
+
+SELECT format, path FROM book_files WHERE book_id = ?
+`
+
+type BookFilePathsRow struct {
+	Format string
+	Path   string
+}
+
+// Removing books (duplicate review).
+func (q *Queries) BookFilePaths(ctx context.Context, bookID int64) ([]BookFilePathsRow, error) {
+	rows, err := q.db.QueryContext(ctx, bookFilePaths, bookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BookFilePathsRow{}
+	for rows.Next() {
+		var i BookFilePathsRow
+		if err := rows.Scan(&i.Format, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const coverRebuilt = `-- name: CoverRebuilt :exec
 UPDATE books SET cover_color = ?, cover_version = cover_version + 1 WHERE id = ? AND cover_version > 0
 `
@@ -53,6 +87,61 @@ type CoverRebuiltParams struct {
 func (q *Queries) CoverRebuilt(ctx context.Context, arg CoverRebuiltParams) error {
 	_, err := q.db.ExecContext(ctx, coverRebuilt, arg.CoverColor, arg.ID)
 	return err
+}
+
+const deleteBookRow = `-- name: DeleteBookRow :one
+DELETE FROM books WHERE id = ? RETURNING uuid
+`
+
+func (q *Queries) DeleteBookRow(ctx context.Context, id int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, deleteBookRow, id)
+	var uuid string
+	err := row.Scan(&uuid)
+	return uuid, err
+}
+
+const deleteKepubFile = `-- name: DeleteKepubFile :many
+DELETE FROM book_files WHERE book_id = ? AND format = 'kepub' RETURNING path
+`
+
+func (q *Queries) DeleteKepubFile(ctx context.Context, bookID int64) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, deleteKepubFile, bookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			return nil, err
+		}
+		items = append(items, path)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const epubFileOf = `-- name: EpubFileOf :one
+SELECT path, size, sha256 FROM book_files WHERE book_id = ? AND format = 'epub'
+`
+
+type EpubFileOfRow struct {
+	Path   string
+	Size   int64
+	Sha256 string
+}
+
+func (q *Queries) EpubFileOf(ctx context.Context, bookID int64) (EpubFileOfRow, error) {
+	row := q.db.QueryRowContext(ctx, epubFileOf, bookID)
+	var i EpubFileOfRow
+	err := row.Scan(&i.Path, &i.Size, &i.Sha256)
+	return i, err
 }
 
 const findBookByISBN = `-- name: FindBookByISBN :one
@@ -242,6 +331,74 @@ func (q *Queries) ListBooksWithCover(ctx context.Context) ([]ListBooksWithCoverR
 		return nil, err
 	}
 	return items, nil
+}
+
+const pruneAuthors = `-- name: PruneAuthors :exec
+DELETE FROM authors WHERE NOT EXISTS (SELECT 1 FROM book_authors ba WHERE ba.author_id = authors.id)
+`
+
+func (q *Queries) PruneAuthors(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, pruneAuthors)
+	return err
+}
+
+const pruneSeries = `-- name: PruneSeries :exec
+DELETE FROM series WHERE NOT EXISTS (SELECT 1 FROM books b WHERE b.series_id = series.id)
+`
+
+func (q *Queries) PruneSeries(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, pruneSeries)
+	return err
+}
+
+const pruneTags = `-- name: PruneTags :exec
+DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.tag_id = tags.id)
+`
+
+func (q *Queries) PruneTags(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, pruneTags)
+	return err
+}
+
+const replaceEpubFile = `-- name: ReplaceEpubFile :execrows
+UPDATE book_files SET path = ?, size = ?, sha256 = ?, created_at = ?
+WHERE book_id = ? AND format = 'epub'
+`
+
+type ReplaceEpubFileParams struct {
+	Path      string
+	Size      int64
+	Sha256    string
+	CreatedAt time.Time
+	BookID    int64
+}
+
+func (q *Queries) ReplaceEpubFile(ctx context.Context, arg ReplaceEpubFileParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, replaceEpubFile,
+		arg.Path,
+		arg.Size,
+		arg.Sha256,
+		arg.CreatedAt,
+		arg.BookID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const touchBook = `-- name: TouchBook :exec
+UPDATE books SET updated_at = ? WHERE id = ?
+`
+
+type TouchBookParams struct {
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) TouchBook(ctx context.Context, arg TouchBookParams) error {
+	_, err := q.db.ExecContext(ctx, touchBook, arg.UpdatedAt, arg.ID)
+	return err
 }
 
 const upsertAuthor = `-- name: UpsertAuthor :one

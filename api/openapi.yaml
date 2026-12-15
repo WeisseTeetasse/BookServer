@@ -22,6 +22,7 @@ tags:
   - name: library
   - name: prefs
   - name: import
+  - name: review
 
 paths:
   /health:
@@ -47,7 +48,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `resync`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -250,6 +251,12 @@ paths:
         job (`202`); its progress arrives as `job` events and every added
         book as a `library` event with action `added`.
 
+        A file identical to one already in the library is skipped (listed
+        under `duplicates`). A book that only looks like one already there
+        (same ISBN, or same title and first author) is imported and put in
+        the review queue (`GET /review`, kind `duplicate`) for a decision;
+        it is listed under `imported` with `duplicateOf`.
+
         Parts that are not EPUB files (by name or content) are not stored;
         they show up in the job result under `failed`.
 
@@ -261,11 +268,10 @@ paths:
           in: query
           required: false
           description: |
-            What to do with a book that is already in the library.
-            `skip` leaves it out (it is listed under `duplicates`), `add`
-            imports it anyway as a separate book. An identical file is
-            always skipped.
-          schema: { type: string, enum: [skip, add], default: skip }
+            What to do with a book that looks like one already in the
+            library. `review` imports it and queues it for review; `add`
+            imports it without asking. An identical file is always skipped.
+          schema: { type: string, enum: [review, add], default: review }
       requestBody:
         required: true
         content:
@@ -284,6 +290,68 @@ paths:
               schema: { $ref: "#/components/schemas/Job" }
         "400":
           $ref: "#/components/responses/BadRequest"
+
+  # ---- review queue (feat/import; shared with Hardcover matching) ----
+  /review:
+    get:
+      tags: [review]
+      operationId: listReviewItems
+      summary: Things waiting for the user's decision, oldest first
+      description: |
+        One queue for everything that needs a manual decision, whatever
+        produced it: `duplicate` (an imported book looks like one already in
+        the library), `hardcover.match` (uncertain or missing Hardcover
+        match; `choice` is the picked Hardcover book or null for none), and kinds added
+        later. Each item says which `actions` it accepts. Changes arrive as
+        `review` events.
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Only items of these kinds (comma separated)
+          schema: { type: string, example: duplicate }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReviewPage" }
+
+  /review/{itemId}/resolve:
+    parameters:
+      - name: itemId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    post:
+      tags: [review]
+      operationId: resolveReviewItem
+      summary: Decide a review item
+      description: |
+        `action` must be one of the item's `actions`. For `duplicate`:
+        `keepBoth` keeps both books; `keepOld` deletes the new book;
+        `replaceOld` moves the new book's file onto the existing book
+        (which keeps its metadata, cover, reading state and links) and
+        deletes the new book.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReviewResolve" }
+      responses:
+        "200":
+          description: Resolved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReviewResolved" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /prefs/{key}:
     parameters:
@@ -526,7 +594,17 @@ components:
         file: { type: string, description: Uploaded file name }
         bookId: { type: integer, format: int64 }
         title: { type: string }
+        duplicateOf:
+          type: integer
+          format: int64
+          description: Set when the book looks like this one already in the library; a review item was queued.
+        reviewItemId: { type: integer, format: int64 }
+        reason:
+          type: string
+          enum: [sameIsbn, sameTitleAuthor]
+          description: Why it looks like a duplicate (with duplicateOf)
     ImportDuplicate:
+      description: A file identical to one already in the library; it was not imported.
       type: object
       required: [file, bookId, reason]
       properties:
@@ -534,13 +612,61 @@ components:
         bookId: { type: integer, format: int64, description: The book already in the library }
         reason:
           type: string
-          enum: [sameFile, sameIsbn, sameTitleAuthor]
+          enum: [sameFile]
     ImportFailure:
       type: object
       required: [file, error]
       properties:
         file: { type: string }
         error: { type: string }
+
+    # ---- review queue (feat/import) ----
+    ReviewItem:
+      type: object
+      required: [id, kind, book, actions, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { type: string, description: "duplicate, hardcover.match, ..." }
+        book: { $ref: "#/components/schemas/BookSummary" }
+        otherBook:
+          $ref: "#/components/schemas/BookSummary"
+        reason: { type: string, description: "Kind-specific, e.g. sameIsbn or sameTitleAuthor for duplicate" }
+        actions:
+          type: array
+          items: { type: string }
+          description: What resolve accepts for this item, in the order to offer them
+        createdAt: { type: string, format: date-time }
+    ReviewPage:
+      type: object
+      required: [items, total, byKind]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ReviewItem" }
+        total: { type: integer, description: Items waiting (all kinds) }
+        byKind:
+          type: object
+          additionalProperties: { type: integer }
+          description: Items waiting per kind
+    ReviewResolve:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, example: keepBoth }
+        choice:
+          type: integer
+          format: int64
+          nullable: true
+          description: Kind-specific pick, e.g. the chosen Hardcover book (null = none of them)
+    ReviewResolved:
+      type: object
+      required: [itemId]
+      properties:
+        itemId: { type: integer, format: int64 }
+        bookId:
+          type: integer
+          format: int64
+          description: The book that remains, when the decision removed one
 
     # ---- event payloads (data of SSE messages) ----
     EventEnvelope:
@@ -550,6 +676,7 @@ components:
         - $ref: "#/components/schemas/JobEvent"
         - $ref: "#/components/schemas/LibraryEvent"
         - $ref: "#/components/schemas/PrefsEvent"
+        - $ref: "#/components/schemas/ReviewEvent"
         - $ref: "#/components/schemas/ResyncEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
@@ -579,6 +706,15 @@ components:
       required: [key]
       properties:
         key: { type: string }
+    ReviewEvent:
+      description: "event: review. Review items were added or resolved; refetch the queue."
+      type: object
+      required: [action, itemIds]
+      properties:
+        action: { type: string, enum: [added, resolved] }
+        itemIds:
+          type: array
+          items: { type: integer, format: int64 }
     ResyncEvent:
       description: "event: resync. Missed events cannot be replayed; refetch everything shown."
       type: object

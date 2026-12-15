@@ -28,6 +28,7 @@ import (
 	"bookserver/internal/epub"
 	"bookserver/internal/htmlclean"
 	"bookserver/internal/jobs"
+	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
@@ -38,20 +39,23 @@ const (
 	KindThumbnails = "thumbnails"
 )
 
-// Duplicate handling (the upload's `duplicates` parameter).
+// Duplicate handling (the upload's `duplicates` parameter): a book that
+// looks like one already in the library is imported and queued for review,
+// or just imported. An identical file is always skipped.
 const (
-	DuplicatesSkip = "skip"
-	DuplicatesAdd  = "add"
+	DuplicatesReview = "review"
+	DuplicatesAdd    = "add"
 )
 
-// Reasons a file counts as a duplicate (ImportDuplicate.reason).
+// KindDuplicate is the review item kind for suspected duplicates.
+const KindDuplicate = "duplicate"
+
+// Reasons a file counts as a duplicate.
 const (
 	ReasonSameFile        = "sameFile"
 	ReasonSameISBN        = "sameIsbn"
 	ReasonSameTitleAuthor = "sameTitleAuthor"
 )
-
-const maxTags = 30
 
 type Importer struct {
 	Store *store.Store
@@ -59,6 +63,8 @@ type Importer struct {
 	// Library is told about added books (ids), batched; it publishes the
 	// `library` event.
 	Library func(action string, ids []int64)
+	// Review receives suspected duplicates.
+	Review *review.Queue
 
 	// commit serialises the final duplicate check and insert, so two
 	// uploads of the same book running at once cannot both get in.
@@ -102,9 +108,12 @@ type Result struct {
 }
 
 type Imported struct {
-	File   string `json:"file"`
-	BookID int64  `json:"bookId"`
-	Title  string `json:"title"`
+	File         string `json:"file"`
+	BookID       int64  `json:"bookId"`
+	Title        string `json:"title"`
+	DuplicateOf  int64  `json:"duplicateOf,omitempty"`
+	ReviewItemID int64  `json:"reviewItemId,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 type Duplicate struct {
@@ -206,10 +215,23 @@ func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
 	return res, nil
 }
 
+func countReview(r *Result) int {
+	n := 0
+	for _, i := range r.Imported {
+		if i.ReviewItemID != 0 {
+			n++
+		}
+	}
+	return n
+}
+
 func summary(r *Result) string {
 	parts := []string{fmt.Sprintf("%d imported", len(r.Imported))}
 	if len(r.Duplicates) > 0 {
 		parts = append(parts, fmt.Sprintf("%d already in the library", len(r.Duplicates)))
+	}
+	if n := countReview(r); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d to review", n))
 	}
 	if len(r.Failed) > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed", len(r.Failed)))
@@ -254,16 +276,6 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 	defer book.Close()
 	md := cleanMetadata(book.Metadata, f.Name)
 
-	if p.Duplicates != DuplicatesAdd {
-		if id, reason, err := im.findDuplicate(ctx, md); err != nil {
-			return 0, err
-		} else if id != 0 {
-			os.Remove(src)
-			res.Duplicates = append(res.Duplicates, Duplicate{File: f.Name, BookID: id, Reason: reason})
-			return 0, nil
-		}
-	}
-
 	bookUUID := uuid.NewString()
 	var cover covers.Result
 	hasCover := false
@@ -287,15 +299,14 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		res.Duplicates = append(res.Duplicates, Duplicate{File: f.Name, BookID: prev.ID, Reason: ReasonSameFile})
 		return 0, nil
 	}
+	// A book that only looks like one already there is imported and
+	// queued for review (unless the upload said to just add it).
+	var dupOf int64
+	var dupReason string
 	if p.Duplicates != DuplicatesAdd {
-		if id, reason, err := im.findDuplicate(ctx, md); err != nil {
+		if dupOf, dupReason, err = im.findDuplicate(ctx, md); err != nil {
 			covers.Remove(im.Paths, bookUUID)
 			return 0, err
-		} else if id != 0 {
-			covers.Remove(im.Paths, bookUUID)
-			os.Remove(src)
-			res.Duplicates = append(res.Duplicates, Duplicate{File: f.Name, BookID: id, Reason: reason})
-			return 0, nil
 		}
 	}
 
@@ -311,13 +322,20 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		covers.Remove(im.Paths, bookUUID)
 	}
 
-	id, err := im.insert(ctx, bookUUID, md, hasCover, cover.Color, f, rel)
+	id, itemID, err := im.insert(ctx, bookUUID, md, hasCover, cover.Color, f, rel, dupOf, dupReason)
 	if err != nil {
 		undo()
 		return 0, err
 	}
 	os.Remove(src)
-	res.Imported = append(res.Imported, Imported{File: f.Name, BookID: id, Title: md.Title})
+	imp := Imported{File: f.Name, BookID: id, Title: md.Title}
+	if itemID != 0 {
+		imp.DuplicateOf, imp.ReviewItemID, imp.Reason = dupOf, itemID, dupReason
+		if im.Review != nil {
+			im.Review.Added(itemID)
+		}
+	}
+	res.Imported = append(res.Imported, imp)
 	return id, nil
 }
 
@@ -343,9 +361,11 @@ func (im *Importer) findDuplicate(ctx context.Context, md epub.Metadata) (int64,
 	return 0, "", nil
 }
 
-func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadata, hasCover bool, color string, f StagedFile, rel string) (int64, error) {
+// insert writes the book, and its review item when it looks like dupOf,
+// in one transaction.
+func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadata, hasCover bool, color string, f StagedFile, rel string, dupOf int64, dupReason string) (int64, int64, error) {
 	now := time.Now().UTC()
-	var id int64
+	var id, itemID int64
 	err := im.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		var seriesID sql.NullInt64
 		if md.Series != "" {
@@ -389,20 +409,22 @@ func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadat
 				return err
 			}
 		}
-		for _, t := range md.Subjects {
-			tid, err := q.UpsertTag(ctx, t)
+		// EPUB subjects are not stored as tags: Hardcover provides genres.
+		if err := q.InsertBookFile(ctx, dbq.InsertBookFileParams{
+			BookID: id, Format: "epub", Path: rel, Size: f.Size, Sha256: f.SHA256, CreatedAt: now,
+		}); err != nil {
+			return err
+		}
+		if dupOf != 0 {
+			item, err := review.AddTx(ctx, q, review.Item{Kind: KindDuplicate, BookID: id, OtherBookID: dupOf, Reason: dupReason})
 			if err != nil {
 				return err
 			}
-			if err := q.AddBookTag(ctx, dbq.AddBookTagParams{BookID: id, TagID: tid}); err != nil {
-				return err
-			}
+			itemID = item.ID
 		}
-		return q.InsertBookFile(ctx, dbq.InsertBookFileParams{
-			BookID: id, Format: "epub", Path: rel, Size: f.Size, Sha256: f.SHA256, CreatedAt: now,
-		})
+		return nil
 	})
-	return id, err
+	return id, itemID, err
 }
 
 // cleanMetadata fills gaps and tidies values before they are stored.
@@ -421,9 +443,6 @@ func cleanMetadata(md epub.Metadata, uploadName string) epub.Metadata {
 		authors = append(authors, a)
 	}
 	md.Authors = authors
-	if len(md.Subjects) > maxTags {
-		md.Subjects = md.Subjects[:maxTags]
-	}
 	return md
 }
 

@@ -59,3 +59,33 @@ UPDATE books SET cover_color = ?, cover_version = cover_version + 1 WHERE id = ?
 -- name: ImportJobParams :many
 -- Params of import jobs that will still run (to keep their staged files).
 SELECT params FROM jobs WHERE kind = 'import' AND status IN ('queued', 'running');
+
+-- Removing books (duplicate review).
+
+-- name: BookFilePaths :many
+SELECT format, path FROM book_files WHERE book_id = ?;
+
+-- name: DeleteBookRow :one
+DELETE FROM books WHERE id = ? RETURNING uuid;
+
+-- name: PruneAuthors :exec
+DELETE FROM authors WHERE NOT EXISTS (SELECT 1 FROM book_authors ba WHERE ba.author_id = authors.id);
+
+-- name: PruneSeries :exec
+DELETE FROM series WHERE NOT EXISTS (SELECT 1 FROM books b WHERE b.series_id = series.id);
+
+-- name: PruneTags :exec
+DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM book_tags bt WHERE bt.tag_id = tags.id);
+
+-- name: ReplaceEpubFile :execrows
+UPDATE book_files SET path = ?, size = ?, sha256 = ?, created_at = ?
+WHERE book_id = ? AND format = 'epub';
+
+-- name: DeleteKepubFile :many
+DELETE FROM book_files WHERE book_id = ? AND format = 'kepub' RETURNING path;
+
+-- name: TouchBook :exec
+UPDATE books SET updated_at = ? WHERE id = ?;
+
+-- name: EpubFileOf :one
+SELECT path, size, sha256 FROM book_files WHERE book_id = ? AND format = 'epub';
