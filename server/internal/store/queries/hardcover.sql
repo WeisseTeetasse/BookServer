@@ -70,14 +70,15 @@ ORDER BY lb.position, b.title;
 
 -- name: UpsertHCUserBook :exec
 INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, progress, progress_pages,
-                           started_at, finished_at, date_added, remote_updated_at, fetched_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           started_at, finished_at, date_added, remote_updated_at, fetched_at,
+                           read_id, edition_pages)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (hc_book_id) DO UPDATE SET
   user_book_id = excluded.user_book_id, status = excluded.status, rating = excluded.rating,
   progress = excluded.progress, progress_pages = excluded.progress_pages,
   started_at = excluded.started_at, finished_at = excluded.finished_at,
   date_added = excluded.date_added, remote_updated_at = excluded.remote_updated_at,
-  fetched_at = excluded.fetched_at;
+  fetched_at = excluded.fetched_at, read_id = excluded.read_id, edition_pages = excluded.edition_pages;
 
 -- name: DeleteHCUserBooksFetchedBefore :exec
 -- After a full refresh, rows not seen again were removed on Hardcover.

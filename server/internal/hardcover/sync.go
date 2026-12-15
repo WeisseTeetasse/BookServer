@@ -1,0 +1,1397 @@
+package hardcover
+
+// Two-way sync of reading data between the library (reading_states) and
+// Hardcover (hc_user_books, the cache of the user's shelves).
+//
+// Per linked book and field (status, progress, rating, started, finished)
+// three values are compared: the library's, Hardcover's and the one both
+// last agreed on (hc_sync_base). The side that differs from the agreed
+// value changed; if both did, the conflict rule decides. Which fields go
+// which way, when pushes happen and what happens to books on one side only
+// are settings (syncsettings.go).
+//
+// Library changes are noticed by SQLite triggers on reading_states (any
+// writer: the API, Kobo sync, ...), which put the book in hc_sync_queue.
+// The sync loop drains the queue (instant, batched or manual), with retry
+// and backoff for failed pushes. Hardcover changes arrive with the regular
+// refresh (quick every 30 min), which compares the books whose Hardcover
+// entry changed (every linked book on a full refresh).
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strconv"
+	"strings"
+	"time"
+
+	"encoding/json"
+
+	"bookserver/internal/jobs"
+	"bookserver/internal/review"
+	"bookserver/internal/store/dbq"
+)
+
+// KindSync is the "Sync now" job; KindConflict the review item for a
+// conflict under the "ask" rule.
+const (
+	KindSync     = "hardcover.sync"
+	KindConflict = "hardcover.conflict"
+)
+
+// errStaleCache: the cached Hardcover entry was out of date and has been
+// refreshed; compare again.
+var errStaleCache = errors.New("hardcover: cached entry was out of date")
+
+var (
+	ErrSyncOff         = errors.New("two-way sync is turned off")
+	ErrBadSyncSettings = errors.New("invalid sync settings")
+)
+
+// Timing of the sync loop (variables for tests).
+var (
+	syncTick     = 15 * time.Second
+	syncDebounce = 10 * time.Second // edits within this window go out as one push
+)
+
+const syncLogKeep = 5000
+
+var syncFields = []string{"status", "progress", "rating", "started", "finished"}
+
+// ---- what is compared ----
+
+type syncRow struct {
+	BookID   int64
+	HCBookID int64
+	Title    string
+
+	Local     map[string]string // field -> value ("" = none)
+	HasRemote bool              // on a Hardcover shelf
+	Remote    map[string]string
+	RemoteRaw string // Hardcover status as it is (paused, ignored, ...)
+	UBID      int64
+	ReadID    int64
+	Pages     int64 // edition pages, else the book's
+	RemoteAt  time.Time
+
+	Base      map[string]*string // nil: never agreed
+	ChangedAt map[string]time.Time
+	Conflicts map[string]bool
+}
+
+// SyncChange is one field going one way, planned or done.
+type SyncChange struct {
+	BookID    int64
+	HCBookID  int64
+	Title     string
+	Field     string
+	Direction string // toHardcover | fromHardcover | none
+	From, To  string // the target side's value before, and after
+	Outcome   string // planned | done | failed | skipped | conflict
+	Message   string
+}
+
+func localDate(t sql.NullTime) string {
+	if !t.Valid {
+		return ""
+	}
+	return t.Time.In(time.Local).Format(time.DateOnly)
+}
+
+func remoteDate(t sql.NullTime) string {
+	if !t.Valid {
+		return ""
+	}
+	return t.Time.UTC().Format(time.DateOnly)
+}
+
+func pctStr(f sql.NullFloat64) string {
+	if !f.Valid {
+		return ""
+	}
+	return strconv.Itoa(int(math.Round(f.Float64 * 100)))
+}
+
+func ratingStr(f sql.NullFloat64) string {
+	if !f.Valid || f.Float64 <= 0 {
+		return ""
+	}
+	return strconv.FormatFloat(math.Round(f.Float64*2)/2, 'f', -1, 64)
+}
+
+// remoteStatus maps Hardcover's statuses to the library's: paused counts
+// as reading, ignored as not on a shelf.
+func remoteStatus(s string) string {
+	switch s {
+	case "paused":
+		return "reading"
+	case "ignored":
+		return ""
+	}
+	return s
+}
+
+// same compares two values of a field. Progress allows one percent:
+// Hardcover keeps pages, so a percentage comes back rounded.
+func same(field, a, b string) bool {
+	if a == b {
+		return true
+	}
+	switch field {
+	case "progress":
+		x, e1 := strconv.Atoi(a)
+		y, e2 := strconv.Atoi(b)
+		return e1 == nil && e2 == nil && x-y <= 1 && y-x <= 1
+	case "rating":
+		x, e1 := strconv.ParseFloat(a, 64)
+		y, e2 := strconv.ParseFloat(b, 64)
+		return e1 == nil && e2 == nil && math.Abs(x-y) < 0.01
+	}
+	return false
+}
+
+const qSyncRow = `
+SELECT b.id, b.title, b.hardcover_id,
+       rs.status, rs.progress, rs.rating, rs.started_at, rs.finished_at,
+       ub.user_book_id, ub.status, ub.rating, ub.progress, ub.started_at, ub.finished_at,
+       ub.read_id, ub.edition_pages, ub.remote_updated_at, hb.pages,
+       sb.hc_book_id, sb.status, sb.progress, sb.rating, sb.started_on, sb.finished_on
+FROM books b
+LEFT JOIN reading_states rs ON rs.book_id = b.id
+LEFT JOIN hc_user_books ub ON ub.hc_book_id = b.hardcover_id
+LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
+LEFT JOIN hc_sync_base sb ON sb.book_id = b.id
+WHERE b.id = ?`
+
+// loadRow reads everything the comparison needs (ok false: book gone or
+// not linked).
+func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, error) {
+	var (
+		r                               syncRow
+		hcID, ubID, readID, edPages, bp sql.NullInt64
+		lStatus                         sql.NullString
+		lProg, lRating                  sql.NullFloat64
+		lStart, lFinish                 sql.NullTime
+		rStatus                         sql.NullString
+		rRating, rProg                  sql.NullFloat64
+		rStart, rFinish, rAt            sql.NullTime
+		bHC                             sql.NullInt64
+		bStatus, bProg, bRating, bS, bF sql.NullString
+	)
+	err := s.Store.R.QueryRowContext(ctx, qSyncRow, bookID).Scan(&r.BookID, &r.Title, &hcID,
+		&lStatus, &lProg, &lRating, &lStart, &lFinish,
+		&ubID, &rStatus, &rRating, &rProg, &rStart, &rFinish, &readID, &edPages, &rAt, &bp,
+		&bHC, &bStatus, &bProg, &bRating, &bS, &bF)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hcID.Valid) {
+		return r, false, nil
+	}
+	if err != nil {
+		return r, false, err
+	}
+	r.HCBookID = hcID.Int64
+
+	// "Unread" and "Want to read" are one status (owner, 2026-12-15):
+	// every library book is at least want-to-read.
+	st := lStatus.String
+	if st == "unread" || st == "" {
+		st = "want"
+	}
+	r.Local = map[string]string{
+		"status": st, "progress": pctStr(lProg), "rating": ratingStr(lRating),
+		"started": localDate(lStart), "finished": localDate(lFinish),
+	}
+	if st == "want" { // progress and dates of an unread book mean nothing
+		r.Local["progress"], r.Local["started"], r.Local["finished"] = "", "", ""
+	}
+
+	r.Remote = map[string]string{"status": "", "progress": "", "rating": "", "started": "", "finished": ""}
+	if ubID.Valid {
+		r.HasRemote = true
+		r.UBID, r.ReadID = ubID.Int64, readID.Int64
+		r.RemoteRaw = rStatus.String
+		r.Remote = map[string]string{
+			"status": remoteStatus(rStatus.String), "progress": pctStr(rProg), "rating": ratingStr(rRating),
+			"started": remoteDate(rStart), "finished": remoteDate(rFinish),
+		}
+		if r.Remote["status"] == "" || r.Remote["status"] == "want" {
+			r.Remote["progress"], r.Remote["started"], r.Remote["finished"] = "", "", ""
+		}
+		if rAt.Valid {
+			r.RemoteAt = rAt.Time
+		}
+	}
+	r.Pages = edPages.Int64
+	if r.Pages <= 0 {
+		r.Pages = bp.Int64
+	}
+
+	r.Base = map[string]*string{}
+	if bHC.Valid && bHC.Int64 == r.HCBookID {
+		for f, v := range map[string]sql.NullString{"status": bStatus, "progress": bProg, "rating": bRating, "started": bS, "finished": bF} {
+			if v.Valid {
+				r.Base[f] = &v.String
+			}
+		}
+	}
+
+	r.ChangedAt = map[string]time.Time{}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT field, changed_at FROM reading_changes WHERE book_id = ?`, bookID)
+	if err != nil {
+		return r, false, err
+	}
+	for rows.Next() {
+		var f string
+		var t time.Time
+		if err := rows.Scan(&f, &t); err != nil {
+			rows.Close()
+			return r, false, err
+		}
+		r.ChangedAt[f] = t
+	}
+	rows.Close()
+
+	r.Conflicts = map[string]bool{}
+	rows, err = s.Store.R.QueryContext(ctx, `SELECT field FROM hc_sync_conflicts WHERE book_id = ?`, bookID)
+	if err != nil {
+		return r, false, err
+	}
+	for rows.Next() {
+		var f string
+		if err := rows.Scan(&f); err != nil {
+			rows.Close()
+			return r, false, err
+		}
+		r.Conflicts[f] = true
+	}
+	rows.Close()
+	return r, true, rows.Err()
+}
+
+// ---- deciding ----
+
+type syncPlan struct {
+	Changes []SyncChange      // pushes, pulls, skips, conflicts
+	Agreed  map[string]string // fields that are equal now: the new base
+}
+
+func (p syncPlan) has(dir, outcome string) bool {
+	for _, c := range p.Changes {
+		if c.Direction == dir && c.Outcome == outcome {
+			return true
+		}
+	}
+	return false
+}
+
+// plan decides, per field, what should happen. It changes nothing.
+func plan(r syncRow, st SyncSettings) syncPlan {
+	p := syncPlan{Agreed: map[string]string{}}
+	add := func(field, dir, outcome, msg string) {
+		c := SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: field,
+			Direction: dir, Outcome: outcome, Message: msg}
+		if dir == DirFrom {
+			c.From, c.To = r.Local[field], r.Remote[field]
+		} else {
+			c.From, c.To = r.Remote[field], r.Local[field]
+		}
+		p.Changes = append(p.Changes, c)
+	}
+	for _, f := range syncFields {
+		dir := st.direction(f)
+		if dir == DirOff {
+			continue
+		}
+		l, rv := r.Local[f], r.Remote[f]
+		if same(f, l, rv) {
+			p.Agreed[f] = l
+			continue
+		}
+		var lc, rc bool
+		if b := r.Base[f]; b != nil {
+			lc, rc = !same(f, l, *b), !same(f, rv, *b)
+		} else {
+			// Never compared: a side that has nothing takes the other's
+			// value; both having one is a conflict. A library book that is
+			// only "want to read" yields to any Hardcover status.
+			lc, rc = l != "", rv != ""
+			if f == "status" && l == "want" && rv != "" {
+				lc = false
+			}
+		}
+		if f == "status" && l == "want" && rv == "" && r.Base[f] != nil && *r.Base[f] == "" {
+			// Taken off the Hardcover shelves on purpose: do not add it again.
+			p.Agreed[f] = ""
+			continue
+		}
+		canPush := dir == DirBoth || dir == DirTo
+		canPull := dir == DirBoth || dir == DirFrom
+		if f == "status" && st.StatusFromHardcover == "readOnly" && rv != "read" {
+			canPull = false
+		}
+		way := ""
+		switch {
+		case lc && rc:
+			switch {
+			case canPush && canPull:
+				if r.Conflicts[f] {
+					add(f, "none", "conflict", "waiting for your decision")
+					continue
+				}
+				switch st.Conflicts {
+				case "hardcover":
+					way = DirFrom
+				case "library":
+					way = DirTo
+				case "ask":
+					add(f, "none", "conflict", "changed on both sides")
+					continue
+				default: // newest
+					if r.RemoteAt.After(r.ChangedAt[f]) {
+						way = DirFrom
+					} else {
+						way = DirTo
+					}
+				}
+			case canPush:
+				way = DirTo
+			case canPull:
+				way = DirFrom
+			}
+		case lc && canPush:
+			way = DirTo
+		case rc && canPull:
+			way = DirFrom
+		}
+		if way == "" {
+			continue
+		}
+		if way == DirTo {
+			switch {
+			case !r.HasRemote && !st.AddToHardcover:
+				add(f, DirTo, "skipped", "not on your Hardcover shelves; adding is off")
+				continue
+			case f == "progress" && r.Pages <= 0 && l != "100":
+				add(f, DirTo, "skipped", "Hardcover has no page count for this edition")
+				continue
+			}
+		}
+		add(f, way, "planned", "")
+	}
+	return p
+}
+
+// ---- doing ----
+
+// syncBook compares one book and carries out the plan. allowPush false
+// applies pulls only (manual push mode); pending reports pushes left.
+func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
+	pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
+	if errors.Is(err, errStaleCache) {
+		pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
+	}
+	return pending, err
+}
+
+func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
+	r, ok, err := s.loadRow(ctx, bookID)
+	if err != nil || !ok {
+		return false, err
+	}
+	p := plan(r, st)
+	var pulls, pushes, notes []SyncChange
+	for _, c := range p.Changes {
+		switch {
+		case c.Outcome == "planned" && c.Direction == DirFrom:
+			pulls = append(pulls, c)
+		case c.Outcome == "planned" && c.Direction == DirTo:
+			pushes = append(pushes, c)
+		default:
+			notes = append(notes, c)
+		}
+	}
+	base := map[string]string{}
+	for f, v := range p.Agreed {
+		base[f] = v
+	}
+
+	if err := s.recordConflicts(ctx, r, p); err != nil {
+		return false, err
+	}
+
+	if len(pulls) > 0 {
+		if err := s.applyPulls(ctx, r, pulls); err != nil {
+			return false, err
+		}
+		for i := range pulls {
+			base[pulls[i].Field] = pulls[i].To
+			pulls[i].Outcome = "done"
+		}
+	}
+	// Skips are logged once per value, not on every comparison.
+	notes = s.newNotes(ctx, notes)
+
+	var pushErr error
+	if len(pushes) > 0 && !allowPush {
+		pending = true
+		pushes = nil
+	}
+	if len(pushes) > 0 {
+		var final *UserBook
+		final, pushErr = s.applyPushes(ctx, r, pushes, st)
+		if errors.Is(pushErr, errStaleCache) {
+			return false, pushErr // nothing was sent; compare again with the fresh entry
+		}
+		for i := range pushes {
+			if pushErr != nil {
+				pushes[i].Outcome, pushes[i].Message = "failed", pushErr.Error()
+				continue
+			}
+			pushes[i].Outcome = "done"
+			if pushes[i].Message == "" {
+				base[pushes[i].Field] = pushes[i].To
+			}
+		}
+		if pushErr == nil {
+			if err := s.saveRemote(ctx, r.HCBookID, final); err != nil {
+				return pending, err
+			}
+		}
+	}
+
+	if err := s.saveBase(ctx, r, base); err != nil {
+		return pending, err
+	}
+	all := append(append(pulls, pushes...), notes...)
+	s.writeLog(ctx, all)
+	if len(all) > 0 {
+		s.publish(Event{What: "sync", BookIDs: []int64{bookID}})
+	}
+	if len(pulls) > 0 {
+		s.publishLibrary([]int64{bookID})
+	}
+	if pushErr != nil {
+		return pending, pushErr
+	}
+	return pending, nil
+}
+
+// applyPulls writes Hardcover's values into the library, keeping the
+// library's own rules for a status (read: progress 100 %, ...).
+func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange) error {
+	t := now()
+	return s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
+		var (
+			status         = "want"
+			progress, rate sql.NullFloat64
+			started, fin   sql.NullTime
+		)
+		err := tx.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
+			FROM reading_states WHERE book_id = ?`, r.BookID).Scan(&status, &progress, &rate, &started, &fin)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		day := func(v string) sql.NullTime {
+			d, err := time.ParseInLocation(time.DateOnly, v, time.Local)
+			if v == "" || err != nil {
+				return sql.NullTime{}
+			}
+			return sql.NullTime{Time: d.Add(12 * time.Hour).UTC(), Valid: true}
+		}
+		vals := map[string]string{}
+		for _, c := range pulls {
+			vals[c.Field] = c.To
+		}
+		if v, ok := vals["status"]; ok && v == "" {
+			// Taken off the Hardcover shelves: the library keeps its status
+			// (the agreed value becomes "none", so it is not added again).
+			delete(vals, "status")
+		}
+		if v, ok := vals["status"]; ok {
+			status = v
+			switch v {
+			case "unread", "want":
+				progress, started, fin = sql.NullFloat64{}, sql.NullTime{}, sql.NullTime{}
+			case "reading":
+				if !started.Valid {
+					started = sql.NullTime{Time: t, Valid: true}
+				}
+				fin = sql.NullTime{}
+			case "read":
+				progress = sql.NullFloat64{Float64: 1, Valid: true}
+				if !fin.Valid {
+					fin = sql.NullTime{Time: t, Valid: true}
+				}
+			}
+		}
+		if v, ok := vals["progress"]; ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				progress = sql.NullFloat64{Float64: float64(n) / 100, Valid: true}
+			} else {
+				progress = sql.NullFloat64{}
+			}
+		}
+		if v, ok := vals["rating"]; ok {
+			f, err := strconv.ParseFloat(v, 64)
+			rate = sql.NullFloat64{Float64: f, Valid: err == nil && f > 0}
+		}
+		if v, ok := vals["started"]; ok {
+			started = day(v)
+		}
+		if v, ok := vals["finished"]; ok {
+			fin = day(v)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO reading_states
+				(book_id, status, progress, rating, started_at, finished_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (book_id) DO UPDATE SET status = excluded.status, progress = excluded.progress,
+				rating = excluded.rating, started_at = excluded.started_at,
+				finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
+			r.BookID, status, progress, rate, started, fin, t); err != nil {
+			return err
+		}
+		// The trigger queued the book for this very change; nothing to push.
+		_, err = tx.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at = ? AND attempts = 0`, r.BookID, t)
+		return err
+	})
+}
+
+// applyPushes sends the library's values to Hardcover and returns the
+// entry as Hardcover has it afterwards (nil when it was removed).
+func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChange, st SyncSettings) (*UserBook, error) {
+	want := map[string]bool{}
+	for _, c := range pushes {
+		want[c.Field] = true
+	}
+	me, err := s.account(ctx)
+	if err != nil {
+		return nil, err
+	}
+	status := r.RemoteRaw
+	if want["status"] || !r.HasRemote {
+		status = r.Local["status"]
+	}
+	ubID := r.UBID
+	refetch := false
+
+	book := map[string]any{}
+	if want["status"] || !r.HasRemote || want["rating"] {
+		// Hardcover marks a book read when it gets a rating alone, so the
+		// status always goes along.
+		book["status_id"] = StatusID(status)
+	}
+	if want["rating"] {
+		if v, err := strconv.ParseFloat(r.Local["rating"], 64); err == nil && v > 0 {
+			book["rating"] = v
+		} else {
+			book["rating"] = nil
+		}
+	}
+	if !r.HasRemote {
+		// The cache may be behind (shelved on Hardcover since the last
+		// fetch), and adding a book that is there overwrites its status:
+		// look first, and compare again with what is there.
+		if ub, found, err := s.Client.UserBookForBook(ctx, me.ID, r.HCBookID); err != nil {
+			return nil, err
+		} else if found {
+			if err := s.saveRemote(ctx, r.HCBookID, &ub); err != nil {
+				return nil, err
+			}
+			return nil, errStaleCache
+		}
+		id, err := s.Client.InsertUserBook(ctx, r.HCBookID, book)
+		if err != nil || id == 0 {
+			// Maybe it is there already (a retry after a lost response).
+			ub, found, ferr := s.Client.UserBookForBook(ctx, me.ID, r.HCBookID)
+			if ferr != nil || !found {
+				if err == nil {
+					err = errors.New("hardcover: add book returned no id")
+				}
+				return nil, err
+			}
+			id = ub.ID
+			if err := s.Client.UpdateUserBook(ctx, id, book); err != nil {
+				return nil, err
+			}
+		}
+		ubID, refetch = id, true
+		if !want["progress"] && !want["started"] && !want["finished"] && !want["status"] || status == "want" && !want["rating"] {
+			// Nothing on reads to do: what Hardcover has is what we sent.
+			t := now()
+			ub := UserBook{ID: id, BookID: r.HCBookID, Status: status, UpdatedAt: &t, DateAdded: &t}
+			if v, ok := book["rating"].(float64); ok {
+				ub.Rating = &v
+			}
+			if status == "want" {
+				return &ub, nil
+			}
+		}
+	} else if len(book) > 0 {
+		if err := s.Client.UpdateUserBook(ctx, ubID, book); err != nil {
+			return nil, err
+		}
+		refetch = want["status"]
+	}
+
+	readFields := want["progress"] || want["started"] || want["finished"]
+	var cur UserBook
+	if refetch || (readFields && r.ReadID == 0) || !readFields {
+		ub, found, err := s.Client.UserBook(ctx, ubID)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, errors.New("hardcover: the entry vanished while syncing")
+		}
+		cur = ub
+		if !readFields {
+			return &cur, nil
+		}
+	} else {
+		cur = UserBook{ID: ubID, ReadID: r.ReadID}
+		if r.Pages > 0 {
+			n := int(r.Pages)
+			cur.EditionPages = &n
+		}
+		cur.StartedAt, cur.FinishedAt = dateP(r.Remote["started"]), dateP(r.Remote["finished"])
+	}
+
+	read := map[string]any{}
+	for _, f := range []string{"started", "finished"} {
+		if !want[f] {
+			continue
+		}
+		v := r.Local[f]
+		have := cur.StartedAt
+		if f == "finished" {
+			have = cur.FinishedAt
+		}
+		if have == nil || have.UTC().Format(time.DateOnly) != v {
+			if v == "" {
+				read[f+"_at"] = nil
+			} else {
+				read[f+"_at"] = v
+			}
+		}
+	}
+	if want["progress"] {
+		pages := int(r.Pages)
+		if cur.EditionPages != nil && *cur.EditionPages > 0 {
+			pages = *cur.EditionPages
+		}
+		n, err := strconv.Atoi(r.Local["progress"])
+		if err == nil && pages > 0 {
+			pp := int(math.Round(float64(n) / 100 * float64(pages)))
+			if cur.ProgressPages == nil || *cur.ProgressPages != pp {
+				read["progress_pages"] = pp
+			}
+		} else if r.Local["progress"] == "" {
+			read["progress_pages"] = nil
+		}
+	}
+	if len(read) > 0 {
+		if cur.ReadID == 0 {
+			if _, err := s.Client.InsertUserBookRead(ctx, ubID, read); err != nil {
+				return nil, err
+			}
+		} else if err := s.Client.UpdateUserBookRead(ctx, cur.ReadID, read); err != nil {
+			return nil, err
+		}
+	}
+	ub, found, err := s.Client.UserBook(ctx, ubID)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return nil, errors.New("hardcover: the entry vanished while syncing")
+	}
+	return &ub, nil
+}
+
+func dateP(v string) *time.Time {
+	if v == "" {
+		return nil
+	}
+	t, err := time.Parse(time.DateOnly, v)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+// account is the Hardcover user the token belongs to (from the cache).
+func (s *Service) account(ctx context.Context) (User, error) {
+	var me User
+	if v, _ := s.setting(ctx, keyUser); v != "" {
+		_ = jsonUnmarshal(v, &me)
+	}
+	if me.ID != 0 {
+		return me, nil
+	}
+	me, err := s.Client.Me(ctx)
+	if err != nil {
+		return me, err
+	}
+	return me, s.switchUser(ctx, me)
+}
+
+// saveRemote stores Hardcover's entry after a push (nil: removed).
+func (s *Service) saveRemote(ctx context.Context, hcBookID int64, ub *UserBook) error {
+	if ub == nil {
+		_, err := s.Store.W.ExecContext(ctx, `DELETE FROM hc_user_books WHERE hc_book_id = ?`, hcBookID)
+		return err
+	}
+	return s.Store.WQ.UpsertHCUserBook(ctx, userBookParams(*ub, now()))
+}
+
+// saveBase records the values both sides agree on now; fields not given
+// keep their earlier agreement.
+func (s *Service) saveBase(ctx context.Context, r syncRow, agreed map[string]string) error {
+	if len(agreed) == 0 {
+		return nil
+	}
+	col := map[string]sql.NullString{}
+	for _, f := range syncFields {
+		if v, ok := agreed[f]; ok {
+			col[f] = sql.NullString{String: v, Valid: true}
+		} else if b := r.Base[f]; b != nil {
+			col[f] = sql.NullString{String: *b, Valid: true}
+		}
+	}
+	_, err := s.Store.W.ExecContext(ctx, `INSERT INTO hc_sync_base
+			(book_id, hc_book_id, status, progress, rating, started_on, finished_on, synced_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET hc_book_id = excluded.hc_book_id, status = excluded.status,
+			progress = excluded.progress, rating = excluded.rating, started_on = excluded.started_on,
+			finished_on = excluded.finished_on, synced_at = excluded.synced_at`,
+		r.BookID, r.HCBookID, col["status"], col["progress"], col["rating"], col["started"], col["finished"], now())
+	return err
+}
+
+// recordConflicts keeps hc_sync_conflicts and the review item in step with
+// the plan: new conflicts are added, settled ones removed.
+func (s *Service) recordConflicts(ctx context.Context, r syncRow, p syncPlan) error {
+	open := map[string]SyncChange{}
+	for _, c := range p.Changes {
+		if c.Outcome == "conflict" {
+			open[c.Field] = c
+		}
+	}
+	changed := len(open) != len(r.Conflicts)
+	for f := range open {
+		if !r.Conflicts[f] {
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	var added, resolved []int64
+	err := s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		for f := range r.Conflicts {
+			if _, ok := open[f]; !ok {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM hc_sync_conflicts WHERE book_id = ? AND field = ?`, r.BookID, f); err != nil {
+					return err
+				}
+			}
+		}
+		for f := range open {
+			if r.Conflicts[f] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hc_sync_conflicts (book_id, field, library_value, hardcover_value, detected_at)
+				VALUES (?, ?, ?, ?, ?) ON CONFLICT (book_id, field) DO UPDATE SET library_value = excluded.library_value,
+				hardcover_value = excluded.hardcover_value, detected_at = excluded.detected_at`,
+				r.BookID, f, r.Local[f], r.Remote[f], now()); err != nil {
+				return err
+			}
+		}
+		if len(open) == 0 {
+			ids, err := review.RemoveTx(ctx, q, KindConflict, r.BookID)
+			resolved = ids
+			return err
+		}
+		item, err := review.AddTx(ctx, q, review.Item{Kind: KindConflict, BookID: r.BookID, Reason: "both"})
+		added = []int64{item.ID}
+		return err
+	})
+	if err == nil && s.Review != nil {
+		s.Review.Added(added...)
+		s.Review.Resolved(resolved...)
+	}
+	return err
+}
+
+// ConflictKind is the review kind for conflicts under the "ask" rule.
+func (s *Service) ConflictKind() review.Kind {
+	return review.Kind{
+		Actions: []string{"keepLibrary", "keepHardcover"},
+		Resolve: func(ctx context.Context, item dbq.ReviewItem, action string, _ *int64) (int64, error) {
+			return 0, s.ResolveConflict(ctx, item.BookID, action == "keepLibrary")
+		},
+	}
+}
+
+// ResolveConflict settles a book's conflicts: the chosen side's values go
+// to the other side on the next comparison (started right away).
+func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary bool) error {
+	r, ok, err := s.loadRow(ctx, bookID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	base := map[string]string{}
+	for f := range r.Conflicts {
+		// The losing side's value becomes the agreed one, so only the
+		// winning side counts as changed.
+		if keepLibrary {
+			base[f] = r.Remote[f]
+		} else {
+			base[f] = r.Local[f]
+		}
+	}
+	if err := s.saveBase(ctx, r, base); err != nil {
+		return err
+	}
+	var resolved []int64
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM hc_sync_conflicts WHERE book_id = ?`, bookID); err != nil {
+			return err
+		}
+		ids, err := review.RemoveTx(ctx, q, KindConflict, bookID)
+		resolved = ids
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if s.Review != nil {
+		s.Review.Resolved(resolved...)
+	}
+	if err := s.queueBooks(ctx, []int64{bookID}); err != nil {
+		return err
+	}
+	s.wake()
+	return nil
+}
+
+// newNotes drops skip notes that were already logged with the same value.
+func (s *Service) newNotes(ctx context.Context, notes []SyncChange) []SyncChange {
+	var out []SyncChange
+	for _, c := range notes {
+		var last sql.NullString
+		_ = s.Store.R.QueryRowContext(ctx, `SELECT outcome || '|' || coalesce(new_value, '') || '|' || coalesce(old_value, '')
+			FROM hc_sync_log WHERE book_id = ? AND field = ? ORDER BY id DESC LIMIT 1`, c.BookID, c.Field).Scan(&last)
+		if last.String == c.Outcome+"|"+c.To+"|"+c.From {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func (s *Service) writeLog(ctx context.Context, cs []SyncChange) {
+	if len(cs) == 0 {
+		return
+	}
+	err := s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
+		t := now()
+		for _, c := range cs {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hc_sync_log
+				(at, book_id, hc_book_id, title, field, direction, old_value, new_value, outcome, message)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				t, c.BookID, c.HCBookID, c.Title, c.Field, c.Direction, c.From, c.To, c.Outcome, c.Message); err != nil {
+				return err
+			}
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM hc_sync_log WHERE id <= (SELECT max(id) FROM hc_sync_log) - ?`, syncLogKeep)
+		return err
+	})
+	if err != nil {
+		slog.Warn("hardcover sync: write log", "err", err)
+	}
+}
+
+// ---- the queue and the loop ----
+
+// queueBooks puts books in the queue, due now.
+func (s *Service) queueBooks(ctx context.Context, ids []int64) error {
+	return s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
+		t := now().Add(-syncDebounce)
+		for _, id := range ids {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO hc_sync_queue (book_id, queued_at, next_at)
+				SELECT id, ?, ? FROM books WHERE id = ? AND hardcover_id IS NOT NULL
+				ON CONFLICT (book_id) DO UPDATE SET next_at = min(next_at, excluded.next_at), attempts = 0`, t, t, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Service) queueAllLinked(ctx context.Context) error {
+	t := now().Add(-syncDebounce)
+	_, err := s.Store.W.ExecContext(ctx, `INSERT INTO hc_sync_queue (book_id, queued_at, next_at)
+		SELECT id, ?, ? FROM books WHERE hardcover_id IS NOT NULL
+		ON CONFLICT (book_id) DO UPDATE SET next_at = min(next_at, excluded.next_at)`, t, t)
+	return err
+}
+
+// PushReading is the hook for writers that changed reading states (Kobo
+// sync): the triggers already queued the books; this sends them now.
+func (s *Service) PushReading(ctx context.Context, bookIDs []int64) {
+	if len(bookIDs) == 0 {
+		return
+	}
+	if err := s.queueBooks(ctx, bookIDs); err != nil {
+		slog.Warn("hardcover sync: queue", "err", err)
+	}
+	s.wake()
+}
+
+func (s *Service) wake() {
+	if s.wakeCh == nil {
+		return
+	}
+	select {
+	case s.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// canSync reports whether pushes and pulls may run now.
+func (s *Service) canSync(ctx context.Context) (SyncSettings, bool) {
+	st, err := s.SyncSettings(ctx)
+	if err != nil || !st.Enabled || !s.Client.HasToken() || s.state(ctx).TokenRejected {
+		return st, false
+	}
+	return st, true
+}
+
+// syncLoop drains the queue according to the push timing.
+func (s *Service) syncLoop(ctx context.Context) {
+	t := time.NewTicker(syncTick)
+	defer t.Stop()
+	var lastBatch time.Time
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		case <-s.wakeCh:
+		}
+		st, ok := s.canSync(ctx)
+		if !ok {
+			continue
+		}
+		switch st.Push {
+		case "instant":
+			s.drain(ctx, st, now().Add(-syncDebounce), nil)
+		case "batched":
+			if time.Since(lastBatch) >= time.Duration(st.BatchMinutes)*time.Minute {
+				lastBatch = time.Now()
+				s.drain(ctx, st, now(), nil)
+			}
+		}
+	}
+}
+
+// drain compares and pushes queued books that are due (queued before
+// settledBefore). Failed books are retried later with backoff; an account
+// problem (token, daily limit) stops the round.
+func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time.Time, progress func(done, total int)) (done, failed int) {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	type item struct {
+		id       int64
+		queuedAt time.Time
+		attempts int
+	}
+	for round := 0; round < 1000; round++ {
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, queued_at, attempts FROM hc_sync_queue
+			WHERE next_at <= ? AND queued_at <= ? ORDER BY next_at, book_id LIMIT 50`, now(), settledBefore)
+		if err != nil {
+			slog.Warn("hardcover sync: read queue", "err", err)
+			return
+		}
+		var items []item
+		for rows.Next() {
+			var it item
+			if err := rows.Scan(&it.id, &it.queuedAt, &it.attempts); err == nil {
+				items = append(items, it)
+			}
+		}
+		rows.Close()
+		if len(items) == 0 {
+			return
+		}
+		for _, it := range items {
+			if ctx.Err() != nil {
+				return
+			}
+			pending, err := s.syncBook(ctx, it.id, st, true)
+			switch {
+			case err == nil && !pending:
+				done++
+				// Unless it changed again meanwhile (a later queued_at).
+				_, _ = s.Store.W.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at <= ?`, it.id, it.queuedAt)
+			case isAccountError(err):
+				s.failState(ctx, err)
+				return
+			default:
+				failed++
+				msg := "push pending"
+				if err != nil {
+					msg = err.Error()
+					slog.Warn("hardcover sync: book", "book", it.id, "err", err)
+				}
+				_, _ = s.Store.W.ExecContext(ctx, `UPDATE hc_sync_queue SET attempts = attempts + 1, next_at = ?, last_error = ?
+					WHERE book_id = ?`, now().Add(backoff(it.attempts+1)), msg, it.id)
+			}
+			if progress != nil {
+				progress(done+failed, 0)
+			}
+		}
+		s.publish(Event{What: "sync"})
+	}
+	return
+}
+
+func isAccountError(err error) bool {
+	return errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrDailyQuota) || errors.Is(err, ErrNoToken) ||
+		errors.Is(err, context.Canceled)
+}
+
+// backoff after the n-th failed attempt: 1 min, 5 min, 30 min, 2 h, then 6 h.
+func backoff(n int) time.Duration {
+	steps := []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour}
+	if n-1 < len(steps) && n >= 1 {
+		return steps[n-1]
+	}
+	return 6 * time.Hour
+}
+
+// syncAfterRefresh compares the books whose Hardcover entries changed (all
+// linked books after a full refresh). Pulls happen in every push mode;
+// pushes are left in the queue in manual mode.
+func (s *Service) syncAfterRefresh(ctx context.Context, full bool, hcIDs []int64) {
+	st, ok := s.canSync(ctx)
+	if !ok {
+		return
+	}
+	var ids []int64
+	if full {
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT id FROM books WHERE hardcover_id IS NOT NULL`)
+		if err != nil {
+			return
+		}
+		for rows.Next() {
+			var id int64
+			if rows.Scan(&id) == nil {
+				ids = append(ids, id)
+			}
+		}
+		rows.Close()
+	} else if len(hcIDs) > 0 {
+		nids := make([]sql.NullInt64, len(hcIDs))
+		for i, id := range hcIDs {
+			nids[i] = sql.NullInt64{Int64: id, Valid: true}
+		}
+		rows, err := s.Store.RQ.LibraryBooksForHCIDs(ctx, nids)
+		if err != nil {
+			return
+		}
+		for _, r := range rows {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	s.syncMu.Lock()
+	allowPush := st.Push != "manual"
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			break
+		}
+		start := now()
+		pending, err := s.syncBook(ctx, id, st, allowPush)
+		if isAccountError(err) {
+			s.syncMu.Unlock()
+			s.failState(ctx, err)
+			return
+		}
+		if err != nil || pending {
+			// Leave it to the queue (retry or a later push).
+			_ = s.queueBooks(ctx, []int64{id})
+			continue
+		}
+		_, _ = s.Store.W.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at <= ? AND attempts = 0`, id, start)
+	}
+	s.syncMu.Unlock()
+	s.publish(Event{What: "sync"})
+}
+
+// ---- "Sync now" ----
+
+// EnqueueSync starts a job that compares every linked book and sends all
+// pending pushes, whatever the push timing.
+func (s *Service) EnqueueSync(ctx context.Context) (dbq.Job, error) {
+	if !s.Client.HasToken() {
+		return dbq.Job{}, ErrNoToken
+	}
+	st, err := s.SyncSettings(ctx)
+	if err != nil {
+		return dbq.Job{}, err
+	}
+	if !st.Enabled {
+		return dbq.Job{}, ErrSyncOff
+	}
+	if j, ok := s.activeJob(ctx, KindSync, nil); ok {
+		return j, nil
+	}
+	return s.Jobs.Enqueue(ctx, KindSync, "Sync with Hardcover", struct{}{})
+}
+
+func (s *Service) runSync(ctx context.Context, r *jobs.Run) (any, error) {
+	st, err := s.SyncSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !st.Enabled {
+		return nil, ErrSyncOff
+	}
+	if err := s.queueAllLinked(ctx); err != nil {
+		return nil, err
+	}
+	var total int
+	_ = s.Store.R.QueryRowContext(ctx, `SELECT count(*) FROM hc_sync_queue WHERE next_at <= ?`, now()).Scan(&total)
+	r.Progress(0.02, fmt.Sprintf("Comparing %d books", total))
+	done, failed := s.drain(ctx, st, now(), func(n, _ int) {
+		r.Progress(0.02+0.97*float64(n)/float64(max(total, 1)), fmt.Sprintf("%d of %d books", n, total))
+	})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if st := s.state(ctx); st.TokenRejected {
+		return nil, ErrUnauthorized
+	}
+	msg := fmt.Sprintf("%d books compared", done)
+	if failed > 0 {
+		msg += fmt.Sprintf(", %d will be retried", failed)
+	}
+	r.Progress(1, msg)
+	return map[string]int{"compared": done, "failed": failed}, nil
+}
+
+// ---- reading the state (API) ----
+
+// SyncStatusView is the sync's state for the settings page.
+type SyncStatusView struct {
+	Settings      SyncSettings
+	Queued        int // books waiting to be compared or pushed
+	Retrying      int // of those, after a failure
+	LastError     string
+	Conflicts     int
+	Linked        int // library books linked to Hardcover
+	HardcoverOnly int // on Hardcover shelves, not in the library
+	LibraryOnly   int // library books not linked
+	RequestsLeft  int // today's Hardcover requests left (-1 unknown)
+}
+
+func (s *Service) SyncStatus(ctx context.Context) (SyncStatusView, error) {
+	st, err := s.SyncSettings(ctx)
+	if err != nil {
+		return SyncStatusView{}, err
+	}
+	v := SyncStatusView{Settings: st, RequestsLeft: -1}
+	var lastErr sql.NullString
+	err = s.Store.R.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM hc_sync_queue),
+		(SELECT count(*) FROM hc_sync_queue WHERE attempts > 0),
+		(SELECT last_error FROM hc_sync_queue WHERE attempts > 0 ORDER BY next_at DESC LIMIT 1),
+		(SELECT count(DISTINCT book_id) FROM hc_sync_conflicts),
+		(SELECT count(*) FROM books WHERE hardcover_id IS NOT NULL),
+		(SELECT count(*) FROM hc_user_books ub WHERE ub.status <> 'ignored'
+			AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = ub.hc_book_id)),
+		(SELECT count(*) FROM books WHERE hardcover_id IS NULL)`).Scan(
+		&v.Queued, &v.Retrying, &lastErr, &v.Conflicts, &v.Linked, &v.HardcoverOnly, &v.LibraryOnly)
+	v.LastError = lastErr.String
+	if q := s.Client.Quota(); q.Known {
+		v.RequestsLeft = q.DailyRemaining
+	}
+	return v, err
+}
+
+// SyncLog returns log entries, newest first, older than beforeID (0: from
+// the newest).
+func (s *Service) SyncLog(ctx context.Context, beforeID int64, limit int) ([]SyncLogEntry, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if beforeID <= 0 {
+		beforeID = math.MaxInt64
+	}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, at, coalesce(book_id, 0), coalesce(hc_book_id, 0), title, field,
+		direction, coalesce(old_value, ''), coalesce(new_value, ''), outcome, message
+		FROM hc_sync_log WHERE id < ? ORDER BY id DESC LIMIT ?`, beforeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SyncLogEntry{}
+	for rows.Next() {
+		var e SyncLogEntry
+		if err := rows.Scan(&e.ID, &e.At, &e.BookID, &e.HCBookID, &e.Title, &e.Field, &e.Direction,
+			&e.From, &e.To, &e.Outcome, &e.Message); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+type SyncLogEntry struct {
+	ID int64
+	At time.Time
+	SyncChange
+}
+
+// SyncPreview compares every linked book under the current (or given)
+// rules and returns what would happen, changing nothing and asking
+// Hardcover nothing.
+func (s *Service) SyncPreview(ctx context.Context, st *SyncSettings) ([]SyncChange, error) {
+	if st == nil {
+		cur, err := s.SyncSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		st = &cur
+	}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id FROM books WHERE hardcover_id IS NOT NULL ORDER BY sort_title, id`)
+	if err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	out := []SyncChange{}
+	for _, id := range ids {
+		r, ok, err := s.loadRow(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, plan(r, *st).Changes...)
+		}
+	}
+	return out, nil
+}
+
+// OneSidedBook is a book on only one side.
+type OneSidedBook struct {
+	BookID   int64 // library book (0 for Hardcover-only)
+	HCBookID int64 // Hardcover book (0 for library-only)
+	Title    string
+	Authors  string
+	Status   string // reading status on that side
+	Match    string // library-only: matching state (none, rejected, review, pending)
+}
+
+// OneSided lists books on Hardcover shelves that are not in the library,
+// and library books not linked to Hardcover (each side only if its rule is
+// "list").
+func (s *Service) OneSided(ctx context.Context, limit int) (hc, lib []OneSidedBook, err error) {
+	st, err := s.SyncSettings(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if limit <= 0 || limit > 2000 {
+		limit = 500
+	}
+	hc, lib = []OneSidedBook{}, []OneSidedBook{}
+	if st.HardcoverOnly == "list" {
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT ub.hc_book_id, coalesce(hb.title, ''), coalesce(hb.authors, '[]'), ub.status
+			FROM hc_user_books ub LEFT JOIN hc_books hb ON hb.id = ub.hc_book_id
+			WHERE ub.status <> 'ignored' AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = ub.hc_book_id)
+			ORDER BY ub.remote_updated_at DESC LIMIT ?`, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var b OneSidedBook
+			var authors string
+			if err := rows.Scan(&b.HCBookID, &b.Title, &authors, &b.Status); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			var as []string
+			_ = jsonUnmarshal(authors, &as)
+			b.Authors = strings.Join(as, ", ")
+			hc = append(hc, b)
+		}
+		rows.Close()
+	}
+	if st.LibraryOnly == "list" {
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT b.id, b.title,
+				coalesce((SELECT group_concat(a.name, ', ') FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+					WHERE ba.book_id = b.id), ''),
+				coalesce(rs.status, 'want'), coalesce(m.state, 'pending')
+			FROM books b LEFT JOIN reading_states rs ON rs.book_id = b.id LEFT JOIN hc_matches m ON m.book_id = b.id
+			WHERE b.hardcover_id IS NULL ORDER BY b.sort_title LIMIT ?`, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		for rows.Next() {
+			var b OneSidedBook
+			if err := rows.Scan(&b.BookID, &b.Title, &b.Authors, &b.Status, &b.Match); err != nil {
+				rows.Close()
+				return nil, nil, err
+			}
+			lib = append(lib, b)
+		}
+		rows.Close()
+	}
+	return hc, lib, nil
+}
+
+func jsonUnmarshal(s string, v any) error { return json.Unmarshal([]byte(s), v) }
+
+// SyncConflict is a field waiting for the user's decision.
+type SyncConflict struct {
+	BookID         int64
+	Title          string
+	Field          string
+	LibraryValue   string
+	HardcoverValue string
+	DetectedAt     time.Time
+}
+
+// Conflicts lists open conflicts, oldest first.
+func (s *Service) Conflicts(ctx context.Context) ([]SyncConflict, error) {
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT c.book_id, b.title, c.field, coalesce(c.library_value, ''),
+		coalesce(c.hardcover_value, ''), c.detected_at
+		FROM hc_sync_conflicts c JOIN books b ON b.id = c.book_id ORDER BY c.detected_at, c.book_id, c.field`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []SyncConflict{}
+	for rows.Next() {
+		var c SyncConflict
+		if err := rows.Scan(&c.BookID, &c.Title, &c.Field, &c.LibraryValue, &c.HardcoverValue, &c.DetectedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

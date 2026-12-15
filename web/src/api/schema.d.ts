@@ -539,6 +539,145 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hardcover/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Two-way sync state, rules and counts */
+        get: operations["getHardcoverSync"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The two-way sync rules */
+        get: operations["getHardcoverSyncSettings"];
+        /**
+         * Change the two-way sync rules
+         * @description Replaces all rules. Turning the sync on, or changing a rule while it
+         *     is on, queues every linked book for a comparison.
+         */
+        put: operations["setHardcoverSyncSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compare every linked book and send pending changes now
+         * @description Whatever the push timing. Hardcover changes arrive with a refresh
+         *     (`POST /hardcover/refresh`), which also compares the books whose
+         *     Hardcover entry changed. 409 when no token is set or the sync is off.
+         */
+        post: operations["runHardcoverSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * What a sync would do under these rules (changes nothing)
+         * @description Compares every linked book with the cached Hardcover data under the
+         *     given rules (or the stored ones when the body is empty). Asks
+         *     Hardcover nothing and works while the sync is off.
+         */
+        post: operations["previewHardcoverSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What the sync did, newest first */
+        get: operations["listHardcoverSyncLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/conflicts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Conflicts waiting for a decision (rule "ask")
+         * @description Each book with conflicts is also a review item of kind
+         *     `hardcover.conflict` with actions `keepLibrary` and `keepHardcover`
+         *     (resolve with `POST /review/{itemId}/resolve`).
+         */
+        get: operations["listHardcoverSyncConflicts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/sync/one-sided": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Books on only one side (each list only when its rule is "list") */
+        get: operations["listHardcoverOneSided"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/counts": {
         parameters: {
             query?: never;
@@ -1277,7 +1416,7 @@ export interface components {
         /** @description event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it. */
         HardcoverEvent: {
             /** @enum {string} */
-            what: "status" | "lists" | "userBooks" | "matches";
+            what: "status" | "lists" | "userBooks" | "matches" | "sync";
             listIds?: number[];
             /** @description Library books whose match changed (what = matches) */
             bookIds?: number[];
@@ -1346,6 +1485,119 @@ export interface components {
             allBooks?: boolean;
             /** @description The Kobo gets only the books on these shelves */
             onlyShelves?: number[];
+        };
+        /** @description both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants) */
+        HardcoverSyncDirection: string;
+        /**
+         * @description The two-way sync rules. Fields compared per book: status, progress,
+         *     rating, started and finished dates. Library "unread" and "want to
+         *     read" are one status; Hardcover "paused" counts as reading.
+         */
+        HardcoverSyncSettings: {
+            /** @description Master switch. Off: nothing is pushed or pulled. */
+            enabled: boolean;
+            status: components["schemas"]["HardcoverSyncDirection"];
+            progress: components["schemas"]["HardcoverSyncDirection"];
+            rating: components["schemas"]["HardcoverSyncDirection"];
+            dates: components["schemas"]["HardcoverSyncDirection"];
+            lists: components["schemas"]["HardcoverSyncDirection"];
+            /**
+             * @description Which Hardcover statuses are taken over (readOnly = only "read")
+             * @enum {string}
+             */
+            statusFromHardcover: "all" | "readOnly";
+            /** @description What wins when both sides changed a field since the last sync: newest | hardcover | library | ask */
+            conflicts: string;
+            /**
+             * @description When library changes go to Hardcover (instant = about 15 s later, edits combined)
+             * @enum {string}
+             */
+            push: "instant" | "batched" | "manual";
+            batchMinutes: number;
+            /** @description Linked books not on a Hardcover shelf are added (as want-to-read, or with their status here) */
+            addToHardcover: boolean;
+            /**
+             * @description Books on Hardcover shelves but not in the library
+             * @enum {string}
+             */
+            hardcoverOnly: "list" | "ignore";
+            /**
+             * @description Library books not linked to Hardcover
+             * @enum {string}
+             */
+            libraryOnly: "list" | "ignore";
+        };
+        HardcoverSyncStatus: {
+            settings: components["schemas"]["HardcoverSyncSettings"];
+            /** @description Books waiting to be compared or pushed */
+            queued: number;
+            /** @description Of those */
+            retrying: number;
+            /** @description The latest push error still being retried */
+            lastError?: string;
+            /** @description Books with conflicts waiting for a decision */
+            conflicts: number;
+            /** @description Library books linked to Hardcover */
+            linked: number;
+            hardcoverOnly: number;
+            libraryOnly: number;
+            /** @description Hardcover requests left today, if known */
+            requestsLeft?: number;
+        };
+        /** @description status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants) */
+        HardcoverSyncField: string;
+        /** @description One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none. */
+        HardcoverSyncChange: {
+            /** Format: int64 */
+            bookId: number;
+            /** Format: int64 */
+            hardcoverBookId: number;
+            title: string;
+            field: components["schemas"]["HardcoverSyncField"];
+            /** @enum {string} */
+            direction: "toHardcover" | "fromHardcover" | "none";
+            /** @description The receiving side's value before */
+            from: string;
+            /** @description Its value after */
+            to: string;
+            /** @description planned | done | failed | skipped | conflict */
+            outcome: string;
+            message?: string;
+        };
+        HardcoverSyncLogEntry: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            at: string;
+            change: components["schemas"]["HardcoverSyncChange"];
+        };
+        HardcoverSyncConflict: {
+            /** Format: int64 */
+            bookId: number;
+            title: string;
+            field: components["schemas"]["HardcoverSyncField"];
+            libraryValue: string;
+            hardcoverValue: string;
+            /** Format: date-time */
+            detectedAt: string;
+        };
+        HardcoverOneSidedBook: {
+            /**
+             * Format: int64
+             * @description Library book (library-only)
+             */
+            bookId?: number;
+            /**
+             * Format: int64
+             * @description Hardcover book (Hardcover-only)
+             */
+            hardcoverBookId?: number;
+            title: string;
+            authors: string;
+            /** @description Reading status on that side */
+            status: string;
+            /** @description Library-only: matching state (none, rejected, review, pending) */
+            match?: string;
         };
     };
     responses: {
@@ -2140,6 +2392,202 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    getHardcoverSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverSyncStatus"];
+                };
+            };
+        };
+    };
+    getHardcoverSyncSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverSyncSettings"];
+                };
+            };
+        };
+    };
+    setHardcoverSyncSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HardcoverSyncSettings"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverSyncSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    runHardcoverSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued (or the one already queued) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description No Hardcover token, or the sync is turned off */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    previewHardcoverSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["HardcoverSyncSettings"];
+            };
+        };
+        responses: {
+            /** @description OK, by book title */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverSyncChange"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    listHardcoverSyncLog: {
+        parameters: {
+            query?: {
+                /** @description Only entries with a smaller id (paging) */
+                before?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverSyncLogEntry"][];
+                    };
+                };
+            };
+        };
+    };
+    listHardcoverSyncConflicts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverSyncConflict"][];
+                    };
+                };
+            };
+        };
+    };
+    listHardcoverOneSided: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description On Hardcover shelves, not in the library */
+                        hardcoverOnly: components["schemas"]["HardcoverOneSidedBook"][];
+                        /** @description In the library, not linked to Hardcover */
+                        libraryOnly: components["schemas"]["HardcoverOneSidedBook"][];
+                    };
+                };
+            };
         };
     };
     getLibraryCounts: {

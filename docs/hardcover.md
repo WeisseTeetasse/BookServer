@@ -122,23 +122,80 @@ import matches about 1000 to 1500 books a day.
 - `status_id`: 1 want, 2 reading, 3 read, 4 paused, 5 dnf, 6 ignored.
   `user_book_reads.progress` is a percentage.
 
-## For Phase 2 (two-way sync)
+## Two-way sync (feat/hc-sync)
 
-Write mutations, as introspected:
+Code: `server/internal/hardcover/sync.go` (engine), `syncsettings.go`
+(rules), migration `20261215181000_hc_sync.sql`. API: `/hardcover/sync*`.
+Web: `/settings/hardcover` (`web/src/settings/HardcoverSyncPage.tsx`).
+
+**Comparison.** Per linked book (`books.hardcover_id`) and field (status,
+progress, rating, started, finished) three values are compared: the
+library's (`reading_states`), Hardcover's (`hc_user_books`, the cache) and
+the value both last agreed on (`hc_sync_base`). The side that differs from
+the agreed value changed; if both did, the conflict rule decides
+(`hc_sync_conflicts` and a `hardcover.conflict` review item for "ask").
+Values are compared in library terms: status names, progress in whole
+percent (one percent tolerance, Hardcover keeps pages), dates as
+YYYY-MM-DD. "Unread" and "want to read" are one status. Hardcover "paused"
+counts as reading, "ignored" as not on a shelf.
+
+**Noticing changes.** Triggers on `reading_states` record when each field
+changed (`reading_changes`, for "newest wins") and queue the book in
+`hc_sync_queue`, so every writer (API, Kobo sync, ...) is covered without
+calling anything. Linking a book queues it too. Hardcover changes arrive
+with the refresh (quick every 30 min): it compares the books whose entry
+changed, every linked book on the 6-hourly full refresh.
+
+**Pushing.** The sync loop drains the queue: `instant` about 15 s after a
+change (edits in between are combined), `batched` every N minutes,
+`manual` only on `POST /hardcover/sync/run`. Failed pushes stay queued with
+backoff (1 min, 5 min, 30 min, 2 h, then 6 h); a rejected token or the
+daily limit stops the round. Writers that want an immediate push (Kobo)
+call `Service.PushReading(ctx, bookIDs)`.
+
+**Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
+change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs
+nothing (cache only). The preview (`POST /hardcover/sync/preview`) shows
+what a sync would do under any rules without changing anything.
+
+**Log.** `hc_sync_log` keeps the last 5000 actions (done, failed, skipped,
+conflict); skips are logged once per value.
+
+**Rules (settings, `hardcover.sync`)** and their defaults:
+
+| Rule | Default |
+|---|---|
+| enabled | off until owner confirms the rules |
+| status | both ways (owner, 2026-12-15) |
+| progress | to Hardcover only: progress comes from the Kobo (owner, 2026-12-15) |
+| rating | both ways |
+| dates | both ways |
+| lists | off (needs shelves) |
+| statusFromHardcover | all |
+| conflicts | newest change wins |
+| push | instant |
+| addToHardcover | on: linked books go to Hardcover as want-to-read |
+| hardcoverOnly / libraryOnly | list |
+
+**Hardcover write behaviour (checked live 2026-12-15).** Status 2
+(reading) opens a read started today; status 3 (read) finishes the open
+read today with progress 100 %. A rating sent without a status marks the
+book read, so the sync always sends the status along. A read's progress
+is computed from `progress_pages` and the edition's pages; `progress`
+itself is ignored. Changing a read bumps `user_books.updated_at`. Partial
+read updates keep the other fields. `rating: null` clears a rating.
+`insert_user_book` for a book already on a shelf returns that entry's id
+and overwrites its status, so the sync looks the book up first when its
+cache has no entry (2 requests for a new book).
 
 | Mutation | Arguments | Returns |
 |---|---|---|
 | `insert_user_book` | `object: UserBookCreateInput!` (`book_id`, `status_id`, `rating`, `edition_id`, `date_added`, …) | `{ id error user_book }` |
 | `update_user_book` | `id: Int!, object: UserBookUpdateInput!` | `{ id error user_book }` |
-| `delete_user_book` | `id: Int!` | |
-| `insert_user_book_read` | `user_book_id: Int!, user_book_read: DatesReadInput!` (`started_at`, `finished_at` as dates, `progress`, `progress_pages`, `edition_id`) | `{ id }` |
-| `update_user_book_read` | `id: Int!, object: DatesReadInput!` | |
+| `delete_user_book` | `id: Int!` | `{ id }` |
+| `insert_user_book_read` | `user_book_id: Int!, user_book_read: DatesReadInput!` (`started_at`, `finished_at` as dates, `progress_pages`, `edition_id`) | `{ id error }` |
+| `update_user_book_read` | `id: Int!, object: DatesReadInput!` | `{ id error }` |
 | `insert_list` / `insert_list_book` / `delete_list_book` | `object: ListInput!` / `{list_id, book_id, position}` / `id` | `{ id }` |
-
-`upsert_user_book_reads` without read ids returned no error but changed
-nothing; use `update_user_book_read` with the read's id. `hc_user_books`
-keeps `user_book_id` for updates and `remote_updated_at` for conflict
-checks against `reading_states.updated_at`.
 
 ## Testing
 

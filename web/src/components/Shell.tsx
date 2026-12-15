@@ -44,6 +44,10 @@ export function Shell() {
             <Icon name="bolt" size={16} stroke={2.1} />
             <span>Activity</span>
           </NavLink>
+          <NavLink to="/settings/hardcover">
+            <Icon name="gear" size={16} stroke={2.1} />
+            <span>Sync</span>
+          </NavLink>
         </nav>
         <span className="grow" />
         <div className="topbar-actions" ref={setSlot} />

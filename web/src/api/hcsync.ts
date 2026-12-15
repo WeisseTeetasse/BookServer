@@ -1,0 +1,84 @@
+// Hardcover two-way sync: rules, state, preview, log. Kept live by
+// `hardcover` events (events.ts invalidates keys.hardcover).
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api, unwrap } from "./client";
+import { keys } from "./keys";
+import type { components } from "./schema";
+
+export type SyncSettings = components["schemas"]["HardcoverSyncSettings"];
+export type SyncStatus = components["schemas"]["HardcoverSyncStatus"];
+export type SyncChange = components["schemas"]["HardcoverSyncChange"];
+export type SyncLogEntry = components["schemas"]["HardcoverSyncLogEntry"];
+export type SyncConflict = components["schemas"]["HardcoverSyncConflict"];
+export type SyncDirection = components["schemas"]["HardcoverSyncDirection"];
+
+const k = {
+  status: [...keys.hardcover, "sync"] as const,
+  preview: (s: SyncSettings | undefined) => [...keys.hardcover, "sync-preview", s] as const,
+  log: [...keys.hardcover, "sync-log"] as const,
+  conflicts: [...keys.hardcover, "sync-conflicts"] as const,
+  oneSided: [...keys.hardcover, "sync-one-sided"] as const,
+  connection: [...keys.hardcover, "status"] as const,
+};
+
+export function useHardcoverConnection() {
+  return useQuery({ queryKey: k.connection, queryFn: async () => unwrap(await api.GET("/hardcover")), staleTime: Infinity });
+}
+
+export function useSyncStatus() {
+  return useQuery({ queryKey: k.status, queryFn: async () => unwrap(await api.GET("/hardcover/sync")), staleTime: Infinity });
+}
+
+/** Saves the rules; the page shows the new values right away. */
+export function useSaveSyncSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: SyncSettings) => unwrap(await api.PUT("/hardcover/sync/settings", { body })),
+    onMutate: (body) => {
+      qc.setQueryData<SyncStatus>(k.status, (old) => (old ? { ...old, settings: body } : old));
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: k.status }),
+  });
+}
+
+/** What a sync would do under these rules; changes nothing. */
+export function useSyncPreview(settings: SyncSettings | undefined) {
+  return useQuery({
+    queryKey: k.preview(settings),
+    enabled: !!settings,
+    queryFn: async () => unwrap(await api.POST("/hardcover/sync/preview", { body: settings })),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useSyncLog() {
+  return useQuery({
+    queryKey: k.log,
+    queryFn: async () => unwrap(await api.GET("/hardcover/sync/log", { params: { query: { limit: 200 } } })),
+    staleTime: Infinity,
+  });
+}
+
+export function useSyncConflicts() {
+  return useQuery({
+    queryKey: k.conflicts,
+    queryFn: async () => unwrap(await api.GET("/hardcover/sync/conflicts")),
+    staleTime: Infinity,
+  });
+}
+
+export function useOneSided() {
+  return useQuery({
+    queryKey: k.oneSided,
+    queryFn: async () => unwrap(await api.GET("/hardcover/sync/one-sided")),
+    staleTime: Infinity,
+  });
+}
+
+export function useRunSync() {
+  return useMutation({ mutationFn: async () => unwrap(await api.POST("/hardcover/sync/run")) });
+}
+
+export function useRefreshHardcover() {
+  return useMutation({ mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")) });
+}

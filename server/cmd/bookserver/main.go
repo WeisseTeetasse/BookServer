@@ -104,14 +104,14 @@ func run(cfg config.Config) error {
 	srv.Hardcover.DataDir = paths.Root
 	srv.Hardcover.Review = srv.Review
 	srv.Review.Register(hardcover.ReviewKind, srv.Hardcover.ReviewQueueKind())
+	srv.Review.Register(hardcover.KindConflict, srv.Hardcover.ConflictKind()) // two-way sync conflicts
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err
 	}
 	srv.Kepub = &kepub.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Library: srv.NotifyLibrary}
 	jm.Register(kepub.KindKepubify, srv.Kepub.Kind())
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
-	// Kobo reading progress goes on to Hardcover once feat/hc-sync is merged:
-	// srv.Kobo.ReadingChanged = srv.Hardcover.PushReading
+	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading // Kobo progress goes on to Hardcover right away
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
