@@ -1,0 +1,142 @@
+/* Review: one item at a time, as an open spread like the book page. Uses the
+   library variables (.lib), light only, full width. */
+
+.rv-head { margin-bottom: 22px; }
+.rv-pager { display: inline-flex; align-items: center; gap: 10px; font-size: 13.5px; font-weight: 600; color: var(--l-ink2); font-variant-numeric: tabular-nums; }
+
+/* ---- the card ---- */
+.rv-card { animation: rv-in .32s cubic-bezier(.2, .8, .2, 1); }
+.rv-loading { height: 60vh; border-radius: 22px; background: var(--l-soft); animation: lib-pulse 1.4s ease-in-out infinite; }
+@keyframes rv-in { from { opacity: 0; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .rv-card { animation: none; } }
+
+.rv-lead { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 16px; color: var(--l-ink2); }
+.rv-lead .ic { flex: none; color: var(--l-acc); }
+.rv-lead b { color: var(--l-ink); font: 600 19px var(--serif); margin-right: 4px; }
+
+.rv-spread {
+  display: grid; grid-template-columns: 1fr 1fr; border-radius: 22px; overflow: hidden;
+  background: var(--l-card); box-shadow: 0 1px 2px #3c2d1a14, 0 24px 60px -34px #3c2d1a66;
+}
+.rv-match { grid-template-columns: minmax(300px, 38%) 1fr; }
+.rv-page { position: relative; display: flex; flex-direction: column; align-items: center; min-width: 0; padding: clamp(22px, 2.6vw, 44px) clamp(20px, 3vw, 52px) clamp(24px, 3vw, 44px); text-align: center; }
+.rv-dup .rv-page, .rv-mine {
+  background: linear-gradient(165deg, color-mix(in oklab, var(--cc) 26%, var(--paper, #f6f1e7)), color-mix(in oklab, var(--cc) 9%, var(--paper, #f6f1e7)) 70%);
+}
+.rv-dup .rv-page + .rv-page::before, .rv-mine::after { /* the gutter */
+  content: ""; position: absolute; top: 0; bottom: 0; width: 50px; pointer-events: none;
+}
+.rv-dup .rv-page + .rv-page::before { left: 0; background: linear-gradient(270deg, transparent, #3a2a1a14); }
+.rv-mine::after { right: 0; background: linear-gradient(90deg, transparent, #3a2a1a14); }
+.rv-page .kick { margin-bottom: 18px; }
+.rv-page h2 { font-size: clamp(22px, 2vw, 32px); line-height: 1.12; margin: 22px 0 6px; text-wrap: balance; }
+.rv-page .by { font-size: 15.5px; }
+.rv-cover { display: block; width: min(52%, 210px); transform: rotate(-1.2deg); transition: transform .3s cubic-bezier(.2, .8, .2, 1); }
+.rv-cover:hover { transform: rotate(0) translateY(-3px); }
+.rv-cover .cv { border-radius: 4px 9px 9px 4px; box-shadow: 0 2px 3px #0003, 0 26px 44px -22px #2a1a0ea0; }
+.rv-dup .rv-page + .rv-page .rv-cover { transform: rotate(1.2deg); }
+
+.rv-facts { width: min(100%, 380px); margin: 20px 0 0; font-size: 13.5px; text-align: left; }
+.rv-facts div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 10px; margin: 0 -10px; border-bottom: 1px solid #3a2a1a1a; border-radius: 6px; }
+.rv-facts dt { color: var(--l-ink2); }
+.rv-facts dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.rv-facts .diff { background: color-mix(in srgb, var(--warn, #b8862f) 14%, transparent); border-bottom-color: transparent; }
+.rv-facts .diff dt { color: color-mix(in srgb, var(--warn, #b8862f) 70%, var(--l-ink)); }
+
+/* ---- Hardcover side ---- */
+.rv-hc { align-items: stretch; text-align: left; background: var(--paper-2, #fbf8f2); }
+.rv-hc .kick { align-self: flex-start; }
+.rv-rows { display: grid; gap: 8px; transition: opacity .2s; }
+.rv-rows.stale { opacity: .55; }
+.rv-row {
+  display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: center; padding: 10px 12px 10px 10px;
+  border-radius: 14px; background: var(--l-card); box-shadow: inset 0 0 0 1px var(--l-line); cursor: pointer; outline: none;
+  transition: box-shadow .15s, background .15s, transform .1s;
+}
+.rv-row:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--l-acc) 45%, var(--l-line)), 0 6px 16px -10px #3c2d1a55; }
+.rv-row:focus-visible { box-shadow: inset 0 0 0 2px var(--l-acc); }
+.rv-row.on { background: color-mix(in srgb, var(--l-acc) 7%, var(--l-card)); box-shadow: inset 0 0 0 2px var(--l-acc); }
+.rv-row:active { transform: scale(.995); }
+.rv-row.sk { height: 96px; cursor: default; background: var(--l-soft); box-shadow: none; animation: lib-pulse 1.4s ease-in-out infinite; }
+.rv-row-cv { width: 52px; aspect-ratio: 2 / 3; border-radius: 2px 5px 5px 2px; overflow: hidden; background: #cdbfa6; display: grid; place-items: center; box-shadow: 0 1px 2px #0002, 0 6px 12px -8px #3c2d1a88; }
+.rv-row-cv img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rv-row-cv span { font: 600 8px/1.1 var(--serif); color: #fffdf8; padding: 4px; text-align: center; overflow: hidden; }
+.rv-row-main { min-width: 0; display: grid; gap: 2px; }
+.rv-row-main b { font: 600 16.5px/1.25 var(--serif); }
+.rv-row-main b .sub { font-weight: 400; color: var(--l-ink2); }
+.rv-row-main small { font-size: 13px; color: var(--l-ink2); }
+.rv-row-main small.ser { color: var(--l-acc); font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.chips:empty { display: none; }
+.chips i { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: var(--l-soft); color: var(--l-ink2); }
+.chips i.good { background: color-mix(in srgb, var(--ok, #4f7a5f) 15%, transparent); color: var(--ok, #4f7a5f); }
+.chips i.warn { background: color-mix(in srgb, var(--warn, #b8862f) 16%, transparent); color: color-mix(in srgb, var(--warn, #b8862f) 75%, var(--l-ink)); }
+.chips i.soft { font-weight: 600; background: none; padding-left: 0; color: var(--l-ink3); }
+.rv-row-end { display: grid; justify-items: end; gap: 4px; font-size: 12px; }
+.rv-row-end .score { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--l-ink2); font-size: 13px; }
+.rv-row-end a { color: var(--l-ink3); text-decoration: none; }
+.rv-row-end a:hover { color: var(--l-acc); text-decoration: underline; text-underline-offset: 3px; }
+.rv-row-end .tick { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--l-line); color: #fff; }
+.rv-row.on .tick { background: var(--l-acc); box-shadow: none; }
+.rv-none { margin: 4px 0; color: var(--l-ink3); font-size: 14px; }
+.rv-search { flex: none; width: 100%; margin: 18px 0 10px; }
+
+/* ---- decisions ---- */
+.rv-choices {
+  position: sticky; bottom: 14px; z-index: 5; display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px;
+  margin-top: 16px; padding: 10px; border-radius: 22px;
+  background: #fbf8f2c4; backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 0 0 1px #3c2d1a12, 0 18px 40px -22px #3c2d1a70;
+}
+.rv-choice {
+  display: flex; align-items: flex-start; gap: 12px; flex: 0 1 330px; min-width: 240px; padding: 14px 18px 14px 16px; text-align: left;
+  border: 0; border-radius: 16px; background: var(--l-card); color: var(--l-ink); font: inherit; cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--l-line), 0 1px 2px #3c2d1a10; transition: box-shadow .15s, transform .1s, background .15s;
+}
+.rv-choice .ic { flex: none; margin-top: 2px; color: var(--l-ink2); }
+.rv-choice b { display: block; font-size: 15px; }
+.rv-choice small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: var(--l-ink3); }
+.rv-choice:hover:not(:disabled) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--l-acc) 50%, var(--l-line)), 0 8px 20px -12px #3c2d1a66; }
+.rv-choice:active:not(:disabled) { transform: scale(.98); }
+.rv-choice.primary { background: var(--l-ink); color: var(--paper, #fff); box-shadow: none; }
+.rv-choice.primary .ic, .rv-choice.primary small { color: color-mix(in srgb, var(--paper, #fff) 70%, transparent); }
+.rv-choice.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--l-ink) 85%, var(--l-acc)); box-shadow: none; }
+.rv-choice:disabled { opacity: .5; cursor: default; }
+.rv-choice b { overflow-wrap: anywhere; }
+.rv-skip { align-self: center; padding: 10px 14px; border: 0; background: none; font: 600 14px var(--sans, inherit); color: var(--l-ink3); cursor: pointer; }
+.rv-skip:hover { color: var(--l-ink); }
+.rv-solo { display: grid; justify-items: start; gap: 14px; padding: 30px; border-radius: 22px; background: var(--l-card); }
+
+/* ---- all done ---- */
+.rv-done { display: grid; justify-items: center; gap: 10px; padding: 12vh 20px; text-align: center; }
+.rv-done-ic { display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; background: color-mix(in srgb, var(--ok, #4f7a5f) 14%, transparent); color: var(--ok, #4f7a5f); margin-bottom: 6px; }
+.rv-done h2 { font-size: clamp(28px, 2.6vw, 38px); }
+.rv-done p { max-width: 50ch; margin: 0 0 6px; color: var(--l-ink2); }
+
+/* ---- metadata settings ---- */
+.rv-set { position: relative; }
+.rv-set-btn {
+  height: 38px; padding: 0 14px; border-radius: 11px; border: 1px solid var(--l-line); background: var(--l-card);
+  font: 600 13.5px var(--sans, inherit); color: var(--l-ink2); cursor: pointer;
+}
+.rv-set-btn:hover, .rv-set-btn[aria-expanded="true"] { color: var(--l-ink); }
+.rv-pop {
+  position: absolute; right: 0; top: calc(100% + 8px); z-index: 30; width: min(480px, calc(100vw - 40px)); padding: 18px 20px;
+  border-radius: 18px; background: var(--l-card); box-shadow: 0 0 0 1px var(--l-line), 0 24px 60px -20px #3c2d1a80;
+  animation: rv-pop .16s ease-out;
+}
+@keyframes rv-pop { from { opacity: 0; transform: translateY(-4px); } }
+.rv-pop p { margin: 0 0 12px; font-size: 13px; color: var(--l-ink2); }
+.rv-pop table { width: 100%; border-collapse: collapse; }
+.rv-pop th { text-align: left; font-size: 13.5px; font-weight: 600; padding: 4px 12px 4px 0; white-space: nowrap; }
+.rv-pop td { padding: 4px 0; text-align: right; }
+.rv-pop .seg button { height: 28px; font-size: 12.5px; padding: 0 10px; }
+
+/* ---- book page note ---- */
+.md-note { margin: 10px 0 0; font-size: 13px; color: var(--l-ink3); }
+
+@media (max-width: 900px) {
+  .rv-spread, .rv-match { grid-template-columns: 1fr; }
+  .rv-mine::after, .rv-dup .rv-page + .rv-page::before { display: none; }
+  .rv-cover { width: min(42%, 180px); }
+}

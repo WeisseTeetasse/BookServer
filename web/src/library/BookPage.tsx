@@ -7,6 +7,7 @@ import type { Book } from "../api/client";
 import { useBook, useBookWindow, useUpdateReading, type ReadingStatus } from "../api/library";
 import { Icon } from "./icons";
 import { BookTile, Cover, Empty, STATUS, fmtIndex } from "./parts";
+import { MetadataSourceNote } from "../review/MetadataSettings";
 import "./library.css";
 
 export function BookPage() {
@@ -66,6 +67,7 @@ export function BookPage() {
           {year && <> · {year}</>}
           {b.pageCount ? <> · {b.pageCount.toLocaleString()} pages</> : null}
         </p>
+        <MetadataSourceNote b={b} />
 
         <ReadingControls b={b} />
 

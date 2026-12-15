@@ -48,11 +48,13 @@ func reviewFixture(t *testing.T) (*fixture, *review.Queue, config.Paths) {
 	f.svc.Review = q
 	q.Register(ReviewKind, f.svc.ReviewQueueKind())
 	f.svc.Client.SetToken("good")
+	oldDebounce := applyDebounce
+	applyDebounce = 0
 	old := coverHTTP
 	coverHTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(testJPEG(400, 600, color.RGBA{30, 60, 160, 255}))), Header: http.Header{}}, nil
 	})}
-	t.Cleanup(func() { coverHTTP = old })
+	t.Cleanup(func() { coverHTTP, applyDebounce = old, oldDebounce })
 	return f, q, paths
 }
 

@@ -186,6 +186,30 @@ func (s *Service) EnqueueApply(ctx context.Context, p ApplyParams) (dbq.Job, err
 	return s.Jobs.Enqueue(ctx, KindApply, title, p)
 }
 
+// applyDebounce collects decisions made in quick succession (a review
+// session) into one job instead of one per book. Zero in tests.
+var applyDebounce = 3 * time.Second
+
+// applySoon applies Hardcover's details to these books shortly.
+func (s *Service) applySoon(ids []int64) {
+	if applyDebounce <= 0 {
+		s.enqueueApplyQuietly(context.Background(), ids)
+		return
+	}
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	s.applyPending = append(s.applyPending, ids...)
+	if s.applyTimer == nil {
+		s.applyTimer = time.AfterFunc(applyDebounce, func() {
+			s.applyMu.Lock()
+			pending := s.applyPending
+			s.applyPending, s.applyTimer = nil, nil
+			s.applyMu.Unlock()
+			s.enqueueApplyQuietly(context.Background(), mergeIDs(pending, nil))
+		})
+	}
+}
+
 // enqueueApplyQuietly is EnqueueApply for background callers.
 func (s *Service) enqueueApplyQuietly(ctx context.Context, ids []int64) {
 	if len(ids) == 0 || s.Jobs == nil {

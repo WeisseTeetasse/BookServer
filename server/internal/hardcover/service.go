@@ -66,6 +66,10 @@ type Service struct {
 	RefreshEvery time.Duration
 
 	stateMu sync.Mutex
+
+	applyMu      sync.Mutex
+	applyPending []int64
+	applyTimer   *time.Timer
 }
 
 // New wires the service and registers its job kinds.
@@ -1386,7 +1390,7 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 		s.Review.Resolved(resolved...)
 	}
 	// Apply (or take back) Hardcover's details in the background.
-	s.enqueueApplyQuietly(ctx, []int64{bookID})
+	s.applySoon([]int64{bookID})
 	if hcBookID > 0 {
 		if _, err := s.Store.RQ.GetHCBook(ctx, hcBookID); errors.Is(err, sql.ErrNoRows) && s.Client.HasToken() {
 			// Not cached: fetch it in the background.

@@ -6,6 +6,7 @@ import { Icon } from "./Icon";
 import { JobTray } from "./JobTray";
 import { UploadDropZone } from "../library/UploadDropZone";
 import { TopbarSlot } from "./TopbarActions";
+import { ReviewNavLink } from "../review/ReviewNavLink";
 
 // The top bar floats over the landscape (the Vista look): no bar of its own,
 // just the brand and glass pills. On the home page the landscape is the big
@@ -34,6 +35,7 @@ export function Shell() {
             <Icon name="books" size={16} stroke={2.1} />
             <span>Library</span>
           </NavLink>
+          <ReviewNavLink />
           <NavLink to="/jobs">
             <Icon name="bolt" size={16} stroke={2.1} />
             <span>Activity</span>

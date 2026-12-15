@@ -292,3 +292,17 @@ body.home-arranging .tray { bottom: 150px; }
 .gl-stat small { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @container (max-width: 300px) { .gl { grid-template-columns: repeat(2, 1fr); } .gl-stat b { font-size: 22px; } }
 @container (max-height: 90px) { .gl-stat { padding: 2px 8px; } .gl-stat b { font-size: 22px; } }
+
+/* Review queue widget (feat/review) */
+.rq { display: flex; align-items: center; gap: 18px; height: 100%; min-height: 0; text-decoration: none; color: inherit; }
+.rq-n { display: grid; flex: none; max-width: 48%; }
+.rq-n b { font: 600 clamp(36px, 5cqh, 56px)/1 var(--serif); letter-spacing: -.02em; }
+.rq-n small { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
+.rq-covers { position: relative; flex: 1; align-self: stretch; min-width: 0; overflow: hidden; display: flex; align-items: center; padding-left: 6px;
+  mask-image: linear-gradient(90deg, #000 70%, transparent); }
+.rq-covers > span { flex: none; height: min(100%, 150px); aspect-ratio: 2 / 3; margin-left: -18px;
+  transform: rotate(calc((var(--k) - 2) * 1.6deg)); transition: transform .25s cubic-bezier(.2, .8, .2, 1); z-index: calc(20 - var(--k)); }
+.rq-covers > span:first-child { margin-left: 0; }
+.rq-covers .bc { height: 100%; }
+.rq:hover .rq-covers > span { transform: rotate(0) translateX(calc(var(--k) * 4px)); }
+@container (max-width: 260px) { .rq-covers { display: none; } .rq-n { max-width: none; } }
