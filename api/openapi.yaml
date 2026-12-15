@@ -893,6 +893,10 @@ components:
           items: { type: string }
           example: ["title 100%", "author 95%", "isbn"]
         byIsbn: { type: boolean }
+        isbnSource:
+          type: string
+          enum: [printed, metadata]
+          description: Which of the book's ISBNs matched; one printed inside the book ranks highest
 
     HardcoverMatchCounts:
       type: object

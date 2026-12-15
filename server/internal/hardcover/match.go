@@ -42,6 +42,9 @@ type Candidate struct {
 	Score   float64  `json:"score"`
 	Reasons []string `json:"reasons"`
 	ByISBN  bool     `json:"byIsbn,omitempty"`
+	// ISBNSource says which of our ISBNs matched: "printed" (inside the
+	// book, which wins over everything else) or "metadata".
+	ISBNSource string `json:"isbnSource,omitempty"`
 }
 
 // Decision is what to do with a scored candidate list.
@@ -358,21 +361,32 @@ func isbn10Valid(d string) bool {
 }
 
 // Score rates one Hardcover book as a match for a library book.
-// byISBN says the candidate was found through an edition with our ISBN.
-func Score(local LocalBook, b Book, byISBN bool) Candidate {
-	c := Candidate{Book: b, BookID: b.ID, ByISBN: byISBN}
+// editionISBNs are ISBNs (ISBN-13) of ours that the candidate's editions
+// carry, as an edition lookup found them; the ISBNs in search results are
+// checked here too.
+func Score(local LocalBook, b Book, editionISBNs []string) Candidate {
+	c := Candidate{Book: b, BookID: b.ID}
 	title := TitleSimilarity(local.Title, local.Subtitle, b.Title, b.Subtitle)
 	author := AuthorSimilarity(local.Authors, b.Authors)
 
-	if ours := local.ISBNs(); !byISBN && len(ours) > 0 {
+	hits := append([]string(nil), editionISBNs...)
+	if ours := local.ISBNs(); len(ours) > 0 {
 		for _, x := range b.ISBNs {
-			if contains(ours, NormalizeISBN(x)) {
-				byISBN = true
-				c.ByISBN = true
-				break
+			if n := NormalizeISBN(x); contains(ours, n) && !contains(hits, n) {
+				hits = append(hits, n)
 			}
 		}
 	}
+	for _, h := range hits {
+		if contains(local.Printed, h) {
+			c.ISBNSource = "printed"
+			break
+		}
+		if h == NormalizeISBN(local.ISBN) {
+			c.ISBNSource = "metadata"
+		}
+	}
+	c.ByISBN = c.ISBNSource != ""
 
 	year := 0.5
 	if local.Year > 0 && b.ReleaseYear > 0 {
@@ -407,14 +421,25 @@ func Score(local LocalBook, b Book, byISBN bool) Candidate {
 		c.Reasons = append(c.Reasons, "compilation")
 	}
 
-	if byISBN {
+	// An ISBN match outweighs everything else, and the ISBN printed inside
+	// the book outweighs the one in the file's metadata (which conversion
+	// tools often get wrong). The one check kept: when neither title nor
+	// author fits at all, the ISBN probably belongs to another book (an ad
+	// in the back matter, a reused or mistyped number), so the user decides.
+	plausible := title >= 0.5 || author >= 0.8
+	switch c.ISBNSource {
+	case "printed":
+		c.Reasons = append(c.Reasons, "printed isbn")
+		if plausible {
+			s = max(s, 0.93+0.07*title)
+		} else {
+			s = max(s, 0.75)
+		}
+	case "metadata":
 		c.Reasons = append(c.Reasons, "isbn")
-		switch {
-		case title >= 0.5 || author >= 0.8:
-			s = max(s, 0.9+0.1*title)
-		default:
-			// The ISBN matches but nothing else does: EPUB metadata often
-			// carries a wrong ISBN, so let the user decide.
+		if plausible {
+			s = max(s, 0.88+0.06*title)
+		} else {
 			s = max(s, 0.7)
 		}
 	}
@@ -424,7 +449,7 @@ func Score(local LocalBook, b Book, byISBN bool) Candidate {
 
 // Rank scores candidates, merges duplicates (keeping the better score) and
 // sorts them best first.
-func Rank(local LocalBook, books []Book, byISBN map[int64]bool) []Candidate {
+func Rank(local LocalBook, books []Book, byISBN map[int64][]string) []Candidate {
 	byID := map[int64]Candidate{}
 	for _, b := range books {
 		if b.ID == 0 {
@@ -466,13 +491,17 @@ func Decide(ranked []Candidate) Decision {
 	if len(ranked) == 1 || top.Score-ranked[1].Score >= autoMargin {
 		return DecideAuto
 	}
-	// Our ISBN is on the top pick's edition and not on the runner-up's.
-	if top.ByISBN && !ranked[1].ByISBN {
+	// The ISBN printed in the book points at the top pick and not at the
+	// runner-up (or our metadata ISBN does, and nothing else matched by ISBN).
+	second := ranked[1]
+	if top.ISBNSource == "printed" && second.ISBNSource != "printed" {
+		return DecideAuto
+	}
+	if top.ISBNSource == "metadata" && !second.ByISBN {
 		return DecideAuto
 	}
 	// Close runner-up: Hardcover often has a popular canonical book and
 	// thin duplicates of it. A clearly more popular top pick wins.
-	second := ranked[1]
 	if top.Book.UsersCount >= 20 && top.Book.UsersCount >= 5*max(second.Book.UsersCount, 1) {
 		return DecideAuto
 	}

@@ -48,6 +48,13 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
    printed one (preferably the one that matched) is stored in `books.isbn`.
    The import chunk can call `isbnscan.Scan` at import time too.
 
+**Priority (owner, 2026-12-15):** a match through an ISBN printed in the
+book ranks above everything else, including a match through the metadata
+ISBN (which conversion tools often get wrong) and any search result; it is
+linked automatically. The one exception: when neither the title nor the
+author fits at all, the ISBN likely belongs to another book (an ad in the
+back matter, a reused or mistyped number), so that match goes to review.
+
 Many EPUBs have no ISBN, or carry the print edition's or a wrong one, so the
 ISBN is only the first try: the title and author search runs as well, and an
 ISBN hit whose title and author do not fit goes to review instead of being

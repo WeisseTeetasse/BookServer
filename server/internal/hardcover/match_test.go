@@ -182,11 +182,17 @@ func TestDecide(t *testing.T) {
 	if r[0].BookID != 1 || !r[0].ByISBN || Decide(r) != DecideAuto {
 		t.Errorf("isbn: %+v", summary(r))
 	}
-	// An ISBN hit whose title and author do not fit goes to review.
+	// An ISBN hit whose title and author do not fit goes to review, even
+	// when the ISBN is printed in the book (an ad, a reused number).
 	odd := Book{ID: 3, Title: "Cooking for Two", Authors: []string{"Someone Else"}}
-	r = Rank(LocalBook{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}}, []Book{odd}, map[int64]bool{3: true})
-	if Decide(r) != DecideReview {
-		t.Errorf("odd isbn hit: %v %+v", Decide(r), summary(r))
+	for _, lb := range []LocalBook{
+		{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, ISBN: "9780547773742"},
+		{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, Printed: []string{"9780547773742"}},
+	} {
+		r = Rank(lb, []Book{odd}, map[int64][]string{3: {"9780547773742"}})
+		if Decide(r) != DecideReview {
+			t.Errorf("odd isbn hit: %v %+v", Decide(r), summary(r))
+		}
 	}
 	// Nothing similar.
 	r = Rank(LocalBook{Title: "Piranesi", Authors: []string{"Susanna Clarke"}}, []Book{{ID: 9, Title: "God Emperor of Dune", Authors: []string{"Frank Herbert"}}}, nil)
@@ -205,4 +211,26 @@ func summary(r []Candidate) []string {
 		out = append(out, c.Book.Title+" "+string(b))
 	}
 	return out
+}
+
+func TestPrintedISBNWins(t *testing.T) {
+	// The file's metadata ISBN points at one book, the ISBN printed inside
+	// at another: the printed one wins, and is linked automatically.
+	printed := Book{ID: 1, Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, UsersCount: 100}
+	meta := Book{ID: 2, Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, UsersCount: 5000}
+	lb := LocalBook{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, ISBN: "9780547773742", Printed: []string{"9781473226814"}}
+	r := Rank(lb, []Book{meta, printed}, map[int64][]string{1: {"9781473226814"}, 2: {"9780547773742"}})
+	if r[0].BookID != 1 || r[0].ISBNSource != "printed" || r[1].ISBNSource != "metadata" || Decide(r) != DecideAuto {
+		t.Fatalf("printed vs metadata: %v %+v", Decide(r), summary(r))
+	}
+
+	// A printed-ISBN match beats a better-looking search result, as long as
+	// its title or author is plausible.
+	other := Book{ID: 3, Title: "A Wizard of Earthsea", Subtitle: "Anniversary Edition", Authors: []string{"Ursula K. Le Guin"}, UsersCount: 9000}
+	viaISBN := Book{ID: 4, Title: "Wizard of Earthsea (Earthsea, #1)", Authors: []string{"U. K. Le Guin"}, UsersCount: 3}
+	lb = LocalBook{Title: "A Wizard of Earthsea", Subtitle: "Anniversary Edition", Authors: []string{"Ursula K. Le Guin"}, Printed: []string{"9781473226814"}}
+	r = Rank(lb, []Book{other, viaISBN}, map[int64][]string{4: {"9781473226814"}})
+	if r[0].BookID != 4 || Decide(r) != DecideAuto {
+		t.Fatalf("printed vs search: %v %+v", Decide(r), summary(r))
+	}
 }

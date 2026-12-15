@@ -290,6 +290,10 @@ func hcMatch(m hardcover.MatchView) HardcoverMatch {
 			reasons = []string{}
 		}
 		out.Candidates[i] = HardcoverCandidate{Book: hcBook(c.Book), Score: c.Score, Reasons: reasons, ByIsbn: c.ByISBN}
+		if c.ISBNSource != "" {
+			src := HardcoverCandidateIsbnSource(c.ISBNSource)
+			out.Candidates[i].IsbnSource = &src
+		}
 	}
 	return out
 }

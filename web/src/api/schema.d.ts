@@ -679,6 +679,11 @@ export interface components {
              */
             reasons: string[];
             byIsbn: boolean;
+            /**
+             * @description Which of the book's ISBNs matched; one printed inside the book ranks highest
+             * @enum {string}
+             */
+            isbnSource?: "printed" | "metadata";
         };
         HardcoverMatchCounts: {
             auto: number;

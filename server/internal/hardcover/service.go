@@ -894,7 +894,7 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 // title-only search runs when the first finds nothing convincing.
 func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate, string, error) {
 	var pool []Book
-	byISBN := map[int64]bool{}
+	byISBN := map[int64][]string{}
 	method := "search"
 
 	var forms []string
@@ -902,7 +902,7 @@ func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate
 		forms = append(forms, ISBNForms(isbn)...)
 	}
 	if len(forms) > 0 {
-		ids, err := s.Client.BookIDsByISBN(ctx, Background, forms)
+		ids, matched, err := s.Client.BooksByISBN(ctx, Background, forms)
 		if err != nil {
 			return nil, "", err
 		}
@@ -911,9 +911,7 @@ func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate
 			if err != nil {
 				return nil, "", err
 			}
-			for _, b := range books {
-				byISBN[b.ID] = true
-			}
+			byISBN = matched
 			pool = append(pool, books...)
 			if ranked := Rank(lb, pool, byISBN); Decide(ranked) == DecideAuto {
 				return ranked, "isbn", nil
@@ -1243,6 +1241,8 @@ type CandidateView struct {
 	Score   float64
 	Reasons []string
 	ByISBN  bool
+	// ISBNSource is "printed", "metadata" or "".
+	ISBNSource string
 }
 
 func (s *Service) matchView(ctx context.Context, m dbq.HcMatch) (MatchView, error) {
@@ -1274,7 +1274,7 @@ func (s *Service) matchView(ctx context.Context, m dbq.HcMatch) (MatchView, erro
 		if !ok {
 			continue
 		}
-		v.Candidates = append(v.Candidates, CandidateView{Book: bv, Score: c.Score, Reasons: c.Reasons, ByISBN: c.ByISBN})
+		v.Candidates = append(v.Candidates, CandidateView{Book: bv, Score: c.Score, Reasons: c.Reasons, ByISBN: c.ByISBN, ISBNSource: c.ISBNSource})
 	}
 	return v, nil
 }

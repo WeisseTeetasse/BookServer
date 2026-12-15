@@ -408,26 +408,46 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 // BookIDsByISBN returns the Hardcover books that have an edition with one of
 // these ISBNs (pass both ISBN-10 and ISBN-13 forms), in no particular order.
 func (c *Client) BookIDsByISBN(ctx context.Context, prio Priority, isbns []string) ([]int64, error) {
+	ids, _, err := c.BooksByISBN(ctx, prio, isbns)
+	return ids, err
+}
+
+// BooksByISBN is BookIDsByISBN plus, per book, which of the ISBNs (as
+// ISBN-13) its editions carry.
+func (c *Client) BooksByISBN(ctx context.Context, prio Priority, isbns []string) ([]int64, map[int64][]string, error) {
 	if len(isbns) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var out struct {
 		Editions []struct {
 			BookID flexInt `json:"book_id"`
+			ISBN13 *string `json:"isbn_13"`
+			ISBN10 *string `json:"isbn_10"`
 		} `json:"editions"`
 	}
 	if err := c.Do(ctx, prio, "BookServerEditionsByISBN", qEditionsByISBN, map[string]any{"isbns": isbns}, &out); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	seen := map[int64]bool{}
 	var ids []int64
+	matched := map[int64][]string{}
 	for _, e := range out.Editions {
-		if id := int64(e.BookID); id != 0 && !seen[id] {
-			seen[id] = true
+		id := int64(e.BookID)
+		if id == 0 {
+			continue
+		}
+		if _, ok := matched[id]; !ok {
 			ids = append(ids, id)
+			matched[id] = nil
+		}
+		for _, x := range []*string{e.ISBN13, e.ISBN10} {
+			if x != nil {
+				if n := NormalizeISBN(*x); n != "" && !contains(matched[id], n) {
+					matched[id] = append(matched[id], n)
+				}
+			}
 		}
 	}
-	return ids, nil
+	return ids, matched, nil
 }
 
 // SearchBooks runs Hardcover's book search. Results carry what the search
