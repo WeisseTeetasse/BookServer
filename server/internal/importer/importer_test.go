@@ -199,6 +199,18 @@ func TestDuplicates(t *testing.T) {
 	}
 }
 
+func TestKepubUpload(t *testing.T) {
+	e := setup(t)
+	k := e.importFiles(t, "", upload{"Dune.kepub", dune("kobo")})
+	if len(k.Imported) != 1 {
+		t.Fatalf("kepub: %+v", k)
+	}
+	f, _ := e.st.RQ.EpubFileOf(context.Background(), k.Imported[0].BookID)
+	if filepath.Ext(f.Path) != ".epub" {
+		t.Fatalf("stored as %s", f.Path)
+	}
+}
+
 func TestResolveDuplicate(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
