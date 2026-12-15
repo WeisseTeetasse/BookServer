@@ -63,6 +63,14 @@ func run(cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(dataDir, 0o755); err != nil {
+		return err
+	}
+	unlock, err := lockDataDir(dataDir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	paths := config.NewPaths(dataDir)
 	if err := paths.Ensure(); err != nil {
 		return err
@@ -73,8 +81,10 @@ func run(cfg config.Config) error {
 	}
 	defer st.Close()
 
+	closing, beginClose := context.WithCancel(context.Background())
+	defer beginClose()
 	broker := events.NewBroker()
-	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC()}
+	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC(), Closing: closing}
 	jm := jobs.NewManager(st, cfg.Workers, srv.NotifyJob)
 	srv.Jobs = jm
 	jm.Register("demo", jobs.Demo)
@@ -111,10 +121,11 @@ func run(cfg config.Config) error {
 	case <-ctx.Done():
 	}
 	slog.Info("shutting down")
+	beginClose() // end event streams
+	stopJobs()   // interrupt jobs; they stay "running" and resume on next start
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = hs.Shutdown(shutCtx) // event streams are cut at the deadline
-	stopJobs()
+	_ = hs.Shutdown(shutCtx)
 	<-jobsDone
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err

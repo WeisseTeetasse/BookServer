@@ -11,3 +11,4 @@ node_modules/
 .DS_Store
 /server/internal/webui/dist/*
 !/server/internal/webui/dist/.gitkeep
+*.tsbuildinfo

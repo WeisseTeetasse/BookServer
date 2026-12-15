@@ -1,0 +1,34 @@
+// The only place that knows where the server is. Everything else talks to
+// the API through `api` (typed from api/openapi.yaml) and the event stream.
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+/** Server origin. Empty = same origin (UI served by the server or the dev proxy). */
+export const API_ORIGIN: string = import.meta.env.VITE_API_ORIGIN ?? "";
+
+export const api = createClient<paths>({ baseUrl: `${API_ORIGIN}/api` });
+
+export type Job = components["schemas"]["Job"];
+export type JobStatus = components["schemas"]["JobStatus"];
+export type Book = components["schemas"]["Book"];
+export type BookSummary = components["schemas"]["BookSummary"];
+export type BookPage = components["schemas"]["BookPage"];
+export type Health = components["schemas"]["Health"];
+export type JobEvent = components["schemas"]["JobEvent"];
+export type LibraryEvent = components["schemas"]["LibraryEvent"];
+export type PrefsEvent = components["schemas"]["PrefsEvent"];
+export type HelloEvent = components["schemas"]["HelloEvent"];
+
+/** Turns an openapi-fetch result into data or a thrown Error (for TanStack Query). */
+export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }): T {
+  if (res.error !== undefined || res.data === undefined) {
+    const msg =
+      (res.error as { error?: string } | undefined)?.error ?? `${res.response.status} ${res.response.statusText}`;
+    throw new Error(msg);
+  }
+  return res.data;
+}
+
+export function absoluteUrl(path: string): string {
+  return path.startsWith("/") ? API_ORIGIN + path : path;
+}

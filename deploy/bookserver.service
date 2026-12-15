@@ -1,0 +1,24 @@
+[Unit]
+Description=BookServer (book library, Hardcover and Kobo sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=bookserver
+Group=bookserver
+ExecStart=/opt/bookserver/bin/bookserver -addr :8200 -data /opt/bookserver/data
+Restart=always
+RestartSec=2
+# Give running jobs a moment to stop; they resume on the next start.
+TimeoutStopSec=15
+Environment=BOOKSERVER_WORKERS=2
+
+# Light hardening; the server only writes its data folder.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/bookserver/data
+
+[Install]
+WantedBy=multi-user.target

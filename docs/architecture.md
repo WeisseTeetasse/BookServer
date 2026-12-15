@@ -1,0 +1,115 @@
+# Architecture
+
+BookServer is one Go binary (API, background jobs, default web UI) plus a data
+folder. The UI is a client of the API and nothing else, so another UI can
+replace it without touching the server.
+
+```
+ browser UI (web/)  ──REST/JSON──▶  /api/*        (internal/api, generated from api/openapi.yaml)
+                    ◀──SSE────────  /api/events   (internal/events)
+                                        │
+                     internal/jobs  ◀───┤  slow work runs here, reports progress as events
+                     internal/store ◀───┘  SQLite (modernc, pure Go), goose migrations, sqlc queries
+```
+
+## Decisions (approved 2026-12-15)
+
+| Topic        | Choice |
+|--------------|--------|
+| Users        | Single user. No accounts, no login, no user columns. |
+| API          | REST + JSON. `api/openapi.yaml` is the source of truth; Go handlers (oapi-codegen, strict server) and the TS client types (openapi-typescript + openapi-fetch) are generated from it. |
+| Live updates | One Server-Sent Events stream, `GET /api/events`, with `Last-Event-ID` replay. |
+| Database     | SQLite through `modernc.org/sqlite` (no cgo, trivial cross-compile). One writer connection, a pool of readers, WAL. |
+| Migrations   | goose, SQL files embedded in the binary, timestamped names, out-of-order allowed. |
+| Queries      | sqlc for static queries; dynamic ones (filters, sorting) hand-written in `internal/store`. |
+| Router       | Go standard library `net/http`. |
+| Jobs         | Rows in SQLite, fixed worker pool in-process, resume after restart. |
+| Web          | React, TypeScript, Vite, TanStack Query (cache, optimistic edits), TanStack Virtual (grids), React Router, Zustand (small UI state). |
+| Deploy       | Cross-compiled on the Mac, UI embedded, `/opt/bookserver/bin/bookserver`, data in `/opt/bookserver/data`, systemd unit `bookserver` as user `bookserver`, port 8200. |
+
+## Data folder
+
+Everything the server writes is under one folder (`-data`, default `./data`;
+`/opt/bookserver/data` on bookhost). Use `config.Paths`, never invent locations.
+
+| Path                         | What |
+|------------------------------|------|
+| `bookserver.db`              | SQLite database (plus `-wal`/`-shm`) |
+| `books/<uuid>/…`             | book files (EPUB, KEPUB); `book_files.path` is relative to the data folder |
+| `covers/<uuid>/full.jpg`     | original cover |
+| `covers/<uuid>/thumb.jpg`    | pre-made thumbnail for grids |
+| `tmp/`                       | scratch for uploads and conversions, emptied at startup |
+| `.lock`                      | prevents two servers on one folder |
+
+## Contracts every feature follows
+
+**API first.** A new feature starts by adding its endpoints and schemas to
+`api/openapi.yaml`, then `scripts/gen.sh`, then implementing the generated
+interface methods in `internal/api`. Handlers only translate HTTP to feature
+packages; logic lives in the feature package (e.g. `internal/importer`).
+
+**Never block a request on slow work.** Start a job and return `202` with the
+`Job`:
+
+```go
+// once, in cmd/bookserver/main.go
+jm.Register("import", jobs.Kind{Title: "Import", Run: importer.Run})
+
+// in a handler
+job, err := s.Jobs.Enqueue(ctx, "import", "Importing 12 books", params)
+```
+
+Inside `Run`, call `r.Progress(fraction, message)` as often as you like
+(throttled to 10 events/s and 1 DB write/s per job), return `ctx.Err()` when
+cancelled. A job interrupted by a restart runs again from the start, so
+handlers must be safe to repeat (idempotent).
+
+**Tell the UI what changed.** After changing books, publish
+`s.Events.Publish("library", api.LibraryEvent{Action: "updated", BookIds: ids})`.
+The web client invalidates the matching queries; it never polls.
+
+**Schema changes** go in a new file
+`server/internal/store/migrations/<UTC timestamp>_<name>.sql` with
+`-- +goose Up` / `-- +goose Down`. Queries go in `internal/store/queries/*.sql`,
+then `scripts/gen.sh`.
+
+**Web.** Components read data through hooks in `web/src/api/hooks.ts`
+(TanStack Query). The event stream (`web/src/api/events.ts`) patches or
+invalidates the cache. No business rules in the UI: if a screen needs a
+computed value, the API provides it.
+
+## Working in parallel (Phase 1+)
+
+Each chunk is a branch in its own worktree inside the BookServer folder:
+
+```sh
+cd /path/to/BookServer/repo
+git worktree add ../worktrees/import -b feat/import
+```
+
+Hot spots and how to avoid conflicts:
+
+| File                                   | Rule |
+|----------------------------------------|------|
+| `api/openapi.yaml`                     | add your paths and schemas in their own block; don't reorder others |
+| generated files (`gen.go`, `dbq/*`, `schema.d.ts`) | never merge by hand: take either side, then run `scripts/gen.sh` |
+| `cmd/bookserver/main.go`               | one `Register` / wiring line per feature |
+| migrations                             | new timestamped file per change |
+| `web/src/router.tsx`                   | one route entry per page |
+
+## Commands
+
+```sh
+source /path/to/BookServer/env.sh   # always first on the Mac
+scripts/gen.sh       # regenerate from api/openapi.yaml and SQL
+scripts/dev.sh       # server on :8200 + Vite on :5173 with hot reload
+scripts/build.sh     # dist/bookserver-linux-arm64 with the UI embedded
+scripts/deploy.sh    # build, copy to bookhost, restart the service
+cd server && go test ./...
+```
+
+## Running another UI
+
+- Serve a different folder from the same server: `-ui-dir /path/to/ui`.
+- Or host it anywhere and allow its origin: `-cors https://other-ui.example`
+  (or `BOOKSERVER_CORS`). The spec is served at `/api/openapi.json`.

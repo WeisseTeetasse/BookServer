@@ -8,7 +8,8 @@ Self-hosted book library: EPUB library, Hardcover metadata and reading sync, Kob
 |-----------|----------------------------------------------------------------------|
 | `server/` | Go server: the whole application. Every feature lives behind the API. |
 | `web/`    | Default UI (React + TypeScript + Vite). A client of the API, nothing more. |
-| `docs/`   | API contract (OpenAPI) and design notes.                              |
+| `api/`    | `openapi.yaml`: the API contract. Server and UI code are generated from it. |
+| `docs/`   | Architecture and conventions (`docs/architecture.md`).               |
 | `deploy/` | Files installed on the host (systemd unit, etc).                     |
 | `scripts/`| Build and deploy helpers.                                            |
 
@@ -19,7 +20,7 @@ Self-hosted book library: EPUB library, Hardcover metadata and reading sync, Kob
 - **Never block the UI.** Slow work (imports, conversion, metadata lookups) runs as a
   background job and reports progress through the event stream.
 - **All data in one folder.** The server reads and writes only inside its data directory.
-- **Multiuser-ready.** Per-user data carries a `user_id`, even though there is one user today.
+- **Single user.** No accounts, no login.
 
 ## Development on the Mac
 
@@ -29,3 +30,10 @@ Go and npm caches, temp files and config writes stay inside the folder:
 ```sh
 source /path/to/BookServer/env.sh
 ```
+
+Then see `docs/architecture.md` for the commands (`scripts/gen.sh`, `dev.sh`,
+`build.sh`, `deploy.sh`) and the conventions every feature follows.
+
+## Running
+
+bookhost: http://bookhost:8200/ (systemd unit `bookserver`, data in `/opt/bookserver/data`).

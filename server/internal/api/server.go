@@ -28,6 +28,10 @@ type Server struct {
 	Paths     config.Paths
 	Version   string
 	StartedAt time.Time
+
+	// Closing is cancelled when the server starts shutting down, so open
+	// event streams end instead of holding up the shutdown.
+	Closing context.Context
 }
 
 var _ StrictServerInterface = (*Server)(nil)

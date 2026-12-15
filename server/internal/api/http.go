@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -97,11 +98,17 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	}
 	flusher.Flush()
 
+	closing := s.Closing
+	if closing == nil {
+		closing = context.Background()
+	}
 	ping := time.NewTicker(20 * time.Second)
 	defer ping.Stop()
 	for {
 		select {
 		case <-r.Context().Done():
+			return
+		case <-closing.Done():
 			return
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
