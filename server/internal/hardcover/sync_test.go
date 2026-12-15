@@ -495,6 +495,28 @@ func TestSyncEndToEnd(t *testing.T) {
 	}
 }
 
+func TestSyncStaleCacheDoesNotOverwrite(t *testing.T) {
+	f := newSyncFixture(t)
+	// On Hardcover as read, but the cache does not know it yet.
+	f.shelf.mu.Lock()
+	ub := &fakeUB{ID: 77, BookID: 300}
+	f.shelf.ubs[77] = ub
+	f.shelf.setStatus(ub, 3)
+	ub.At = time.Now().UTC()
+	f.shelf.mu.Unlock()
+	f.book(t, 3, 300)
+	f.drain(t)
+	if got := f.remote(300); got.Status != 3 {
+		t.Fatalf("Hardcover status overwritten: %d", got.Status)
+	}
+	if st, _, _, _ := f.local(t, 3); st != "read" {
+		t.Fatalf("library status: %s", st)
+	}
+	if n := f.shelf.calls["BookServerInsertUserBook"]; n != 0 {
+		t.Fatalf("inserted %d times", n)
+	}
+}
+
 func TestSyncConflictAsk(t *testing.T) {
 	f := newSyncFixture(t)
 	ctx := context.Background()

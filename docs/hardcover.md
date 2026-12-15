@@ -153,7 +153,7 @@ backoff (1 min, 5 min, 30 min, 2 h, then 6 h); a rejected token or the
 daily limit stops the round. Writers that want an immediate push (Kobo)
 call `Service.PushReading(ctx, bookIDs)`.
 
-**Cost.** Adding a book as want-to-read: 1 request. A status or rating
+**Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
 change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs
 nothing (cache only). The preview (`POST /hardcover/sync/preview`) shows
 what a sync would do under any rules without changing anything.
@@ -184,6 +184,9 @@ book read, so the sync always sends the status along. A read's progress
 is computed from `progress_pages` and the edition's pages; `progress`
 itself is ignored. Changing a read bumps `user_books.updated_at`. Partial
 read updates keep the other fields. `rating: null` clears a rating.
+`insert_user_book` for a book already on a shelf returns that entry's id
+and overwrites its status, so the sync looks the book up first when its
+cache has no entry (2 requests for a new book).
 
 | Mutation | Arguments | Returns |
 |---|---|---|

@@ -65,14 +65,13 @@ type Service struct {
 	// Zero keeps the default.
 	RefreshEvery time.Duration
 
-
 	stateMu sync.Mutex
 
 	applyMu      sync.Mutex
 	applyPending []int64
 	applyTimer   *time.Timer
-	syncMu  sync.Mutex    // one comparison run at a time
-	wakeCh  chan struct{} // nudges the sync loop
+	syncMu       sync.Mutex    // one comparison run at a time
+	wakeCh       chan struct{} // nudges the sync loop
 }
 
 // New wires the service and registers its job kinds.

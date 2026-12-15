@@ -42,8 +42,12 @@ const (
 	KindConflict = "hardcover.conflict"
 )
 
+// errStaleCache: the cached Hardcover entry was out of date and has been
+// refreshed; compare again.
+var errStaleCache = errors.New("hardcover: cached entry was out of date")
+
 var (
-	ErrSyncOff     = errors.New("two-way sync is turned off")
+	ErrSyncOff         = errors.New("two-way sync is turned off")
 	ErrBadSyncSettings = errors.New("invalid sync settings")
 )
 
@@ -384,6 +388,14 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 // syncBook compares one book and carries out the plan. allowPush false
 // applies pulls only (manual push mode); pending reports pushes left.
 func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
+	pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
+	if errors.Is(err, errStaleCache) {
+		pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
+	}
+	return pending, err
+}
+
+func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
 	r, ok, err := s.loadRow(ctx, bookID)
 	if err != nil || !ok {
 		return false, err
@@ -429,6 +441,9 @@ func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, a
 	if len(pushes) > 0 {
 		var final *UserBook
 		final, pushErr = s.applyPushes(ctx, r, pushes, st)
+		if errors.Is(pushErr, errStaleCache) {
+			return false, pushErr // nothing was sent; compare again with the fresh entry
+		}
 		for i := range pushes {
 			if pushErr != nil {
 				pushes[i].Outcome, pushes[i].Message = "failed", pushErr.Error()
@@ -575,6 +590,17 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		}
 	}
 	if !r.HasRemote {
+		// The cache may be behind (shelved on Hardcover since the last
+		// fetch), and adding a book that is there overwrites its status:
+		// look first, and compare again with what is there.
+		if ub, found, err := s.Client.UserBookForBook(ctx, me.ID, r.HCBookID); err != nil {
+			return nil, err
+		} else if found {
+			if err := s.saveRemote(ctx, r.HCBookID, &ub); err != nil {
+				return nil, err
+			}
+			return nil, errStaleCache
+		}
 		id, err := s.Client.InsertUserBook(ctx, r.HCBookID, book)
 		if err != nil || id == 0 {
 			// Maybe it is there already (a retry after a lost response).
