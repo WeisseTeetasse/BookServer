@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `resync`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -66,6 +66,8 @@ export interface paths {
          * @description For maintenance jobs that are not started by another endpoint.
          *     Kinds available now: `demo` (counts through `steps` steps, about one
          *     per `delayMs`; used to test progress reporting).
+         *     `thumbnails` rebuilds every cover thumbnail from the stored originals
+         *     (for example after the thumbnail size changed).
          */
         post: operations["createJob"];
         delete?: never;
@@ -164,6 +166,95 @@ export interface paths {
         get: operations["getBookCover"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload EPUB files and import them in the background
+         * @description Send one or many EPUB files as `multipart/form-data`, each in a part
+         *     named `files` (drag and drop of a whole folder is one request). The
+         *     files are stored as they stream in, then one `import` job reads them:
+         *     metadata, cover, thumbnail and duplicate check. The response is that
+         *     job (`202`); its progress arrives as `job` events and every added
+         *     book as a `library` event with action `added`.
+         *
+         *     A file identical to one already in the library is skipped (listed
+         *     under `duplicates`). A book that only looks like one already there
+         *     (same ISBN, or same title and first author) is imported and put in
+         *     the review queue (`GET /review`, kind `duplicate`) for a decision;
+         *     it is listed under `imported` with `duplicateOf`.
+         *
+         *     Parts that are not EPUB files (by name or content) are not stored;
+         *     they show up in the job result under `failed`.
+         *
+         *     The job's `params` are `{batch, files, duplicates}` (`files` is the
+         *     number of uploaded files); the finished job's `result` has the
+         *     `ImportResult` shape.
+         */
+        post: operations["uploadBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Things waiting for the user's decision, oldest first
+         * @description One queue for everything that needs a manual decision, whatever
+         *     produced it: `duplicate` (an imported book looks like one already in
+         *     the library), `hardcover.match` (uncertain or missing Hardcover
+         *     match; `choice` is the picked Hardcover book or null for none), and kinds added
+         *     later. Each item says which `actions` it accepts. Changes arrive as
+         *     `review` events.
+         */
+        get: operations["listReviewItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/review/{itemId}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide a review item
+         * @description `action` must be one of the item's `actions`. For `duplicate`:
+         *     `keepBoth` keeps both books; `keepOld` deletes the new book;
+         *     `replaceOld` moves the new book's file onto the existing book
+         *     (which keeps its metadata, cover, reading state and links) and
+         *     deletes the new book.
+         */
+        post: operations["resolveReviewItem"];
         delete?: never;
         options?: never;
         head?: never;
@@ -333,8 +424,89 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description `result` of a finished `import` job. */
+        ImportResult: {
+            imported: components["schemas"]["ImportedFile"][];
+            duplicates: components["schemas"]["ImportDuplicate"][];
+            failed: components["schemas"]["ImportFailure"][];
+        };
+        ImportedFile: {
+            /** @description Uploaded file name */
+            file: string;
+            /** Format: int64 */
+            bookId: number;
+            title: string;
+            /**
+             * Format: int64
+             * @description Set when the book looks like this one already in the library; a review item was queued.
+             */
+            duplicateOf?: number;
+            /** Format: int64 */
+            reviewItemId?: number;
+            /**
+             * @description Why it looks like a duplicate (with duplicateOf)
+             * @enum {string}
+             */
+            reason?: "sameIsbn" | "sameTitleAuthor";
+        };
+        /** @description A file identical to one already in the library; it was not imported. */
+        ImportDuplicate: {
+            file: string;
+            /**
+             * Format: int64
+             * @description The book already in the library
+             */
+            bookId: number;
+            /** @enum {string} */
+            reason: "sameFile";
+        };
+        ImportFailure: {
+            file: string;
+            error: string;
+        };
+        ReviewItem: {
+            /** Format: int64 */
+            id: number;
+            /** @description duplicate, hardcover.match, ... */
+            kind: string;
+            book: components["schemas"]["BookSummary"];
+            otherBook?: components["schemas"]["BookSummary"];
+            /** @description Kind-specific, e.g. sameIsbn or sameTitleAuthor for duplicate */
+            reason?: string;
+            /** @description What resolve accepts for this item, in the order to offer them */
+            actions: string[];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ReviewPage: {
+            items: components["schemas"]["ReviewItem"][];
+            /** @description Items waiting (all kinds) */
+            total: number;
+            /** @description Items waiting per kind */
+            byKind: {
+                [key: string]: number;
+            };
+        };
+        ReviewResolve: {
+            /** @example keepBoth */
+            action: string;
+            /**
+             * Format: int64
+             * @description Kind-specific pick, e.g. the chosen Hardcover book (null = none of them)
+             */
+            choice?: number | null;
+        };
+        ReviewResolved: {
+            /** Format: int64 */
+            itemId: number;
+            /**
+             * Format: int64
+             * @description The book that remains, when the decision removed one
+             */
+            bookId?: number;
+        };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ResyncEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -354,6 +526,12 @@ export interface components {
         /** @description event: prefs. A preference blob changed (another tab or UI). */
         PrefsEvent: {
             key: string;
+        };
+        /** @description event: review. Review items were added or resolved; refetch the queue. */
+        ReviewEvent: {
+            /** @enum {string} */
+            action: "added" | "resolved";
+            itemIds: number[];
         };
         /** @description event: resync. Missed events cannot be replayed; refetch everything shown. */
         ResyncEvent: Record<string, never>;
@@ -602,6 +780,92 @@ export interface operations {
                     "image/jpeg": string;
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    uploadBooks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to do with a book that looks like one already in the
+                 *     library. `review` imports it and queues it for review; `add`
+                 *     imports it without asking. An identical file is always skipped.
+                 */
+                duplicates?: "review" | "add";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    files?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Files received; the import job is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    listReviewItems: {
+        parameters: {
+            query?: {
+                /** @description Only items of these kinds (comma separated) */
+                kind?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPage"];
+                };
+            };
+        };
+    };
+    resolveReviewItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                itemId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewResolve"];
+            };
+        };
+        responses: {
+            /** @description Resolved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewResolved"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

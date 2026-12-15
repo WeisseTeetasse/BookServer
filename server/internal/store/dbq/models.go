@@ -89,6 +89,15 @@ type ReadingState struct {
 	UpdatedAt  time.Time
 }
 
+type ReviewItem struct {
+	ID          int64
+	Kind        string
+	BookID      int64
+	OtherBookID sql.NullInt64
+	Reason      string
+	CreatedAt   time.Time
+}
+
 type Series struct {
 	ID          int64
 	Name        string
