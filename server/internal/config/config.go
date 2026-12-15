@@ -26,6 +26,10 @@ type Paths struct {
 	Books  string // books/<uuid>/<file>.epub|.kepub.epub
 	Covers string // covers/<uuid>/full.jpg and thumb.jpg
 	Tmp    string // scratch space for uploads and conversions; emptied at startup
+
+	// Incoming holds uploaded files until their import job has read them.
+	// Unlike Tmp it survives restarts, so an interrupted import can resume.
+	Incoming string
 }
 
 func NewPaths(root string) Paths {
@@ -35,6 +39,8 @@ func NewPaths(root string) Paths {
 		Books:  filepath.Join(root, "books"),
 		Covers: filepath.Join(root, "covers"),
 		Tmp:    filepath.Join(root, "tmp"),
+
+		Incoming: filepath.Join(root, "incoming"),
 	}
 }
 
@@ -43,7 +49,7 @@ func (p Paths) Ensure() error {
 	if err := os.RemoveAll(p.Tmp); err != nil {
 		return err
 	}
-	for _, d := range []string{p.Root, p.Books, p.Covers, p.Tmp} {
+	for _, d := range []string{p.Root, p.Books, p.Covers, p.Tmp, p.Incoming} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
 		}
