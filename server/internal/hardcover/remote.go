@@ -1,0 +1,660 @@
+package hardcover
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The GraphQL we send. Hardcover's API is Hasura over Postgres and limits
+// query depth (documented as 3), so every query stays shallow: lists and
+// statuses carry only book ids, and book details come from one batched
+// books query.
+//
+// Every query here was checked against the live API (2026-12-15);
+// remote_live_test.go re-checks them:
+// HARDCOVER_TOKEN=... go test ./internal/hardcover -run Live
+
+const qMe = `query BookServerMe { me { id username } }`
+
+const qMyLists = `query BookServerMyLists {
+  me {
+    lists(order_by: {updated_at: desc}) { id name slug description books_count ranked updated_at }
+  }
+}`
+
+const qFollowedLists = `query BookServerFollowedLists($uid: Int!) {
+  followed_lists(where: {user_id: {_eq: $uid}}) {
+    list { id name slug description books_count ranked updated_at }
+  }
+}`
+
+const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $offset: Int!) {
+  list_books(where: {list_id: {_eq: $listId}}, order_by: [{position: asc}, {id: asc}], limit: $limit, offset: $offset) {
+    book_id position
+  }
+}`
+
+const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset: Int!) {
+  user_books(where: {user_id: {_eq: $uid}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
+    id book_id status_id rating date_added updated_at
+    user_book_reads(order_by: {id: desc}, limit: 3) { started_at finished_at progress progress_pages }
+  }
+}`
+
+const qBooks = `query BookServerBooks($ids: [Int!]!) {
+  books(where: {id: {_in: $ids}}) {
+    id title subtitle slug release_year pages description rating users_count
+    image { url }
+    contributions { contribution author { name } }
+    book_series { position series { name } }
+  }
+}`
+
+const qEditionsByISBN = `query BookServerEditionsByISBN($isbns: [String!]!) {
+  editions(where: {_or: [{isbn_13: {_in: $isbns}}, {isbn_10: {_in: $isbns}}]}, limit: 25) {
+    id book_id isbn_13 isbn_10
+  }
+}`
+
+const qSearch = `query BookServerSearch($q: String!, $perPage: Int!, $page: Int!) {
+  search(query: $q, query_type: "Book", per_page: $perPage, page: $page) { results }
+}`
+
+// User is the account the token belongs to.
+type User struct {
+	ID       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+// Book is a Hardcover book, as much as one query told us.
+type Book struct {
+	ID             int64
+	Title          string
+	Subtitle       string
+	Slug           string
+	Authors        []string
+	SeriesName     string
+	SeriesPosition *float64
+	ReleaseYear    int
+	Pages          int
+	ImageURL       string
+	Description    string
+	Rating         *float64
+	UsersCount     int
+	ISBNs          []string
+	Compilation    bool // an omnibus / collection of several books
+}
+
+// URL is the book's page on hardcover.app.
+func (b Book) URL() string {
+	if b.Slug == "" {
+		return ""
+	}
+	return "https://hardcover.app/books/" + b.Slug
+}
+
+type List struct {
+	ID          int64
+	Name        string
+	Slug        string
+	Description string
+	BooksCount  int
+	Ranked      bool
+	Own         bool
+	UpdatedAt   *time.Time
+}
+
+type ListEntry struct {
+	BookID   int64
+	Position int
+}
+
+// UserBook is the user's shelf entry for one book on Hardcover.
+type UserBook struct {
+	ID            int64
+	BookID        int64
+	Status        string // want, reading, read, paused, dnf, ignored
+	Rating        *float64
+	Progress      *float64 // 0..1
+	ProgressPages *int
+	StartedAt     *time.Time
+	FinishedAt    *time.Time
+	DateAdded     *time.Time
+	UpdatedAt     *time.Time
+}
+
+// Hardcover status ids.
+var statusByID = map[int]string{1: "want", 2: "reading", 3: "read", 4: "paused", 5: "dnf", 6: "ignored"}
+
+// StatusID is the Hardcover status id for one of our status names (0 if none).
+func StatusID(status string) int {
+	for id, s := range statusByID {
+		if s == status {
+			return id
+		}
+	}
+	return 0
+}
+
+// Me returns the account the token belongs to; it doubles as a token check.
+func (c *Client) Me(ctx context.Context) (User, error) {
+	var out struct {
+		Me json.RawMessage `json:"me"`
+	}
+	if err := c.Do(ctx, Interactive, "BookServerMe", qMe, nil, &out); err != nil {
+		return User{}, err
+	}
+	var u User
+	if err := decodeOne(out.Me, &u); err != nil {
+		return User{}, err
+	}
+	if u.ID == 0 {
+		return User{}, ErrUnauthorized
+	}
+	return u, nil
+}
+
+type rawList struct {
+	ID          flexInt   `json:"id"`
+	Name        string    `json:"name"`
+	Slug        string    `json:"slug"`
+	Description string    `json:"description"`
+	BooksCount  flexInt   `json:"books_count"`
+	Ranked      bool      `json:"ranked"`
+	UpdatedAt   *flexTime `json:"updated_at"`
+}
+
+func (r rawList) list(own bool) List {
+	return List{
+		ID: int64(r.ID), Name: r.Name, Slug: r.Slug, Description: r.Description,
+		BooksCount: int(r.BooksCount), Ranked: r.Ranked, Own: own, UpdatedAt: r.UpdatedAt.ptr(),
+	}
+}
+
+// MyLists returns the lists the user owns, most recently changed first.
+func (c *Client) MyLists(ctx context.Context) ([]List, error) {
+	var out struct {
+		Me json.RawMessage `json:"me"`
+	}
+	if err := c.Do(ctx, Background, "BookServerMyLists", qMyLists, nil, &out); err != nil {
+		return nil, err
+	}
+	var me struct {
+		Lists []rawList `json:"lists"`
+	}
+	if err := decodeOne(out.Me, &me); err != nil {
+		return nil, err
+	}
+	lists := make([]List, len(me.Lists))
+	for i, r := range me.Lists {
+		lists[i] = r.list(true)
+	}
+	return lists, nil
+}
+
+// FollowedLists returns lists by other people that the user follows.
+func (c *Client) FollowedLists(ctx context.Context, userID int64) ([]List, error) {
+	var out struct {
+		FollowedLists []struct {
+			List *rawList `json:"list"`
+		} `json:"followed_lists"`
+	}
+	if err := c.Do(ctx, Background, "BookServerFollowedLists", qFollowedLists, map[string]any{"uid": userID}, &out); err != nil {
+		return nil, err
+	}
+	var lists []List
+	for _, f := range out.FollowedLists {
+		if f.List != nil {
+			lists = append(lists, f.List.list(false))
+		}
+	}
+	return lists, nil
+}
+
+const pageSize = 100
+
+// ListBooks returns the books on a list in list order.
+func (c *Client) ListBooks(ctx context.Context, listID int64) ([]ListEntry, error) {
+	var all []ListEntry
+	for offset := 0; ; offset += pageSize {
+		var out struct {
+			ListBooks []struct {
+				BookID   flexInt `json:"book_id"`
+				Position flexInt `json:"position"`
+			} `json:"list_books"`
+		}
+		vars := map[string]any{"listId": listID, "limit": pageSize, "offset": offset}
+		if err := c.Do(ctx, Background, "BookServerListBooks", qListBooks, vars, &out); err != nil {
+			return nil, err
+		}
+		for _, lb := range out.ListBooks {
+			all = append(all, ListEntry{BookID: int64(lb.BookID), Position: int(lb.Position)})
+		}
+		if len(out.ListBooks) < pageSize || offset > 100_000 {
+			return all, nil
+		}
+	}
+}
+
+// UserBooks returns every book on the user's Hardcover shelves.
+// progress (callback) is called after each page with the count so far.
+func (c *Client) UserBooks(ctx context.Context, userID int64, progress func(n int)) ([]UserBook, error) {
+	var all []UserBook
+	for offset := 0; ; offset += pageSize {
+		var out struct {
+			UserBooks []struct {
+				ID        flexInt   `json:"id"`
+				BookID    flexInt   `json:"book_id"`
+				StatusID  flexInt   `json:"status_id"`
+				Rating    *flexNum  `json:"rating"`
+				DateAdded *flexTime `json:"date_added"`
+				UpdatedAt *flexTime `json:"updated_at"`
+				Reads     []struct {
+					StartedAt     *flexTime `json:"started_at"`
+					FinishedAt    *flexTime `json:"finished_at"`
+					Progress      *flexNum  `json:"progress"`
+					ProgressPages *flexNum  `json:"progress_pages"`
+				} `json:"user_book_reads"`
+			} `json:"user_books"`
+		}
+		vars := map[string]any{"uid": userID, "limit": pageSize, "offset": offset}
+		if err := c.Do(ctx, Background, "BookServerUserBooks", qUserBooks, vars, &out); err != nil {
+			return nil, err
+		}
+		for _, r := range out.UserBooks {
+			status, ok := statusByID[int(r.StatusID)]
+			if !ok {
+				continue
+			}
+			ub := UserBook{
+				ID: int64(r.ID), BookID: int64(r.BookID), Status: status,
+				Rating: r.Rating.ptr(), DateAdded: r.DateAdded.ptr(), UpdatedAt: r.UpdatedAt.ptr(),
+			}
+			if ub.Rating != nil && *ub.Rating <= 0 {
+				ub.Rating = nil // 0 means "no rating"
+			}
+			if len(r.Reads) > 0 {
+				// The newest read, unless an older one is still open.
+				rd := r.Reads[0]
+				for _, x := range r.Reads {
+					if x.FinishedAt.ptr() == nil {
+						rd = x
+						break
+					}
+				}
+				ub.StartedAt, ub.FinishedAt = rd.StartedAt.ptr(), rd.FinishedAt.ptr()
+				if p := rd.Progress.ptr(); p != nil {
+					v := *p
+					if v > 1 { // Hardcover reports percent
+						v /= 100
+					}
+					v = min(max(v, 0), 1)
+					ub.Progress = &v
+				}
+				if p := rd.ProgressPages.ptr(); p != nil {
+					n := int(*p)
+					ub.ProgressPages = &n
+				}
+			}
+			all = append(all, ub)
+		}
+		if progress != nil {
+			progress(len(all))
+		}
+		if len(out.UserBooks) < pageSize || offset > 1_000_000 {
+			return all, nil
+		}
+	}
+}
+
+// Books fetches details for up to 100 book ids. Unknown ids are skipped.
+func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if len(ids) > 100 {
+		return nil, fmt.Errorf("hardcover: at most 100 books per request")
+	}
+	var out struct {
+		Books []struct {
+			ID          flexInt  `json:"id"`
+			Title       string   `json:"title"`
+			Subtitle    string   `json:"subtitle"`
+			Slug        string   `json:"slug"`
+			ReleaseYear flexInt  `json:"release_year"`
+			Pages       flexInt  `json:"pages"`
+			Description string   `json:"description"`
+			Rating      *flexNum `json:"rating"`
+			UsersCount  flexInt  `json:"users_count"`
+			Image       *struct {
+				URL string `json:"url"`
+			} `json:"image"`
+			Contributions []struct {
+				Contribution *string `json:"contribution"`
+				Author       *struct {
+					Name string `json:"name"`
+				} `json:"author"`
+			} `json:"contributions"`
+			BookSeries []struct {
+				Position *flexNum `json:"position"`
+				Series   *struct {
+					Name string `json:"name"`
+				} `json:"series"`
+			} `json:"book_series"`
+		} `json:"books"`
+	}
+	if err := c.Do(ctx, prio, "BookServerBooks", qBooks, map[string]any{"ids": ids}, &out); err != nil {
+		return nil, err
+	}
+	books := make([]Book, 0, len(out.Books))
+	for _, r := range out.Books {
+		b := Book{
+			ID: int64(r.ID), Title: r.Title, Subtitle: r.Subtitle, Slug: r.Slug,
+			ReleaseYear: int(r.ReleaseYear), Pages: int(r.Pages), Description: r.Description,
+			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount),
+		}
+		if r.Image != nil {
+			b.ImageURL = r.Image.URL
+		}
+		// Main authors first: contributions with no role (or "Author");
+		// fall back to everyone if none is marked that way.
+		var main, others []string
+		for _, ct := range r.Contributions {
+			if ct.Author == nil || ct.Author.Name == "" {
+				continue
+			}
+			if ct.Contribution == nil || *ct.Contribution == "" || strings.EqualFold(*ct.Contribution, "author") {
+				main = append(main, ct.Author.Name)
+			} else {
+				others = append(others, ct.Author.Name)
+			}
+		}
+		b.Authors = dedupe(main)
+		if len(b.Authors) == 0 {
+			b.Authors = dedupe(others)
+		}
+		for _, bs := range r.BookSeries {
+			if bs.Series != nil && bs.Series.Name != "" {
+				b.SeriesName, b.SeriesPosition = bs.Series.Name, bs.Position.ptr()
+				if b.SeriesPosition != nil {
+					break // prefer an entry with a position
+				}
+			}
+		}
+		books = append(books, b)
+	}
+	return books, nil
+}
+
+// BookIDsByISBN returns the Hardcover books that have an edition with one of
+// these ISBNs (pass both ISBN-10 and ISBN-13 forms), in no particular order.
+func (c *Client) BookIDsByISBN(ctx context.Context, prio Priority, isbns []string) ([]int64, error) {
+	if len(isbns) == 0 {
+		return nil, nil
+	}
+	var out struct {
+		Editions []struct {
+			BookID flexInt `json:"book_id"`
+		} `json:"editions"`
+	}
+	if err := c.Do(ctx, prio, "BookServerEditionsByISBN", qEditionsByISBN, map[string]any{"isbns": isbns}, &out); err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	var ids []int64
+	for _, e := range out.Editions {
+		if id := int64(e.BookID); id != 0 && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
+// SearchBooks runs Hardcover's book search. Results carry what the search
+// index has (title, authors, ISBNs, series, year, cover), which is enough to
+// show and score candidates without another request.
+func (c *Client) SearchBooks(ctx context.Context, prio Priority, q string, page, perPage int) ([]Book, error) {
+	var out struct {
+		Search struct {
+			Results json.RawMessage `json:"results"`
+		} `json:"search"`
+	}
+	vars := map[string]any{"q": q, "page": max(page, 1), "perPage": min(max(perPage, 1), 25)}
+	if err := c.Do(ctx, prio, "BookServerSearch", qSearch, vars, &out); err != nil {
+		return nil, err
+	}
+	return parseSearchResults(out.Search.Results)
+}
+
+// parseSearchResults reads the search index answer. "results" is a JSON
+// value (sometimes delivered as a JSON string) shaped like
+// {"hits": [{"document": {...}}], "found": n}.
+func parseSearchResults(raw json.RawMessage) ([]Book, error) {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
+	if raw[0] == '"' {
+		var s string
+		if err := json.Unmarshal(raw, &s); err != nil {
+			return nil, err
+		}
+		raw = json.RawMessage(s)
+	}
+	var res struct {
+		Hits []struct {
+			Document map[string]any `json:"document"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return nil, fmt.Errorf("hardcover: search results: %w", err)
+	}
+	books := make([]Book, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		d := h.Document
+		b := Book{
+			ID:          int64(num(d["id"])),
+			Title:       str(d["title"]),
+			Subtitle:    str(d["subtitle"]),
+			Slug:        str(d["slug"]),
+			Authors:     searchAuthors(d),
+			ReleaseYear: int(num(d["release_year"])),
+			Pages:       int(num(d["pages"])),
+			Description: str(d["description"]),
+			UsersCount:  int(num(d["users_count"])),
+			ISBNs:       strs(d["isbns"]),
+			Compilation: d["compilation"] == true,
+		}
+		if b.ID == 0 || b.Title == "" {
+			continue
+		}
+		if r := num(d["rating"]); r > 0 {
+			b.Rating = &r
+		}
+		if img, ok := d["image"].(map[string]any); ok {
+			b.ImageURL = str(img["url"])
+		}
+		if fs, ok := d["featured_series"].(map[string]any); ok {
+			if s, ok := fs["series"].(map[string]any); ok {
+				b.SeriesName = str(s["name"])
+			}
+			if p, ok := fs["position"]; ok && p != nil {
+				v := num(p)
+				b.SeriesPosition = &v
+			}
+		}
+		if b.SeriesName == "" {
+			if names := strs(d["series_names"]); len(names) > 0 {
+				b.SeriesName = names[0]
+			}
+		}
+		books = append(books, b)
+	}
+	return books, nil
+}
+
+// searchAuthors prefers the authors (not editors, illustrators or
+// translators, which Hardcover may also mark primary) and falls back to
+// author_names.
+func searchAuthors(d map[string]any) []string {
+	var names []string
+	if cs, ok := d["contributions"].([]any); ok {
+		for _, c := range cs {
+			m, _ := c.(map[string]any)
+			a, _ := m["author"].(map[string]any)
+			name := str(a["name"])
+			role := str(m["contribution"])
+			if name != "" && (role == "" || strings.EqualFold(role, "author")) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		names = strs(d["author_names"])
+	}
+	return dedupe(names)
+}
+
+// ---- tolerant decoding helpers ----
+
+// decodeOne decodes an object, or the first element of an array (Hasura
+// returns some single-row fields such as "me" as arrays).
+func decodeOne(raw json.RawMessage, v any) error {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	if raw[0] == '[' {
+		var arr []json.RawMessage
+		if err := json.Unmarshal(raw, &arr); err != nil {
+			return err
+		}
+		if len(arr) == 0 {
+			return nil
+		}
+		raw = arr[0]
+	}
+	return json.Unmarshal(raw, v)
+}
+
+// flexInt accepts 12, 12.0, "12" or null.
+type flexInt int64
+
+func (f *flexInt) UnmarshalJSON(b []byte) error {
+	var n flexNum
+	if err := n.UnmarshalJSON(b); err != nil {
+		return err
+	}
+	*f = flexInt(n)
+	return nil
+}
+
+// flexNum accepts numbers, numeric strings (Hasura "numeric") or null.
+type flexNum float64
+
+func (f *flexNum) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(bytes.TrimSpace(b)), `"`)
+	if s == "" || s == "null" {
+		*f = 0
+		return nil
+	}
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return fmt.Errorf("not a number: %s", s)
+	}
+	*f = flexNum(v)
+	return nil
+}
+
+func (f *flexNum) ptr() *float64 {
+	if f == nil {
+		return nil
+	}
+	v := float64(*f)
+	return &v
+}
+
+// flexTime accepts RFC 3339 timestamps (with or without zone) and dates.
+type flexTime struct{ time.Time }
+
+var timeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02T15:04:05.999999999",
+	"2006-01-02T15:04:05.999999999-07",
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02 15:04:05.999999999-07",
+	"2006-01-02",
+}
+
+func (f *flexTime) UnmarshalJSON(b []byte) error {
+	s := strings.Trim(string(bytes.TrimSpace(b)), `"`)
+	if s == "" || s == "null" {
+		return nil
+	}
+	for _, l := range timeLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			f.Time = t.UTC()
+			return nil
+		}
+	}
+	return nil // unknown format: treat as absent rather than fail the page
+}
+
+func (f *flexTime) ptr() *time.Time {
+	if f == nil || f.IsZero() {
+		return nil
+	}
+	t := f.Time
+	return &t
+}
+
+func num(v any) float64 {
+	switch x := v.(type) {
+	case float64:
+		return x
+	case string:
+		f, _ := strconv.ParseFloat(x, 64)
+		return f
+	case json.Number:
+		f, _ := x.Float64()
+		return f
+	}
+	return 0
+}
+
+func str(v any) string {
+	s, _ := v.(string)
+	return s
+}
+
+func strs(v any) []string {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]string, 0, len(arr))
+	for _, x := range arr {
+		if s, ok := x.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0:0]
+	for _, s := range in {
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	return out
+}

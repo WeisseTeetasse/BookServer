@@ -1,0 +1,210 @@
+{
+ "data": {
+  "search": {
+   "results": {
+    "found": 8,
+    "hits": [
+     {
+      "document": {
+       "id": "427401",
+       "title": "A Wizard of Earthsea",
+       "subtitle": "Achieving Practical Results Through Effective Engagement",
+       "author_names": [
+        "Ursula K. Le Guin"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Ursula K. Le Guin"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1473226813",
+        "9781473226814",
+        "8445001949",
+        "9788445001943"
+       ],
+       "release_year": 1968,
+       "users_count": 4969,
+       "compilation": false,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Earthsea Cycle"
+        }
+       },
+       "slug": "a-wizard-of-earthsea",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/30492202/e9af25c4b09bf983578e1eabdca87c593f1d5452.jpeg"
+       },
+       "rating": 3.938829787234043,
+       "series_names": [
+        "Earthsea Cycle"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "439824",
+       "title": "The Earthsea Trilogy",
+       "author_names": [
+        "Ursula K. Le Guin"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Ursula K. Le Guin"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "8804734299",
+        "9788804734291",
+        "9510271861",
+        "9789510271865"
+       ],
+       "release_year": 1968,
+       "users_count": 280,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Earthsea Cycle"
+        }
+       },
+       "slug": "the-earthsea-trilogy",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/4485216/011b1fec6cae59501602efd53e5d6f37e0437b45.jpeg"
+       },
+       "rating": 4.141414141414141,
+       "series_names": [
+        "Earthsea Cycle"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "1766017",
+       "title": "A Wizard of Earthsea: A Graphic Novel",
+       "subtitle": "A Graphic Novel",
+       "author_names": [
+        "Ursula K. Le Guin",
+        "Fred Fordham"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Ursula K. Le Guin"
+         },
+         "contribution": "Author",
+         "primary": true
+        },
+        {
+         "author": {
+          "name": "Fred Fordham"
+         },
+         "contribution": "Illustrator",
+         "primary": false
+        }
+       ],
+       "isbns": [
+        "0063285762",
+        "9780063285767",
+        "1529529794",
+        "9781529529791"
+       ],
+       "release_year": 2025,
+       "users_count": 62,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "a-wizard-of-earthsea-a-graphic-novel",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/31874536/db79274228eeae0f2933bbd7fe58ca6869a727c6.jpeg"
+       },
+       "rating": 3.75,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "1217955",
+       "title": "A Wizard of Earthsea / The Tombs of Atuan",
+       "subtitle": "Un mago en Terramar / Las Tumbas de Atuan",
+       "author_names": [
+        "Ursula K. Le Guin"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Ursula K. Le Guin"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "844507668X",
+        "9788445076682",
+        "9027426791",
+        "9789027426796"
+       ],
+       "release_year": 1968,
+       "users_count": 14,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Earthsea Cycle"
+        }
+       },
+       "slug": "a-wizard-of-earthsea-the-tombs-of-atuan",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/31243026/57628e59932ce54723011e8f822955e89c6833af.jpeg"
+       },
+       "rating": 4.75,
+       "series_names": [
+        "Earthsea Cycle"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "2601545",
+       "title": "Study Guide: A Wizard of Earthsea by Ursula K. Le Guin",
+       "subtitle": "A Wizard of Earthsea by Ursula K. Le Guin",
+       "author_names": [
+        "SuperSummary"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "SuperSummary"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "9798820934841"
+       ],
+       "users_count": 5,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "study-guide-a-wizard-of-earthsea-by-ursula-k-le-guin",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/32904622/3457591b0c0a7227904ceec3d395ff05810d9c08.jpeg"
+       },
+       "rating": 3.0,
+       "series_names": []
+      }
+     }
+    ]
+   }
+  }
+ }
+}

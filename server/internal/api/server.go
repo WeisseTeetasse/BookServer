@@ -16,6 +16,7 @@ import (
 
 	"bookserver/internal/config"
 	"bookserver/internal/events"
+	"bookserver/internal/hardcover"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -25,6 +26,7 @@ type Server struct {
 	Store     *store.Store
 	Jobs      *jobs.Manager
 	Events    *events.Broker
+	Hardcover *hardcover.Service
 	Paths     config.Paths
 	Version   string
 	StartedAt time.Time

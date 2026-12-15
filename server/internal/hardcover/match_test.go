@@ -1,0 +1,208 @@
+package hardcover
+
+import (
+	"encoding/json"
+	"os"
+	"testing"
+)
+
+func TestNormalizeISBN(t *testing.T) {
+	cases := map[string]string{
+		"978-0-547-77374-2": "9780547773742",
+		"0547773749":        "9780547773742",
+		"0-8044-2957-X":     "9780804429573",
+		"9780547773743":     "", // bad check digit
+		"12345":             "",
+		"":                  "",
+	}
+	for in, want := range cases {
+		if got := NormalizeISBN(in); got != want {
+			t.Errorf("NormalizeISBN(%q) = %q, want %q", in, got, want)
+		}
+	}
+	forms := ISBNForms("9780547773742")
+	if len(forms) != 2 || forms[1] != "0547773749" {
+		t.Errorf("ISBNForms = %v", forms)
+	}
+	if f := ISBNForms("9798820934841"); len(f) != 1 {
+		t.Errorf("979 ISBNs have no ISBN-10: %v", f)
+	}
+}
+
+func TestTitleSimilarity(t *testing.T) {
+	high := [][4]string{
+		{"A Wizard of Earthsea", "", "Wizard of Earthsea", ""},
+		{"The Left Hand of Darkness (Hainish Cycle #4)", "", "The Left Hand of Darkness", ""},
+		{"Piranesi", "", "Piranesi", ""},
+		{"Dune: Deluxe Edition", "", "Dune", ""},
+		{"Die Verwandlung", "", "Die Verwandlung", ""},
+		{"Brontë", "", "Bronte", ""},
+		{"Harry Potter and the Philosopher's Stone", "", "Harry Potter & the Philosophers Stone", ""},
+	}
+	for _, c := range high {
+		if s := TitleSimilarity(c[0], c[1], c[2], c[3]); s < 0.9 {
+			t.Errorf("%q vs %q = %.2f, want >= 0.9", c[0], c[2], s)
+		}
+	}
+	if s := TitleSimilarity("Project Hail Mary", "", "Project Hail Mary", "A Novel"); s != 1 {
+		t.Errorf("separate subtitle = %.2f, want 1", s)
+	}
+	if s := TitleSimilarity("Dune", "", "Dune: The Graphic Novel", ""); s >= 0.95 {
+		t.Errorf("cut title = %.2f, want < 0.95", s)
+	}
+	low := [][2]string{
+		{"Dune", "God Emperor of Dune"},
+		{"Piranesi", "The Ladies of Grace Adieu"},
+	}
+	for _, c := range low {
+		if s := TitleSimilarity(c[0], "", c[1], ""); s > 0.6 {
+			t.Errorf("%q vs %q = %.2f, want <= 0.6", c[0], c[1], s)
+		}
+	}
+}
+
+func TestAuthorSimilarity(t *testing.T) {
+	if s := AuthorSimilarity([]string{"Le Guin, Ursula K."}, []string{"Ursula K. Le Guin"}); s < 0.99 {
+		t.Errorf("sort name vs display name = %.2f", s)
+	}
+	if s := AuthorSimilarity([]string{"J. R. R. Tolkien"}, []string{"JRR Tolkien"}); s < 0.95 {
+		t.Errorf("initials = %.2f", s)
+	}
+	if s := AuthorSimilarity([]string{"U. K. Le Guin"}, []string{"Ursula K. Le Guin"}); s < 0.85 {
+		t.Errorf("initial vs first name = %.2f", s)
+	}
+	if s := AuthorSimilarity([]string{"Susanna Clarke"}, []string{"William J. Collopy"}); s > 0.5 {
+		t.Errorf("different people = %.2f", s)
+	}
+}
+
+func loadSearch(t *testing.T, name string) []Book {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp struct {
+		Data struct {
+			Search struct {
+				Results json.RawMessage `json:"results"`
+			} `json:"search"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+	books, err := parseSearchResults(resp.Data.Search.Results)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return books
+}
+
+func TestParseSearchResults(t *testing.T) {
+	books := loadSearch(t, "search_earthsea.json")
+	if len(books) != 5 {
+		t.Fatalf("got %d books", len(books))
+	}
+	b := books[0]
+	if b.ID != 427401 || b.Title != "A Wizard of Earthsea" || len(b.Authors) != 1 || b.Authors[0] != "Ursula K. Le Guin" {
+		t.Fatalf("first hit: %+v", b)
+	}
+	if b.SeriesName != "Earthsea Cycle" || b.SeriesPosition == nil || *b.SeriesPosition != 1 || b.ReleaseYear != 1968 || b.UsersCount < 1000 {
+		t.Fatalf("series/year/users: %+v", b)
+	}
+	if !books[1].Compilation {
+		t.Fatalf("trilogy should be a compilation")
+	}
+	// The graphic novel's illustrator is not a primary author.
+	if g := books[2]; len(g.Authors) != 1 {
+		t.Fatalf("graphic novel authors: %v", g.Authors)
+	}
+	// results delivered as a JSON string work too.
+	raw, _ := json.Marshal(`{"hits":[{"document":{"id":"7","title":"X"}}]}`)
+	got, err := parseSearchResults(raw)
+	if err != nil || len(got) != 1 || got[0].ID != 7 {
+		t.Fatalf("string results: %v %+v", err, got)
+	}
+}
+
+func TestRankRealSearches(t *testing.T) {
+	// Search puts compilations, adaptations and study guides near the top;
+	// scoring must still pick the book itself, confidently.
+	ranked := Rank(LocalBook{Title: "A Wizard of Earthsea", Authors: []string{"Le Guin, Ursula K."}, Year: 2012},
+		loadSearch(t, "search_earthsea.json"), nil)
+	if ranked[0].BookID != 427401 || Decide(ranked) != DecideAuto {
+		t.Fatalf("earthsea: %v %+v", Decide(ranked), summary(ranked))
+	}
+
+	ranked = Rank(LocalBook{Title: "Piranesi", Authors: []string{"Susanna Clarke"}},
+		loadSearch(t, "search_piranesi.json"), nil)
+	if ranked[0].BookID != 175280 || Decide(ranked) != DecideAuto {
+		t.Fatalf("piranesi: %v %+v", Decide(ranked), summary(ranked))
+	}
+
+	// "Dune" alone: the novel, not the sequels or the graphic novel, even
+	// when the author search (which misses the novel) is in the pool too.
+	pool := append(loadSearch(t, "search_dune_author.json"), loadSearch(t, "search_dune_title.json")...)
+	ranked = Rank(LocalBook{Title: "Dune", Authors: []string{"Herbert, Frank"}}, pool, nil)
+	if ranked[0].BookID != 312460 || Decide(ranked) != DecideAuto {
+		t.Fatalf("dune: %v %+v", Decide(ranked), summary(ranked[:3]))
+	}
+	// With only the author search, nothing it found is good enough to link.
+	ranked = Rank(LocalBook{Title: "Dune", Authors: []string{"Frank Herbert"}}, loadSearch(t, "search_dune_author.json"), nil)
+	if Decide(ranked) == DecideAuto {
+		t.Fatalf("dune (author search only) auto-linked: %+v", summary(ranked[:3]))
+	}
+
+	// Asking for the omnibus finds the omnibus.
+	ranked = Rank(LocalBook{Title: "The Earthsea Trilogy", Authors: []string{"Ursula K. Le Guin"}},
+		loadSearch(t, "search_earthsea.json"), nil)
+	if ranked[0].BookID != 439824 {
+		t.Fatalf("trilogy: %+v", summary(ranked))
+	}
+}
+
+func TestDecide(t *testing.T) {
+	wizard := Book{ID: 1, Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, UsersCount: 5000, ISBNs: []string{"9780547773742"}}
+	dup := Book{ID: 2, Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}, UsersCount: 3}
+	local := LocalBook{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}}
+
+	// A popular canonical book wins over a thin duplicate.
+	if d := Decide(Rank(local, []Book{wizard, dup}, nil)); d != DecideAuto {
+		t.Errorf("canonical vs duplicate: %v", d)
+	}
+	// Two equally popular books with the same title: ask.
+	dup.UsersCount = 4000
+	if d := Decide(Rank(local, []Book{wizard, dup}, nil)); d != DecideReview {
+		t.Errorf("two popular duplicates: %v", d)
+	}
+	// ISBN found in the search document settles it.
+	local.ISBN = "0547773749"
+	r := Rank(local, []Book{wizard, dup}, nil)
+	if r[0].BookID != 1 || !r[0].ByISBN || Decide(r) != DecideAuto {
+		t.Errorf("isbn: %+v", summary(r))
+	}
+	// An ISBN hit whose title and author do not fit goes to review.
+	odd := Book{ID: 3, Title: "Cooking for Two", Authors: []string{"Someone Else"}}
+	r = Rank(LocalBook{Title: "A Wizard of Earthsea", Authors: []string{"Ursula K. Le Guin"}}, []Book{odd}, map[int64]bool{3: true})
+	if Decide(r) != DecideReview {
+		t.Errorf("odd isbn hit: %v %+v", Decide(r), summary(r))
+	}
+	// Nothing similar.
+	r = Rank(LocalBook{Title: "Piranesi", Authors: []string{"Susanna Clarke"}}, []Book{{ID: 9, Title: "God Emperor of Dune", Authors: []string{"Frank Herbert"}}}, nil)
+	if Decide(r) != DecideNone {
+		t.Errorf("unrelated: %v %+v", Decide(r), summary(r))
+	}
+	if Decide(nil) != DecideNone {
+		t.Errorf("empty")
+	}
+}
+
+func summary(r []Candidate) []string {
+	var out []string
+	for _, c := range r {
+		b, _ := json.Marshal(c)
+		out = append(out, c.Book.Title+" "+string(b))
+	}
+	return out
+}

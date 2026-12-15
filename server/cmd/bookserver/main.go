@@ -19,6 +19,7 @@ import (
 	"bookserver/internal/api"
 	"bookserver/internal/config"
 	"bookserver/internal/events"
+	"bookserver/internal/hardcover"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/webui"
@@ -89,6 +90,10 @@ func run(cfg config.Config) error {
 	srv.Jobs = jm
 	jm.Register("demo", jobs.Demo)
 	// Feature packages register their job kinds here.
+	srv.Hardcover = hardcover.New(st, hardcover.NewClient(os.Getenv("BOOKSERVER_HARDCOVER_URL")), jm, broker)
+	if err := srv.Hardcover.LoadToken(ctx); err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
@@ -106,6 +111,7 @@ func run(cfg config.Config) error {
 	jobsCtx, stopJobs := context.WithCancel(context.Background())
 	jobsDone := make(chan struct{})
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
+	go srv.Hardcover.Start(jobsCtx)
 
 	errc := make(chan error, 1)
 	go func() {

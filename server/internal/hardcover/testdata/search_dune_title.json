@@ -1,0 +1,466 @@
+{
+ "data": {
+  "search": {
+   "results": {
+    "found": 974,
+    "hits": [
+     {
+      "document": {
+       "id": "312460",
+       "title": "Dune",
+       "subtitle": "Teacher's Book",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "0425103811",
+        "9780425103814",
+        "1440631298",
+        "9781440631290"
+       ],
+       "release_year": 1965,
+       "users_count": 17458,
+       "compilation": false,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "dune",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/6216483/16b2e7f2-d173-46d4-932c-8c5158ea5eff.jpg"
+       },
+       "rating": 4.334808463559674,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "427393",
+       "title": "Dune Messiah",
+       "subtitle": "Book Two in the Dune Chronicles",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "8381882036",
+        "9788381882033",
+        "0441172695",
+        "9780441172696"
+       ],
+       "release_year": 1969,
+       "users_count": 6122,
+       "compilation": false,
+       "featured_series": {
+        "position": 2.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "dune-messiah",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/24211570/08ad8362f4da9c08a76f6d08aeab822336b97c35.jpeg"
+       },
+       "rating": 3.838365243004418,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Publication Order)",
+        "Dune Universe (Chronological)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "427314",
+       "title": "Children of Dune",
+       "subtitle": "Book Three in the Dune Chronicles",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "6586064937",
+        "9786586064933",
+        "8381880475",
+        "9788381880473"
+       ],
+       "release_year": 1976,
+       "users_count": 4124,
+       "compilation": false,
+       "featured_series": {
+        "position": 3.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "children-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/30825973/a2fec259-e3b1-4d17-8755-2bbe0af30ca9.jpg"
+       },
+       "rating": 3.909753008233059,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "427363",
+       "title": "God Emperor of Dune",
+       "subtitle": "Book Four in the Dune Chronicles",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1427218641",
+        "9781427218643",
+        "9788681884785",
+        "852091313X"
+       ],
+       "release_year": 1981,
+       "users_count": 2968,
+       "compilation": false,
+       "featured_series": {
+        "position": 4.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "god-emperor-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/30542666/b90d2d32426e5bf180573b4e97421db3307c93e0.jpeg"
+       },
+       "rating": 3.818051575931232,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "235277",
+       "title": "Heretics of Dune",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1427203164",
+        "9781427203168",
+        "8381884632",
+        "9788381884631"
+       ],
+       "release_year": 1984,
+       "users_count": 2294,
+       "compilation": false,
+       "featured_series": {
+        "position": 5.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "heretics-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/34012594/456aa8e348ebe788a666073fce75256b5550286f.jpeg"
+       },
+       "rating": 3.700443786982249,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "439821",
+       "title": "Chapterhouse: Dune",
+       "subtitle": "Dune",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "8381884640",
+        "9788381884648",
+        "8473863690",
+        "9788473863698"
+       ],
+       "release_year": 1985,
+       "users_count": 2011,
+       "compilation": false,
+       "featured_series": {
+        "position": 6.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "chapterhouse-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/31893320/efffef4e8411170a641893fa6b705ae35f3b7455.jpeg"
+       },
+       "rating": 3.704460966542751,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "439865",
+       "title": "Hunters of Dune",
+       "author_names": [
+        "Brian Herbert",
+        "Kevin J. Anderson"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Brian Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        },
+        {
+         "author": {
+          "name": "Kevin J. Anderson"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1957687053",
+        "9781957687056",
+        "1417818921",
+        "9781417818921"
+       ],
+       "release_year": 2006,
+       "users_count": 548,
+       "compilation": false,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune Sequels"
+        }
+       },
+       "slug": "hunters-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/editions/21284957/775ff358-059b-472e-b2db-279d7da47fc2.jpg"
+       },
+       "rating": 3.385964912280702,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)",
+        "Dune Sequels"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "446812",
+       "title": "Sandworms of Dune",
+       "author_names": [
+        "Brian Herbert",
+        "Kevin J. Anderson"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Brian Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        },
+        {
+         "author": {
+          "name": "Kevin J. Anderson"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "6171513091",
+        "9786171513099",
+        "9022549690",
+        "9789022549698"
+       ],
+       "release_year": 2007,
+       "users_count": 520,
+       "compilation": false,
+       "featured_series": {
+        "position": 2.0,
+        "series": {
+         "name": "Dune Sequels"
+        }
+       },
+       "slug": "sandworms-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/40675432/288c164875c4b3ba0b0b0f6a93ba75c579645dae.jpeg"
+       },
+       "rating": 3.476190476190476,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)",
+        "Dune Sequels"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "435136",
+       "title": "The Great Dune Trilogy",
+       "subtitle": "Books 1-3",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1473226570",
+        "9781473226579",
+        "1473233771",
+        "9781473233775"
+       ],
+       "release_year": 1965,
+       "users_count": 360,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "the-great-dune-trilogy",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/31066671/3c13f4086d60aa47402b3cee975f1cbf434177f1.jpeg"
+       },
+       "rating": 4.33502538071066,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "490427",
+       "title": "Frank Herbert's Dune Saga Collection",
+       "subtitle": "Books 1 - 6",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "0593333020",
+        "9780593333020",
+        "9123926228",
+        "9789123926220"
+       ],
+       "release_year": 2012,
+       "users_count": 120,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "frank-herberts-dune-saga-collection",
+       "image": {
+        "url": "https://assets.hardcover.app/editions/30437683/711210702671754-lf.jpeg"
+       },
+       "rating": 4.636363636363637,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}
