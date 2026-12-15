@@ -20,6 +20,7 @@ import (
 	"bookserver/internal/config"
 	"bookserver/internal/events"
 	"bookserver/internal/importer"
+	"bookserver/internal/hardcover"
 	"bookserver/internal/jobs"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -96,6 +97,11 @@ func run(cfg config.Config) error {
 	srv.Review.Register(importer.KindDuplicate, srv.Importer.DuplicateKind())
 	jm.Register(importer.KindImport, srv.Importer.ImportKind())
 	jm.Register(importer.KindThumbnails, srv.Importer.ThumbnailsKind())
+	srv.Hardcover = hardcover.New(st, hardcover.NewClient(os.Getenv("BOOKSERVER_HARDCOVER_URL")), jm, broker)
+	srv.Hardcover.DataDir = paths.Root
+	if err := srv.Hardcover.LoadToken(ctx); err != nil {
+		return err
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
@@ -114,6 +120,7 @@ func run(cfg config.Config) error {
 	jobsDone := make(chan struct{})
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
 	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
+	go srv.Hardcover.Start(jobsCtx)
 
 	errc := make(chan error, 1)
 	go func() {

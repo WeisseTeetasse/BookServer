@@ -1,0 +1,74 @@
+{
+ "data": {
+  "search": {
+   "results": {
+    "found": 2,
+    "hits": [
+     {
+      "document": {
+       "id": "984550",
+       "title": "Piranesi by Susanna Clarke",
+       "author_names": [
+        "William J. Collopy"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "William J. Collopy"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [],
+       "release_year": 2022,
+       "users_count": 24,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "piranesi-by-susanna-clarke",
+       "image": {
+        "url": null
+       },
+       "rating": 5.0,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "175280",
+       "title": "Piranesi",
+       "author_names": [
+        "Susanna Clarke"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Susanna Clarke"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "8418363290",
+        "9788418363290",
+        "1526622424",
+        "9781526622426"
+       ],
+       "release_year": 2019,
+       "users_count": 9593,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "piranesi",
+       "image": {
+        "url": "https://assets.hardcover.app/editions/30480426/ec301cb7-b118-48fd-aa3a-5d336e61c182.jpg"
+       },
+       "rating": 4.224033522573668,
+       "series_names": []
+      }
+     }
+    ]
+   }
+  }
+ }
+}

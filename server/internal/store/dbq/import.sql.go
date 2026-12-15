@@ -42,7 +42,7 @@ func (q *Queries) AddBookTag(ctx context.Context, arg AddBookTagParams) error {
 
 const bookFilePaths = `-- name: BookFilePaths :many
 
-SELECT format, path FROM book_files WHERE book_id = ?
+SELECT format, path FROM book_files WHERE book_id = ? ORDER BY format
 `
 
 type BookFilePathsRow struct {

@@ -63,7 +63,7 @@ SELECT params FROM jobs WHERE kind = 'import' AND status IN ('queued', 'running'
 -- Removing books (duplicate review).
 
 -- name: BookFilePaths :many
-SELECT format, path FROM book_files WHERE book_id = ?;
+SELECT format, path FROM book_files WHERE book_id = ? ORDER BY format;
 
 -- name: DeleteBookRow :one
 DELETE FROM books WHERE id = ? RETURNING uuid;

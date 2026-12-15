@@ -43,6 +43,105 @@ func (e BookFileFormat) Valid() bool {
 	}
 }
 
+// Defines values for HardcoverCandidateIsbnSource.
+const (
+	Metadata HardcoverCandidateIsbnSource = "metadata"
+	Printed  HardcoverCandidateIsbnSource = "printed"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverCandidateIsbnSource enum.
+func (e HardcoverCandidateIsbnSource) Valid() bool {
+	switch e {
+	case Metadata:
+		return true
+	case Printed:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverEventWhat.
+const (
+	Lists     HardcoverEventWhat = "lists"
+	Matches   HardcoverEventWhat = "matches"
+	Status    HardcoverEventWhat = "status"
+	UserBooks HardcoverEventWhat = "userBooks"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverEventWhat enum.
+func (e HardcoverEventWhat) Valid() bool {
+	switch e {
+	case Lists:
+		return true
+	case Matches:
+		return true
+	case Status:
+		return true
+	case UserBooks:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverMatchState.
+const (
+	HardcoverMatchStateAuto      HardcoverMatchState = "auto"
+	HardcoverMatchStateConfirmed HardcoverMatchState = "confirmed"
+	HardcoverMatchStateNone      HardcoverMatchState = "none"
+	HardcoverMatchStateRejected  HardcoverMatchState = "rejected"
+	HardcoverMatchStateReview    HardcoverMatchState = "review"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverMatchState enum.
+func (e HardcoverMatchState) Valid() bool {
+	switch e {
+	case HardcoverMatchStateAuto:
+		return true
+	case HardcoverMatchStateConfirmed:
+		return true
+	case HardcoverMatchStateNone:
+		return true
+	case HardcoverMatchStateRejected:
+		return true
+	case HardcoverMatchStateReview:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for HardcoverReadingStatus.
+const (
+	HardcoverReadingStatusDnf     HardcoverReadingStatus = "dnf"
+	HardcoverReadingStatusIgnored HardcoverReadingStatus = "ignored"
+	HardcoverReadingStatusPaused  HardcoverReadingStatus = "paused"
+	HardcoverReadingStatusRead    HardcoverReadingStatus = "read"
+	HardcoverReadingStatusReading HardcoverReadingStatus = "reading"
+	HardcoverReadingStatusWant    HardcoverReadingStatus = "want"
+)
+
+// Valid indicates whether the value is a known member of the HardcoverReadingStatus enum.
+func (e HardcoverReadingStatus) Valid() bool {
+	switch e {
+	case HardcoverReadingStatusDnf:
+		return true
+	case HardcoverReadingStatusIgnored:
+		return true
+	case HardcoverReadingStatusPaused:
+		return true
+	case HardcoverReadingStatusRead:
+		return true
+	case HardcoverReadingStatusReading:
+		return true
+	case HardcoverReadingStatusWant:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	Ok HealthStatus = "ok"
@@ -141,25 +240,25 @@ func (e LibraryEventAction) Valid() bool {
 
 // Defines values for ReadingStatus.
 const (
-	Dnf     ReadingStatus = "dnf"
-	Read    ReadingStatus = "read"
-	Reading ReadingStatus = "reading"
-	Unread  ReadingStatus = "unread"
-	Want    ReadingStatus = "want"
+	ReadingStatusDnf     ReadingStatus = "dnf"
+	ReadingStatusRead    ReadingStatus = "read"
+	ReadingStatusReading ReadingStatus = "reading"
+	ReadingStatusUnread  ReadingStatus = "unread"
+	ReadingStatusWant    ReadingStatus = "want"
 )
 
 // Valid indicates whether the value is a known member of the ReadingStatus enum.
 func (e ReadingStatus) Valid() bool {
 	switch e {
-	case Dnf:
+	case ReadingStatusDnf:
 		return true
-	case Read:
+	case ReadingStatusRead:
 		return true
-	case Reading:
+	case ReadingStatusReading:
 		return true
-	case Unread:
+	case ReadingStatusUnread:
 		return true
-	case Want:
+	case ReadingStatusWant:
 		return true
 	default:
 		return false
@@ -231,16 +330,16 @@ func (e ListBooksParamsOrder) Valid() bool {
 
 // Defines values for UploadBooksParamsDuplicates.
 const (
-	Add    UploadBooksParamsDuplicates = "add"
-	Review UploadBooksParamsDuplicates = "review"
+	UploadBooksParamsDuplicatesAdd    UploadBooksParamsDuplicates = "add"
+	UploadBooksParamsDuplicatesReview UploadBooksParamsDuplicates = "review"
 )
 
 // Valid indicates whether the value is a known member of the UploadBooksParamsDuplicates enum.
 func (e UploadBooksParamsDuplicates) Valid() bool {
 	switch e {
-	case Add:
+	case UploadBooksParamsDuplicatesAdd:
 		return true
-	case Review:
+	case UploadBooksParamsDuplicatesReview:
 		return true
 	default:
 		return false
@@ -336,6 +435,203 @@ type Error struct {
 // EventEnvelope Documentation only; the SSE `event` name selects the payload.
 type EventEnvelope struct {
 	union json.RawMessage
+}
+
+// HardcoverBook defines model for HardcoverBook.
+type HardcoverBook struct {
+	Authors     []string `json:"authors"`
+	Description *string  `json:"description,omitempty"`
+	Id          int64    `json:"id"`
+
+	// ImageUrl Cover image on Hardcover's servers
+	ImageUrl *string   `json:"imageUrl,omitempty"`
+	Isbns    *[]string `json:"isbns,omitempty"`
+
+	// LibraryBookIds Library books linked to this Hardcover book
+	LibraryBookIds []int64 `json:"libraryBookIds"`
+	Pages          *int    `json:"pages,omitempty"`
+
+	// Rating Community average 0..5
+	Rating         *float64 `json:"rating,omitempty"`
+	ReleaseYear    *int     `json:"releaseYear,omitempty"`
+	SeriesName     *string  `json:"seriesName,omitempty"`
+	SeriesPosition *float64 `json:"seriesPosition,omitempty"`
+	Subtitle       *string  `json:"subtitle,omitempty"`
+	Title          string   `json:"title"`
+
+	// Url The book's page on hardcover.app
+	Url *string `json:"url,omitempty"`
+
+	// UsersCount How many Hardcover users have it (popularity)
+	UsersCount *int `json:"usersCount,omitempty"`
+}
+
+// HardcoverCandidate defines model for HardcoverCandidate.
+type HardcoverCandidate struct {
+	Book   HardcoverBook `json:"book"`
+	ByIsbn bool          `json:"byIsbn"`
+
+	// IsbnSource Which of the book's ISBNs matched; one printed inside the book ranks highest
+	IsbnSource *HardcoverCandidateIsbnSource `json:"isbnSource,omitempty"`
+
+	// Reasons Example: ["title 100%","author 95%","isbn"]
+	Reasons []string `json:"reasons"`
+	Score   float64  `json:"score"`
+}
+
+// HardcoverCandidateIsbnSource Which of the book's ISBNs matched; one printed inside the book ranks highest
+type HardcoverCandidateIsbnSource string
+
+// HardcoverCounts defines model for HardcoverCounts.
+type HardcoverCounts struct {
+	Lists     int                  `json:"lists"`
+	Matches   HardcoverMatchCounts `json:"matches"`
+	UserBooks int                  `json:"userBooks"`
+}
+
+// HardcoverEvent event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it.
+type HardcoverEvent struct {
+	// BookIds Library books whose match changed (what = matches)
+	BookIds *[]int64           `json:"bookIds,omitempty"`
+	ListIds *[]int64           `json:"listIds,omitempty"`
+	What    HardcoverEventWhat `json:"what"`
+}
+
+// HardcoverEventWhat defines model for HardcoverEvent.What.
+type HardcoverEventWhat string
+
+// HardcoverList defines model for HardcoverList.
+type HardcoverList struct {
+	BooksCount  int     `json:"booksCount"`
+	Description *string `json:"description,omitempty"`
+	Id          int64   `json:"id"`
+	Name        string  `json:"name"`
+
+	// Own false for a list the user follows
+	Own bool `json:"own"`
+
+	// Ranked The order of the books matters
+	Ranked    bool       `json:"ranked"`
+	Slug      *string    `json:"slug,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// HardcoverListDetail defines model for HardcoverListDetail.
+type HardcoverListDetail struct {
+	Books       []HardcoverListEntry `json:"books"`
+	BooksCount  int                  `json:"booksCount"`
+	Description *string              `json:"description,omitempty"`
+	Id          int64                `json:"id"`
+	Name        string               `json:"name"`
+
+	// Own false for a list the user follows
+	Own bool `json:"own"`
+
+	// Ranked The order of the books matters
+	Ranked    bool       `json:"ranked"`
+	Slug      *string    `json:"slug,omitempty"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+}
+
+// HardcoverListEntry defines model for HardcoverListEntry.
+type HardcoverListEntry struct {
+	Book     HardcoverBook `json:"book"`
+	Position int           `json:"position"`
+}
+
+// HardcoverMatch defines model for HardcoverMatch.
+type HardcoverMatch struct {
+	// BookId Library book
+	BookId int64 `json:"bookId"`
+
+	// Candidates Best first, at most five
+	Candidates []HardcoverCandidate `json:"candidates"`
+
+	// HardcoverBookId Best or chosen Hardcover book
+	HardcoverBookId *int64 `json:"hardcoverBookId,omitempty"`
+
+	// Method isbn, search, isbn+search or manual
+	Method string  `json:"method"`
+	Score  float64 `json:"score"`
+
+	// State auto = confident, linked automatically; review = uncertain, waits for
+	// the user; none = nothing plausible found; confirmed / rejected = the
+	// user decided.
+	State     HardcoverMatchState `json:"state"`
+	UpdatedAt time.Time           `json:"updatedAt"`
+}
+
+// HardcoverMatchCounts defines model for HardcoverMatchCounts.
+type HardcoverMatchCounts struct {
+	Auto      int `json:"auto"`
+	Confirmed int `json:"confirmed"`
+	None      int `json:"none"`
+	Rejected  int `json:"rejected"`
+	Review    int `json:"review"`
+}
+
+// HardcoverMatchRun defines model for HardcoverMatchRun.
+type HardcoverMatchRun struct {
+	// All Every library book not matched yet
+	All     *bool    `json:"all,omitempty"`
+	BookIds *[]int64 `json:"bookIds,omitempty"`
+
+	// Force Also redo matches the user confirmed or rejected (with bookIds)
+	Force *bool `json:"force,omitempty"`
+}
+
+// HardcoverMatchState auto = confident, linked automatically; review = uncertain, waits for
+// the user; none = nothing plausible found; confirmed / rejected = the
+// user decided.
+type HardcoverMatchState string
+
+// HardcoverQuota Hardcover's daily request allowance as last reported
+type HardcoverQuota struct {
+	DailyLimit     int        `json:"dailyLimit"`
+	DailyRemaining int        `json:"dailyRemaining"`
+	DailyResetAt   *time.Time `json:"dailyResetAt,omitempty"`
+}
+
+// HardcoverReadingStatus defines model for HardcoverReadingStatus.
+type HardcoverReadingStatus string
+
+// HardcoverStatus defines model for HardcoverStatus.
+type HardcoverStatus struct {
+	// Configured A token is stored
+	Configured    bool            `json:"configured"`
+	Counts        HardcoverCounts `json:"counts"`
+	LastError     *string         `json:"lastError,omitempty"`
+	LastErrorAt   *time.Time      `json:"lastErrorAt,omitempty"`
+	LastRefreshAt *time.Time      `json:"lastRefreshAt,omitempty"`
+
+	// Quota Hardcover's daily request allowance as last reported
+	Quota *HardcoverQuota `json:"quota,omitempty"`
+
+	// TokenHint Last four characters of the token
+	TokenHint *string `json:"tokenHint,omitempty"`
+
+	// TokenRejected Hardcover refused the token (wrong or expired; tokens last a year)
+	TokenRejected bool           `json:"tokenRejected"`
+	User          *HardcoverUser `json:"user,omitempty"`
+}
+
+// HardcoverUser defines model for HardcoverUser.
+type HardcoverUser struct {
+	Id       int64  `json:"id"`
+	Username string `json:"username"`
+}
+
+// HardcoverUserBook defines model for HardcoverUserBook.
+type HardcoverUserBook struct {
+	Book          HardcoverBook          `json:"book"`
+	DateAdded     *time.Time             `json:"dateAdded,omitempty"`
+	FinishedAt    *time.Time             `json:"finishedAt,omitempty"`
+	Progress      *float64               `json:"progress,omitempty"`
+	ProgressPages *int                   `json:"progressPages,omitempty"`
+	Rating        *float64               `json:"rating,omitempty"`
+	StartedAt     *time.Time             `json:"startedAt,omitempty"`
+	Status        HardcoverReadingStatus `json:"status"`
+	UpdatedAt     *time.Time             `json:"updatedAt,omitempty"`
 }
 
 // Health defines model for Health.
@@ -538,6 +834,9 @@ type JobId = int64
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
 
+// HardcoverNotConfigured defines model for HardcoverNotConfigured.
+type HardcoverNotConfigured = Error
+
 // NotFound defines model for NotFound.
 type NotFound = Error
 
@@ -559,6 +858,36 @@ type ListBooksParamsSort string
 
 // ListBooksParamsOrder defines parameters for ListBooks.
 type ListBooksParamsOrder string
+
+// ListHardcoverMatchesParams defines parameters for ListHardcoverMatches.
+type ListHardcoverMatchesParams struct {
+	// State Comma separated states; default `review`
+	State  *string `form:"state,omitempty" json:"state,omitempty"`
+	Offset *int    `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit  *int    `form:"limit,omitempty" json:"limit,omitempty"`
+}
+
+// SetHardcoverMatchJSONBody defines body for SetHardcoverMatch for application/json ContentType.
+type SetHardcoverMatchJSONBody struct {
+	HardcoverBookId *int64 `json:"hardcoverBookId"`
+}
+
+// SearchHardcoverParams defines parameters for SearchHardcover.
+type SearchHardcoverParams struct {
+	Q    string `form:"q" json:"q"`
+	Page *int   `form:"page,omitempty" json:"page,omitempty"`
+}
+
+// SetHardcoverTokenJSONBody defines body for SetHardcoverToken for application/json ContentType.
+type SetHardcoverTokenJSONBody struct {
+	// Token With or without the "Bearer " prefix
+	Token string `json:"token"`
+}
+
+// ListHardcoverUserBooksParams defines parameters for ListHardcoverUserBooks.
+type ListHardcoverUserBooksParams struct {
+	Status *HardcoverReadingStatus `form:"status,omitempty" json:"status,omitempty"`
+}
 
 // ListJobsParams defines parameters for ListJobs.
 type ListJobsParams struct {
@@ -594,6 +923,15 @@ type UploadBooksParams struct {
 
 // UploadBooksParamsDuplicates defines parameters for UploadBooks.
 type UploadBooksParamsDuplicates string
+
+// RunHardcoverMatchJSONRequestBody defines body for RunHardcoverMatch for application/json ContentType.
+type RunHardcoverMatchJSONRequestBody = HardcoverMatchRun
+
+// SetHardcoverMatchJSONRequestBody defines body for SetHardcoverMatch for application/json ContentType.
+type SetHardcoverMatchJSONRequestBody SetHardcoverMatchJSONBody
+
+// SetHardcoverTokenJSONRequestBody defines body for SetHardcoverToken for application/json ContentType.
+type SetHardcoverTokenJSONRequestBody SetHardcoverTokenJSONBody
 
 // CreateJobJSONRequestBody defines body for CreateJob for application/json ContentType.
 type CreateJobJSONRequestBody = JobCreate
@@ -763,6 +1101,32 @@ func (t *EventEnvelope) MergeResyncEvent(v ResyncEvent) error {
 	return err
 }
 
+// AsHardcoverEvent returns the union data inside the EventEnvelope as a HardcoverEvent
+func (t EventEnvelope) AsHardcoverEvent() (HardcoverEvent, error) {
+	var body HardcoverEvent
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromHardcoverEvent overwrites any union data inside the EventEnvelope as the provided HardcoverEvent
+func (t *EventEnvelope) FromHardcoverEvent(v HardcoverEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeHardcoverEvent performs a merge with any union data inside the EventEnvelope, using the provided HardcoverEvent
+func (t *EventEnvelope) MergeHardcoverEvent(v HardcoverEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t EventEnvelope) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -781,6 +1145,45 @@ type ServerInterface interface {
 
 	// (GET /books/{bookId})
 	GetBook(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// GetHardcoverStatus Hardcover connection, last sync and cache counts
+	// (GET /hardcover)
+	GetHardcoverStatus(w http.ResponseWriter, r *http.Request)
+	// GetHardcoverBook A Hardcover book from the cache
+	// (GET /hardcover/books/{hardcoverBookId})
+	GetHardcoverBook(w http.ResponseWriter, r *http.Request, hardcoverBookId int64)
+	// ListHardcoverLists The user's Hardcover lists (own first, then followed), from the cache
+	// (GET /hardcover/lists)
+	ListHardcoverLists(w http.ResponseWriter, r *http.Request)
+	// GetHardcoverList One list with its books in list order, from the cache
+	// (GET /hardcover/lists/{listId})
+	GetHardcoverList(w http.ResponseWriter, r *http.Request, listId int64)
+	// ListHardcoverMatches Matching of library books to Hardcover books, e.g. the review queue
+	// (GET /hardcover/matches)
+	ListHardcoverMatches(w http.ResponseWriter, r *http.Request, params ListHardcoverMatchesParams)
+	// RunHardcoverMatch Match library books against Hardcover in the background
+	// (POST /hardcover/matches)
+	RunHardcoverMatch(w http.ResponseWriter, r *http.Request)
+	// GetHardcoverMatch Matching state and candidates of one library book
+	// (GET /hardcover/matches/{bookId})
+	GetHardcoverMatch(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// SetHardcoverMatch Decide a match by hand
+	// (PUT /hardcover/matches/{bookId})
+	SetHardcoverMatch(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// RefreshHardcover Sync lists, statuses and ratings from Hardcover now
+	// (POST /hardcover/refresh)
+	RefreshHardcover(w http.ResponseWriter, r *http.Request)
+	// SearchHardcover Search Hardcover books (an ISBN looks up that edition)
+	// (GET /hardcover/search)
+	SearchHardcover(w http.ResponseWriter, r *http.Request, params SearchHardcoverParams)
+	// DeleteHardcoverToken Forget the Hardcover token
+	// (DELETE /hardcover/token)
+	DeleteHardcoverToken(w http.ResponseWriter, r *http.Request)
+	// SetHardcoverToken Store the Hardcover API token and start a sync
+	// (PUT /hardcover/token)
+	SetHardcoverToken(w http.ResponseWriter, r *http.Request)
+	// ListHardcoverUserBooks Reading statuses and ratings as Hardcover has them, from the cache
+	// (GET /hardcover/user-books)
+	ListHardcoverUserBooks(w http.ResponseWriter, r *http.Request, params ListHardcoverUserBooksParams)
 	// GetHealth Server status and version
 	// (GET /health)
 	GetHealth(w http.ResponseWriter, r *http.Request)
@@ -963,6 +1366,332 @@ func (siw *ServerInterfaceWrapper) GetBook(w http.ResponseWriter, r *http.Reques
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetBook(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverStatus operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverStatus(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverStatus(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverBook operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverBook(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "hardcoverBookId" -------------
+	var hardcoverBookId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "hardcoverBookId", r.PathValue("hardcoverBookId"), &hardcoverBookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hardcoverBookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverBook(w, r, hardcoverBookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverLists operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverLists(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverLists(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverList operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverList(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "listId" -------------
+	var listId int64
+
+	err = runtime.BindStyledParameterWithOptions("simple", "listId", r.PathValue("listId"), &listId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "listId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverList(w, r, listId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverMatches operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverMatches(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListHardcoverMatchesParams
+
+	// ------------- Optional query parameter "state" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "state", r.URL.Query(), &params.State, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "state"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "state", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "offset" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "offset"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "offset", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "limit" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "limit", r.URL.Query(), &params.Limit, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "limit"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "limit", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverMatches(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RunHardcoverMatch operation middleware
+func (siw *ServerInterfaceWrapper) RunHardcoverMatch(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RunHardcoverMatch(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetHardcoverMatch operation middleware
+func (siw *ServerInterfaceWrapper) GetHardcoverMatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bookId" -------------
+	var bookId BookId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bookId", r.PathValue("bookId"), &bookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetHardcoverMatch(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetHardcoverMatch operation middleware
+func (siw *ServerInterfaceWrapper) SetHardcoverMatch(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bookId" -------------
+	var bookId BookId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bookId", r.PathValue("bookId"), &bookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetHardcoverMatch(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RefreshHardcover operation middleware
+func (siw *ServerInterfaceWrapper) RefreshHardcover(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RefreshHardcover(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SearchHardcover operation middleware
+func (siw *ServerInterfaceWrapper) SearchHardcover(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params SearchHardcoverParams
+
+	// ------------- Required query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SearchHardcover(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteHardcoverToken operation middleware
+func (siw *ServerInterfaceWrapper) DeleteHardcoverToken(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteHardcoverToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetHardcoverToken operation middleware
+func (siw *ServerInterfaceWrapper) SetHardcoverToken(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetHardcoverToken(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListHardcoverUserBooks operation middleware
+func (siw *ServerInterfaceWrapper) ListHardcoverUserBooks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListHardcoverUserBooksParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListHardcoverUserBooks(w, r, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1387,11 +2116,26 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/review/{itemId}/resolve", wrapper.ResolveReviewItem)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/prefs/{key}", wrapper.GetPref)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/prefs/{key}", wrapper.PutPref)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover", wrapper.GetHardcoverStatus)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/hardcover/token", wrapper.DeleteHardcoverToken)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/token", wrapper.SetHardcoverToken)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/hardcover/refresh", wrapper.RefreshHardcover)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/lists", wrapper.ListHardcoverLists)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/lists/{listId}", wrapper.GetHardcoverList)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/user-books", wrapper.ListHardcoverUserBooks)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/books/{hardcoverBookId}", wrapper.GetHardcoverBook)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/search", wrapper.SearchHardcover)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/matches", wrapper.ListHardcoverMatches)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/hardcover/matches", wrapper.RunHardcoverMatch)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/hardcover/matches/{bookId}", wrapper.GetHardcoverMatch)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/hardcover/matches/{bookId}", wrapper.SetHardcoverMatch)
 
 	return m
 }
 
 type BadRequestJSONResponse Error
+
+type HardcoverNotConfiguredJSONResponse Error
 
 type NotFoundJSONResponse Error
 
@@ -1449,6 +2193,444 @@ func (response GetBook404JSONResponse) VisitGetBookResponse(w http.ResponseWrite
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverStatusRequestObject struct {
+}
+
+type GetHardcoverStatusResponseObject interface {
+	VisitGetHardcoverStatusResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverStatus200JSONResponse HardcoverStatus
+
+func (response GetHardcoverStatus200JSONResponse) VisitGetHardcoverStatusResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverBookRequestObject struct {
+	HardcoverBookId int64 `json:"hardcoverBookId"`
+}
+
+type GetHardcoverBookResponseObject interface {
+	VisitGetHardcoverBookResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverBook200JSONResponse HardcoverBook
+
+func (response GetHardcoverBook200JSONResponse) VisitGetHardcoverBookResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverBook404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetHardcoverBook404JSONResponse) VisitGetHardcoverBookResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverListsRequestObject struct {
+}
+
+type ListHardcoverListsResponseObject interface {
+	VisitListHardcoverListsResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverLists200JSONResponse struct {
+	Items []HardcoverList `json:"items"`
+}
+
+func (response ListHardcoverLists200JSONResponse) VisitListHardcoverListsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverListRequestObject struct {
+	ListId int64 `json:"listId"`
+}
+
+type GetHardcoverListResponseObject interface {
+	VisitGetHardcoverListResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverList200JSONResponse HardcoverListDetail
+
+func (response GetHardcoverList200JSONResponse) VisitGetHardcoverListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverList404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetHardcoverList404JSONResponse) VisitGetHardcoverListResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverMatchesRequestObject struct {
+	Params ListHardcoverMatchesParams
+}
+
+type ListHardcoverMatchesResponseObject interface {
+	VisitListHardcoverMatchesResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverMatches200JSONResponse struct {
+	Counts HardcoverMatchCounts `json:"counts"`
+	Items  []HardcoverMatch     `json:"items"`
+}
+
+func (response ListHardcoverMatches200JSONResponse) VisitListHardcoverMatchesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunHardcoverMatchRequestObject struct {
+	Body *RunHardcoverMatchJSONRequestBody
+}
+
+type RunHardcoverMatchResponseObject interface {
+	VisitRunHardcoverMatchResponse(w http.ResponseWriter) error
+}
+
+type RunHardcoverMatch202JSONResponse Job
+
+func (response RunHardcoverMatch202JSONResponse) VisitRunHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunHardcoverMatch400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RunHardcoverMatch400JSONResponse) VisitRunHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RunHardcoverMatch409JSONResponse struct {
+	HardcoverNotConfiguredJSONResponse
+}
+
+func (response RunHardcoverMatch409JSONResponse) VisitRunHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.HardcoverNotConfiguredJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverMatchRequestObject struct {
+	BookId BookId `json:"bookId"`
+}
+
+type GetHardcoverMatchResponseObject interface {
+	VisitGetHardcoverMatchResponse(w http.ResponseWriter) error
+}
+
+type GetHardcoverMatch200JSONResponse HardcoverMatch
+
+func (response GetHardcoverMatch200JSONResponse) VisitGetHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetHardcoverMatch404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetHardcoverMatch404JSONResponse) VisitGetHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverMatchRequestObject struct {
+	BookId BookId `json:"bookId"`
+	Body   *SetHardcoverMatchJSONRequestBody
+}
+
+type SetHardcoverMatchResponseObject interface {
+	VisitSetHardcoverMatchResponse(w http.ResponseWriter) error
+}
+
+type SetHardcoverMatch200JSONResponse HardcoverMatch
+
+func (response SetHardcoverMatch200JSONResponse) VisitSetHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverMatch404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetHardcoverMatch404JSONResponse) VisitSetHardcoverMatchResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshHardcoverRequestObject struct {
+}
+
+type RefreshHardcoverResponseObject interface {
+	VisitRefreshHardcoverResponse(w http.ResponseWriter) error
+}
+
+type RefreshHardcover202JSONResponse Job
+
+func (response RefreshHardcover202JSONResponse) VisitRefreshHardcoverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RefreshHardcover409JSONResponse struct {
+	HardcoverNotConfiguredJSONResponse
+}
+
+func (response RefreshHardcover409JSONResponse) VisitRefreshHardcoverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.HardcoverNotConfiguredJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchHardcoverRequestObject struct {
+	Params SearchHardcoverParams
+}
+
+type SearchHardcoverResponseObject interface {
+	VisitSearchHardcoverResponse(w http.ResponseWriter) error
+}
+
+type SearchHardcover200JSONResponse struct {
+	Items []HardcoverBook `json:"items"`
+}
+
+func (response SearchHardcover200JSONResponse) VisitSearchHardcoverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchHardcover409JSONResponse struct {
+	HardcoverNotConfiguredJSONResponse
+}
+
+func (response SearchHardcover409JSONResponse) VisitSearchHardcoverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.HardcoverNotConfiguredJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SearchHardcover502JSONResponse Error
+
+func (response SearchHardcover502JSONResponse) VisitSearchHardcoverResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteHardcoverTokenRequestObject struct {
+}
+
+type DeleteHardcoverTokenResponseObject interface {
+	VisitDeleteHardcoverTokenResponse(w http.ResponseWriter) error
+}
+
+type DeleteHardcoverToken200JSONResponse HardcoverStatus
+
+func (response DeleteHardcoverToken200JSONResponse) VisitDeleteHardcoverTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverTokenRequestObject struct {
+	Body *SetHardcoverTokenJSONRequestBody
+}
+
+type SetHardcoverTokenResponseObject interface {
+	VisitSetHardcoverTokenResponse(w http.ResponseWriter) error
+}
+
+type SetHardcoverToken202JSONResponse Job
+
+func (response SetHardcoverToken202JSONResponse) VisitSetHardcoverTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetHardcoverToken400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetHardcoverToken400JSONResponse) VisitSetHardcoverTokenResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListHardcoverUserBooksRequestObject struct {
+	Params ListHardcoverUserBooksParams
+}
+
+type ListHardcoverUserBooksResponseObject interface {
+	VisitListHardcoverUserBooksResponse(w http.ResponseWriter) error
+}
+
+type ListHardcoverUserBooks200JSONResponse struct {
+	Items []HardcoverUserBook `json:"items"`
+}
+
+func (response ListHardcoverUserBooks200JSONResponse) VisitListHardcoverUserBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -1797,6 +2979,45 @@ type StrictServerInterface interface {
 
 	// (GET /books/{bookId})
 	GetBook(ctx context.Context, request GetBookRequestObject) (GetBookResponseObject, error)
+	// GetHardcoverStatus Hardcover connection, last sync and cache counts
+	// (GET /hardcover)
+	GetHardcoverStatus(ctx context.Context, request GetHardcoverStatusRequestObject) (GetHardcoverStatusResponseObject, error)
+	// GetHardcoverBook A Hardcover book from the cache
+	// (GET /hardcover/books/{hardcoverBookId})
+	GetHardcoverBook(ctx context.Context, request GetHardcoverBookRequestObject) (GetHardcoverBookResponseObject, error)
+	// ListHardcoverLists The user's Hardcover lists (own first, then followed), from the cache
+	// (GET /hardcover/lists)
+	ListHardcoverLists(ctx context.Context, request ListHardcoverListsRequestObject) (ListHardcoverListsResponseObject, error)
+	// GetHardcoverList One list with its books in list order, from the cache
+	// (GET /hardcover/lists/{listId})
+	GetHardcoverList(ctx context.Context, request GetHardcoverListRequestObject) (GetHardcoverListResponseObject, error)
+	// ListHardcoverMatches Matching of library books to Hardcover books, e.g. the review queue
+	// (GET /hardcover/matches)
+	ListHardcoverMatches(ctx context.Context, request ListHardcoverMatchesRequestObject) (ListHardcoverMatchesResponseObject, error)
+	// RunHardcoverMatch Match library books against Hardcover in the background
+	// (POST /hardcover/matches)
+	RunHardcoverMatch(ctx context.Context, request RunHardcoverMatchRequestObject) (RunHardcoverMatchResponseObject, error)
+	// GetHardcoverMatch Matching state and candidates of one library book
+	// (GET /hardcover/matches/{bookId})
+	GetHardcoverMatch(ctx context.Context, request GetHardcoverMatchRequestObject) (GetHardcoverMatchResponseObject, error)
+	// SetHardcoverMatch Decide a match by hand
+	// (PUT /hardcover/matches/{bookId})
+	SetHardcoverMatch(ctx context.Context, request SetHardcoverMatchRequestObject) (SetHardcoverMatchResponseObject, error)
+	// RefreshHardcover Sync lists, statuses and ratings from Hardcover now
+	// (POST /hardcover/refresh)
+	RefreshHardcover(ctx context.Context, request RefreshHardcoverRequestObject) (RefreshHardcoverResponseObject, error)
+	// SearchHardcover Search Hardcover books (an ISBN looks up that edition)
+	// (GET /hardcover/search)
+	SearchHardcover(ctx context.Context, request SearchHardcoverRequestObject) (SearchHardcoverResponseObject, error)
+	// DeleteHardcoverToken Forget the Hardcover token
+	// (DELETE /hardcover/token)
+	DeleteHardcoverToken(ctx context.Context, request DeleteHardcoverTokenRequestObject) (DeleteHardcoverTokenResponseObject, error)
+	// SetHardcoverToken Store the Hardcover API token and start a sync
+	// (PUT /hardcover/token)
+	SetHardcoverToken(ctx context.Context, request SetHardcoverTokenRequestObject) (SetHardcoverTokenResponseObject, error)
+	// ListHardcoverUserBooks Reading statuses and ratings as Hardcover has them, from the cache
+	// (GET /hardcover/user-books)
+	ListHardcoverUserBooks(ctx context.Context, request ListHardcoverUserBooksRequestObject) (ListHardcoverUserBooksResponseObject, error)
 	// GetHealth Server status and version
 	// (GET /health)
 	GetHealth(ctx context.Context, request GetHealthRequestObject) (GetHealthResponseObject, error)
@@ -1916,6 +3137,353 @@ func (sh *strictHandler) GetBook(w http.ResponseWriter, r *http.Request, bookId 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetBookResponseObject); ok {
 		if err := validResponse.VisitGetBookResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverStatus operation middleware
+func (sh *strictHandler) GetHardcoverStatus(w http.ResponseWriter, r *http.Request) {
+	var request GetHardcoverStatusRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverStatus(ctx, request.(GetHardcoverStatusRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverStatus")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverStatusResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverStatusResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverBook operation middleware
+func (sh *strictHandler) GetHardcoverBook(w http.ResponseWriter, r *http.Request, hardcoverBookId int64) {
+	var request GetHardcoverBookRequestObject
+
+	request.HardcoverBookId = hardcoverBookId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverBook(ctx, request.(GetHardcoverBookRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverBook")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverBookResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverBookResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverLists operation middleware
+func (sh *strictHandler) ListHardcoverLists(w http.ResponseWriter, r *http.Request) {
+	var request ListHardcoverListsRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverLists(ctx, request.(ListHardcoverListsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverLists")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverListsResponseObject); ok {
+		if err := validResponse.VisitListHardcoverListsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverList operation middleware
+func (sh *strictHandler) GetHardcoverList(w http.ResponseWriter, r *http.Request, listId int64) {
+	var request GetHardcoverListRequestObject
+
+	request.ListId = listId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverList(ctx, request.(GetHardcoverListRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverList")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverListResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverListResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverMatches operation middleware
+func (sh *strictHandler) ListHardcoverMatches(w http.ResponseWriter, r *http.Request, params ListHardcoverMatchesParams) {
+	var request ListHardcoverMatchesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverMatches(ctx, request.(ListHardcoverMatchesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverMatches")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverMatchesResponseObject); ok {
+		if err := validResponse.VisitListHardcoverMatchesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RunHardcoverMatch operation middleware
+func (sh *strictHandler) RunHardcoverMatch(w http.ResponseWriter, r *http.Request) {
+	var request RunHardcoverMatchRequestObject
+
+	var body RunHardcoverMatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RunHardcoverMatch(ctx, request.(RunHardcoverMatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RunHardcoverMatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RunHardcoverMatchResponseObject); ok {
+		if err := validResponse.VisitRunHardcoverMatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetHardcoverMatch operation middleware
+func (sh *strictHandler) GetHardcoverMatch(w http.ResponseWriter, r *http.Request, bookId BookId) {
+	var request GetHardcoverMatchRequestObject
+
+	request.BookId = bookId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetHardcoverMatch(ctx, request.(GetHardcoverMatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetHardcoverMatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetHardcoverMatchResponseObject); ok {
+		if err := validResponse.VisitGetHardcoverMatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetHardcoverMatch operation middleware
+func (sh *strictHandler) SetHardcoverMatch(w http.ResponseWriter, r *http.Request, bookId BookId) {
+	var request SetHardcoverMatchRequestObject
+
+	request.BookId = bookId
+
+	var body SetHardcoverMatchJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetHardcoverMatch(ctx, request.(SetHardcoverMatchRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetHardcoverMatch")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetHardcoverMatchResponseObject); ok {
+		if err := validResponse.VisitSetHardcoverMatchResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RefreshHardcover operation middleware
+func (sh *strictHandler) RefreshHardcover(w http.ResponseWriter, r *http.Request) {
+	var request RefreshHardcoverRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RefreshHardcover(ctx, request.(RefreshHardcoverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RefreshHardcover")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RefreshHardcoverResponseObject); ok {
+		if err := validResponse.VisitRefreshHardcoverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SearchHardcover operation middleware
+func (sh *strictHandler) SearchHardcover(w http.ResponseWriter, r *http.Request, params SearchHardcoverParams) {
+	var request SearchHardcoverRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SearchHardcover(ctx, request.(SearchHardcoverRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SearchHardcover")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SearchHardcoverResponseObject); ok {
+		if err := validResponse.VisitSearchHardcoverResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteHardcoverToken operation middleware
+func (sh *strictHandler) DeleteHardcoverToken(w http.ResponseWriter, r *http.Request) {
+	var request DeleteHardcoverTokenRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteHardcoverToken(ctx, request.(DeleteHardcoverTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteHardcoverToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteHardcoverTokenResponseObject); ok {
+		if err := validResponse.VisitDeleteHardcoverTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetHardcoverToken operation middleware
+func (sh *strictHandler) SetHardcoverToken(w http.ResponseWriter, r *http.Request) {
+	var request SetHardcoverTokenRequestObject
+
+	var body SetHardcoverTokenJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.SetHardcoverToken(ctx, request.(SetHardcoverTokenRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetHardcoverToken")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetHardcoverTokenResponseObject); ok {
+		if err := validResponse.VisitSetHardcoverTokenResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListHardcoverUserBooks operation middleware
+func (sh *strictHandler) ListHardcoverUserBooks(w http.ResponseWriter, r *http.Request, params ListHardcoverUserBooksParams) {
+	var request ListHardcoverUserBooksRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListHardcoverUserBooks(ctx, request.(ListHardcoverUserBooksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListHardcoverUserBooks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListHardcoverUserBooksResponseObject); ok {
+		if err := validResponse.VisitListHardcoverUserBooksResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -2212,82 +3780,121 @@ func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, par
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"Lq+X/zcA",
+	"1D1rc9s2tn8Fw92d2nMZ2Uk3O1N7+iHNY+tum2btZO70VrmXEHkkISYBBgDtajP673fOAfgQBUqUH+3u",
+	"l8QSQeDg4Lwf0JcoVUWpJEhrorMvUck1L8CCpk/fKXV9keFfQkZnUcntMoojyQuIzqKZexhHGj5XQkMW",
+	"nVldQRyZdAkFx7fmShfcRmeRkPZvf43iyK5KcB9hATpar+PoBzUbXOKTmt17hTW+bkolDbg98ewSPldg",
+	"LH5KlbQg6U9elrlIuRVKnnwySuJ37UJ/1jCPzqI/nbT4OnFPzclrrZVfKgOTalHiJNFZdCFveC4ypv2C",
+	"6zj6nussVTeg3yr7Usm5WFS0sccG5a1izdLMqmuQTBhmgIB6q+wbVcnfBQzL5rQUPvPDcbYXlV0qfYlT",
+	"folKrUrQVrgTE9mok66p5kv9xFgt5CJar7sE9CtO54d+bCZRs0+QEiqQ5Gnvef7zPDr7dfc+cfRVVRRc",
+	"r6J13Ad8Y+u9j9H373/6kfE8V7eQsSPDpbDCQMZmK2aXwAzoG9DHUdzfTRzNRe4RY6Ew0dl+EN+IHKJ1",
+	"MxXXmq/cTFKYJWQv7AaGM27hiRUFhFZf1lR0MfZYhJnJwLHEUc7louILCD4s+QJeqkraztPOpGU1ywn2",
+	"V9zCNnZ/+eWXX2KG/z756SemdP3nk1evQpuqZ9NBUIzl2h6GJVPNrLB5eGuWLzbPb3tE76CqMuMHQbDe",
+	"Iu2PnriJFrZ4rJ7zSwSyKpBNoKxmURxd0/8fA1sczZZG/AvGaoMtRvUv+VmGOPYdXwQ21eB3NKO0vLx1",
+	"BGo+NzBAjFZZnm8T4duqmIFmas4KbtMlGDZXmrj7cwV6NQIDBHc9fwPDEBZq6LcA+e8lt4yzhRYZ8kIu",
+	"jGUSIDPn7BpKy0zB85wpycpKl8rAJIp7qORZdhgDcJLn47Hfyv8A7knevFS50tt7e6UKIbm0jAaxVOWq",
+	"0uzoT1ovFrPZMaG8zHkKS5VnoA3jMmNWSGtCYNMkH3TgMN8vq2ImucjZh8sfzxmfGZCW3S5B0omiNcSW",
+	"3DCpHCQT9iLLWIJk++28yvOkOXylxUJInk+i+3BVqdVCgzGbR6KqWY7nUfDfRIGM/DSOCiHd36fNPJIo",
+	"E6fR3OLKuyd5vmcSA1rA3iO+olH+iI3lttr7yiXwTMjFlRuMlDEoVKuqhzr6Ih5jDNQjae6WdBsg44b8",
+	"Q5znbJ0t4QP11z21XxVcMg0847McWAHGoOzaB6ebLbj8DUj7Wt5ArkoIsUdaFSAtWXFMyXx1TkR4dfWa",
+	"JYDvJgyNIWYgh9QaeljyVa54hgSqJIywg76HPFcECZlBu4b+oGbjBv4oZprr1bjB7zTMzbihl3Aj4Hbs",
+	"WLOS6bixjXnth3/sWvu1WdmTqgEhudcW6FmVd5cgouALCMq6lyRK6TlqhWYXXxlvlwZlJ9p5B+4ld2fs",
+	"/MxtmznyNEDS1bBcyGvImFXMLoVpwaLHUdyuO2LzfUjQ3DRh7d6KyD6WiqKSwq4YvwGNuDqdTJ5HcUCS",
+	"botdyIEb+AW4Di/qROrbsEdTP36njKjpYMSiu43SwSdVWB06nfeVYaUnk8YzmPCyDBFIZUCbxqbvyUV1",
+	"ywouV51TpeFsyW+ACcuOSlVWOdfCro5H2o7bAr1HbyF52qz/kstMZN672OTbmefmUeIAF8OJZ6uLTUdo",
+	"plQOXNasc6UqnULIeBPpEo1I26L84uq7t8Zbldk5UxJYqREXGRPSiAyawUxzeW3YUiyWYGwUN/a9Hx/F",
+	"UQGWZ9zyoJWvgRvl2Bp+40WJNPKrwyx7enr6lwa97Jvnf4ncTqKPHV7cKwNMqjSMouDeGXuud++3kDaY",
+	"3n26SIZm+2jRNh6QA96IH33wP+F4v46nfqSF4Oy9rTkouu+0y+/cltM9WzREiv6sw6HsHde2JqqW5VKe",
+	"LoGlSy4XSFca5mDTJbtF/0EYZpbqVuJbwm67CLNxQvx2qQw40q0XYke0wLe1m3R8T1mO2POQ3GcaBKrr",
+	"ETfW4LjTGbDkaNadZ/ijcLHJbfSaHQGRBzML5JDOUbeBMNac5wbIteHOr0SCQsSwucLgVsdS6Mg7FEqQ",
+	"bc/2ntyjzDnNtQgjQWdBh6cyebUIq607xEzCccK4i/wGeIeQvSf5CiwX+fiQ4sbLgaDirBYho9zqjdle",
+	"SxuKbQTEakjKfOzvzE33MMqx7Fgye2RjM9Qdy+4TIBkchvEi2y2qongMt6S1lRAQfN+BsWwutLEx45YV",
+	"ij7eQFe8jcJSa4oExNSyi8uLbAAMpVmKkldum80jdlmAXarA1KjtY2aA63QZM/z0X+4DrldwWfG8na9j",
+	"vQ6r/NGBC5TGcJguvrIehfcVDU3qywHR2iAeTxtk0V1uP60O2SW8sios+FPMIukCsvBjqSSEn2hAEIbe",
+	"0+Qmj+BHgqwZ7xfsgtVZaf/+LysZ2Hwe8EBe34BesbzDsUwqWxvFbAU2qC86Zsp9jIO5ChrrL3KjmIZM",
+	"NSHfRh82CEHeqDHCjm6FXTIP1HEA4vVelF3ZYAoEz4V965bNQNq49p/xQcGtSHmO0SB3cOxbVskUtOVC",
+	"xuyWC0vR6qms4T9neLDsW0TyUsgFBlUrIzCIRQm9884GT9r9fYsImErCQAapyCCbTGXHD7kb+bSypMHF",
+	"PytlecCx7AQvMi7yVZ2Ndck3LlNg3LCcG8s0lEo7p6iXycMXfxSFGDK+8PklFFxIHyoYHGPA3lnudMDY",
+	"WnMna23GUTs27S13Jo177v/C7fPKEB4yOY/iSCyk0vsOoJ19E3npRpq7xy+dXLSlJUI8mzZCcZy6bHwu",
+	"PNUmPhvIP/qnhyQ28KVLmGswy0Ne+1xT56gdOFqmzNI1yO9FyKf7ESl2jsmOdMk1Ty1oU5vN9FoIDHpw",
+	"2RH8A8yCrh9SQDsbO7rVSi5QeMFvJVLkuXvgeYezFXB9HDw/5P7Re/9gAkqmQ0P9TTTksZMDPngQ7lha",
+	"gDs4oLygGb4XpnBg+E42NNLfC0xUjKfKuxQAPFDiqZ7m3ZjA631yU3dI3o/KTQ0I1wcyL9vsU5CEgOc2",
+	"4Nfca7O1TtjwqboB4gLGT4tJgnAoorfZJqpSv9E9Mr9qGAVNymkw3IVDJuyN0MbWmTamJAOyHFMlJaT4",
+	"xnYsizQDTjK6yGX0ftttdhcJ7fCiKJW2rypXhBUyNhmWAjGy7tCaY1ZRKJjnqMVXTLjUtDeRzzGKfksZ",
+	"astE4SydoTDecMB/YPZxfuRcDOQYXPB2I9rGC6Balb0RNZo07tYj0lzDKH3DRV5p2JGzDdZc7T9bD8lw",
+	"statfwmmygNkm2h6kKAW56yWzSxxh5WwT2q2fV5ZTR/jg0J9wgq5N1zkkB04Y43XwHw1vR04I2Th0rW+",
+	"zi0au72DjmYXwyfh598RHxpB1M2SP8+3z/QK+kUiuc9lXoNLY+7iWF57Z4gzYt7PFVSObQ9gt02QPpSY",
+	"3IfMSQ8f4dzBkf101AoFSWcXnDUY8O5sByPHUbzB0pSZienP95hEcnU/A6kn3PqFhWL0UQwlMfdIDPda",
+	"iEx+ULOAQ6OBH6hld0mWw02w0WbrtZABUQ6TxYRlUKjY64GYUZmfmK/iTo6IIhih5b0qHagzQwL+pGbo",
+	"0mUKAwVaLJaWSXUbmosKzusSM4rr8vxdB9uu4HvrXB6q+qmRxAet/mg25Q9qFqh16kmUpdKWLamOKOcz",
+	"yH32BXFuUTqOSmwQZXQqnBqExh3yHuCIlzRgmy9qamsSxRES2d1PvZkHUZDz1U8mOnv2/BShhhL/Pg0F",
+	"x0bKAAJ2YIO7zUpUw+wF/kcS2aPLRdh94jTlWgsf/LtdqhzCuvuTmo2giC3Q8bUByLcjPE5hRHGkKyld",
+	"jCdzITavHSlYnUI+EN7ZKMMaQolXWBNG6dDtBLKlpK/IDDvy9afmeBsdPK1TQDXwVHfXRtBxF1ComwFQ",
+	"HyS0249up51c01DNyDsd6lu4htXDJCbj6IbnFdL0FhHDKqqf7sszdErkho6xxCFI2/gHaJApsFmuZm2i",
+	"nktll6CZ5TMk+A8XgWMM7zsAeQjKwUhlJX1ocihkiZHKEFV0a/iGNq5pzIT9JIyBjNG3hqVcSmXZDJiG",
+	"MuerLkWTD+kC4VQVMYmCm2lLDYeXxjETdtkaeobdggZGxO+SBUblN5v8BM4SPISJ6mmCWBJkZj0S79ST",
+	"fxzEEVp5gbwPTWAGDA2/H8bTFEpbF9cLQziMa1valRNYxdR8jn8soYgOKU8aE4rrtQ7cwT68p0XXGNxb",
+	"9lvMJpNgoTnx8XeHb27IL/iHkNkTU0Iq5iKNGdmYtcGPRNyz+Om0GrAPsll8eKwmjn0GiyOwcIfIbPUP",
+	"j8+wHbK30Ca6cPzKhaWcGGjmodyC47BulA5bBIhyoOFkE5gjbOpAaMzx4a0mHjPDCL103DfEtJt24DVA",
+	"+Z2yQW8iXSoRSqVuEBQrRXrtqcouIVzLwI5kleeUopTgUyHFcchVxnFYf9+z8AdT3G5Le5GRja80acJp",
+	"1okyTOOZuA0VYK7UCCWZN3iYt9lGlHWPd5gDNDAQi2x7N+6eQxEyg9+2MVEXMdcC25U2s6OCr1D1zrXD",
+	"Ps/98T+bPD8eV2R9/37QNYE9V+HzQ7bNweIf0iKYbAb2FvwJktykanlfNE+dR1ji/OFiMpUv2IcL14TV",
+	"ZNRnlXUKDOMTZz5MPQduKw3oTnPJQGalEtKyJWiIpxKnBF8IcQPMWYD1WDQwmJIs+fvr9+yEl+KEvjLJ",
+	"ZCqn8qWS+All6FQ+YT9c/fzWTXVLc7O5gDyj8JDBo0l5AflLbiBmqMSM5UVp2OWbl+zrr7/+Bkd8eP9y",
+	"gjNd5eqW3Sp9zSQQa+YqvTaM14n3CXvtd2Ec9ZM7zUzzmgZbaTmVjCXPTp8ljGJKnCU/qFlyzmpPlaGP",
+	"dQMGs/fJJzVLarNNOfy77RurgRcEF6V6DauMq45O6HPCnMR1kAu5yF25wxmOQSNMA5MKbQxKMtIZSsVy",
+	"tRDSFTJ4fzPqnPeLdxedhMZZdDp5OjklpVuC5KWIzqKvJ6eTrynRbpfERidNYd/CtRkij1HXDjJzhAV3",
+	"da1pt0n/1z5hvtEATyz8ZlldiYUQEZAx86XauAnHZlHs+u7rhkTHMtHnqNtkv8U/X4IvGaXtxnsZzDmF",
+	"VxoTtG+SblboR00nWae/Nxj/DwNApt4ABIikLgD0ib4cP38TLBnXBN/LCw7N6vbuyskOuTlhAEZC4EPN",
+	"5htOgyg9DcbW9k6Z+/KVwIzPTk+7sbvT0+4STwNLfOzd7fDs9PTBrjBo2ooDtxj8/A/cX2TqftsIBzK7",
+	"1KpaLHtZMdfs/WvdehJ9xDcds598cdbBepDr/w7E9NEj73Noj3H019O/Dk3QQHTSXB+xXof2uyWwQrO1",
+	"Q058Hev64zaiTsjY619UcuCUTk1gNCWOThp3adcZ9EucHvE4+kuNob5O/0aT045dVQ6GNUjc+84OUmId",
+	"qmy37+iy+VwjvlddvB6Fpsem2c2FHpB4W5y+6PsWc60K53ogJgdQuEXqgUttehi95/U2HzdPrWlfGjQi",
+	"Nkr4703K97lwod/psCfHS1OGTfQ9/PHel7B+1e0ZJUyxI2xo8iX6Fn0v17UC2XE87sQD6D/54hqQxvEK",
+	"bf734JVOM8qjcMzPEgipzlwX1vjmHSHd12SdxQ/HRw7JD8s+nRa//Qz0kx+8xyDHNmHODOAgCxmjngFz",
+	"zrzZwxIXAU4GTPG2xaDeVRtWcW/GvmR6rJX8u9p0z7sm3bNHt+j6lccH1Q33GjbvKM1olpHibEftaohF",
+	"Y6byrGkq6vEfrYthBDXf6IowzKqeMjOdSJovMKFswjA3KhPIYLyFW78Cesl144Vzv4VmKFrNUmmbrxif",
+	"Wxd8X9FY8v/Op9KF613oXsMTn6LE9lL2su5baDopDNhOD/RUJp2rqJLztn2BKQkuCoqyh/inYTLnsm8y",
+	"9WUle4fnjgrQ485WDy+Jm0aX9XrdF1/rLQZ49mAAuFzyFl3902WISfyf7hf/nQv06JVv9r8ycOldgH57",
+	"lMsXXEhjO+Trg4Qznl4vNGmhMXrZk9AohytAC4+tmr3IeAyt3EgFxwfOFah701BUKAkbSB+rkcd6XBjK",
+	"CdU69szghLqTTNd59vFx5YKEmxJsKo88YzeNQsnxOUsk3bRk+Mq4JIAwvvzoqJEDrm0giacSV6zj68cT",
+	"9qLui2JFjbQcOEYYZ8ouvd5mPFcSQmLkKkg6dxMjm2os0OF534xGf8qw/tknmv6zWOEVtZ8x7o4XL1pc",
+	"8pHyQ7uGHzqaoCp8wfCOL+duH/HcKEpYGVaVLIMccJRBEmOfK5Feu3Fq3tRVkN/govkuyAiG6UpSLBst",
+	"aVSlLsz/9SkrhKwsmJhxtyjSuXv4t6lcqkobrCawlZamLRTIqPKmrjN1Xx1TVVJII7rtNocS/bFK6aE0",
+	"zBVinVAdt2hGnLtGE+N8k1bQ+JLFvdThAu0dnRK41EBuXrOR56zgGbCsQmO9zY2wI0E3bdy6G/uobVKY",
+	"qaxzulTqJ1e3fHWMh4zVi876Im8qc89ZxlexD/IjZGDYQk0lXwLPkOpa5UmEaGqlqlFCki0flm84V5cm",
+	"Qj5aIJEw7J8VQv4IcmGXXWdgn/9SuvvSAr7G09/Vubije1B3az1YsCNms45LcE9+iaPnD8jbg9cAt6zg",
+	"ihCZ0qSqGwL0FNBlXpfN6jkyWJFGtyH5gvSqdNYCuGqO41H867olXZUpuMLWTdJ/Rd83S7+n8X9sENg9",
+	"8X4V2TAoHtrez03kvVF64b2n3i3Qw+ZeNSDKmoZdujpUyc51xS47Sklfl8MltSPzFSkxDEhPZa9jNab0",
+	"bdPmmhxP2PsltK9/oupDQF0qLM4/lU5m7ZDjrm/CN6A7cLFGj6iDo+O40UCaNIUHDqVHOBNnrYHqE8vH",
+	"+4y+liwewujrEOVG5RsG15SmIJuq3JFOo++Aa9BsGlHlpvhtbz2Vm/1uVt+j637S05/v7pVuyg2rNPQo",
+	"/8W7C08X3uLSqGyRrkbJC9TKT/an67f6fM04nXlgmnmoD/XfQ93Ve39glUd36WhIQWJ0qTajQ2Exj5Ww",
+	"wce7GYElJ3u5OCTy3/ThDkYT3IjHVBZuhTGJkLocyesOmbG2G7XeolkZC4Xf3yc1203jP6hZgKp7YKAC",
+	"wJm8oDVQ+9JH6WZs/DiKx3JEGwR3giJu2xtG2pFjg9bPf+eg9WGMRiL08VJnl8RirnIttVhi1nEe8Exj",
+	"JuG2tT9bOsKHO2LHb+iCKMShpCtYiD7IdHMVV74qzP0gQt11UFe/TaYSq0MN4zdcUNgDfbUzlmRQqIQd",
+	"uaB6U5CRUL9Qwui/mPEZKk4lYSpL0CzxvUUYQjb+elncUFNn5m6FEXKBFkBi63vATcI0zCqRZ6bpKCez",
+	"qh7QihF3tUlz8beZyqM53aNBNNwGxzvv4r3htVwLWh6uCQuP/3Gi1W2f1398lLpnDzhtv0nHSGV14fYm",
+	"Addi8OQL/RrNztBxfRqPJOkHMHPfSp2WUw+K8Lof7nEZ1C6CTlw72eFFOvWErcjoUTzN+8fg+L1vam1Z",
+	"1e2y+9M+94lNur0xXgfrlGZ1MuwTbThAldStdfLlGlbrwdjTzyX/XIEr7uVYcUyiyCXchDWQz7FlO0Pn",
+	"MOcrVaFLRflAVfqY5VS+b/0759uh1NalBos+WUg2/R0stcQ94jnR/I8SJkaD0eGq1wXXOQV8EuSZXlRY",
+	"rtzl+jRdulTKQJ17TW5hNlmqAiYO8ckkikNlDq7FbziGVtLdqPje//764sn/8Cf/On3yzeT/nnz88jR+",
+	"enq6/nPAImqTMpvn9q5qz+0hfNihtkX3/R+dcxgiIfIYH8zzHElJyNDtlYthXpY+lk/c22lAJLPJtRJw",
+	"f+tm0z8SUygZB09lqVVWpZAxYdFWqpuvEgqi1XdobF1SsXk/xVR2MnTHMUt6/WYJO+ok4jUrhDEIY+Nm",
+	"TSWNO2eJa/xJMJSEc2LCBLJ+2Z3SjJp6cMtSSTh2ge1rZ/5lGWRTmXOLV1q/5unSXZRB+b9bujc98W1i",
+	"CYWPXKfghL0kw6puIXBBIV8h4LsIQmINHZ62L2uc3+P6OV0vkgEP91i/p27SD3g9O1vnDnZ4np7+vh7P",
+	"/s630aXX75fkyXcTJLat92vZYKNypuU/z3NdBjz54hqh1ie60+O2tx7NvXTferQhf8nTccKKylBLctvi",
+	"RjT2lWlJfcLQu+ow+NlUJnULXsLwL5/TpiDWOaOHP+dZ4pKV/uIC6ct7zok56DeUaAzmyzdHfOValpiS",
+	"lK0HBr8JQ8fhc/WOF93CwhpW/+RA7HymmOlOlMZVKVA5wLGL+IagCuct6bxaHn0k32izA/J3Vlu9jsMA",
+	"j7TP7ljS8wA59s69RUPcVtE9RGY4qX4FMnN0rt1vg7x+9+E7ojTX9FVUuRUl1/YEGesJElQSMyA1IBln",
+	"+GgqkT0zltBrCTvKNF8QgWVale6mLXdDxxwlBKWhcElPNi4dMZV+Ud348i5WuPL9ZUxIXz+M73Yv7CLK",
+	"prHF2VRu0X3r8BNINce6lEedCnE4d3qS26nEaY+oNe74nNhpb0tc2yboVaa7yQ3thcTrcj/WN9uRJGEJ",
+	"jXbtgoddNofAmmtRlpgBwlQNLlrJDLpyySRUEtG2wVKqaMD0oHY8LPtBexozfnHdVe6a22iPJN19l9sx",
+	"wtBYNfi0rGxjwXTLHtmR65D0FkBMWrorP4/rvLrXJudT6dL0bmfMb6xezHcsJp1rsBwO8Uc3elGuDkkf",
+	"zby3oDTzkuKYtdEwpX3JJFLdUt1iNssj3dEZFgPUoLi0qlvV+66oIUiLmYRmTb7M3AUBtHrcEp9ZJ+yo",
+	"5hdnnE2lbH7LsOpeH2aO3c+JNZfV+YXqm+x8TH0qk+7VdwkzS14Gq6jc5WSjOh3dbVOKZaruEG0padB+",
+	"ddA099U0Vp87uzrJ6OiCPrnSVBx0TvyQTGVnbJ2G4+ZayMWEvZAdDnEMgyVjt3zV8IPbdchA27i7LtTE",
+	"2FySXbcxNl/wLNgo+XGX/guIz13O3PbPzjbmzExIrlfB+4b7cel/x3zjG2I/DSkIumWFbCo64/ois4dK",
+	"Rjrq3tBjMqvXQh2xs77VjUPtuaZO2ZuaL+gXuiLs8KbwmR//pUmfuJTOOm6+oShS57NTE91vPId0v3Ku",
+	"aucLD0/nG0+PnW/ajNn64/r/BwA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

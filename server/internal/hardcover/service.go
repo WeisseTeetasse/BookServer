@@ -1,0 +1,1405 @@
+package hardcover
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"bookserver/internal/events"
+	"bookserver/internal/isbnscan"
+	"bookserver/internal/jobs"
+	"bookserver/internal/store"
+	"bookserver/internal/store/dbq"
+)
+
+// Job kinds.
+const (
+	KindRefresh = "hardcover.refresh"
+	KindMatch   = "hardcover.match"
+)
+
+// Settings keys (server-owned, in the settings table).
+const (
+	keyToken = "hardcover.token"
+	keyUser  = "hardcover.user"
+	keyState = "hardcover.state"
+)
+
+const (
+	defaultRefreshEvery = 30 * time.Minute // quick sync: lists + changed statuses, ~3 requests
+	fullRefreshEvery    = 6 * time.Hour    // full sync: also catches deletions
+	bookDetailsTTL      = 30 * 24 * time.Hour
+	searchTTL           = 24 * time.Hour
+)
+
+// matchDebounce is how long newly added books are collected before one
+// match job starts for all of them (a variable for tests).
+var matchDebounce = 10 * time.Second
+
+// Service is the Hardcover feature: what internal/api calls and what the
+// job workers run.
+type Service struct {
+	Store  *store.Store
+	Client *Client
+	Jobs   *jobs.Manager
+	Events *events.Broker
+
+	// DataDir is the data folder; book_files.path is relative to it. When
+	// set, matching also reads the ISBNs printed inside the EPUB.
+	DataDir string
+
+	// RefreshEvery is how often lists and statuses are refreshed in the
+	// background (default 30 min; every 6 h the refresh is a full one).
+	// Zero keeps the default.
+	RefreshEvery time.Duration
+
+	stateMu sync.Mutex
+}
+
+// New wires the service and registers its job kinds.
+func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broker) *Service {
+	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker}
+	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh})
+	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch})
+	return s
+}
+
+// ---- events ----
+
+// Event is the payload of `hardcover` events: something in the Hardcover
+// cache changed; refetch what is shown of that part.
+type Event struct {
+	What    string  `json:"what"` // status | lists | userBooks | matches
+	ListIDs []int64 `json:"listIds,omitempty"`
+	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches)
+}
+
+func (s *Service) publish(e Event) {
+	if s.Events != nil {
+		s.Events.Publish("hardcover", e)
+	}
+}
+
+// libraryEvent mirrors api.LibraryEvent (same JSON) without importing api.
+type libraryEvent struct {
+	Action  string  `json:"action"`
+	BookIDs []int64 `json:"bookIds"`
+}
+
+func (s *Service) publishLibrary(ids []int64) {
+	if s.Events != nil && len(ids) > 0 {
+		s.Events.Publish("library", libraryEvent{Action: "updated", BookIDs: ids})
+	}
+}
+
+// ---- settings and status ----
+
+type syncState struct {
+	LastRefreshAt     *time.Time `json:"lastRefreshAt,omitempty"`
+	LastFullRefreshAt *time.Time `json:"lastFullRefreshAt,omitempty"`
+	// UserBooksSince is when the last status fetch started; the next quick
+	// sync asks only for statuses changed after it.
+	UserBooksSince *time.Time `json:"userBooksSince,omitempty"`
+	LastError      string     `json:"lastError,omitempty"`
+	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
+	TokenRejected  bool       `json:"tokenRejected,omitempty"`
+}
+
+func (s *Service) setting(ctx context.Context, key string) (string, error) {
+	row, err := s.Store.RQ.GetSetting(ctx, key)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return row.Value, err
+}
+
+func (s *Service) putSetting(ctx context.Context, key, value string) error {
+	return s.Store.WQ.UpsertSetting(ctx, dbq.UpsertSettingParams{Key: key, Value: value, UpdatedAt: now()})
+}
+
+func (s *Service) state(ctx context.Context) syncState {
+	var st syncState
+	if v, _ := s.setting(ctx, keyState); v != "" {
+		_ = json.Unmarshal([]byte(v), &st)
+	}
+	return st
+}
+
+func (s *Service) updateState(ctx context.Context, fn func(*syncState)) {
+	s.stateMu.Lock()
+	defer s.stateMu.Unlock()
+	st := s.state(ctx)
+	fn(&st)
+	b, _ := json.Marshal(st)
+	if err := s.putSetting(ctx, keyState, string(b)); err != nil {
+		slog.Error("hardcover: save state", "err", err)
+	}
+	s.publish(Event{What: "status"})
+}
+
+// LoadToken reads the stored token into the client. Call once at startup.
+func (s *Service) LoadToken(ctx context.Context) error {
+	t, err := s.setting(ctx, keyToken)
+	if err != nil {
+		return err
+	}
+	s.Client.SetToken(t)
+	return nil
+}
+
+// Status is the connection state shown in settings.
+type Status struct {
+	Configured    bool
+	TokenHint     string // last 4 characters, to recognise the token
+	TokenRejected bool
+	User          *User
+	LastRefreshAt *time.Time
+	LastError     string
+	LastErrorAt   *time.Time
+	Quota         Quota
+	Lists         int
+	UserBooks     int
+	Matches       map[string]int
+}
+
+func (s *Service) Status(ctx context.Context) (Status, error) {
+	tok, err := s.setting(ctx, keyToken)
+	if err != nil {
+		return Status{}, err
+	}
+	st := s.state(ctx)
+	out := Status{
+		Configured: tok != "", TokenRejected: st.TokenRejected,
+		LastRefreshAt: st.LastRefreshAt, LastError: st.LastError, LastErrorAt: st.LastErrorAt,
+		Quota: s.Client.Quota(), Matches: map[string]int{},
+	}
+	if len(tok) >= 4 {
+		out.TokenHint = tok[len(tok)-4:]
+	}
+	if v, _ := s.setting(ctx, keyUser); v != "" {
+		var u User
+		if json.Unmarshal([]byte(v), &u) == nil && u.ID != 0 {
+			out.User = &u
+		}
+	}
+	err = s.Store.R.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM hc_lists), (SELECT COUNT(*) FROM hc_user_books)`).
+		Scan(&out.Lists, &out.UserBooks)
+	if err != nil {
+		return Status{}, err
+	}
+	counts, err := s.Store.RQ.CountHCMatchesByState(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	for _, c := range counts {
+		out.Matches[c.State] = int(c.N)
+	}
+	return out, nil
+}
+
+// SetToken stores a new token and starts a sync, which also checks it.
+func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
+	token = NormalizeToken(token)
+	if token == "" {
+		return dbq.Job{}, errors.New("token is empty")
+	}
+	if err := s.putSetting(ctx, keyToken, token); err != nil {
+		return dbq.Job{}, err
+	}
+	s.Client.SetToken(token)
+	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
+	return s.EnqueueRefresh(ctx, true)
+}
+
+// ClearToken forgets the token. The cache stays until another account's
+// token is set (then it is replaced).
+func (s *Service) ClearToken(ctx context.Context) error {
+	if err := s.Store.WQ.DeleteSetting(ctx, keyToken); err != nil {
+		return err
+	}
+	s.Client.SetToken("")
+	s.updateState(ctx, func(st *syncState) { st.TokenRejected = false })
+	return nil
+}
+
+// ---- jobs: enqueueing ----
+
+// activeJob returns a queued or running job of this kind, if any.
+func (s *Service) activeJob(ctx context.Context, kind string, match func(json.RawMessage) bool) (dbq.Job, bool) {
+	rows, err := s.Store.RQ.ListJobsByStatus(ctx, dbq.ListJobsByStatusParams{Statuses: []string{"queued", "running"}, Limit: 200})
+	if err != nil {
+		return dbq.Job{}, false
+	}
+	for _, j := range rows {
+		if j.Kind == kind && (match == nil || match(json.RawMessage(j.Params))) {
+			return j, true
+		}
+	}
+	return dbq.Job{}, false
+}
+
+// RefreshParams are a refresh job's params.
+type RefreshParams struct {
+	// Full refetches every list and status (catching deletions) instead of
+	// only what changed.
+	Full bool `json:"full,omitempty"`
+}
+
+// EnqueueRefresh starts a sync of lists, statuses and ratings, or returns
+// the one already queued (a queued quick sync is upgraded by a full one).
+func (s *Service) EnqueueRefresh(ctx context.Context, full bool) (dbq.Job, error) {
+	if !s.Client.HasToken() {
+		return dbq.Job{}, ErrNoToken
+	}
+	if j, ok := s.activeJob(ctx, KindRefresh, func(raw json.RawMessage) bool {
+		var p RefreshParams
+		return json.Unmarshal(raw, &p) == nil && (p.Full || !full)
+	}); ok && j.Status == "queued" {
+		return j, nil
+	}
+	return s.Jobs.Enqueue(ctx, KindRefresh, "", RefreshParams{Full: full})
+}
+
+// MatchParams selects the books a match job looks at.
+type MatchParams struct {
+	BookIDs []int64 `json:"bookIds,omitempty"` // these books (confirmed/rejected ones are kept unless Force)
+	All     bool    `json:"all,omitempty"`     // every library book never matched
+	Force   bool    `json:"force,omitempty"`   // redo confirmed/rejected matches of BookIDs too
+}
+
+// EnqueueMatch starts matching library books against Hardcover.
+func (s *Service) EnqueueMatch(ctx context.Context, p MatchParams) (dbq.Job, error) {
+	if !s.Client.HasToken() {
+		return dbq.Job{}, ErrNoToken
+	}
+	if len(p.BookIDs) == 0 && !p.All {
+		return dbq.Job{}, errors.New("give bookIds or all")
+	}
+	if p.All {
+		if j, ok := s.activeJob(ctx, KindMatch, func(raw json.RawMessage) bool {
+			var q MatchParams
+			return json.Unmarshal(raw, &q) == nil && q.All
+		}); ok && j.Status == "queued" {
+			return j, nil
+		}
+	}
+	title := "Match books on Hardcover"
+	if n := len(p.BookIDs); n == 1 {
+		title = "Match a book on Hardcover"
+	} else if n > 1 {
+		title = fmt.Sprintf("Match %d books on Hardcover", n)
+	}
+	return s.Jobs.Enqueue(ctx, KindMatch, title, p)
+}
+
+// ---- background loop ----
+
+// Start runs the background parts: the periodic refresh and matching of
+// newly added library books. It returns when ctx ends.
+func (s *Service) Start(ctx context.Context) {
+	every := s.RefreshEvery
+	if every <= 0 {
+		every = defaultRefreshEvery
+	}
+	go s.watchLibrary(ctx)
+
+	check := func() {
+		if !s.Client.HasToken() {
+			return
+		}
+		st := s.state(ctx)
+		if st.TokenRejected {
+			return
+		}
+		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery
+		if full || st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
+			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
+				slog.Warn("hardcover: schedule refresh", "err", err)
+			}
+		}
+	}
+	// Books imported while the server was down or the token was missing.
+	if s.Client.HasToken() {
+		if ids, err := s.Store.RQ.BookIDsWithoutMatch(ctx); err == nil && len(ids) > 0 {
+			_, _ = s.EnqueueMatch(ctx, MatchParams{All: true})
+		}
+	}
+	check()
+	t := time.NewTicker(min(every/3, 10*time.Minute))
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			check()
+		}
+	}
+}
+
+// watchLibrary matches books shortly after they are added, batching
+// imports that add many books at once.
+func (s *Service) watchLibrary(ctx context.Context) {
+	if s.Events == nil {
+		return
+	}
+	var pending []int64
+	var timer <-chan time.Time
+	for ctx.Err() == nil {
+		_, _, ch, cancel := s.Events.Subscribe(0)
+	loop:
+		for {
+			select {
+			case <-ctx.Done():
+				cancel()
+				return
+			case ev, ok := <-ch:
+				if !ok {
+					break loop // dropped for being slow; subscribe again
+				}
+				if ev.Name != "library" {
+					continue
+				}
+				var le libraryEvent
+				if json.Unmarshal(ev.Data, &le) != nil || le.Action != "added" {
+					continue
+				}
+				pending = append(pending, le.BookIDs...)
+				if timer == nil {
+					timer = time.After(matchDebounce)
+				}
+			case <-timer:
+				timer = nil
+				ids := pending
+				pending = nil
+				if s.Client.HasToken() && len(ids) > 0 {
+					if _, err := s.EnqueueMatch(ctx, MatchParams{BookIDs: ids}); err != nil {
+						slog.Warn("hardcover: match new books", "err", err)
+					}
+				}
+			}
+		}
+		cancel()
+	}
+}
+
+// ---- refresh job ----
+
+func (s *Service) failState(ctx context.Context, err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
+	t := now()
+	s.updateState(ctx, func(st *syncState) {
+		st.LastError, st.LastErrorAt = err.Error(), &t
+		if errors.Is(err, ErrUnauthorized) {
+			st.TokenRejected = true
+		}
+	})
+}
+
+func (s *Service) runRefresh(ctx context.Context, r *jobs.Run) (any, error) {
+	var p RefreshParams
+	if err := r.Decode(&p); err != nil {
+		return nil, err
+	}
+	res, err := s.refresh(ctx, p.Full, r.Progress)
+	if err != nil {
+		s.failState(ctx, err)
+		return nil, err
+	}
+	return res, nil
+}
+
+type refreshResult struct {
+	Full      bool   `json:"full"`
+	User      string `json:"user"`
+	Lists     int    `json:"lists"`
+	UserBooks int    `json:"userBooks"`
+	Books     int    `json:"booksFetched"`
+}
+
+// refresh syncs the cache. A quick refresh (the 30-minute one) costs about
+// three requests when nothing changed: it refetches only lists whose count
+// or update time changed and only statuses changed since the last sync. A
+// full one also checks the account and picks up deletions.
+func (s *Service) refresh(ctx context.Context, full bool, progress func(float64, string)) (refreshResult, error) {
+	st := s.state(ctx)
+	var me User
+	if v, _ := s.setting(ctx, keyUser); v != "" {
+		_ = json.Unmarshal([]byte(v), &me)
+	}
+	if me.ID == 0 || st.UserBooksSince == nil {
+		full = true
+	}
+	res := refreshResult{Full: full}
+	if full {
+		progress(0.02, "Checking the Hardcover account")
+		var err error
+		if me, err = s.Client.Me(ctx); err != nil {
+			return res, err
+		}
+		if err := s.switchUser(ctx, me); err != nil {
+			return res, err
+		}
+	}
+	res.User = me.Username
+
+	progress(0.08, "Fetching lists")
+	lists, err := s.Client.MyLists(ctx)
+	if err != nil {
+		return res, err
+	}
+	if followed, err := s.Client.FollowedLists(ctx, me.ID); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		slog.Warn("hardcover: followed lists", "err", err) // optional; own lists still sync
+	} else {
+		lists = append(lists, followed...)
+	}
+	entries := make(map[int64][]ListEntry, len(lists))
+	for i, l := range lists {
+		progress(0.1+0.3*float64(i)/float64(max(len(lists), 1)), "Fetching list “"+l.Name+"”")
+		if l.BooksCount == 0 {
+			entries[l.ID] = nil
+			continue
+		}
+		if !full && listUnchanged(ctx, s.Store.RQ, l) {
+			continue // keep the cached books
+		}
+		e, err := s.Client.ListBooks(ctx, l.ID)
+		if err != nil {
+			return res, err
+		}
+		entries[l.ID] = e
+	}
+	if err := s.saveLists(ctx, lists, entries); err != nil {
+		return res, err
+	}
+	res.Lists = len(lists)
+	ids := make([]int64, 0, len(lists))
+	for _, l := range lists {
+		ids = append(ids, l.ID)
+	}
+	s.publish(Event{What: "lists", ListIDs: ids})
+
+	progress(0.4, "Fetching reading statuses and ratings")
+	started := now()
+	var since *time.Time
+	if !full {
+		t := st.UserBooksSince.Add(-2 * time.Minute) // overlap against clock skew
+		since = &t
+	}
+	ubs, err := s.Client.UserBooks(ctx, me.ID, since, func(n int) {
+		progress(0.45, fmt.Sprintf("Fetched %d reading statuses", n))
+	})
+	if err != nil {
+		return res, err
+	}
+	if err := s.saveUserBooks(ctx, ubs, started, full); err != nil {
+		return res, err
+	}
+	res.UserBooks = len(ubs)
+	if full || len(ubs) > 0 {
+		s.publish(Event{What: "userBooks"})
+	}
+
+	n, err := s.fetchMissingBooks(ctx, func(done int) {
+		progress(0.6+0.35*min(float64(done)/500, 1), fmt.Sprintf("Fetched details for %d books", done))
+	})
+	res.Books = n
+	if err != nil {
+		return res, err
+	}
+	if n > 0 {
+		s.publish(Event{What: "lists", ListIDs: ids})
+		s.publish(Event{What: "userBooks"})
+	}
+	t := now()
+	s.updateState(ctx, func(st *syncState) {
+		st.LastRefreshAt, st.LastError, st.LastErrorAt, st.TokenRejected = &t, "", nil, false
+		st.UserBooksSince = &started
+		if full {
+			st.LastFullRefreshAt = &t
+		}
+	})
+	if full {
+		progress(1, fmt.Sprintf("%d lists, %d statuses", res.Lists, res.UserBooks))
+	} else {
+		progress(1, fmt.Sprintf("%d lists, %d changed statuses", res.Lists, res.UserBooks))
+	}
+	return res, nil
+}
+
+// switchUser records the account; when it changed, the old account's
+// cache is dropped.
+func (s *Service) switchUser(ctx context.Context, me User) error {
+	var old User
+	if v, _ := s.setting(ctx, keyUser); v != "" {
+		_ = json.Unmarshal([]byte(v), &old)
+	}
+	if old.ID == me.ID && old.Username == me.Username {
+		return nil
+	}
+	if old.ID != 0 && old.ID != me.ID {
+		err := s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+			if err := q.DeleteAllHCLists(ctx); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, `DELETE FROM hc_user_books`)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+	}
+	b, _ := json.Marshal(me)
+	if err := s.putSetting(ctx, keyUser, string(b)); err != nil {
+		return err
+	}
+	s.publish(Event{What: "status"})
+	return nil
+}
+
+func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64][]ListEntry) error {
+	t := now()
+	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		keep := make([]int64, 0, len(lists))
+		for i, l := range lists {
+			keep = append(keep, l.ID)
+			if err := q.UpsertHCList(ctx, dbq.UpsertHCListParams{
+				ID: l.ID, Name: l.Name, Slug: nullStr(l.Slug), Description: nullStr(l.Description),
+				BooksCount: int64(l.BooksCount), Ranked: boolInt(l.Ranked), Own: boolInt(l.Own),
+				Position: int64(i), RemoteUpdatedAt: nullTime(l.UpdatedAt), FetchedAt: t,
+			}); err != nil {
+				return err
+			}
+			es, refetched := entries[l.ID]
+			if !refetched {
+				continue
+			}
+			if err := q.DeleteHCListBooks(ctx, l.ID); err != nil {
+				return err
+			}
+			for _, e := range es {
+				if err := q.InsertHCListBook(ctx, dbq.InsertHCListBookParams{ListID: l.ID, HcBookID: e.BookID, Position: int64(e.Position)}); err != nil {
+					return err
+				}
+			}
+		}
+		if len(keep) == 0 {
+			return q.DeleteAllHCLists(ctx)
+		}
+		return q.DeleteHCListsNotIn(ctx, keep)
+	})
+}
+
+// saveUserBooks stores statuses. After a full fetch, rows not seen again
+// were removed on Hardcover and are deleted.
+func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started time.Time, full bool) error {
+	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		t := now()
+		for _, u := range ubs {
+			p := dbq.UpsertHCUserBookParams{
+				HcBookID: u.BookID, UserBookID: u.ID, Status: u.Status,
+				Rating: nullFloat(u.Rating), Progress: nullFloat(u.Progress),
+				StartedAt: nullTime(u.StartedAt), FinishedAt: nullTime(u.FinishedAt),
+				DateAdded: nullTime(u.DateAdded), RemoteUpdatedAt: nullTime(u.UpdatedAt), FetchedAt: t,
+			}
+			if u.ProgressPages != nil {
+				p.ProgressPages = sql.NullInt64{Int64: int64(*u.ProgressPages), Valid: true}
+			}
+			if err := q.UpsertHCUserBook(ctx, p); err != nil {
+				return err
+			}
+		}
+		if !full {
+			return nil
+		}
+		return q.DeleteHCUserBooksFetchedBefore(ctx, started)
+	})
+}
+
+// listUnchanged reports whether the cached copy of a list is current.
+func listUnchanged(ctx context.Context, q *dbq.Queries, l List) bool {
+	c, err := q.GetHCList(ctx, l.ID)
+	if err != nil || c.BooksCount != int64(l.BooksCount) || !c.RemoteUpdatedAt.Valid || l.UpdatedAt == nil {
+		return false
+	}
+	return c.RemoteUpdatedAt.Time.Equal(l.UpdatedAt.UTC())
+}
+
+// fetchMissingBooks loads details for books we know only by id (or whose
+// details are old), 100 per request.
+func (s *Service) fetchMissingBooks(ctx context.Context, progress func(int)) (int, error) {
+	done := 0
+	for round := 0; round < 200; round++ {
+		ids, err := s.Store.RQ.HCBookIDsMissingDetails(ctx, dbq.HCBookIDsMissingDetailsParams{
+			StaleBefore: now().Add(-bookDetailsTTL), Lim: 100,
+		})
+		if err != nil || len(ids) == 0 {
+			return done, err
+		}
+		books, err := s.Client.Books(ctx, Background, ids)
+		if err != nil {
+			return done, err
+		}
+		found := map[int64]bool{}
+		for _, b := range books {
+			found[b.ID] = true
+		}
+		// Ids Hardcover no longer knows get a placeholder so we stop asking.
+		for _, id := range ids {
+			if !found[id] {
+				books = append(books, Book{ID: id, Title: fmt.Sprintf("Hardcover book %d", id)})
+			}
+		}
+		if err := s.saveBooks(ctx, books); err != nil {
+			return done, err
+		}
+		done += len(ids)
+		progress(done)
+	}
+	return done, nil
+}
+
+func (s *Service) saveBooks(ctx context.Context, books []Book) error {
+	if len(books) == 0 {
+		return nil
+	}
+	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		t := now()
+		for _, b := range books {
+			if err := q.UpsertHCBook(ctx, hcBookParams(b, t)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func hcBookParams(b Book, t time.Time) dbq.UpsertHCBookParams {
+	authors, _ := json.Marshal(nonNil(b.Authors))
+	isbns, _ := json.Marshal(nonNil(b.ISBNs))
+	p := dbq.UpsertHCBookParams{
+		ID: b.ID, Title: b.Title, Subtitle: nullStr(b.Subtitle), Slug: nullStr(b.Slug),
+		Authors: string(authors), SeriesName: nullStr(b.SeriesName), SeriesPosition: nullFloat(b.SeriesPosition),
+		ImageUrl: nullStr(b.ImageURL), Description: nullStr(b.Description), Rating: nullFloat(b.Rating),
+		Isbns: string(isbns), FetchedAt: t,
+	}
+	if b.ReleaseYear > 0 {
+		p.ReleaseYear = sql.NullInt64{Int64: int64(b.ReleaseYear), Valid: true}
+	}
+	if b.Pages > 0 {
+		p.Pages = sql.NullInt64{Int64: int64(b.Pages), Valid: true}
+	}
+	if b.UsersCount > 0 {
+		p.UsersCount = sql.NullInt64{Int64: int64(b.UsersCount), Valid: true}
+	}
+	return p
+}
+
+// ---- match job ----
+
+type matchResult struct {
+	Matched int `json:"matched"`
+	Review  int `json:"review"`
+	None    int `json:"none"`
+	Skipped int `json:"skipped"`
+}
+
+func (s *Service) runMatch(ctx context.Context, r *jobs.Run) (any, error) {
+	var p MatchParams
+	if err := r.Decode(&p); err != nil {
+		return nil, err
+	}
+	ids := p.BookIDs
+	if p.All {
+		var err error
+		if ids, err = s.Store.RQ.BookIDsWithoutMatch(ctx); err != nil {
+			return nil, err
+		}
+	}
+	var res matchResult
+	var changedBooks, changedMatches []int64
+	flush := func() {
+		s.publishLibrary(changedBooks)
+		if len(changedMatches) > 0 {
+			s.publish(Event{What: "matches", BookIDs: changedMatches})
+		}
+		changedBooks, changedMatches = nil, nil
+	}
+	defer flush()
+	for i, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return res, err
+		}
+		r.Progress(float64(i)/float64(max(len(ids), 1)), fmt.Sprintf("Matching book %d of %d", i+1, len(ids)))
+		d, linked, err := s.matchOne(ctx, id, p.Force)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) { // book deleted meanwhile
+				res.Skipped++
+				continue
+			}
+			if ctx.Err() != nil || errors.Is(err, ErrUnauthorized) || errors.Is(err, ErrDailyQuota) || errors.Is(err, ErrNoToken) {
+				s.failState(ctx, err)
+				return res, err
+			}
+			slog.Warn("hardcover: match", "book", id, "err", err)
+			res.Skipped++
+			continue
+		}
+		switch d {
+		case DecideAuto:
+			res.Matched++
+		case DecideReview:
+			res.Review++
+		case DecideNone:
+			res.None++
+		default:
+			res.Skipped++
+			continue
+		}
+		changedMatches = append(changedMatches, id)
+		if linked {
+			changedBooks = append(changedBooks, id)
+		}
+		if len(changedMatches) >= 20 {
+			flush()
+		}
+	}
+	r.Progress(1, fmt.Sprintf("%d matched, %d to review, %d not found", res.Matched, res.Review, res.None))
+	return res, nil
+}
+
+// localBook loads what matching needs about a library book.
+func (s *Service) localBook(ctx context.Context, id int64) (LocalBook, dbq.BookForMatchingRow, error) {
+	row, err := s.Store.RQ.BookForMatching(ctx, id)
+	if err != nil {
+		return LocalBook{}, row, err
+	}
+	lb := LocalBook{ID: id, Title: row.Title, Subtitle: row.Subtitle.String, ISBN: row.Isbn.String}
+	if len(row.PublishedDate.String) >= 4 {
+		fmt.Sscanf(row.PublishedDate.String[:4], "%d", &lb.Year)
+	}
+	authors, err := s.Store.RQ.AuthorsForBooks(ctx, []int64{id})
+	if err != nil {
+		return lb, row, err
+	}
+	for _, a := range authors {
+		lb.Authors = append(lb.Authors, a.Name)
+	}
+	lb.Printed = s.printedISBNs(ctx, id)
+	return lb, row, nil
+}
+
+// printedISBNs reads the ISBNs printed in the book's EPUB (copyright page
+// and back matter). Errors only mean there is nothing to add.
+func (s *Service) printedISBNs(ctx context.Context, bookID int64) []string {
+	if s.DataDir == "" {
+		return nil
+	}
+	files, err := s.Store.RQ.BookFilePaths(ctx, bookID)
+	if err != nil {
+		return nil
+	}
+	for _, f := range files {
+		if f.Format != "epub" && f.Format != "kepub" {
+			continue
+		}
+		isbns, err := isbnscan.Scan(filepath.Join(s.DataDir, filepath.FromSlash(f.Path)))
+		if err != nil {
+			slog.Debug("hardcover: scan isbn", "book", bookID, "err", err)
+			continue
+		}
+		return isbns
+	}
+	return nil
+}
+
+// matchOne finds and scores candidates for one library book, stores them,
+// and links the book when the match is confident. Returns "" when the book
+// was skipped (user decision kept).
+func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision, bool, error) {
+	if !force {
+		if m, err := s.Store.RQ.GetHCMatch(ctx, id); err == nil && (m.State == "confirmed" || m.State == "rejected") {
+			return "", false, nil
+		}
+	}
+	lb, row, err := s.localBook(ctx, id)
+	if err != nil {
+		return "", false, err
+	}
+	ranked, method, err := s.findCandidates(ctx, lb)
+	if err != nil {
+		return "", false, err
+	}
+	d := Decide(ranked)
+
+	// A book without an ISBN in its metadata gets the one printed inside,
+	// preferring the one that led to the match.
+	if !row.Isbn.Valid || row.Isbn.String == "" {
+		if isbn := chooseISBN(lb, ranked); isbn != "" {
+			if err := s.Store.WQ.SetBookISBNIfEmpty(ctx, dbq.SetBookISBNIfEmptyParams{
+				Isbn: sql.NullString{String: isbn, Valid: true}, UpdatedAt: now(), ID: id,
+			}); err != nil {
+				return "", false, err
+			}
+			defer s.publishLibrary([]int64{id})
+		}
+	}
+
+	// Keep the best five, with their details cached for the review screen.
+	if len(ranked) > 5 {
+		ranked = ranked[:5]
+	}
+	books := make([]Book, len(ranked))
+	for i, c := range ranked {
+		books[i] = c.Book
+	}
+	if err := s.saveBooks(ctx, books); err != nil {
+		return "", false, err
+	}
+	cands, _ := json.Marshal(nonNil(ranked))
+	m := dbq.UpsertHCMatchParams{BookID: id, State: string(d), Method: method, Candidates: string(cands), UpdatedAt: now()}
+	if len(ranked) > 0 {
+		m.HcBookID = sql.NullInt64{Int64: ranked[0].BookID, Valid: true}
+		m.Score = ranked[0].Score
+	}
+	linked := false
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		if err := q.UpsertHCMatch(ctx, m); err != nil {
+			return err
+		}
+		if d == DecideAuto && (!row.HardcoverID.Valid || row.HardcoverID.Int64 != ranked[0].BookID) {
+			linked = true
+			return q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{
+				HardcoverID: sql.NullInt64{Int64: ranked[0].BookID, Valid: true}, UpdatedAt: now(), ID: id,
+			})
+		}
+		return nil
+	})
+	return d, linked, err
+}
+
+// findCandidates looks a book up by ISBN first, then by search; a second,
+// title-only search runs when the first finds nothing convincing.
+func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate, string, error) {
+	var pool []Book
+	byISBN := map[int64][]string{}
+	method := "search"
+
+	var forms []string
+	for _, isbn := range lb.ISBNs() {
+		forms = append(forms, ISBNForms(isbn)...)
+	}
+	if len(forms) > 0 {
+		ids, matched, err := s.Client.BooksByISBN(ctx, Background, forms)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(ids) > 0 {
+			books, err := s.Client.Books(ctx, Background, ids[:min(len(ids), 10)])
+			if err != nil {
+				return nil, "", err
+			}
+			byISBN = matched
+			pool = append(pool, books...)
+			if ranked := Rank(lb, pool, byISBN); Decide(ranked) == DecideAuto {
+				return ranked, "isbn", nil
+			}
+			method = "isbn+search"
+		}
+	}
+
+	title := strings.TrimSpace(lb.Title)
+	if title == "" {
+		return Rank(lb, pool, byISBN), method, nil
+	}
+	// Hardcover's search ranks title-only queries best; adding the author
+	// helps with common titles. Stop as soon as there is an exact match.
+	queries := []string{title}
+	if len(lb.Authors) > 0 {
+		queries = append(queries, title+" "+authorKeyString(lb.Authors[0]))
+	}
+	for _, q := range queries {
+		hits, err := s.Client.SearchBooks(ctx, Background, q, 1, 10)
+		if err != nil {
+			return nil, "", err
+		}
+		pool = append(pool, hits...)
+		ranked := Rank(lb, pool, byISBN)
+		if len(ranked) > 0 && ranked[0].Score >= 0.95 && Decide(ranked) == DecideAuto {
+			break
+		}
+	}
+	return Rank(lb, pool, byISBN), method, nil
+}
+
+// chooseISBN picks the printed ISBN to store on a book: one found on the
+// matched Hardcover book's editions if possible, else the best printed one.
+func chooseISBN(lb LocalBook, ranked []Candidate) string {
+	if len(lb.Printed) == 0 {
+		return ""
+	}
+	if len(ranked) > 0 {
+		for _, x := range ranked[0].Book.ISBNs {
+			if n := NormalizeISBN(x); n != "" && contains(lb.Printed, n) {
+				return n
+			}
+		}
+	}
+	return lb.Printed[0]
+}
+
+// authorKeyString turns "Le Guin, Ursula K." into "Ursula K. Le Guin" for
+// search queries.
+func authorKeyString(name string) string {
+	if i := strings.IndexByte(name, ','); i > 0 {
+		if rest := strings.TrimSpace(name[i+1:]); rest != "" && !isSuffix(rest) {
+			return rest + " " + strings.TrimSpace(name[:i])
+		}
+	}
+	return name
+}
+
+// ---- reads for the API ----
+
+// BookView is a cached Hardcover book plus the library books linked to it.
+type BookView struct {
+	Book
+	LibraryBookIDs []int64
+}
+
+func bookFromRow(r dbq.HcBook) Book {
+	b := Book{
+		ID: r.ID, Title: r.Title, Subtitle: r.Subtitle.String, Slug: r.Slug.String,
+		SeriesName: r.SeriesName.String, ImageURL: r.ImageUrl.String, Description: r.Description.String,
+		ReleaseYear: int(r.ReleaseYear.Int64), Pages: int(r.Pages.Int64), UsersCount: int(r.UsersCount.Int64),
+	}
+	_ = json.Unmarshal([]byte(r.Authors), &b.Authors)
+	_ = json.Unmarshal([]byte(r.Isbns), &b.ISBNs)
+	if r.SeriesPosition.Valid {
+		v := r.SeriesPosition.Float64
+		b.SeriesPosition = &v
+	}
+	if r.Rating.Valid {
+		v := r.Rating.Float64
+		b.Rating = &v
+	}
+	return b
+}
+
+// views adds library links to books.
+func (s *Service) views(ctx context.Context, books []Book) ([]BookView, error) {
+	ids := make([]sql.NullInt64, len(books))
+	for i, b := range books {
+		ids[i] = sql.NullInt64{Int64: b.ID, Valid: true}
+	}
+	links := map[int64][]int64{}
+	if len(ids) > 0 {
+		rows, err := s.Store.RQ.LibraryBooksForHCIDs(ctx, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			links[r.HardcoverID.Int64] = append(links[r.HardcoverID.Int64], r.ID)
+		}
+	}
+	out := make([]BookView, len(books))
+	for i, b := range books {
+		out[i] = BookView{Book: b, LibraryBookIDs: links[b.ID]}
+	}
+	return out, nil
+}
+
+// Book returns a cached Hardcover book.
+func (s *Service) Book(ctx context.Context, id int64) (BookView, error) {
+	r, err := s.Store.RQ.GetHCBook(ctx, id)
+	if err != nil {
+		return BookView{}, err
+	}
+	v, err := s.views(ctx, []Book{bookFromRow(r)})
+	if err != nil {
+		return BookView{}, err
+	}
+	return v[0], nil
+}
+
+// Lists returns the cached lists.
+func (s *Service) Lists(ctx context.Context) ([]List, error) {
+	rows, err := s.Store.RQ.ListHCLists(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]List, len(rows))
+	for i, r := range rows {
+		out[i] = listFromRow(r)
+	}
+	return out, nil
+}
+
+func listFromRow(r dbq.HcList) List {
+	l := List{
+		ID: r.ID, Name: r.Name, Slug: r.Slug.String, Description: r.Description.String,
+		BooksCount: int(r.BooksCount), Ranked: r.Ranked != 0, Own: r.Own != 0,
+	}
+	if r.RemoteUpdatedAt.Valid {
+		t := r.RemoteUpdatedAt.Time
+		l.UpdatedAt = &t
+	}
+	return l
+}
+
+// ListEntryView is one book on a list.
+type ListEntryView struct {
+	Position int
+	Book     BookView
+}
+
+// List returns one cached list with its books in list order.
+func (s *Service) List(ctx context.Context, id int64) (List, []ListEntryView, error) {
+	r, err := s.Store.RQ.GetHCList(ctx, id)
+	if err != nil {
+		return List{}, nil, err
+	}
+	rows, err := s.Store.RQ.HCListBooks(ctx, id)
+	if err != nil {
+		return List{}, nil, err
+	}
+	books := make([]Book, len(rows))
+	for i, row := range rows {
+		books[i] = bookFromRow(dbq.HcBook{
+			ID: row.ID, Title: row.Title, Subtitle: row.Subtitle, Slug: row.Slug, Authors: row.Authors,
+			SeriesName: row.SeriesName, SeriesPosition: row.SeriesPosition, ReleaseYear: row.ReleaseYear,
+			Pages: row.Pages, ImageUrl: row.ImageUrl, Description: row.Description, Rating: row.Rating,
+			UsersCount: row.UsersCount, Isbns: row.Isbns, FetchedAt: row.FetchedAt,
+		})
+	}
+	views, err := s.views(ctx, books)
+	if err != nil {
+		return List{}, nil, err
+	}
+	out := make([]ListEntryView, len(rows))
+	for i := range rows {
+		out[i] = ListEntryView{Position: int(rows[i].Position), Book: views[i]}
+	}
+	return listFromRow(r), out, nil
+}
+
+// UserBookView is the user's Hardcover status for a book.
+type UserBookView struct {
+	UserBook
+	Book BookView
+}
+
+// UserBooks returns the cached statuses, optionally of one status only.
+func (s *Service) UserBooks(ctx context.Context, status string) ([]UserBookView, error) {
+	rows, err := s.Store.RQ.ListHCUserBooks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []UserBookView
+	var books []Book
+	for _, r := range rows {
+		if status != "" && r.Status != status {
+			continue
+		}
+		ub := UserBook{
+			ID: r.UserBookID, BookID: r.HcBookID, Status: r.Status,
+			Rating: floatP(r.Rating), Progress: floatP(r.Progress),
+			StartedAt: timeP(r.StartedAt), FinishedAt: timeP(r.FinishedAt),
+			DateAdded: timeP(r.DateAdded), UpdatedAt: timeP(r.RemoteUpdatedAt),
+		}
+		if r.ProgressPages.Valid {
+			n := int(r.ProgressPages.Int64)
+			ub.ProgressPages = &n
+		}
+		b := Book{ID: r.HcBookID, Title: r.Title.String, Slug: r.Slug.String, ImageURL: r.ImageUrl.String}
+		if r.Authors.Valid {
+			_ = json.Unmarshal([]byte(r.Authors.String), &b.Authors)
+		}
+		out = append(out, UserBookView{UserBook: ub})
+		books = append(books, b)
+	}
+	// Prefer the full cached details where we have them.
+	ids := make([]int64, len(books))
+	for i, b := range books {
+		ids[i] = b.ID
+	}
+	if full, err := s.cachedBooks(ctx, ids); err == nil {
+		byID := make(map[int64]Book, len(full))
+		for _, b := range full {
+			byID[b.ID] = b
+		}
+		for i, b := range books {
+			if f, ok := byID[b.ID]; ok {
+				books[i] = f
+			}
+		}
+	}
+	views, err := s.views(ctx, books)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		out[i].Book = views[i]
+	}
+	return out, nil
+}
+
+// Search searches Hardcover (or looks up an ISBN). Results are cached for a
+// day, so repeating a search costs nothing.
+func (s *Service) Search(ctx context.Context, q string, page int) ([]BookView, error) {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return nil, nil
+	}
+	page = max(page, 1)
+	key := fmt.Sprintf("%s|%d", fold(q), page)
+	if c, err := s.Store.RQ.GetHCSearch(ctx, key); err == nil && time.Since(c.FetchedAt) < searchTTL {
+		var ids []int64
+		if json.Unmarshal([]byte(c.HcBookIds), &ids) == nil {
+			if books, err := s.cachedBooks(ctx, ids); err == nil && len(books) == len(ids) {
+				return s.views(ctx, books)
+			}
+		}
+	}
+	if !s.Client.HasToken() {
+		return nil, ErrNoToken
+	}
+	var books []Book
+	var err error
+	if forms := ISBNForms(q); len(forms) > 0 && page == 1 {
+		var ids []int64
+		if ids, err = s.Client.BookIDsByISBN(ctx, Interactive, forms); err == nil && len(ids) > 0 {
+			books, err = s.Client.Books(ctx, Interactive, ids[:min(len(ids), 25)])
+		}
+	} else {
+		books, err = s.Client.SearchBooks(ctx, Interactive, q, page, 20)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.saveBooks(ctx, books); err != nil {
+		return nil, err
+	}
+	ids := make([]int64, len(books))
+	for i, b := range books {
+		ids[i] = b.ID
+	}
+	raw, _ := json.Marshal(ids)
+	_ = s.Store.WQ.PutHCSearch(ctx, dbq.PutHCSearchParams{Key: key, HcBookIds: string(raw), FetchedAt: now()})
+	_ = s.Store.WQ.PruneHCSearch(ctx, now().Add(-searchTTL))
+	return s.views(ctx, books)
+}
+
+func (s *Service) cachedBooks(ctx context.Context, ids []int64) ([]Book, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.Store.RQ.HCBooksByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]Book, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = bookFromRow(r)
+	}
+	out := make([]Book, 0, len(ids))
+	for _, id := range ids {
+		if b, ok := byID[id]; ok {
+			out = append(out, b)
+		}
+	}
+	return out, nil
+}
+
+// ---- matches ----
+
+// MatchView is the matching state of one library book.
+type MatchView struct {
+	BookID     int64
+	State      string
+	HCBookID   *int64
+	Score      float64
+	Method     string
+	Candidates []CandidateView
+	UpdatedAt  time.Time
+}
+
+type CandidateView struct {
+	Book    BookView
+	Score   float64
+	Reasons []string
+	ByISBN  bool
+	// ISBNSource is "printed", "metadata" or "".
+	ISBNSource string
+}
+
+func (s *Service) matchView(ctx context.Context, m dbq.HcMatch) (MatchView, error) {
+	v := MatchView{BookID: m.BookID, State: m.State, Score: m.Score, Method: m.Method, UpdatedAt: m.UpdatedAt}
+	if m.HcBookID.Valid {
+		id := m.HcBookID.Int64
+		v.HCBookID = &id
+	}
+	var cands []Candidate
+	_ = json.Unmarshal([]byte(m.Candidates), &cands)
+	ids := make([]int64, len(cands))
+	for i, c := range cands {
+		ids[i] = c.BookID
+	}
+	books, err := s.cachedBooks(ctx, ids)
+	if err != nil {
+		return v, err
+	}
+	views, err := s.views(ctx, books)
+	if err != nil {
+		return v, err
+	}
+	byID := map[int64]BookView{}
+	for _, bv := range views {
+		byID[bv.ID] = bv
+	}
+	for _, c := range cands {
+		bv, ok := byID[c.BookID]
+		if !ok {
+			continue
+		}
+		v.Candidates = append(v.Candidates, CandidateView{Book: bv, Score: c.Score, Reasons: c.Reasons, ByISBN: c.ByISBN, ISBNSource: c.ISBNSource})
+	}
+	return v, nil
+}
+
+// Match returns the matching state of one library book.
+func (s *Service) Match(ctx context.Context, bookID int64) (MatchView, error) {
+	m, err := s.Store.RQ.GetHCMatch(ctx, bookID)
+	if err != nil {
+		return MatchView{}, err
+	}
+	return s.matchView(ctx, m)
+}
+
+// Matches pages through matches in the given states (oldest first, which
+// is the order of a review queue).
+func (s *Service) Matches(ctx context.Context, states []string, limit, offset int) ([]MatchView, error) {
+	rows, err := s.Store.RQ.ListHCMatchesByState(ctx, dbq.ListHCMatchesByStateParams{
+		States: states, Limit: int64(limit), Offset: int64(offset),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MatchView, 0, len(rows))
+	for _, r := range rows {
+		v, err := s.matchView(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// SetMatch records the user's decision: link the library book to a
+// Hardcover book (hcBookID > 0) or to none (hcBookID == 0, "rejected").
+// Details of a chosen book that is not cached yet are fetched in a refresh.
+func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchView, error) {
+	if _, err := s.Store.RQ.BookForMatching(ctx, bookID); err != nil {
+		return MatchView{}, err
+	}
+	old, err := s.Store.RQ.GetHCMatch(ctx, bookID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return MatchView{}, err
+	}
+	m := dbq.UpsertHCMatchParams{BookID: bookID, State: "rejected", Method: "manual", Candidates: old.Candidates, UpdatedAt: now(), Score: old.Score}
+	if m.Candidates == "" {
+		m.Candidates = "[]"
+	}
+	link := sql.NullInt64{}
+	if hcBookID > 0 {
+		m.State, m.Score = "confirmed", 1
+		m.HcBookID = sql.NullInt64{Int64: hcBookID, Valid: true}
+		link = m.HcBookID
+	}
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		if err := q.UpsertHCMatch(ctx, m); err != nil {
+			return err
+		}
+		return q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID})
+	})
+	if err != nil {
+		return MatchView{}, err
+	}
+	if hcBookID > 0 {
+		if _, err := s.Store.RQ.GetHCBook(ctx, hcBookID); errors.Is(err, sql.ErrNoRows) && s.Client.HasToken() {
+			// Not cached: fetch it in the background.
+			go func() {
+				bctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if books, err := s.Client.Books(bctx, Interactive, []int64{hcBookID}); err == nil {
+					_ = s.saveBooks(bctx, books)
+					s.publish(Event{What: "matches", BookIDs: []int64{bookID}})
+				}
+			}()
+		}
+	}
+	s.publish(Event{What: "matches", BookIDs: []int64{bookID}})
+	s.publishLibrary([]int64{bookID})
+	return s.Match(ctx, bookID)
+}
+
+// ---- small helpers ----
+
+func now() time.Time { return time.Now().UTC() }
+
+func nullStr(s string) sql.NullString { return sql.NullString{String: s, Valid: s != ""} }
+
+func nullFloat(f *float64) sql.NullFloat64 {
+	if f == nil {
+		return sql.NullFloat64{}
+	}
+	return sql.NullFloat64{Float64: *f, Valid: true}
+}
+
+func nullTime(t *time.Time) sql.NullTime {
+	if t == nil {
+		return sql.NullTime{}
+	}
+	return sql.NullTime{Time: t.UTC(), Valid: true}
+}
+
+func floatP(f sql.NullFloat64) *float64 {
+	if !f.Valid {
+		return nil
+	}
+	return &f.Float64
+}
+
+func timeP(t sql.NullTime) *time.Time {
+	if !t.Valid {
+		return nil
+	}
+	return &t.Time
+}
+
+func boolInt(b bool) int64 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

@@ -1,0 +1,429 @@
+{
+ "data": {
+  "search": {
+   "results": {
+    "found": 71,
+    "hits": [
+     {
+      "document": {
+       "id": "427363",
+       "title": "God Emperor of Dune",
+       "subtitle": "Book Four in the Dune Chronicles",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1427218641",
+        "9781427218643",
+        "9788681884785",
+        "852091313X"
+       ],
+       "release_year": 1981,
+       "users_count": 2968,
+       "compilation": false,
+       "featured_series": {
+        "position": 4.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "god-emperor-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/30542666/b90d2d32426e5bf180573b4e97421db3307c93e0.jpeg"
+       },
+       "rating": 3.818051575931232,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "490427",
+       "title": "Frank Herbert's Dune Saga Collection",
+       "subtitle": "Books 1 - 6",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "0593333020",
+        "9780593333020",
+        "9123926228",
+        "9789123926220"
+       ],
+       "release_year": 2012,
+       "users_count": 120,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "frank-herberts-dune-saga-collection",
+       "image": {
+        "url": "https://assets.hardcover.app/editions/30437683/711210702671754-lf.jpeg"
+       },
+       "rating": 4.636363636363637,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "498672",
+       "title": "Dreamer of Dune",
+       "subtitle": "The Biography of Frank Herbert",
+       "author_names": [
+        "Brian Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Brian Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "0765306476",
+        "9780765306470",
+        "1429958448",
+        "9781429958448"
+       ],
+       "release_year": 2003,
+       "users_count": 29,
+       "compilation": false,
+       "featured_series": {
+        "position": null,
+        "series": {
+         "name": "Dune Universe"
+        }
+       },
+       "slug": "dreamer-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/30447894/b3993a37586df20050692ca95d2813de8b3af83d.jpeg"
+       },
+       "rating": 3.666666666666667,
+       "series_names": [
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "2133015",
+       "title": "Chapterhouse: Dune by Frank Herbert Summary & Study Guide",
+       "subtitle": "Dune by Frank Herbert Summary & Study Guide",
+       "author_names": [
+        "BookRags"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "BookRags"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [],
+       "release_year": 2011,
+       "users_count": 9,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "chapterhouse-dune-by-frank-herbert-summary-study-guide",
+       "image": {
+        "url": null
+       },
+       "rating": 0.0,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "2132902",
+       "title": "Novels by Frank Herbert (Book Guide): Dune, Heretics of Dune, Children of Dune, Chapterhouse: Dune, God Emperor of Dune, Dune Messiah, the Dosadi Experiment, the Dragon in the Sea, Whipping Star, Destination: Void, the Santaroga Barrier",
+       "subtitle": "Dune, Heretics of Dune, Children of Dune, Chapterhouse: Dune, God Emperor of Dune, Dune Messiah, the Dosadi Experiment, the Dragon in the Sea, Whipping Star, Destination: Void, the Santaroga Barrier",
+       "author_names": [
+        "Books LLC"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Books LLC"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1156856302",
+        "9781156856307"
+       ],
+       "release_year": 2011,
+       "users_count": 9,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "novels-by-frank-herbert-book-guide",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/1506918/3a568ec12e9a425754f541a74075b4efcd225401.jpeg"
+       },
+       "rating": 5.0,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "1025876",
+       "title": "The Worlds of Dune: The Places and Cultures that Inspired Frank Herbert",
+       "subtitle": "The Places and Cultures that Inspired Frank Herbert",
+       "author_names": [
+        "Tom Huddleston"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Tom Huddleston"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "0711282110",
+        "9780711282124"
+       ],
+       "release_year": 2023,
+       "users_count": 7,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "the-worlds-of-dune",
+       "image": {
+        "url": "https://assets.hardcover.app/edition/31050376/12f7b4614ae294c96a647c1af1c128cb5abc5210.jpeg"
+       },
+       "rating": 4.0,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "2750242",
+       "title": "Frank Herbert The Great Dune Trilogy",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [],
+       "release_year": 1965,
+       "users_count": 3,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "frank-herbert-the-great-dune-trilogy",
+       "image": {
+        "url": null
+       },
+       "rating": 5.0,
+       "series_names": [
+        "Dune"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "2050944",
+       "title": "Summary & Study Guide Dune by Frank Herbert",
+       "author_names": [
+        "BookRags"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "BookRags"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [],
+       "release_year": 2011,
+       "users_count": 2,
+       "compilation": false,
+       "featured_series": {},
+       "slug": "summary-study-guide-dune-by-frank-herbert",
+       "image": {
+        "url": null
+       },
+       "rating": 0.0,
+       "series_names": []
+      }
+     },
+     {
+      "document": {
+       "id": "435136",
+       "title": "The Great Dune Trilogy",
+       "subtitle": "Books 1-3",
+       "author_names": [
+        "Frank Herbert"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        }
+       ],
+       "isbns": [
+        "1473226570",
+        "9781473226579",
+        "1473233771",
+        "9781473233775"
+       ],
+       "release_year": 1965,
+       "users_count": 360,
+       "compilation": true,
+       "featured_series": {
+        "position": 1.0,
+        "series": {
+         "name": "Dune"
+        }
+       },
+       "slug": "the-great-dune-trilogy",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/31066671/3c13f4086d60aa47402b3cee975f1cbf434177f1.jpeg"
+       },
+       "rating": 4.33502538071066,
+       "series_names": [
+        "Dune",
+        "Dune Universe (Chronological)",
+        "Dune Universe (Publication Order)"
+       ]
+      }
+     },
+     {
+      "document": {
+       "id": "1496426",
+       "title": "Dune: The Graphic Novel, Book 2: Muad’Dib",
+       "subtitle": "The Graphic Novel, Book 2: Muad’Dib",
+       "author_names": [
+        "Brian Herbert",
+        "Kevin J. Anderson",
+        "Frank Herbert",
+        "Raul Allen",
+        "Patricia Martín",
+        "Bill Sienkiewicz"
+       ],
+       "contributions": [
+        {
+         "author": {
+          "name": "Brian Herbert"
+         },
+         "contribution": "Adapter",
+         "primary": false
+        },
+        {
+         "author": {
+          "name": "Kevin J. Anderson"
+         },
+         "contribution": "Adapter",
+         "primary": false
+        },
+        {
+         "author": {
+          "name": "Frank Herbert"
+         },
+         "contribution": "Author",
+         "primary": true
+        },
+        {
+         "author": {
+          "name": "Raul Allen"
+         },
+         "contribution": "Illustrator",
+         "primary": false
+        },
+        {
+         "author": {
+          "name": "Patricia Martín"
+         },
+         "contribution": "Illustrator",
+         "primary": false
+        },
+        {
+         "author": {
+          "name": "Bill Sienkiewicz"
+         },
+         "contribution": "Contributor",
+         "primary": false
+        }
+       ],
+       "isbns": [
+        "9897834427",
+        "9789897834424",
+        "396792808X",
+        "9783967928082"
+       ],
+       "release_year": 2022,
+       "users_count": 73,
+       "compilation": false,
+       "featured_series": {
+        "position": 2.0,
+        "series": {
+         "name": "Dune: The Graphic Novel"
+        }
+       },
+       "slug": "dune-the-graphic-novel-book-2-muad-dib",
+       "image": {
+        "url": "https://assets.hardcover.app/external_data/61308367/557d172fe40567a5ce1faea616911a9960f13414.jpeg"
+       },
+       "rating": 3.8,
+       "series_names": [
+        "Dune: The Graphic Novel"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ }
+}

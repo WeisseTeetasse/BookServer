@@ -23,6 +23,7 @@ tags:
   - name: prefs
   - name: import
   - name: review
+  - name: hardcover
 
 paths:
   /health:
@@ -48,7 +49,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -397,6 +398,292 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
 
+  # ---- hardcover (Hardcover.app connection, cache and matching) ----
+  /hardcover:
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverStatus
+      summary: Hardcover connection, last sync and cache counts
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverStatus" }
+
+  /hardcover/token:
+    put:
+      tags: [hardcover]
+      operationId: setHardcoverToken
+      summary: Store the Hardcover API token and start a sync
+      description: |
+        The token is kept on the server and never returned (only its last
+        four characters, as `tokenHint`). The returned job checks it and
+        syncs lists, statuses and ratings; a rejected token shows up as
+        `tokenRejected` in the status (and a `hardcover` event).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, description: "With or without the \"Bearer \" prefix" }
+      responses:
+        "202":
+          description: Sync queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+    delete:
+      tags: [hardcover]
+      operationId: deleteHardcoverToken
+      summary: Forget the Hardcover token
+      responses:
+        "200":
+          description: Status after removing the token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverStatus" }
+
+  /hardcover/refresh:
+    post:
+      tags: [hardcover]
+      operationId: refreshHardcover
+      summary: Sync lists, statuses and ratings from Hardcover now
+      description: |
+        A full sync (also picks up deletions). A quick sync of changed lists
+        and statuses runs on its own every 30 minutes, a full one every 6
+        hours. Returns the queued (or already queued) job.
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "409":
+          $ref: "#/components/responses/HardcoverNotConfigured"
+
+  /hardcover/lists:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverLists
+      summary: The user's Hardcover lists (own first, then followed), from the cache
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverList" }
+
+  /hardcover/lists/{listId}:
+    parameters:
+      - name: listId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverList
+      summary: One list with its books in list order, from the cache
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverListDetail" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /hardcover/user-books:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverUserBooks
+      summary: Reading statuses and ratings as Hardcover has them, from the cache
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema: { $ref: "#/components/schemas/HardcoverReadingStatus" }
+      responses:
+        "200":
+          description: OK, most recently changed first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverUserBook" }
+
+  /hardcover/books/{hardcoverBookId}:
+    parameters:
+      - name: hardcoverBookId
+        in: path
+        required: true
+        schema: { type: integer, format: int64 }
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverBook
+      summary: A Hardcover book from the cache
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverBook" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /hardcover/search:
+    get:
+      tags: [hardcover]
+      operationId: searchHardcover
+      summary: Search Hardcover books (an ISBN looks up that edition)
+      description: |
+        The one Hardcover call made during a request (it is what a user is
+        waiting for anyway). Results are cached for a day, and searches go
+        ahead of background syncs in the rate limit.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: page
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses:
+        "200":
+          description: OK, best first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverBook" }
+        "409":
+          $ref: "#/components/responses/HardcoverNotConfigured"
+        "502":
+          description: Hardcover failed or is rate limiting
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /hardcover/matches:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverMatches
+      summary: Matching of library books to Hardcover books, e.g. the review queue
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: Comma separated states; default `review`
+          schema: { type: string, example: "review,none" }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: OK, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, counts]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverMatch" }
+                  counts: { $ref: "#/components/schemas/HardcoverMatchCounts" }
+    post:
+      tags: [hardcover]
+      operationId: runHardcoverMatch
+      summary: Match library books against Hardcover in the background
+      description: |
+        New books are matched on their own shortly after they are added;
+        this is for re-running it. Confident matches set the book's
+        `hardcoverId`; uncertain ones wait in state `review`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HardcoverMatchRun" }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/HardcoverNotConfigured"
+
+  /hardcover/matches/{bookId}:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [hardcover]
+      operationId: getHardcoverMatch
+      summary: Matching state and candidates of one library book
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverMatch" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [hardcover]
+      operationId: setHardcoverMatch
+      summary: Decide a match by hand
+      description: |
+        `hardcoverBookId` links the library book to that Hardcover book
+        (state `confirmed`); `null` says none is right (state `rejected`,
+        link removed). Automatic matching leaves both states alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hardcoverBookId]
+              properties:
+                hardcoverBookId:
+                  type: integer
+                  format: int64
+                  nullable: true
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HardcoverMatch" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 components:
   parameters:
     JobId:
@@ -418,6 +705,12 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+    HardcoverNotConfigured:
+      description: No Hardcover token is set
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -667,6 +960,177 @@ components:
           type: integer
           format: int64
           description: The book that remains, when the decision removed one
+    # ---- hardcover ----
+    HardcoverStatus:
+      type: object
+      required: [configured, tokenRejected, counts]
+      properties:
+        configured: { type: boolean, description: A token is stored }
+        tokenHint: { type: string, description: Last four characters of the token }
+        tokenRejected: { type: boolean, description: Hardcover refused the token (wrong or expired; tokens last a year) }
+        user: { $ref: "#/components/schemas/HardcoverUser" }
+        lastRefreshAt: { type: string, format: date-time }
+        lastError: { type: string }
+        lastErrorAt: { type: string, format: date-time }
+        quota: { $ref: "#/components/schemas/HardcoverQuota" }
+        counts: { $ref: "#/components/schemas/HardcoverCounts" }
+
+    HardcoverUser:
+      type: object
+      required: [id, username]
+      properties:
+        id: { type: integer, format: int64 }
+        username: { type: string }
+
+    HardcoverQuota:
+      description: Hardcover's daily request allowance as last reported
+      type: object
+      required: [dailyLimit, dailyRemaining]
+      properties:
+        dailyLimit: { type: integer }
+        dailyRemaining: { type: integer }
+        dailyResetAt: { type: string, format: date-time }
+
+    HardcoverCounts:
+      type: object
+      required: [lists, userBooks, matches]
+      properties:
+        lists: { type: integer }
+        userBooks: { type: integer }
+        matches: { $ref: "#/components/schemas/HardcoverMatchCounts" }
+
+    HardcoverBook:
+      type: object
+      required: [id, title, authors, libraryBookIds]
+      properties:
+        id: { type: integer, format: int64 }
+        title: { type: string }
+        subtitle: { type: string }
+        authors:
+          type: array
+          items: { type: string }
+        seriesName: { type: string }
+        seriesPosition: { type: number, format: double }
+        releaseYear: { type: integer }
+        pages: { type: integer }
+        imageUrl: { type: string, description: Cover image on Hardcover's servers }
+        url: { type: string, description: The book's page on hardcover.app }
+        rating: { type: number, format: double, description: Community average 0..5 }
+        usersCount: { type: integer, description: How many Hardcover users have it (popularity) }
+        description: { type: string }
+        isbns:
+          type: array
+          items: { type: string }
+        libraryBookIds:
+          description: Library books linked to this Hardcover book
+          type: array
+          items: { type: integer, format: int64 }
+
+    HardcoverList:
+      type: object
+      required: [id, name, booksCount, ranked, own]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        slug: { type: string }
+        description: { type: string }
+        booksCount: { type: integer }
+        ranked: { type: boolean, description: The order of the books matters }
+        own: { type: boolean, description: false for a list the user follows }
+        updatedAt: { type: string, format: date-time }
+
+    HardcoverListDetail:
+      allOf:
+        - $ref: "#/components/schemas/HardcoverList"
+        - type: object
+          required: [books]
+          properties:
+            books:
+              type: array
+              items: { $ref: "#/components/schemas/HardcoverListEntry" }
+
+    HardcoverListEntry:
+      type: object
+      required: [position, book]
+      properties:
+        position: { type: integer }
+        book: { $ref: "#/components/schemas/HardcoverBook" }
+
+    HardcoverReadingStatus:
+      type: string
+      enum: [want, reading, read, paused, dnf, ignored]
+
+    HardcoverUserBook:
+      type: object
+      required: [book, status]
+      properties:
+        book: { $ref: "#/components/schemas/HardcoverBook" }
+        status: { $ref: "#/components/schemas/HardcoverReadingStatus" }
+        rating: { type: number, format: double, minimum: 0, maximum: 5 }
+        progress: { type: number, format: double, minimum: 0, maximum: 1 }
+        progressPages: { type: integer }
+        startedAt: { type: string, format: date-time }
+        finishedAt: { type: string, format: date-time }
+        dateAdded: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    HardcoverMatchState:
+      type: string
+      enum: [auto, review, none, confirmed, rejected]
+      description: |
+        auto = confident, linked automatically; review = uncertain, waits for
+        the user; none = nothing plausible found; confirmed / rejected = the
+        user decided.
+
+    HardcoverMatch:
+      type: object
+      required: [bookId, state, score, method, candidates, updatedAt]
+      properties:
+        bookId: { type: integer, format: int64, description: Library book }
+        state: { $ref: "#/components/schemas/HardcoverMatchState" }
+        hardcoverBookId: { type: integer, format: int64, description: Best or chosen Hardcover book }
+        score: { type: number, format: double, minimum: 0, maximum: 1 }
+        method: { type: string, description: "isbn, search, isbn+search or manual" }
+        candidates:
+          description: Best first, at most five
+          type: array
+          items: { $ref: "#/components/schemas/HardcoverCandidate" }
+        updatedAt: { type: string, format: date-time }
+
+    HardcoverCandidate:
+      type: object
+      required: [book, score, reasons, byIsbn]
+      properties:
+        book: { $ref: "#/components/schemas/HardcoverBook" }
+        score: { type: number, format: double }
+        reasons:
+          type: array
+          items: { type: string }
+          example: ["title 100%", "author 95%", "isbn"]
+        byIsbn: { type: boolean }
+        isbnSource:
+          type: string
+          enum: [printed, metadata]
+          description: Which of the book's ISBNs matched; one printed inside the book ranks highest
+
+    HardcoverMatchCounts:
+      type: object
+      required: [auto, review, none, confirmed, rejected]
+      properties:
+        auto: { type: integer }
+        review: { type: integer }
+        none: { type: integer }
+        confirmed: { type: integer }
+        rejected: { type: integer }
+
+    HardcoverMatchRun:
+      type: object
+      properties:
+        bookIds:
+          type: array
+          items: { type: integer, format: int64 }
+        all: { type: boolean, description: Every library book not matched yet }
+        force: { type: boolean, description: Also redo matches the user confirmed or rejected (with bookIds) }
 
     # ---- event payloads (data of SSE messages) ----
     EventEnvelope:
@@ -678,6 +1142,7 @@ components:
         - $ref: "#/components/schemas/PrefsEvent"
         - $ref: "#/components/schemas/ReviewEvent"
         - $ref: "#/components/schemas/ResyncEvent"
+        - $ref: "#/components/schemas/HardcoverEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -719,3 +1184,16 @@ components:
       description: "event: resync. Missed events cannot be replayed; refetch everything shown."
       type: object
       properties: {}
+    HardcoverEvent:
+      description: "event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it."
+      type: object
+      required: [what]
+      properties:
+        what: { type: string, enum: [status, lists, userBooks, matches] }
+        listIds:
+          type: array
+          items: { type: integer, format: int64 }
+        bookIds:
+          description: Library books whose match changed (what = matches)
+          type: array
+          items: { type: integer, format: int64 }

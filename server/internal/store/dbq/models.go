@@ -58,6 +58,73 @@ type BookTag struct {
 	TagID  int64
 }
 
+type HcBook struct {
+	ID             int64
+	Title          string
+	Subtitle       sql.NullString
+	Slug           sql.NullString
+	Authors        string
+	SeriesName     sql.NullString
+	SeriesPosition sql.NullFloat64
+	ReleaseYear    sql.NullInt64
+	Pages          sql.NullInt64
+	ImageUrl       sql.NullString
+	Description    sql.NullString
+	Rating         sql.NullFloat64
+	UsersCount     sql.NullInt64
+	Isbns          string
+	FetchedAt      time.Time
+}
+
+type HcList struct {
+	ID              int64
+	Name            string
+	Slug            sql.NullString
+	Description     sql.NullString
+	BooksCount      int64
+	Ranked          int64
+	Own             int64
+	Position        int64
+	RemoteUpdatedAt sql.NullTime
+	FetchedAt       time.Time
+}
+
+type HcListBook struct {
+	ListID   int64
+	HcBookID int64
+	Position int64
+}
+
+type HcMatch struct {
+	BookID     int64
+	State      string
+	HcBookID   sql.NullInt64
+	Score      float64
+	Method     string
+	Candidates string
+	UpdatedAt  time.Time
+}
+
+type HcSearchCache struct {
+	Key       string
+	HcBookIds string
+	FetchedAt time.Time
+}
+
+type HcUserBook struct {
+	HcBookID        int64
+	UserBookID      int64
+	Status          string
+	Rating          sql.NullFloat64
+	Progress        sql.NullFloat64
+	ProgressPages   sql.NullInt64
+	StartedAt       sql.NullTime
+	FinishedAt      sql.NullTime
+	DateAdded       sql.NullTime
+	RemoteUpdatedAt sql.NullTime
+	FetchedAt       time.Time
+}
+
 type Job struct {
 	ID         int64
 	Kind       string

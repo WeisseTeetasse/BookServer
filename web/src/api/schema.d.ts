@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -286,6 +286,211 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hardcover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Hardcover connection, last sync and cache counts */
+        get: operations["getHardcoverStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Store the Hardcover API token and start a sync
+         * @description The token is kept on the server and never returned (only its last
+         *     four characters, as `tokenHint`). The returned job checks it and
+         *     syncs lists, statuses and ratings; a rejected token shows up as
+         *     `tokenRejected` in the status (and a `hardcover` event).
+         */
+        put: operations["setHardcoverToken"];
+        post?: never;
+        /** Forget the Hardcover token */
+        delete: operations["deleteHardcoverToken"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync lists, statuses and ratings from Hardcover now
+         * @description A full sync (also picks up deletions). A quick sync of changed lists
+         *     and statuses runs on its own every 30 minutes, a full one every 6
+         *     hours. Returns the queued (or already queued) job.
+         */
+        post: operations["refreshHardcover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The user's Hardcover lists (own first, then followed), from the cache */
+        get: operations["listHardcoverLists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/lists/{listId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                listId: number;
+            };
+            cookie?: never;
+        };
+        /** One list with its books in list order, from the cache */
+        get: operations["getHardcoverList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/user-books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Reading statuses and ratings as Hardcover has them, from the cache */
+        get: operations["listHardcoverUserBooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/books/{hardcoverBookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hardcoverBookId: number;
+            };
+            cookie?: never;
+        };
+        /** A Hardcover book from the cache */
+        get: operations["getHardcoverBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Hardcover books (an ISBN looks up that edition)
+         * @description The one Hardcover call made during a request (it is what a user is
+         *     waiting for anyway). Results are cached for a day, and searches go
+         *     ahead of background syncs in the rate limit.
+         */
+        get: operations["searchHardcover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Matching of library books to Hardcover books, e.g. the review queue */
+        get: operations["listHardcoverMatches"];
+        put?: never;
+        /**
+         * Match library books against Hardcover in the background
+         * @description New books are matched on their own shortly after they are added;
+         *     this is for re-running it. Confident matches set the book's
+         *     `hardcoverId`; uncertain ones wait in state `review`.
+         */
+        post: operations["runHardcoverMatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/matches/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Matching state and candidates of one library book */
+        get: operations["getHardcoverMatch"];
+        /**
+         * Decide a match by hand
+         * @description `hardcoverBookId` links the library book to that Hardcover book
+         *     (state `confirmed`); `null` says none is right (state `rejected`,
+         *     link removed). Automatic matching leaves both states alone.
+         */
+        put: operations["setHardcoverMatch"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -505,8 +710,169 @@ export interface components {
              */
             bookId?: number;
         };
+        HardcoverStatus: {
+            /** @description A token is stored */
+            configured: boolean;
+            /** @description Last four characters of the token */
+            tokenHint?: string;
+            /** @description Hardcover refused the token (wrong or expired; tokens last a year) */
+            tokenRejected: boolean;
+            user?: components["schemas"]["HardcoverUser"];
+            /** Format: date-time */
+            lastRefreshAt?: string;
+            lastError?: string;
+            /** Format: date-time */
+            lastErrorAt?: string;
+            quota?: components["schemas"]["HardcoverQuota"];
+            counts: components["schemas"]["HardcoverCounts"];
+        };
+        HardcoverUser: {
+            /** Format: int64 */
+            id: number;
+            username: string;
+        };
+        /** @description Hardcover's daily request allowance as last reported */
+        HardcoverQuota: {
+            dailyLimit: number;
+            dailyRemaining: number;
+            /** Format: date-time */
+            dailyResetAt?: string;
+        };
+        HardcoverCounts: {
+            lists: number;
+            userBooks: number;
+            matches: components["schemas"]["HardcoverMatchCounts"];
+        };
+        HardcoverBook: {
+            /** Format: int64 */
+            id: number;
+            title: string;
+            subtitle?: string;
+            authors: string[];
+            seriesName?: string;
+            /** Format: double */
+            seriesPosition?: number;
+            releaseYear?: number;
+            pages?: number;
+            /** @description Cover image on Hardcover's servers */
+            imageUrl?: string;
+            /** @description The book's page on hardcover.app */
+            url?: string;
+            /**
+             * Format: double
+             * @description Community average 0..5
+             */
+            rating?: number;
+            /** @description How many Hardcover users have it (popularity) */
+            usersCount?: number;
+            description?: string;
+            isbns?: string[];
+            /** @description Library books linked to this Hardcover book */
+            libraryBookIds: number[];
+        };
+        HardcoverList: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            slug?: string;
+            description?: string;
+            booksCount: number;
+            /** @description The order of the books matters */
+            ranked: boolean;
+            /** @description false for a list the user follows */
+            own: boolean;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        HardcoverListDetail: components["schemas"]["HardcoverList"] & {
+            books: components["schemas"]["HardcoverListEntry"][];
+        };
+        HardcoverListEntry: {
+            position: number;
+            book: components["schemas"]["HardcoverBook"];
+        };
+        /** @enum {string} */
+        HardcoverReadingStatus: "want" | "reading" | "read" | "paused" | "dnf" | "ignored";
+        HardcoverUserBook: {
+            book: components["schemas"]["HardcoverBook"];
+            status: components["schemas"]["HardcoverReadingStatus"];
+            /** Format: double */
+            rating?: number;
+            /** Format: double */
+            progress?: number;
+            progressPages?: number;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            /** Format: date-time */
+            dateAdded?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
+        /**
+         * @description auto = confident, linked automatically; review = uncertain, waits for
+         *     the user; none = nothing plausible found; confirmed / rejected = the
+         *     user decided.
+         * @enum {string}
+         */
+        HardcoverMatchState: "auto" | "review" | "none" | "confirmed" | "rejected";
+        HardcoverMatch: {
+            /**
+             * Format: int64
+             * @description Library book
+             */
+            bookId: number;
+            state: components["schemas"]["HardcoverMatchState"];
+            /**
+             * Format: int64
+             * @description Best or chosen Hardcover book
+             */
+            hardcoverBookId?: number;
+            /** Format: double */
+            score: number;
+            /** @description isbn, search, isbn+search or manual */
+            method: string;
+            /** @description Best first, at most five */
+            candidates: components["schemas"]["HardcoverCandidate"][];
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        HardcoverCandidate: {
+            book: components["schemas"]["HardcoverBook"];
+            /** Format: double */
+            score: number;
+            /**
+             * @example [
+             *       "title 100%",
+             *       "author 95%",
+             *       "isbn"
+             *     ]
+             */
+            reasons: string[];
+            byIsbn: boolean;
+            /**
+             * @description Which of the book's ISBNs matched; one printed inside the book ranks highest
+             * @enum {string}
+             */
+            isbnSource?: "printed" | "metadata";
+        };
+        HardcoverMatchCounts: {
+            auto: number;
+            review: number;
+            none: number;
+            confirmed: number;
+            rejected: number;
+        };
+        HardcoverMatchRun: {
+            bookIds?: number[];
+            /** @description Every library book not matched yet */
+            all?: boolean;
+            /** @description Also redo matches the user confirmed or rejected (with bookIds) */
+            force?: boolean;
+        };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -535,6 +901,14 @@ export interface components {
         };
         /** @description event: resync. Missed events cannot be replayed; refetch everything shown. */
         ResyncEvent: Record<string, never>;
+        /** @description event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it. */
+        HardcoverEvent: {
+            /** @enum {string} */
+            what: "status" | "lists" | "userBooks" | "matches";
+            listIds?: number[];
+            /** @description Library books whose match changed (what = matches) */
+            bookIds?: number[];
+        };
     };
     responses: {
         /** @description Not found */
@@ -548,6 +922,15 @@ export interface components {
         };
         /** @description Invalid request */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No Hardcover token is set */
+        HardcoverNotConfigured: {
             headers: {
                 [name: string]: unknown;
             };
@@ -921,6 +1304,329 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    getHardcoverStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverStatus"];
+                };
+            };
+        };
+    };
+    setHardcoverToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description With or without the "Bearer " prefix */
+                    token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sync queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    deleteHardcoverToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Status after removing the token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverStatus"];
+                };
+            };
+        };
+    };
+    refreshHardcover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            409: components["responses"]["HardcoverNotConfigured"];
+        };
+    };
+    listHardcoverLists: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverList"][];
+                    };
+                };
+            };
+        };
+    };
+    getHardcoverList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                listId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverListDetail"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listHardcoverUserBooks: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["HardcoverReadingStatus"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, most recently changed first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverUserBook"][];
+                    };
+                };
+            };
+        };
+    };
+    getHardcoverBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                hardcoverBookId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverBook"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    searchHardcover: {
+        parameters: {
+            query: {
+                q: string;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, best first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverBook"][];
+                    };
+                };
+            };
+            409: components["responses"]["HardcoverNotConfigured"];
+            /** @description Hardcover failed or is rate limiting */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listHardcoverMatches: {
+        parameters: {
+            query?: {
+                /** @description Comma separated states; default `review` */
+                state?: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverMatch"][];
+                        counts: components["schemas"]["HardcoverMatchCounts"];
+                    };
+                };
+            };
+        };
+    };
+    runHardcoverMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HardcoverMatchRun"];
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            409: components["responses"]["HardcoverNotConfigured"];
+        };
+    };
+    getHardcoverMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverMatch"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    setHardcoverMatch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: int64 */
+                    hardcoverBookId: number | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HardcoverMatch"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
 }
