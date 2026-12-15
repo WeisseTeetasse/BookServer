@@ -461,6 +461,10 @@ func TestSyncEndToEnd(t *testing.T) {
 	if status != "read" || prog.Float64 != 1 || localDate(fin) != "2026-12-14" {
 		t.Fatalf("after read on Hardcover: %s %v %v", status, prog, fin)
 	}
+	f.drain(t)
+	if rd := f.remote(100).Reads[0]; rd.Pages == nil || *rd.Pages != 200 {
+		t.Fatalf("old progress pushed onto a read book: %+v", rd)
+	}
 	// Nothing left to push, and no echo.
 	calls := f.shelf.calls["BookServerUpdateUserBook"]
 	f.drain(t)

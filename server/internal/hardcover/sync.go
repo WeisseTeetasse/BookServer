@@ -42,6 +42,10 @@ const (
 	KindConflict = "hardcover.conflict"
 )
 
+// errReplan: values were taken over from Hardcover, which can change other
+// library fields (read sets progress to 100 %); plan the pushes again.
+var errReplan = errors.New("hardcover: compare again after taking over values")
+
 // errStaleCache: the cached Hardcover entry was out of date and has been
 // refreshed; compare again.
 var errStaleCache = errors.New("hardcover: cached entry was out of date")
@@ -388,11 +392,13 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 // syncBook compares one book and carries out the plan. allowPush false
 // applies pulls only (manual push mode); pending reports pushes left.
 func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
-	pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
-	if errors.Is(err, errStaleCache) {
+	for pass := 0; ; pass++ {
 		pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
+		if pass < 2 && (errors.Is(err, errStaleCache) || errors.Is(err, errReplan)) {
+			continue
+		}
+		return pending, err
 	}
-	return pending, err
 }
 
 func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
@@ -428,6 +434,16 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 		for i := range pulls {
 			base[pulls[i].Field] = pulls[i].To
 			pulls[i].Outcome = "done"
+		}
+		if len(pushes) > 0 {
+			// Record what was taken over, then plan the pushes against the
+			// library as it is now.
+			if err := s.saveBase(ctx, r, base); err != nil {
+				return false, err
+			}
+			s.writeLog(ctx, pulls)
+			s.publishLibrary([]int64{bookID})
+			return false, errReplan
 		}
 	}
 	// Skips are logged once per value, not on every comparison.
