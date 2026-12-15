@@ -27,6 +27,7 @@ import (
 	"bookserver/internal/covers"
 	"bookserver/internal/epub"
 	"bookserver/internal/htmlclean"
+	"bookserver/internal/isbnscan"
 	"bookserver/internal/jobs"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -275,6 +276,13 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 	}
 	defer book.Close()
 	md := cleanMetadata(book.Metadata, f.Name)
+	if md.ISBN == "" {
+		// No ISBN in the metadata: take the one printed on the copyright
+		// page (ebook edition first), if the book has one.
+		if isbns, err := isbnscan.Scan(src); err == nil && len(isbns) > 0 {
+			md.ISBN = isbns[0]
+		}
+	}
 
 	bookUUID := uuid.NewString()
 	var cover covers.Result

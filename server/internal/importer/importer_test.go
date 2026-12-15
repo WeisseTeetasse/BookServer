@@ -199,6 +199,25 @@ func TestDuplicates(t *testing.T) {
 	}
 }
 
+func TestPrintedISBNFallback(t *testing.T) {
+	e := setup(t)
+	data := epubtest.Make(epubtest.Book{
+		Title: "No Metadata ISBN", Authors: []string{"A. Writer"}, Language: "en",
+		Extra: "Copyright page. ISBN 978-0-441-17271-9 (ebook)",
+	})
+	r := e.importFiles(t, "", upload{"plain.epub", data})
+	if len(r.Imported) != 1 {
+		t.Fatalf("result: %+v", r)
+	}
+	b, err := e.st.RQ.GetBook(context.Background(), r.Imported[0].BookID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Isbn.String != "9780441172719" {
+		t.Fatalf("isbn: %q", b.Isbn.String)
+	}
+}
+
 func TestKepubUpload(t *testing.T) {
 	e := setup(t)
 	k := e.importFiles(t, "", upload{"Dune.kepub", dune("kobo")})
