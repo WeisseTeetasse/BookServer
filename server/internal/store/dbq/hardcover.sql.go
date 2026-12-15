@@ -39,6 +39,38 @@ func (q *Queries) AllBookIDs(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
+const bookFilePaths = `-- name: BookFilePaths :many
+SELECT format, path FROM book_files WHERE book_id = ? ORDER BY format
+`
+
+type BookFilePathsRow struct {
+	Format string
+	Path   string
+}
+
+func (q *Queries) BookFilePaths(ctx context.Context, bookID int64) ([]BookFilePathsRow, error) {
+	rows, err := q.db.QueryContext(ctx, bookFilePaths, bookID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BookFilePathsRow{}
+	for rows.Next() {
+		var i BookFilePathsRow
+		if err := rows.Scan(&i.Format, &i.Path); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const bookForMatching = `-- name: BookForMatching :one
 SELECT id, title, subtitle, isbn, published_date, hardcover_id FROM books WHERE id = ?
 `
@@ -668,6 +700,21 @@ type SetBookHardcoverIDParams struct {
 
 func (q *Queries) SetBookHardcoverID(ctx context.Context, arg SetBookHardcoverIDParams) error {
 	_, err := q.db.ExecContext(ctx, setBookHardcoverID, arg.HardcoverID, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setBookISBNIfEmpty = `-- name: SetBookISBNIfEmpty :exec
+UPDATE books SET isbn = ?, updated_at = ? WHERE id = ? AND (isbn IS NULL OR isbn = '')
+`
+
+type SetBookISBNIfEmptyParams struct {
+	Isbn      sql.NullString
+	UpdatedAt time.Time
+	ID        int64
+}
+
+func (q *Queries) SetBookISBNIfEmpty(ctx context.Context, arg SetBookISBNIfEmptyParams) error {
+	_, err := q.db.ExecContext(ctx, setBookISBNIfEmpty, arg.Isbn, arg.UpdatedAt, arg.ID)
 	return err
 }
 

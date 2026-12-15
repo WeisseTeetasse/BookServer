@@ -19,8 +19,20 @@ type LocalBook struct {
 	Title    string
 	Subtitle string
 	Authors  []string
-	ISBN     string
+	ISBN     string   // from the book's metadata
+	Printed  []string // ISBNs printed inside the book (copyright page), best first
 	Year     int
+}
+
+// ISBNs are all of the book's ISBNs as ISBN-13, metadata first.
+func (l LocalBook) ISBNs() []string {
+	var out []string
+	for _, s := range append([]string{l.ISBN}, l.Printed...) {
+		if n := NormalizeISBN(s); n != "" && !contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // Candidate is a scored Hardcover book for one library book.
@@ -352,10 +364,9 @@ func Score(local LocalBook, b Book, byISBN bool) Candidate {
 	title := TitleSimilarity(local.Title, local.Subtitle, b.Title, b.Subtitle)
 	author := AuthorSimilarity(local.Authors, b.Authors)
 
-	ours := NormalizeISBN(local.ISBN)
-	if !byISBN && ours != "" {
+	if ours := local.ISBNs(); !byISBN && len(ours) > 0 {
 		for _, x := range b.ISBNs {
-			if NormalizeISBN(x) == ours {
+			if contains(ours, NormalizeISBN(x)) {
 				byISBN = true
 				c.ByISBN = true
 				break

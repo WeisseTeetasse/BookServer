@@ -120,6 +120,12 @@ SELECT b.id FROM books b LEFT JOIN hc_matches m ON m.book_id = b.id
 WHERE m.book_id IS NULL AND b.hardcover_id IS NULL
 ORDER BY b.id;
 
+-- name: BookFilePaths :many
+SELECT format, path FROM book_files WHERE book_id = ? ORDER BY format;
+
+-- name: SetBookISBNIfEmpty :exec
+UPDATE books SET isbn = ?, updated_at = ? WHERE id = ? AND (isbn IS NULL OR isbn = '');
+
 -- name: AllBookIDs :many
 SELECT id FROM books ORDER BY id;
 

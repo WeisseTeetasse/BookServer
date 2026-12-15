@@ -1,6 +1,7 @@
 package hardcover
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -434,5 +435,44 @@ func TestSearchIsCached(t *testing.T) {
 	r3, err := f.svc.Search(ctx, "0547773749", 1)
 	if err != nil || len(r3) != 1 || r3[0].ID != 427401 {
 		t.Fatalf("isbn search: %v %+v", err, r3)
+	}
+}
+
+func TestPrintedISBNIsUsedAndStored(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.svc.Client.SetToken("good")
+	f.svc.DataDir = t.TempDir()
+
+	// No author and no ISBN in the metadata, but an ISBN on the copyright page.
+	f.addBook(t, 1, "A Wizard of Earthsea", "", "")
+	dir := filepath.Join(f.svc.DataDir, "books", "u1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.Create(filepath.Join(dir, "book.epub"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(file)
+	w, _ := zw.Create("OEBPS/copyright.xhtml")
+	io.WriteString(w, `<html><body><p>Copyright 1968</p><p>ISBN: 0-547-77374-9</p></body></html>`)
+	zw.Close()
+	file.Close()
+	_, err = f.st.W.Exec(`INSERT INTO book_files (book_id, format, path, size, sha256, created_at) VALUES (1, 'epub', 'books/u1/book.epub', 1, 'x', ?)`, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	j, _ := f.svc.EnqueueMatch(ctx, MatchParams{BookIDs: []int64{1}})
+	f.wait(t, j)
+	m, err := f.svc.Match(ctx, 1)
+	if err != nil || m.State != "auto" || *m.HCBookID != 427401 || !m.Candidates[0].ByISBN {
+		t.Fatalf("match: %v %+v", err, m)
+	}
+	var isbn string
+	_ = f.st.R.QueryRow(`SELECT isbn FROM books WHERE id = 1`).Scan(&isbn)
+	if isbn != "9780547773742" {
+		t.Fatalf("stored isbn %q", isbn)
 	}
 }

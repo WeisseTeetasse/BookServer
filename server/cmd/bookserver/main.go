@@ -91,6 +91,7 @@ func run(cfg config.Config) error {
 	jm.Register("demo", jobs.Demo)
 	// Feature packages register their job kinds here.
 	srv.Hardcover = hardcover.New(st, hardcover.NewClient(os.Getenv("BOOKSERVER_HARDCOVER_URL")), jm, broker)
+	srv.Hardcover.DataDir = paths.Root
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err
 	}

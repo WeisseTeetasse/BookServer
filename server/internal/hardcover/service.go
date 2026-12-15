@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"bookserver/internal/events"
+	"bookserver/internal/isbnscan"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -48,6 +50,10 @@ type Service struct {
 	Client *Client
 	Jobs   *jobs.Manager
 	Events *events.Broker
+
+	// DataDir is the data folder; book_files.path is relative to it. When
+	// set, matching also reads the ISBNs printed inside the EPUB.
+	DataDir string
 
 	// RefreshEvery is how often lists and statuses are refreshed in the
 	// background (default 30 min; every 6 h the refresh is a full one).
@@ -791,7 +797,32 @@ func (s *Service) localBook(ctx context.Context, id int64) (LocalBook, dbq.BookF
 	for _, a := range authors {
 		lb.Authors = append(lb.Authors, a.Name)
 	}
+	lb.Printed = s.printedISBNs(ctx, id)
 	return lb, row, nil
+}
+
+// printedISBNs reads the ISBNs printed in the book's EPUB (copyright page
+// and back matter). Errors only mean there is nothing to add.
+func (s *Service) printedISBNs(ctx context.Context, bookID int64) []string {
+	if s.DataDir == "" {
+		return nil
+	}
+	files, err := s.Store.RQ.BookFilePaths(ctx, bookID)
+	if err != nil {
+		return nil
+	}
+	for _, f := range files {
+		if f.Format != "epub" && f.Format != "kepub" {
+			continue
+		}
+		isbns, err := isbnscan.Scan(filepath.Join(s.DataDir, filepath.FromSlash(f.Path)))
+		if err != nil {
+			slog.Debug("hardcover: scan isbn", "book", bookID, "err", err)
+			continue
+		}
+		return isbns
+	}
+	return nil
 }
 
 // matchOne finds and scores candidates for one library book, stores them,
@@ -812,6 +843,19 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		return "", false, err
 	}
 	d := Decide(ranked)
+
+	// A book without an ISBN in its metadata gets the one printed inside,
+	// preferring the one that led to the match.
+	if !row.Isbn.Valid || row.Isbn.String == "" {
+		if isbn := chooseISBN(lb, ranked); isbn != "" {
+			if err := s.Store.WQ.SetBookISBNIfEmpty(ctx, dbq.SetBookISBNIfEmptyParams{
+				Isbn: sql.NullString{String: isbn, Valid: true}, UpdatedAt: now(), ID: id,
+			}); err != nil {
+				return "", false, err
+			}
+			defer s.publishLibrary([]int64{id})
+		}
+	}
 
 	// Keep the best five, with their details cached for the review screen.
 	if len(ranked) > 5 {
@@ -853,7 +897,11 @@ func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate
 	byISBN := map[int64]bool{}
 	method := "search"
 
-	if forms := ISBNForms(lb.ISBN); len(forms) > 0 {
+	var forms []string
+	for _, isbn := range lb.ISBNs() {
+		forms = append(forms, ISBNForms(isbn)...)
+	}
+	if len(forms) > 0 {
 		ids, err := s.Client.BookIDsByISBN(ctx, Background, forms)
 		if err != nil {
 			return nil, "", err
@@ -896,6 +944,22 @@ func (s *Service) findCandidates(ctx context.Context, lb LocalBook) ([]Candidate
 		}
 	}
 	return Rank(lb, pool, byISBN), method, nil
+}
+
+// chooseISBN picks the printed ISBN to store on a book: one found on the
+// matched Hardcover book's editions if possible, else the best printed one.
+func chooseISBN(lb LocalBook, ranked []Candidate) string {
+	if len(lb.Printed) == 0 {
+		return ""
+	}
+	if len(ranked) > 0 {
+		for _, x := range ranked[0].Book.ISBNs {
+			if n := NormalizeISBN(x); n != "" && contains(lb.Printed, n) {
+				return n
+			}
+		}
+	}
+	return lb.Printed[0]
 }
 
 // authorKeyString turns "Le Guin, Ursula K." into "Ursula K. Le Guin" for

@@ -39,12 +39,19 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
 
 ## Where the ISBN comes from
 
-Matching reads `books.isbn`. The import chunk fills it from the EPUB's OPF
-metadata (`dc:identifier`, e.g. `urn:isbn:…` or `opf:scheme="ISBN"`).
-Many EPUBs have none, or carry the print edition's or a wrong one, so the
-ISBN is only the first try: without it the title and author search runs, and
-an ISBN hit whose title and author do not fit goes to review instead of
-being linked.
+1. `books.isbn`, which the import chunk fills from the EPUB's OPF metadata
+   (`dc:identifier`, e.g. `urn:isbn:…` or `opf:scheme="ISBN"`).
+2. The ISBNs printed inside the book: `internal/isbnscan` reads the first 8
+   and last 4 documents of the EPUB's reading order (copyright page, back
+   matter) and returns checksum-valid ISBNs, those labelled as the ebook's
+   first. Matching looks all of them up. When the metadata had no ISBN, the
+   printed one (preferably the one that matched) is stored in `books.isbn`.
+   The import chunk can call `isbnscan.Scan` at import time too.
+
+Many EPUBs have no ISBN, or carry the print edition's or a wrong one, so the
+ISBN is only the first try: the title and author search runs as well, and an
+ISBN hit whose title and author do not fit goes to review instead of being
+linked.
 
 ## Limits (from Hardcover's response headers, 2026-12)
 
