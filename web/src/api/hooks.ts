@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type Job } from "./client";
+import { api, unwrap, type Job, type Pref, type ReadingStatus } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
 
@@ -45,6 +45,7 @@ export type BookListParams = {
   q?: string;
   sort?: "added" | "title" | "author" | "series" | "published";
   order?: "asc" | "desc";
+  status?: ReadingStatus;
   limit?: number;
 };
 
@@ -53,5 +54,39 @@ export function useBooks(params: BookListParams) {
     queryKey: keys.booksList(params),
     queryFn: async () => unwrap(await api.GET("/books", { params: { query: params } })),
     placeholderData: keepPreviousData,
+  });
+}
+
+// ---- UI preferences (opaque JSON the UI stores for itself, e.g. layouts) ----
+
+/**
+ * A stored preference, or null when it was never saved. Kept fresh by `prefs` events.
+ * `placeholder` (e.g. a copy from localStorage) is shown until the server answers.
+ */
+export function usePref<T>(key: string, placeholder?: T) {
+  return useQuery({
+    queryKey: keys.pref(key),
+    queryFn: async (): Promise<T | null> => {
+      const res = await api.GET("/prefs/{key}", { params: { path: { key } } });
+      if (res.response.status === 404) return null;
+      return unwrap(res).value as T;
+    },
+    staleTime: Infinity,
+    // `never`: TanStack cannot prove a generic T is not a function; a JSON value never is.
+    placeholderData: placeholder as never,
+  });
+}
+
+/** Saves a preference. The cache is updated at once (optimistic); the server confirms. */
+export function useSavePref<T>(key: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationKey: ["savePref", key],
+    mutationFn: async (value: T): Promise<Pref> =>
+      unwrap(await api.PUT("/prefs/{key}", { params: { path: { key } }, body: { value } })),
+    onMutate: async (value) => {
+      await qc.cancelQueries({ queryKey: keys.pref(key) });
+      qc.setQueryData(keys.pref(key), value);
+    },
   });
 }

@@ -1,0 +1,191 @@
+// The home layout: an ordered list of widgets with sizes in grid cells. The
+// board packs them in order (CSS grid, dense), so there are no x/y positions to
+// keep consistent across screen widths. Stored on the server as the UI
+// preference `web.home.layout` (PUT /api/prefs/web.home.layout); a copy in
+// localStorage paints the board instantly on reload.
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api/client";
+import { usePref, useSavePref } from "../api/hooks";
+import { widgetDefs } from "../widgets/registry";
+import type { WidgetOpts } from "../widgets/types";
+
+export const LAYOUT_KEY = "web.home.layout";
+const LOCAL_KEY = "bookserver:" + LAYOUT_KEY;
+
+export interface LayoutItem {
+  id: string;
+  type: string;
+  w: number;
+  h: number;
+  opts?: WidgetOpts;
+}
+
+export interface HomeLayout {
+  version: 1;
+  items: LayoutItem[];
+}
+
+export const COLS = 12;
+const MAX_H = 10;
+
+export const DEFAULT_LAYOUT: Omit<LayoutItem, "id">[] = [
+  { type: "recent", w: 8, h: 4 },
+  { type: "glance", w: 4, h: 2 },
+  { type: "activity", w: 4, h: 2 },
+  { type: "shelf", w: 12, h: 4, opts: { status: "want" } },
+];
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+export const newId = () => "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+export function limits(type: string) {
+  const s = widgetDefs[type]?.size ?? { w: 4, h: 3 };
+  return {
+    minW: s.minW ?? 2,
+    maxW: Math.min(s.maxW ?? COLS, COLS),
+    minH: s.minH ?? 2,
+    maxH: Math.min(s.maxH ?? MAX_H, MAX_H),
+  };
+}
+
+export function fitSize(type: string, w: number, h: number) {
+  const l = limits(type);
+  return { w: clamp(Math.round(w), l.minW, l.maxW), h: clamp(Math.round(h), l.minH, l.maxH) };
+}
+
+export function makeItem(type: string, extra?: Partial<LayoutItem>): LayoutItem {
+  const d = widgetDefs[type];
+  const size = fitSize(type, extra?.w ?? d.size.w, extra?.h ?? d.size.h);
+  return { id: extra?.id ?? newId(), type, ...size, opts: { ...extra?.opts } };
+}
+
+/** Drops widgets this UI does not know, fixes sizes, duplicate ids and duplicate single-use widgets. */
+export function normalize(list: unknown): LayoutItem[] {
+  if (!Array.isArray(list)) return [];
+  const seenIds = new Set<string>();
+  const seenTypes = new Set<string>();
+  const out: LayoutItem[] = [];
+  for (const raw of list) {
+    if (!raw || typeof raw !== "object") continue;
+    const x = raw as Partial<LayoutItem>;
+    const d = typeof x.type === "string" ? widgetDefs[x.type] : undefined;
+    if (!d) continue;
+    if (!d.multi && seenTypes.has(d.type)) continue;
+    let id = typeof x.id === "string" && x.id ? x.id : newId();
+    if (seenIds.has(id)) id = newId();
+    seenIds.add(id);
+    seenTypes.add(d.type);
+    out.push(makeItem(d.type, { id, w: Number(x.w) || undefined, h: Number(x.h) || undefined, opts: x.opts }));
+  }
+  return out;
+}
+
+export const defaultItems = () => normalize(DEFAULT_LAYOUT);
+
+function readLocal(): HomeLayout | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(LOCAL_KEY) ?? "null");
+    return v && Array.isArray(v.items) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const same = (a: LayoutItem[], b: LayoutItem[]) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * The board's working copy of the layout.
+ * - `set(next)` changes it on screen; `set(next, true)` also saves (debounced).
+ * - Server changes (another tab or UI) are taken over unless local edits are still unsaved.
+ */
+export function useHomeLayout() {
+  const [local] = useState(readLocal);
+  const pref = usePref<HomeLayout>(LAYOUT_KEY, local);
+  const save = useSavePref<HomeLayout>(LAYOUT_KEY);
+  const [items, setItems] = useState<LayoutItem[] | null>(null);
+
+  const latest = useRef<LayoutItem[] | null>(null);
+  const dirty = useRef(false); // local changes the server has not confirmed yet
+  const timer = useRef<number | undefined>(undefined);
+
+  // Take over what the server (or the local copy, while it loads) has.
+  const remote = pref.data;
+  useEffect(() => {
+    if (remote === undefined || dirty.current) return;
+    const next = remote === null ? defaultItems() : normalize(remote.items);
+    if (!latest.current || !same(latest.current, next)) {
+      latest.current = next;
+      setItems(next);
+    }
+  }, [remote]);
+
+  // Server unreachable and nothing cached: start from the defaults rather than an empty page.
+  useEffect(() => {
+    if (pref.isError && !latest.current) {
+      latest.current = defaultItems();
+      setItems(latest.current);
+    }
+  }, [pref.isError]);
+
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    const value = latest.current;
+    if (!value) return;
+    save.mutate(
+      { version: 1, items: value },
+      {
+        onSettled: (_d, err) => {
+          if (!err && latest.current === value && timer.current === undefined) dirty.current = false;
+        },
+      },
+    );
+  }, [save]);
+
+  const set = useCallback(
+    (next: LayoutItem[], persist = false) => {
+      latest.current = next;
+      dirty.current = true;
+      setItems(next);
+      if (persist) {
+        try {
+          localStorage.setItem(LOCAL_KEY, JSON.stringify({ version: 1, items: next }));
+        } catch {
+          /* storage full or disabled: the server copy is what counts */
+        }
+        window.clearTimeout(timer.current);
+        timer.current = window.setTimeout(flush, 300);
+      }
+    },
+    [flush],
+  );
+
+  // Leaving the page with a save still waiting: send it anyway.
+  useEffect(() => {
+    const onHide = () => {
+      if (timer.current === undefined || !latest.current) return;
+      window.clearTimeout(timer.current);
+      timer.current = undefined;
+      void api.PUT("/prefs/{key}", {
+        params: { path: { key: LAYOUT_KEY } },
+        body: { value: { version: 1, items: latest.current } },
+        keepalive: true,
+      });
+    };
+    window.addEventListener("pagehide", onHide);
+    return () => {
+      window.removeEventListener("pagehide", onHide);
+      onHide(); // navigating away inside the app
+    };
+  }, []);
+
+  const reset = useCallback(() => set(defaultItems(), true), [set]);
+
+  return useMemo(
+    () => ({ items, set, reset }),
+    [items, set, reset],
+  );
+}
+
+export type HomeLayoutApi = ReturnType<typeof useHomeLayout>;

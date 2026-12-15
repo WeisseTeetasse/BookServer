@@ -1,0 +1,84 @@
+// Small line-icon set (24×24, stroke = currentColor). Add a name here to use it anywhere.
+const P = {
+  home: <path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z" />,
+  books: (
+    <>
+      <rect x="3" y="3" width="5" height="18" rx="1.5" />
+      <rect x="10" y="3" width="5" height="18" rx="1.5" />
+      <path d="M18 5l3 15" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  x: <path d="M6 6l12 12M18 6L6 18" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  right: <path d="M9 5l7 7-7 7" />,
+  arrow: <path d="M4 12h16M14 6l6 6-6 6" />,
+  open: (
+    <>
+      <path d="M12 6.5C10 5 7 4.5 3 5v13c4-.5 7 0 9 1.5 2-1.5 5-2 9-1.5V5c-4-.5-7 0-9 1.5z" />
+      <path d="M12 6.5v13" />
+    </>
+  ),
+  trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
+  layers: (
+    <>
+      <path d="M12 3l9 5-9 5-9-5z" />
+      <path d="M3 13l9 5 9-5" />
+    </>
+  ),
+  grip: (
+    <>
+      {[6, 12, 18].map((y) => (
+        <g key={y} fill="currentColor" stroke="none">
+          <circle cx="9" cy={y} r="1.4" />
+          <circle cx="15" cy={y} r="1.4" />
+        </g>
+      ))}
+    </>
+  ),
+  gear: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.9 2.9l-.1-.1a1.7 1.7 0 0 0-2.8 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.8-1.2l-.1.1a2 2 0 1 1-2.9-2.9l.1-.1a1.7 1.7 0 0 0-1.2-2.8H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.8l-.1-.1a2 2 0 1 1 2.9-2.9l.1.1a1.7 1.7 0 0 0 2.8-1.2V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.8 1.2l.1-.1a2 2 0 1 1 2.9 2.9l-.1.1a1.7 1.7 0 0 0 1.2 2.8h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+    </>
+  ),
+  layout: (
+    <>
+      <rect x="3" y="3.5" width="18" height="17" rx="2.5" />
+      <path d="M3 9.5h18M9.5 9.5v11" />
+    </>
+  ),
+  resize: <path d="M20 12v8h-8M20 20L9 9" />,
+  chart: <path d="M4 20V10M10 20V4M16 20v-7M21 20H3" />,
+  bolt: <path d="M13 3L5 13.5h6L10 21l8-10.5h-6z" />,
+  sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />,
+  shelf: (
+    <>
+      <path d="M3 20h18" />
+      <rect x="4.5" y="6" width="4" height="14" rx="1" />
+      <rect x="10" y="3.5" width="4" height="16.5" rx="1" />
+      <path d="M16 8.5l3.6-1 3 12" />
+    </>
+  ),
+} as const;
+
+export type IconName = keyof typeof P;
+
+export function Icon({ name, size = 18, stroke = 1.9, className }: { name: IconName; size?: number; stroke?: number; className?: string }) {
+  return (
+    <svg
+      className={`ic ${className ?? ""}`}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={stroke}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {P[name]}
+    </svg>
+  );
+}

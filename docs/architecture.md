@@ -78,6 +78,9 @@ then `scripts/gen.sh`.
 invalidates the cache. No business rules in the UI: if a screen needs a
 computed value, the API provides it.
 
+**Home widgets.** The widget board, its layout storage and how to add a
+widget are described in [widgets.md](widgets.md).
+
 ## Working in parallel (Phase 1+)
 
 Each chunk is a branch in its own worktree inside the BookServer folder:
