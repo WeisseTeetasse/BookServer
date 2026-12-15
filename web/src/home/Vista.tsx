@@ -1,13 +1,14 @@
 // The top of the home page: a landscape tinted by the book you are reading,
 // with that book standing on its shore. Without a current book it shows a
 // greeting. Pure presentation; the data comes from GET /books?status=reading.
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
-import { useBooks } from "../api/hooks";
+import { useBooks, usePref, useSavePref } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { BookCover, bookHref, coverSrc } from "../widgets/shared";
 import { sceneColors, type SceneColors } from "./sceneColors";
+import "./home.css";
 
 const W = 3600;
 const H = 620;
@@ -106,14 +107,25 @@ function greeting() {
 
 const authors = (b: BookSummary) => b.authors.map((a) => a.name).join(", ");
 
-export function Vista({ actions }: { actions: ReactNode }) {
-  const reading = useBooks({ status: "reading", sort: "added", order: "desc", limit: 6 });
+const FEATURED_KEY = "web.home.featured";
+
+/**
+ * The books being read, with the one shown big first. Which one that is can be
+ * chosen ("feature" it); the choice is remembered as a UI preference.
+ */
+export function useFeaturedBook() {
+  const reading = useBooks({ status: "reading", sort: "added", order: "desc", limit: 7 });
+  const featured = usePref<number>(FEATURED_KEY);
+  const save = useSavePref<number>(FEATURED_KEY);
   const books = reading.data?.items ?? [];
-  const book = books[0];
-  const others = books.slice(1);
-  const pct = book?.progress != null ? Math.round(book.progress * 100) : undefined;
+  const book = books.find((b) => b.id === featured.data) ?? books[0];
+  const others = books.filter((b) => b !== book).slice(0, 5);
+  return { book, others, isPending: reading.isPending, feature: (id: number) => save.mutate(id) };
+}
+
+/** Scene colours for a book, and whether changes should fade (not on first paint). */
+function useScene(book?: BookSummary) {
   const colors = useMemo(() => sceneColors(book?.coverPalette, book?.coverColor), [book?.coverPalette, book?.coverColor]);
-  // Fade to a new book's colours, but paint the first book without a fade.
   const [fade, setFade] = useState(false);
   const hasBook = !!book;
   useEffect(() => {
@@ -121,6 +133,24 @@ export function Vista({ actions }: { actions: ReactNode }) {
     const t = window.setTimeout(() => setFade(true), 100);
     return () => window.clearTimeout(t);
   }, [hasBook, fade]);
+  return { colors, fade };
+}
+
+/** Just the picture, for the band behind the top bar on other pages. */
+export function Landscape() {
+  const { book } = useFeaturedBook();
+  const { colors, fade } = useScene(book);
+  return (
+    <div className={`vista-art ${fade ? "fade" : ""}`}>
+      <Panorama colors={colors} progress={book?.progress ?? 0.5} seed={book ? book.id * 1.7 : 2.4} />
+    </div>
+  );
+}
+
+export function Vista() {
+  const { book, others, isPending, feature } = useFeaturedBook();
+  const { colors, fade } = useScene(book);
+  const pct = book?.progress != null ? Math.round(book.progress * 100) : undefined;
   const date = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
 
   return (
@@ -128,7 +158,6 @@ export function Vista({ actions }: { actions: ReactNode }) {
       <div className={`vista-art ${fade ? "fade" : ""}`}>
         <Panorama colors={colors} progress={book?.progress ?? 0.5} seed={book ? book.id * 1.7 : 2.4} />
       </div>
-      <div className="vista-actions">{actions}</div>
       <div className="vista-hero">
         {book ? (
           <>
@@ -159,12 +188,16 @@ export function Vista({ actions }: { actions: ReactNode }) {
               </div>
             </div>
             {others.length > 0 && (
-              <div className="hero-also">
+              <div className="hero-also glass">
                 <span>Also reading</span>
                 {others.map((b) => (
-                  <Link key={b.id} to={bookHref(b.id)} title={`${b.title} · ${authors(b)}`}>
+                  <button
+                    key={b.id}
+                    onClick={() => feature(b.id)}
+                    title={`${b.title} · ${authors(b)}${b.progress != null ? `, ${Math.round(b.progress * 100)}%` : ""}. Click to show it here.`}
+                  >
                     <BookCover book={b} />
-                  </Link>
+                  </button>
                 ))}
               </div>
             )}
@@ -173,7 +206,7 @@ export function Vista({ actions }: { actions: ReactNode }) {
           <div className="hero-text">
             <div className="kick">{date}</div>
             <h1>{greeting()}.</h1>
-            <p className="by">{reading.isPending ? " " : "Nothing on the go right now."}</p>
+            <p className="by">{isPending ? "\u00a0" : "Nothing on the go right now."}</p>
           </div>
         )}
       </div>
