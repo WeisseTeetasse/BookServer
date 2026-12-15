@@ -1,0 +1,654 @@
+package hardcover
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"bookserver/internal/config"
+	"bookserver/internal/covers"
+	"bookserver/internal/htmlclean"
+	"bookserver/internal/importer"
+	"bookserver/internal/jobs"
+	"bookserver/internal/store/dbq"
+)
+
+// Metadata from Hardcover. A linked book shows the details of its Hardcover
+// book (title, authors, series, description, cover, …), as the settings
+// say per field. The book file's own details are kept in book_metadata, so
+// a book can go back to them: when it is unlinked, when the user asks for
+// the file's details, or when a field's setting changes. The book file is
+// never changed.
+
+// KindApply is the job that applies (or takes back) Hardcover's details.
+const KindApply = "hardcover.metadata"
+
+const keyMetadata = "hardcover.metadata"
+
+// FieldMode says how one detail is chosen.
+type FieldMode string
+
+const (
+	Replace FieldMode = "replace" // Hardcover's value when it has one
+	Fill    FieldMode = "fill"    // Hardcover's only when the file has none
+	Off     FieldMode = "off"     // always the file's
+)
+
+// MetadataSettings say, per detail, where a linked book's value comes from.
+type MetadataSettings struct {
+	Title       FieldMode `json:"title"`
+	Subtitle    FieldMode `json:"subtitle"`
+	Authors     FieldMode `json:"authors"`
+	Series      FieldMode `json:"series"`
+	Description FieldMode `json:"description"`
+	Cover       FieldMode `json:"cover"`
+	Pages       FieldMode `json:"pages"`
+	Published   FieldMode `json:"published"`
+}
+
+// DefaultMetadataSettings: Hardcover's details win (owner, 2026-12-15:
+// metadata comes from Hardcover).
+func DefaultMetadataSettings() MetadataSettings {
+	return MetadataSettings{Replace, Replace, Replace, Replace, Replace, Replace, Replace, Replace}
+}
+
+func (m *MetadataSettings) fields() []*FieldMode {
+	return []*FieldMode{&m.Title, &m.Subtitle, &m.Authors, &m.Series, &m.Description, &m.Cover, &m.Pages, &m.Published}
+}
+
+// Valid reports whether every field has a known mode.
+func (m MetadataSettings) Valid() bool {
+	for _, f := range m.fields() {
+		if *f != Replace && *f != Fill && *f != Off {
+			return false
+		}
+	}
+	return true
+}
+
+// MetadataSettings returns the stored settings (defaults for missing fields).
+func (s *Service) MetadataSettings(ctx context.Context) MetadataSettings {
+	out := DefaultMetadataSettings()
+	if v, err := s.setting(ctx, keyMetadata); err == nil && v != "" {
+		var stored MetadataSettings
+		if json.Unmarshal([]byte(v), &stored) == nil {
+			def := DefaultMetadataSettings()
+			for i, f := range stored.fields() {
+				if *f == "" {
+					*f = *def.fields()[i]
+				}
+			}
+			if stored.Valid() {
+				out = stored
+			}
+		}
+	}
+	return out
+}
+
+// SetMetadataSettings stores the settings and re-applies them to every
+// linked book. The job is nil when nothing needs doing.
+func (s *Service) SetMetadataSettings(ctx context.Context, m MetadataSettings) (*dbq.Job, error) {
+	if !m.Valid() {
+		return nil, fmt.Errorf("%w: unknown field mode", ErrBadSettings)
+	}
+	old := s.MetadataSettings(ctx)
+	js, _ := json.Marshal(m)
+	if err := s.putSetting(ctx, keyMetadata, string(js)); err != nil {
+		return nil, err
+	}
+	if old == m {
+		return nil, nil
+	}
+	j, err := s.EnqueueApply(ctx, ApplyParams{All: true, Force: true})
+	return &j, err
+}
+
+var ErrBadSettings = errors.New("bad settings")
+
+// SetMetadataSource makes a book show Hardcover's details ("hardcover") or
+// keep the file's ("file"), and starts the job that does it.
+func (s *Service) SetMetadataSource(ctx context.Context, bookID int64, source string) (dbq.Job, error) {
+	if source != "file" && source != "hardcover" {
+		return dbq.Job{}, fmt.Errorf("%w: source %q", ErrBadSettings, source)
+	}
+	b, err := s.Store.RQ.BookForMetadata(ctx, bookID)
+	if err != nil {
+		return dbq.Job{}, err
+	}
+	n, err := s.Store.WQ.SetBookMetadataSource(ctx, dbq.SetBookMetadataSourceParams{Source: source, BookID: bookID})
+	if err != nil {
+		return dbq.Job{}, err
+	}
+	if n == 0 && source == "file" {
+		// Nothing was ever applied: remember the choice so it never is.
+		fv, err := s.snapshot(ctx, b)
+		if err != nil {
+			return dbq.Job{}, err
+		}
+		js, _ := json.Marshal(fv)
+		if err := s.Store.WQ.UpsertBookMetadata(ctx, dbq.UpsertBookMetadataParams{
+			BookID: bookID, Source: "file", FileValues: string(js), FileCover: 0, AppliedAt: now(),
+		}); err != nil {
+			return dbq.Job{}, err
+		}
+	}
+	s.publishLibrary([]int64{bookID})
+	return s.EnqueueApply(ctx, ApplyParams{BookIDs: []int64{bookID}, Force: true})
+}
+
+// MetadataSource is "hardcover" when a book shows Hardcover's details.
+func (s *Service) MetadataSource(ctx context.Context, bookID int64) string {
+	m, err := s.Store.RQ.GetBookMetadata(ctx, bookID)
+	if err == nil && m.HcBookID.Valid {
+		return "hardcover"
+	}
+	return "file"
+}
+
+// ApplyParams select the books an apply job looks at.
+type ApplyParams struct {
+	BookIDs []int64 `json:"bookIds,omitempty"`
+	All     bool    `json:"all,omitempty"`   // every book that is linked or shows Hardcover's details
+	Force   bool    `json:"force,omitempty"` // apply again even when already applied
+}
+
+// EnqueueApply starts applying Hardcover's details.
+func (s *Service) EnqueueApply(ctx context.Context, p ApplyParams) (dbq.Job, error) {
+	if len(p.BookIDs) == 0 && !p.All {
+		return dbq.Job{}, errors.New("give bookIds or all")
+	}
+	if p.All {
+		if j, ok := s.activeJob(ctx, KindApply, func(raw json.RawMessage) bool {
+			var q ApplyParams
+			return json.Unmarshal(raw, &q) == nil && q.All && (q.Force || !p.Force)
+		}); ok && j.Status == "queued" {
+			return j, nil
+		}
+	}
+	title := "Apply Hardcover details"
+	if n := len(p.BookIDs); n == 1 {
+		title = "Update a book's details"
+	} else if n > 1 {
+		title = fmt.Sprintf("Apply Hardcover details to %d books", n)
+	}
+	return s.Jobs.Enqueue(ctx, KindApply, title, p)
+}
+
+// enqueueApplyQuietly is EnqueueApply for background callers.
+func (s *Service) enqueueApplyQuietly(ctx context.Context, ids []int64) {
+	if len(ids) == 0 || s.Jobs == nil {
+		return
+	}
+	if _, err := s.EnqueueApply(ctx, ApplyParams{BookIDs: ids}); err != nil && ctx.Err() == nil {
+		slog.Warn("hardcover: queue metadata", "err", err)
+	}
+}
+
+type applyResult struct {
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	Failed    int `json:"failed"`
+}
+
+func (s *Service) runApply(ctx context.Context, r *jobs.Run) (any, error) {
+	var p ApplyParams
+	if err := r.Decode(&p); err != nil {
+		return nil, err
+	}
+	ids := p.BookIDs
+	if p.All {
+		var err error
+		if p.Force {
+			ids, err = s.Store.RQ.LinkedBookIDs(ctx)
+			if err == nil {
+				var more []int64
+				more, err = s.Store.RQ.BooksNeedingMetadata(ctx)
+				ids = mergeIDs(ids, more)
+			}
+		} else {
+			ids, err = s.Store.RQ.BooksNeedingMetadata(ctx)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	set := s.MetadataSettings(ctx)
+	var res applyResult
+	var changed []int64
+	flush := func() {
+		s.publishLibrary(changed)
+		changed = nil
+	}
+	defer flush()
+
+	// Fetch fresh details for the Hardcover books involved, 100 per request.
+	const chunk = 100
+	for start := 0; start < len(ids); start += chunk {
+		part := ids[start:min(start+chunk, len(ids))]
+		s.refreshDetails(ctx, part)
+		for i, id := range part {
+			if err := ctx.Err(); err != nil {
+				return res, err
+			}
+			n := start + i
+			r.Progress(float64(n)/float64(max(len(ids), 1)), fmt.Sprintf("Book %d of %d", n+1, len(ids)))
+			did, err := s.applyOne(ctx, id, set, p.Force)
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				res.Unchanged++ // deleted meanwhile
+			case err != nil:
+				if ctx.Err() != nil {
+					return res, ctx.Err()
+				}
+				slog.Warn("hardcover: apply metadata", "book", id, "err", err)
+				res.Failed++
+			case did:
+				res.Updated++
+				changed = append(changed, id)
+				if len(changed) >= 20 {
+					flush()
+				}
+			default:
+				res.Unchanged++
+			}
+		}
+	}
+	msg := fmt.Sprintf("%d updated", res.Updated)
+	if res.Failed > 0 {
+		msg += fmt.Sprintf(", %d failed", res.Failed)
+	}
+	r.Progress(1, msg)
+	return res, nil
+}
+
+// refreshDetails fetches the full details of the Hardcover books linked to
+// these library books (one request for up to 100). What search results
+// left in the cache can be incomplete (no page count, a shorter
+// description). Without a token the cache is used as it is.
+func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) {
+	if s.Client == nil || !s.Client.HasToken() {
+		return
+	}
+	var want []int64
+	for _, id := range bookIDs {
+		b, err := s.Store.RQ.BookForMetadata(ctx, id)
+		if err == nil && b.HardcoverID.Valid && !slices.Contains(want, b.HardcoverID.Int64) {
+			want = append(want, b.HardcoverID.Int64)
+		}
+	}
+	if len(want) == 0 {
+		return
+	}
+	books, err := s.Client.Books(ctx, Background, want)
+	if err != nil {
+		slog.Warn("hardcover: fetch details for metadata", "err", err)
+		return
+	}
+	if err := s.saveBooks(ctx, books); err != nil {
+		slog.Warn("hardcover: save details", "err", err)
+	}
+}
+
+// fileValues are a book's details as its file had them.
+type fileValues struct {
+	Title       string   `json:"title"`
+	SortTitle   string   `json:"sortTitle"`
+	Subtitle    string   `json:"subtitle,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Published   string   `json:"published,omitempty"`
+	Pages       int64    `json:"pages,omitempty"`
+	Authors     []string `json:"authors"`
+	Series      string   `json:"series,omitempty"`
+	SeriesIndex *float64 `json:"seriesIndex,omitempty"`
+	HadCover    bool     `json:"hadCover"`
+}
+
+func (s *Service) snapshot(ctx context.Context, b dbq.BookForMetadataRow) (fileValues, error) {
+	fv := fileValues{
+		Title: b.Title, SortTitle: b.SortTitle, Subtitle: b.Subtitle.String, Description: b.Description.String,
+		Published: b.PublishedDate.String, Pages: b.PageCount.Int64, HadCover: b.CoverVersion > 0,
+		SeriesIndex: floatP(b.SeriesIndex), Authors: []string{},
+	}
+	if b.SeriesID.Valid {
+		name, err := s.Store.RQ.SeriesName(ctx, b.SeriesID.Int64)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fv, err
+		}
+		fv.Series = name
+	}
+	authors, err := s.Store.RQ.AuthorsForBooks(ctx, []int64{b.ID})
+	if err != nil {
+		return fv, err
+	}
+	for _, a := range authors {
+		fv.Authors = append(fv.Authors, a.Name)
+	}
+	return fv, nil
+}
+
+// details are what a book shows.
+type details struct {
+	fileValues
+	cover string // "file", "hardcover"
+}
+
+// merge picks each detail from the file or from Hardcover.
+func merge(fv fileValues, hc Book, set MetadataSettings) details {
+	d := details{fileValues: fv, cover: "file"}
+	pick := func(mode FieldMode, fileEmpty, hcEmpty bool) bool {
+		switch mode {
+		case Replace:
+			return !hcEmpty
+		case Fill:
+			return fileEmpty && !hcEmpty
+		}
+		return false
+	}
+	if pick(set.Title, strings.TrimSpace(fv.Title) == "", strings.TrimSpace(hc.Title) == "") {
+		d.Title, d.SortTitle = hc.Title, "" // worked out with the language when written
+	}
+	if pick(set.Subtitle, fv.Subtitle == "", hc.Subtitle == "") {
+		d.Subtitle = hc.Subtitle
+	}
+	if pick(set.Authors, len(fv.Authors) == 0, len(hc.Authors) == 0) {
+		d.Authors = hc.Authors
+	}
+	if pick(set.Series, fv.Series == "", hc.SeriesName == "") {
+		d.Series, d.SeriesIndex = hc.SeriesName, hc.SeriesPosition
+	}
+	if desc := htmlclean.Clean(hc.Description); pick(set.Description, fv.Description == "", desc == "") {
+		d.Description = desc
+	}
+	if pick(set.Pages, fv.Pages == 0, hc.Pages <= 0) {
+		d.Pages = int64(hc.Pages)
+	}
+	if hc.ReleaseYear > 0 {
+		year := fmt.Sprintf("%04d", hc.ReleaseYear)
+		if pick(set.Published, fv.Published == "", false) && !strings.HasPrefix(fv.Published, year) {
+			d.Published = year // a fuller date of the same year from the file stays
+		}
+	}
+	if pick(set.Cover, !fv.HadCover, hc.ImageURL == "") {
+		d.cover = "hardcover"
+	}
+	return d
+}
+
+// applyOne brings one book in line with its link, source and the settings.
+// It reports whether anything changed.
+func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, force bool) (bool, error) {
+	b, err := s.Store.RQ.BookForMetadata(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	meta, err := s.Store.RQ.GetBookMetadata(ctx, id)
+	hasMeta := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	var fv fileValues
+	if hasMeta {
+		if err := json.Unmarshal([]byte(meta.FileValues), &fv); err != nil {
+			return false, fmt.Errorf("stored file details: %w", err)
+		}
+	} else if fv, err = s.snapshot(ctx, b); err != nil {
+		return false, err
+	}
+
+	useHC := b.HardcoverID.Valid && !(hasMeta && meta.Source == "file")
+	if !useHC {
+		if !hasMeta || !meta.HcBookID.Valid {
+			return false, nil // shows the file's details already
+		}
+		if err := s.write(ctx, b, meta, details{fileValues: fv, cover: "file"}, false); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	hcID := b.HardcoverID.Int64
+	if hasMeta && meta.HcBookID.Valid && meta.HcBookID.Int64 == hcID && !force {
+		return false, nil
+	}
+	row, err := s.Store.RQ.GetHCBook(ctx, hcID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("hardcover book %d not cached yet", hcID)
+	}
+	if err != nil {
+		return false, err
+	}
+	if !hasMeta {
+		js, _ := json.Marshal(fv)
+		meta = dbq.BookMetadatum{BookID: id, Source: "hardcover", FileValues: string(js)}
+	}
+	if err := s.write(ctx, b, meta, merge(fv, bookFromRow(row), set), true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// write stores the chosen details (and cover) of a book.
+func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.BookMetadatum, d details, fromHC bool) error {
+	paths := s.paths()
+	t := now()
+
+	// Cover first: files outside the database, then the version bump below.
+	var newColor *string
+	switch {
+	case d.cover == "hardcover" && paths != nil:
+		hc, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64)
+		if err != nil {
+			return err
+		}
+		if meta.HcCover == 1 && meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID {
+			break // already showing this cover
+		}
+		data, err := s.download(ctx, hc.ImageUrl.String)
+		if err != nil {
+			slog.Warn("hardcover: cover", "book", b.ID, "err", err)
+			break // keep whatever is shown
+		}
+		if d.HadCover && !betterCover(paths, b.Uuid, meta.FileCover == 1, data) {
+			break
+		}
+		if d.HadCover && meta.FileCover == 0 {
+			if err := copyFile(paths.CoverPath(b.Uuid, "full"), paths.CoverPath(b.Uuid, "file")); err != nil {
+				return fmt.Errorf("keep the file's cover: %w", err)
+			}
+			meta.FileCover = 1
+		}
+		res, err := covers.Save(*paths, b.Uuid, data)
+		if err != nil {
+			slog.Warn("hardcover: cover", "book", b.ID, "err", err)
+			break
+		}
+		newColor, meta.HcCover = &res.Color, 1
+	case meta.HcCover == 1 && paths != nil:
+		// Back to the file's cover (or none).
+		if meta.FileCover == 1 {
+			data, err := os.ReadFile(paths.CoverPath(b.Uuid, "file"))
+			if err != nil {
+				return err
+			}
+			res, err := covers.Save(*paths, b.Uuid, data)
+			if err != nil {
+				return err
+			}
+			newColor = &res.Color
+		} else {
+			os.Remove(paths.CoverPath(b.Uuid, "full"))
+			os.Remove(paths.CoverPath(b.Uuid, "thumb"))
+			empty := ""
+			newColor = &empty
+		}
+		meta.HcCover = 0
+	}
+
+	meta.HcBookID = sql.NullInt64{}
+	if fromHC {
+		meta.HcBookID = b.HardcoverID
+	}
+	meta.AppliedAt = t
+	unlinked := !fromHC && meta.Source == "hardcover"
+	err := s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		var seriesID sql.NullInt64
+		if d.Series != "" {
+			sid, err := q.UpsertSeries(ctx, dbq.UpsertSeriesParams{Name: d.Series, SortName: importer.SortTitle(d.Series, b.Language.String)})
+			if err != nil {
+				return err
+			}
+			seriesID = sql.NullInt64{Int64: sid, Valid: true}
+		}
+		sortTitle := d.SortTitle
+		if sortTitle == "" {
+			sortTitle = importer.SortTitle(d.Title, b.Language.String)
+		}
+		if err := q.UpdateBookDetails(ctx, dbq.UpdateBookDetailsParams{
+			Title: d.Title, SortTitle: sortTitle, Subtitle: nullStr(d.Subtitle), Description: nullStr(d.Description),
+			PublishedDate: nullStr(d.Published), PageCount: sql.NullInt64{Int64: d.Pages, Valid: d.Pages > 0},
+			SeriesID: seriesID, SeriesIndex: nullFloat(d.SeriesIndex), UpdatedAt: t, ID: b.ID,
+		}); err != nil {
+			return err
+		}
+		if err := q.ClearBookAuthors(ctx, b.ID); err != nil {
+			return err
+		}
+		for i, name := range d.Authors {
+			aid, err := q.UpsertAuthor(ctx, dbq.UpsertAuthorParams{Name: name, SortName: importer.AuthorSort(name)})
+			if err != nil {
+				return err
+			}
+			if err := q.AddBookAuthor(ctx, dbq.AddBookAuthorParams{BookID: b.ID, AuthorID: aid, Position: int64(i)}); err != nil {
+				return err
+			}
+		}
+		if newColor != nil {
+			if *newColor == "" {
+				if err := q.RemoveBookCover(ctx, dbq.RemoveBookCoverParams{UpdatedAt: t, ID: b.ID}); err != nil {
+					return err
+				}
+			} else if err := q.SetBookCover(ctx, dbq.SetBookCoverParams{CoverColor: nullStr(*newColor), UpdatedAt: t, ID: b.ID}); err != nil {
+				return err
+			}
+		}
+		if unlinked {
+			// Back to plain, as if nothing was ever applied.
+			if err := q.DeleteBookMetadata(ctx, b.ID); err != nil {
+				return err
+			}
+		} else if err := q.UpsertBookMetadata(ctx, dbq.UpsertBookMetadataParams{
+			BookID: b.ID, Source: meta.Source, HcBookID: meta.HcBookID, FileValues: meta.FileValues,
+			FileCover: meta.FileCover, HcCover: meta.HcCover, AppliedAt: t,
+		}); err != nil {
+			return err
+		}
+		if err := q.PruneAuthors(ctx); err != nil {
+			return err
+		}
+		return q.PruneSeries(ctx)
+	})
+	if err == nil && unlinked && meta.FileCover == 1 && paths != nil {
+		os.Remove(paths.CoverPath(b.Uuid, "file")) // full.jpg is the file's cover again
+	}
+	return err
+}
+
+func (s *Service) paths() *config.Paths {
+	if s.DataDir == "" {
+		return nil
+	}
+	p := config.NewPaths(s.DataDir)
+	return &p
+}
+
+// coverHTTP downloads cover images (Hardcover's CDN, not its API).
+var coverHTTP = &http.Client{Timeout: 45 * time.Second}
+
+const maxCoverBytes = 25 << 20
+
+func (s *Service) download(ctx context.Context, url string) ([]byte, error) {
+	if url == "" {
+		return nil, errors.New("no image")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "BookServer")
+	resp, err := coverHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("cover: %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxCoverBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxCoverBytes {
+		return nil, covers.ErrTooLarge
+	}
+	return data, nil
+}
+
+// betterCover decides whether Hardcover's image should replace the file's
+// cover: it does unless it is clearly smaller (under 3/4 of the height),
+// so a crisp cover from the book is not swapped for a blurry one.
+func betterCover(p *config.Paths, bookUUID string, haveFileCopy bool, data []byte) bool {
+	hc, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return false
+	}
+	path := p.CoverPath(bookUUID, "full")
+	if haveFileCopy {
+		path = p.CoverPath(bookUUID, "file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return true
+	}
+	defer f.Close()
+	own, _, err := image.DecodeConfig(f)
+	if err != nil {
+		return true
+	}
+	return hc.Height*4 >= own.Height*3
+}
+
+func copyFile(src, dst string) error {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+func mergeIDs(a, b []int64) []int64 {
+	seen := map[int64]bool{}
+	out := make([]int64, 0, len(a)+len(b))
+	for _, x := range append(append([]int64{}, a...), b...) {
+		if !seen[x] {
+			seen[x] = true
+			out = append(out, x)
+		}
+	}
+	return out
+}
