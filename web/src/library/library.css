@@ -165,7 +165,6 @@
 .bk-reading { display: grid; gap: 16px; justify-items: start; margin: 26px 0 28px; padding: 18px; border-radius: 18px; background: var(--l-soft); }
 .seg.status { background: var(--l-card); box-shadow: inset 0 0 0 1px var(--l-line); }
 .seg.status button.on { background: var(--l-ink); color: var(--paper, #fff); box-shadow: none; }
-.seg-x { width: 32px; padding: 0 !important; justify-content: center; color: var(--l-ink3) !important; }
 .bk-prog { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; width: min(100%, 560px); }
 .bk-prog input { flex: 1; min-width: 200px; height: 6px; appearance: none; border-radius: 99px; cursor: pointer;
   background: linear-gradient(90deg, var(--l-acc) var(--v), color-mix(in srgb, var(--l-ink) 14%, transparent) var(--v)); }

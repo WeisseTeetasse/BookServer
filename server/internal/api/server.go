@@ -202,7 +202,7 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 	if err != nil {
 		return nil, err
 	}
-	status := "unread"
+	status := "want"
 	if r.ReadingStatus.Valid {
 		status = r.ReadingStatus.String
 	}

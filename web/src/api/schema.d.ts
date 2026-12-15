@@ -601,7 +601,7 @@ export interface paths {
          * Change reading status, progress or rating
          * @description Only the fields sent change. The server applies the rules: `read`
          *     sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
-         *     first time; going back to `unread` or `want` clears progress.
+         *     first time; going back to `want` clears progress and dates.
          *     Publishes a `library` event (`updated`) and returns the whole book.
          */
         patch: operations["updateReadingState"];
@@ -666,8 +666,12 @@ export interface components {
                 [key: string]: unknown;
             };
         };
-        /** @enum {string} */
-        ReadingStatus: "unread" | "want" | "reading" | "read" | "dnf";
+        /**
+         * @description `want` is every book you have not started (Hardcover "Want to Read"),
+         *     `dnf` is "did not finish".
+         * @enum {string}
+         */
+        ReadingStatus: "want" | "reading" | "read" | "dnf";
         AuthorRef: {
             /** Format: int64 */
             id: number;
@@ -779,7 +783,6 @@ export interface components {
             total: number;
             /** @description Count per reading status (every status is present) */
             status: {
-                unread: number;
                 want: number;
                 reading: number;
                 read: number;

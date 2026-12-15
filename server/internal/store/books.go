@@ -52,7 +52,7 @@ func bookFilter(lq BookListQuery) (string, []any) {
 		}
 	}
 	if lq.Status != "" {
-		where = append(where, "COALESCE(rs.status, 'unread') = ?")
+		where = append(where, "COALESCE(rs.status, 'want') = ?")
 		args = append(args, lq.Status)
 	}
 	if lq.AuthorID != 0 {
@@ -117,7 +117,7 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		limit = 200
 	}
 	rows, err := s.R.QueryContext(ctx, `SELECT b.id, b.uuid, b.title, b.series_id, s.name, b.series_index,
-		b.cover_version, b.cover_color, b.added_at, COALESCE(rs.status, 'unread'), rs.progress, rs.rating`+
+		b.cover_version, b.cover_color, b.added_at, COALESCE(rs.status, 'want'), rs.progress, rs.rating`+
 		from+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, limit, lq.Offset)...)
 	if err != nil {
 		return nil, 0, err

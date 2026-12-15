@@ -9,16 +9,14 @@ const LABELS: Record<ReadingStatus, string> = {
   reading: "Reading",
   want: "Want to read",
   read: "Finished",
-  dnf: "Put aside",
-  unread: "Not started",
+  dnf: "DNF",
 };
 
 const EMPTY: Record<ReadingStatus, string> = {
   reading: "Books you are reading show up here.",
-  want: "Books you mark as want to read show up here.",
+  want: "Books you have not started show up here.",
   read: "Books you finish show up here.",
-  dnf: "Books you put aside show up here.",
-  unread: "Books you have not started show up here.",
+  dnf: "Books you did not finish show up here.",
 };
 
 function Shelf({ opts }: WidgetProps<ShelfOpts>) {
@@ -27,7 +25,7 @@ function Shelf({ opts }: WidgetProps<ShelfOpts>) {
   return (
     <>
       <WidgetHeader icon="shelf" title={LABELS[status]}>
-        {data && data.total > 0 && <MoreLink to="/library">{data.total}</MoreLink>}
+        {data && data.total > 0 && <MoreLink to={`/library?status=${status}`}>{data.total}</MoreLink>}
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
