@@ -1,0 +1,518 @@
+package kobo
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"bookserver/internal/store"
+)
+
+// Handler serves the Kobo protocol under prefix (e.g. "/kobo/"): a device
+// uses <prefix><token>/ as its api_endpoint.
+func (s *Service) Handler(prefix string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rest := strings.TrimPrefix(r.URL.Path, prefix)
+		token, tail, _ := strings.Cut(rest, "/")
+		dev, err := s.DeviceByToken(r.Context(), token)
+		if err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				slog.Error("kobo: device lookup", "err", err)
+			}
+			http.Error(w, "unknown Kobo sync link", http.StatusUnauthorized)
+			return
+		}
+		if ua := r.UserAgent(); ua != "" && ua != dev.UserAgent {
+			_, _ = s.Store.W.ExecContext(r.Context(), "UPDATE kobo_devices SET user_agent = ? WHERE id = ?", ua, dev.ID)
+		}
+		c := &call{s: s, w: w, r: r, dev: dev, tail: "/" + tail, base: baseURL(r, prefix+token)}
+		st, err := s.Settings(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		c.proxy = st.ProxyStore
+		slog.Debug("kobo", "device", dev.ID, "method", r.Method, "path", c.tail)
+		c.route()
+	})
+}
+
+// baseURL is the address the device reached us at, plus the token path.
+func baseURL(r *http.Request, path string) string {
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	host := r.Host
+	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
+		host = h
+	}
+	return scheme + "://" + host + path
+}
+
+type call struct {
+	s     *Service
+	w     http.ResponseWriter
+	r     *http.Request
+	dev   Device
+	tail  string // path after the token, with leading "/"
+	base  string // http://host:port/kobo/<token>
+	proxy bool
+}
+
+func (c *call) ctx() context.Context { return c.r.Context() }
+
+func (c *call) route() {
+	parts := strings.Split(strings.Trim(c.tail, "/"), "/")
+	m := c.r.Method
+	switch {
+	case c.tail == "/v1/initialization" && m == http.MethodGet:
+		c.initialization()
+	case c.tail == "/v1/auth/device" && m == http.MethodPost:
+		c.auth()
+	case c.tail == "/v1/library/sync" && m == http.MethodGet:
+		c.sync()
+	case len(parts) == 3 && parts[0] == "download" && m == http.MethodGet:
+		c.download(parts[1], parts[2])
+	case strings.HasSuffix(c.tail, "/image.jpg") && (len(parts) == 5 || len(parts) == 6) && m == http.MethodGet:
+		c.cover(parts)
+	case len(parts) >= 3 && parts[0] == "v1" && parts[1] == "library" && parts[2] == "tags":
+		c.tags(parts[3:])
+	case len(parts) == 4 && parts[0] == "v1" && parts[1] == "library" && parts[3] == "metadata" && m == http.MethodGet:
+		c.bookMetadata(parts[2])
+	case len(parts) == 4 && parts[0] == "v1" && parts[1] == "library" && parts[3] == "state":
+		c.state(parts[2])
+	case len(parts) == 3 && parts[0] == "v1" && parts[1] == "library" && m == http.MethodDelete:
+		c.archive(parts[2])
+	default:
+		c.forward()
+	}
+}
+
+func (c *call) json(status int, v any) {
+	c.w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.w.WriteHeader(status)
+	_ = json.NewEncoder(c.w).Encode(v)
+}
+
+func (c *call) fail(err error) {
+	slog.Error("kobo", "device", c.dev.ID, "path", c.tail, "err", err)
+	http.Error(c.w, "internal error", http.StatusInternalServerError)
+}
+
+// book finds one of our books by its uuid (nil when it is not ours).
+func (c *call) book(bookUUID string) (*store.BookMeta, error) {
+	var id int64
+	err := c.s.Store.R.QueryRowContext(c.ctx(), "SELECT id FROM books WHERE uuid = ?", bookUUID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	books, err := c.s.Store.LoadBookMeta(c.ctx(), []int64{id})
+	if err != nil || len(books) == 0 {
+		return nil, err
+	}
+	return books[0], nil
+}
+
+// forward hands a request we don't answer to the Kobo store, or answers it
+// with an empty success when the proxy is off.
+func (c *call) forward() {
+	if c.proxy {
+		c.passThrough(nil)
+		return
+	}
+	c.json(http.StatusOK, obj{})
+}
+
+// ---- initialization and auth ----
+
+func (c *call) initialization() {
+	var res map[string]any
+	// The store's resources (the store addresses the Kobo uses) are fetched
+	// even with the proxy off, and kept for when the store can't be reached.
+	if resp, body, err := c.toStore(nil); err == nil && resp.StatusCode == http.StatusOK {
+		var doc struct {
+			Resources map[string]any `json:"Resources"`
+		}
+		if json.Unmarshal(body, &doc) == nil && len(doc.Resources) > 0 {
+			res = doc.Resources
+			_ = c.s.putSetting(c.ctx(), settingResources, string(body))
+		}
+	} else if err != nil {
+		slog.Warn("kobo: store initialization unavailable", "err", err)
+	}
+	if res == nil {
+		if cached, _ := c.s.setting(c.ctx(), settingResources); cached != "" {
+			var doc struct {
+				Resources map[string]any `json:"Resources"`
+			}
+			if json.Unmarshal([]byte(cached), &doc) == nil {
+				res = doc.Resources
+			}
+		}
+	}
+	if res == nil {
+		res = map[string]any{}
+	}
+	// Every store API address goes through us; covers and sync are ours.
+	store := c.s.storeURL()
+	for k, v := range res {
+		if sv, ok := v.(string); ok && strings.HasPrefix(sv, store) {
+			res[k] = c.base + strings.TrimPrefix(sv, store)
+		}
+	}
+	res["library_sync"] = c.base + "/v1/library/sync"
+	res["image_host"] = c.base
+	res["image_url_template"] = c.base + "/{ImageId}/{width}/{height}/false/image.jpg"
+	res["image_url_quality_template"] = c.base + "/{ImageId}/{width}/{height}/{Quality}/{IsGreyscale}/image.jpg"
+	c.w.Header().Set("x-kobo-apitoken", "e30=")
+	c.json(http.StatusOK, obj{"Resources": res})
+}
+
+func (c *call) auth() {
+	if c.proxy {
+		resp, body, err := c.toStore(nil)
+		if err == nil && resp.StatusCode < 500 {
+			c.relay(resp, body)
+			return
+		}
+		slog.Warn("kobo: store auth unavailable, answering locally", "err", err)
+	}
+	var req struct {
+		UserKey string `json:"UserKey"`
+	}
+	_ = json.NewDecoder(io.LimitReader(c.r.Body, 1<<16)).Decode(&req)
+	c.json(http.StatusOK, obj{
+		"AccessToken": randomToken(), "RefreshToken": randomToken(), "TokenType": "Bearer",
+		"TrackingId": uuid.NewString(), "UserKey": req.UserKey,
+	})
+}
+
+func randomToken() string {
+	b := make([]byte, 24)
+	_, _ = rand.Read(b)
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// ---- library sync ----
+
+func (c *call) sync() {
+	tok := parseToken(c.r.Header.Get("X-Kobo-SyncToken"))
+
+	// The store's part first, with the store's own token.
+	var storeEntries []json.RawMessage
+	storeMore := false
+	if c.proxy {
+		h := http.Header{}
+		if tok.Store != "" {
+			h.Set("X-Kobo-SyncToken", tok.Store)
+		}
+		resp, body, err := c.toStore(h)
+		switch {
+		case err != nil:
+			slog.Warn("kobo: store sync failed", "err", err)
+		case resp.StatusCode != http.StatusOK:
+			slog.Warn("kobo: store sync", "status", resp.Status)
+		default:
+			if json.Unmarshal(body, &storeEntries) != nil {
+				storeEntries = nil
+			}
+			if t := resp.Header.Get("X-Kobo-SyncToken"); t != "" {
+				tok.Store = t
+			}
+			storeMore = strings.EqualFold(resp.Header.Get("X-Kobo-Sync"), "continue")
+		}
+	}
+
+	ours, more, err := c.s.librarySync(c.ctx(), c.dev, c.base)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	out := make([]any, 0, len(ours)+len(storeEntries))
+	for _, e := range ours {
+		out = append(out, e)
+	}
+	for _, e := range storeEntries {
+		out = append(out, e)
+	}
+	c.w.Header().Set("X-Kobo-SyncToken", tok.String())
+	if more || storeMore {
+		c.w.Header().Set("X-Kobo-Sync", "continue")
+	}
+	if c.s.Changed != nil {
+		c.s.Changed()
+	}
+	slog.Info("kobo: sync", "device", c.dev.Name, "ours", len(ours), "store", len(storeEntries), "more", more || storeMore)
+	c.json(http.StatusOK, out)
+}
+
+// ---- books ----
+
+func (c *call) bookMetadata(bookUUID string) {
+	b, err := c.book(bookUUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if b == nil {
+		c.forward()
+		return
+	}
+	c.json(http.StatusOK, []obj{metadata(b, c.base)})
+}
+
+func (c *call) download(bookUUID, format string) {
+	b, err := c.book(bookUUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if b == nil {
+		http.NotFound(c.w, c.r)
+		return
+	}
+	f, ok := b.Files[format]
+	if !ok {
+		http.NotFound(c.w, c.r)
+		return
+	}
+	fh, err := os.Open(filepath.Join(c.s.Paths.Root, f.Path))
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	defer fh.Close()
+	st, err := fh.Stat()
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	name := filepath.Base(f.Path)
+	c.w.Header().Set("Content-Type", "application/epub+zip")
+	c.w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+	http.ServeContent(c.w, c.r, name, st.ModTime(), fh)
+}
+
+// cover: /<uuid>/<w>/<h>/<grey>/image.jpg or /<uuid>/<w>/<h>/<quality>/<grey>/image.jpg
+func (c *call) cover(parts []string) {
+	bookUUID := parts[0]
+	b, err := c.book(bookUUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if b == nil || b.CoverVersion == 0 {
+		if c.proxy && b == nil {
+			// A store book: its covers come from Kobo's image server.
+			http.Redirect(c.w, c.r, "https://cdn.kobo.com/book-images/"+strings.Join(parts, "/"), http.StatusTemporaryRedirect)
+			return
+		}
+		http.NotFound(c.w, c.r)
+		return
+	}
+	size := "full"
+	if h, _ := strconv.Atoi(parts[2]); h > 0 && h <= 540 {
+		size = "thumb"
+	}
+	c.w.Header().Set("Content-Type", "image/jpeg")
+	c.w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(c.w, c.r, c.s.Paths.CoverPath(b.UUID, size))
+}
+
+func (c *call) archive(bookUUID string) {
+	b, err := c.book(bookUUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if b == nil {
+		c.forward()
+		return
+	}
+	if _, err := c.s.Store.W.ExecContext(c.ctx(), `UPDATE kobo_device_books SET archived = 1 WHERE device_id = ? AND book_uuid = ?`,
+		c.dev.ID, b.UUID); err != nil {
+		c.fail(err)
+		return
+	}
+	slog.Info("kobo: book removed on device", "device", c.dev.Name, "book", b.ID)
+	if c.s.Changed != nil {
+		c.s.Changed()
+	}
+	c.w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- reading state ----
+
+func (c *call) state(bookUUID string) {
+	b, err := c.book(bookUUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	if b == nil {
+		c.forward()
+		return
+	}
+	switch c.r.Method {
+	case http.MethodGet:
+		r, err := c.s.currentReading(c.ctx(), b)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		c.json(http.StatusOK, []obj{readingStateJSON(b, r)})
+	case http.MethodPut:
+		var req struct {
+			ReadingStates []readingUpdate `json:"ReadingStates"`
+		}
+		if err := json.NewDecoder(io.LimitReader(c.r.Body, 1<<20)).Decode(&req); err != nil {
+			http.Error(c.w, "bad reading state", http.StatusBadRequest)
+			return
+		}
+		results := []obj{}
+		changed := false
+		for _, u := range req.ReadingStates {
+			if u.EntitlementID != "" && u.EntitlementID != b.UUID {
+				continue
+			}
+			ch, err := c.s.applyReading(c.ctx(), c.dev, b, u)
+			if err != nil {
+				c.fail(err)
+				return
+			}
+			changed = changed || ch
+			ok := obj{"Result": "Success"}
+			results = append(results, obj{"EntitlementId": b.UUID, "CurrentBookmarkResult": ok, "StatisticsResult": ok, "StatusInfoResult": ok})
+		}
+		if changed {
+			if c.s.Library != nil {
+				c.s.Library("updated", []int64{b.ID})
+			}
+			if c.s.ReadingChanged != nil {
+				c.s.ReadingChanged(context.WithoutCancel(c.ctx()), []int64{b.ID})
+			}
+		}
+		c.json(http.StatusOK, obj{"RequestResult": "Success", "UpdateResults": results})
+	default:
+		c.forward()
+	}
+}
+
+// ---- collections ----
+
+// tags: the Kobo creating or changing collections. Our shelves' collections
+// are one way (changes on the Kobo are accepted and ignored); the Kobo's
+// own collections belong to the store.
+func (c *call) tags(rest []string) {
+	if len(rest) > 0 && c.s.isOurTag(c.ctx(), c.dev.ID, rest[0]) {
+		c.w.WriteHeader(http.StatusOK)
+		return
+	}
+	if c.proxy {
+		c.passThrough(nil)
+		return
+	}
+	if len(rest) == 0 && c.r.Method == http.MethodPost {
+		c.json(http.StatusCreated, uuid.NewString())
+		return
+	}
+	c.w.WriteHeader(http.StatusOK)
+}
+
+// ---- store proxy ----
+
+// hopHeaders are not passed through a proxy.
+var hopHeaders = map[string]bool{
+	"Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true, "Proxy-Authorization": true,
+	"Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true, "Host": true,
+	"Accept-Encoding": true, "Content-Length": true, "X-Forwarded-For": true, "X-Forwarded-Host": true,
+	"X-Forwarded-Proto": true,
+}
+
+// toStore sends this request (same method, path, query, headers and body)
+// to the Kobo store, with extra headers set, and reads the whole answer.
+func (c *call) toStore(extra http.Header) (*http.Response, []byte, error) {
+	var body []byte
+	if c.r.Body != nil {
+		var err error
+		if body, err = io.ReadAll(io.LimitReader(c.r.Body, 16<<20)); err != nil {
+			return nil, nil, err
+		}
+		c.r.Body = io.NopCloser(bytes.NewReader(body)) // still readable afterwards
+	}
+	u := c.s.storeURL() + c.tail
+	if c.r.URL.RawQuery != "" {
+		u += "?" + c.r.URL.RawQuery
+	}
+	req, err := http.NewRequestWithContext(c.ctx(), c.r.Method, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	for k, vs := range c.r.Header {
+		if hopHeaders[http.CanonicalHeaderKey(k)] {
+			continue
+		}
+		req.Header[k] = vs
+	}
+	if extra != nil {
+		req.Header.Del("X-Kobo-SyncToken")
+		for k, vs := range extra {
+			req.Header[k] = vs
+		}
+	}
+	resp, err := c.s.client().Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		return nil, nil, err
+	}
+	return resp, data, nil
+}
+
+// passThrough proxies the request to the store and the answer back.
+func (c *call) passThrough(extra http.Header) {
+	resp, body, err := c.toStore(extra)
+	if err != nil {
+		slog.Warn("kobo: store unreachable", "path", c.tail, "err", err)
+		http.Error(c.w, "Kobo store unreachable", http.StatusBadGateway)
+		return
+	}
+	c.relay(resp, body)
+}
+
+func (c *call) relay(resp *http.Response, body []byte) {
+	for k, vs := range resp.Header {
+		if hopHeaders[http.CanonicalHeaderKey(k)] || strings.EqualFold(k, "Content-Encoding") {
+			continue
+		}
+		c.w.Header()[k] = vs
+	}
+	// Redirects to store addresses stay with us.
+	if loc := resp.Header.Get("Location"); strings.HasPrefix(loc, c.s.storeURL()) {
+		c.w.Header().Set("Location", c.base+strings.TrimPrefix(loc, c.s.storeURL()))
+	}
+	c.w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	c.w.WriteHeader(resp.StatusCode)
+	_, _ = c.w.Write(body)
+}

@@ -1,0 +1,171 @@
+// Package kepub turns the library's EPUBs into Kobo KEPUBs.
+//
+// The conversion itself is kepubify (github.com/pgaskin/kepubify), used as a
+// pinned Go module so upstream fixes come in with a version bump. This
+// package adds what kepubify does not do: it writes the library's metadata
+// into the book (PatchOPF), files the result next to the EPUB and keeps it
+// current (Service: a background job after every import and whenever the
+// book's metadata or EPUB changes).
+package kepub
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime/debug"
+	"time"
+
+	"github.com/pgaskin/kepubify/v4/kepub"
+)
+
+// ConverterVersion identifies how KEPUBs are made. Every KEPUB records the
+// version it was made with; a book whose KEPUB was made with another
+// version is converted again. Bump the suffix when this package changes
+// what it writes.
+var ConverterVersion = kepubifyVersion() + "+bs1"
+
+func kepubifyVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, m := range bi.Deps {
+			if m.Path == "github.com/pgaskin/kepubify/v4" {
+				return "kepubify " + m.Version
+			}
+		}
+	}
+	return "kepubify"
+}
+
+// Result describes a written KEPUB.
+type Result struct {
+	Size   int64
+	SHA256 string
+}
+
+// Convert reads the EPUB src, converts it with md as its metadata and
+// writes the KEPUB to dst (atomically: a temporary file in tmpDir, then a
+// rename).
+func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result, error) {
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		return Result{}, fmt.Errorf("not a readable EPUB: %w", err)
+	}
+	defer zr.Close()
+
+	root := fs.FS(&zr.Reader)
+	if opfPath, err := findOPF(&zr.Reader); err == nil {
+		if orig, err := fs.ReadFile(&zr.Reader, opfPath); err == nil {
+			if patched, err := PatchOPF(orig, md); err == nil {
+				root = overlayFS{base: &zr.Reader, name: opfPath, data: patched}
+			}
+			// A package document we can't edit still converts; the
+			// Kobo gets its metadata from the sync API anyway.
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return Result{}, err
+	}
+	tmp, err := os.CreateTemp(tmpDir, "kepub-*.epub")
+	if err != nil {
+		return Result{}, err
+	}
+	defer os.Remove(tmp.Name())
+	h := sha256.New()
+	cw := &countWriter{w: io.MultiWriter(tmp, h)}
+
+	conv := kepub.NewConverter() // kepubify defaults, like the kepubify command
+	if err := conv.Convert(ctx, cw, root); err != nil {
+		tmp.Close()
+		return Result{}, fmt.Errorf("kepubify: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return Result{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return Result{}, err
+	}
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return Result{}, err
+	}
+	return Result{Size: cw.n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+}
+
+// findOPF reads META-INF/container.xml for the package document's path.
+func findOPF(fsys fs.FS) (string, error) {
+	data, err := fs.ReadFile(fsys, "META-INF/container.xml")
+	if err != nil {
+		return "", err
+	}
+	var c struct {
+		Rootfiles []struct {
+			FullPath  string `xml:"full-path,attr"`
+			MediaType string `xml:"media-type,attr"`
+		} `xml:"rootfiles>rootfile"`
+	}
+	if err := xml.Unmarshal(data, &c); err != nil {
+		return "", err
+	}
+	for _, rf := range c.Rootfiles {
+		if rf.MediaType == "" || rf.MediaType == "application/oebps-package+xml" {
+			return path.Clean(rf.FullPath), nil
+		}
+	}
+	return "", fs.ErrNotExist
+}
+
+type countWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// overlayFS is base with one file's content replaced.
+type overlayFS struct {
+	base fs.FS
+	name string
+	data []byte
+}
+
+func (o overlayFS) Open(name string) (fs.File, error) {
+	f, err := o.base.Open(name)
+	if err != nil || name != o.name {
+		return f, err
+	}
+	st, err := f.Stat()
+	f.Close()
+	if err != nil {
+		return nil, err
+	}
+	return &memFile{Reader: bytes.NewReader(o.data), info: sizedInfo{st, int64(len(o.data))}}, nil
+}
+
+type memFile struct {
+	*bytes.Reader
+	info fs.FileInfo
+}
+
+func (m *memFile) Stat() (fs.FileInfo, error) { return m.info, nil }
+func (m *memFile) Close() error               { return nil }
+
+type sizedInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (s sizedInfo) Size() int64        { return s.size }
+func (s sizedInfo) ModTime() time.Time { return s.FileInfo.ModTime() }

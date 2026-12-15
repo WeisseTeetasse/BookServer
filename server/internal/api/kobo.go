@@ -1,0 +1,134 @@
+package api
+
+import (
+	"context"
+	"errors"
+
+	"bookserver/internal/kobo"
+)
+
+// Kobo sync and KEPUBs (feat/kobo). The device protocol itself is served by
+// internal/kobo under /kobo/; these endpoints manage it.
+
+func (s *Server) koboDevice(d kobo.Device) KoboDevice {
+	out := KoboDevice{
+		Id: d.ID, Name: d.Name, ApiEndpoints: s.Kobo.Endpoints(d.Token), BookCount: d.BookCount,
+		CreatedAt: d.CreatedAt, LastSyncAt: d.LastSyncAt, UserAgent: strPtr(d.UserAgent),
+	}
+	if d.OnlyShelves != nil {
+		shelves := d.OnlyShelves
+		out.OnlyShelves = &shelves
+	}
+	return out
+}
+
+func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject) (GetKoboStatusResponseObject, error) {
+	st, err := s.Kobo.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	devs, err := s.Kobo.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sum, err := s.Kepub.Summary(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := KoboStatus{
+		Settings:   KoboSettings{ProxyStore: st.ProxyStore},
+		Devices:    make([]KoboDevice, len(devs)),
+		SetupSteps: kobo.SetupSteps(),
+	}
+	for i, d := range devs {
+		out.Devices[i] = s.koboDevice(d)
+	}
+	out.Kepub.Books, out.Kepub.Ready, out.Kepub.Pending = sum.Books, sum.Ready, sum.Pending
+	out.Kepub.Failed = make([]struct {
+		BookId int64  `json:"bookId"`
+		Error  string `json:"error"`
+		Title  string `json:"title"`
+	}, len(sum.Failed))
+	for i, f := range sum.Failed {
+		out.Kepub.Failed[i].BookId, out.Kepub.Failed[i].Title, out.Kepub.Failed[i].Error = f.BookID, f.Title, f.Error
+	}
+	return GetKoboStatus200JSONResponse(out), nil
+}
+
+func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequestObject) (SetKoboSettingsResponseObject, error) {
+	if req.Body == nil {
+		return nil, errors.New("missing body")
+	}
+	if err := s.Kobo.SetSettings(ctx, kobo.Settings{ProxyStore: req.Body.ProxyStore}); err != nil {
+		return nil, err
+	}
+	s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("settings")})
+	return SetKoboSettings200JSONResponse(*req.Body), nil
+}
+
+func (s *Server) CreateKoboDevice(ctx context.Context, req CreateKoboDeviceRequestObject) (CreateKoboDeviceResponseObject, error) {
+	name := ""
+	if req.Body != nil && req.Body.Name != nil {
+		name = *req.Body.Name
+	}
+	d, err := s.Kobo.CreateDevice(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	s.NotifyKobo()
+	return CreateKoboDevice201JSONResponse(s.koboDevice(d)), nil
+}
+
+func (s *Server) UpdateKoboDevice(ctx context.Context, req UpdateKoboDeviceRequestObject) (UpdateKoboDeviceResponseObject, error) {
+	var u kobo.DeviceUpdate
+	if b := req.Body; b != nil {
+		u.Name = b.Name
+		u.OnlyShelves = b.OnlyShelves
+		u.ClearShelves = b.AllBooks != nil && *b.AllBooks
+	}
+	d, err := s.Kobo.UpdateDevice(ctx, req.DeviceId, u)
+	if errors.Is(err, kobo.ErrNotFound) {
+		return UpdateKoboDevice404JSONResponse{NotFoundJSONResponse(errBody("Kobo %d not found", req.DeviceId))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.NotifyKobo()
+	return UpdateKoboDevice200JSONResponse(s.koboDevice(d)), nil
+}
+
+func (s *Server) DeleteKoboDevice(ctx context.Context, req DeleteKoboDeviceRequestObject) (DeleteKoboDeviceResponseObject, error) {
+	err := s.Kobo.DeleteDevice(ctx, req.DeviceId)
+	if errors.Is(err, kobo.ErrNotFound) {
+		return DeleteKoboDevice404JSONResponse{NotFoundJSONResponse(errBody("Kobo %d not found", req.DeviceId))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.NotifyKobo()
+	return DeleteKoboDevice204Response{}, nil
+}
+
+func (s *Server) ResetKoboDevice(ctx context.Context, req ResetKoboDeviceRequestObject) (ResetKoboDeviceResponseObject, error) {
+	d, err := s.Kobo.ResetDevice(ctx, req.DeviceId)
+	if errors.Is(err, kobo.ErrNotFound) {
+		return ResetKoboDevice404JSONResponse{NotFoundJSONResponse(errBody("Kobo %d not found", req.DeviceId))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.NotifyKobo()
+	return ResetKoboDevice200JSONResponse(s.koboDevice(d)), nil
+}
+
+func (s *Server) ConvertKepubs(ctx context.Context, req ConvertKepubsRequestObject) (ConvertKepubsResponseObject, error) {
+	force := req.Body != nil && req.Body.Force != nil && *req.Body.Force
+	if err := s.Kepub.ConvertAll(ctx, force); err != nil {
+		return nil, err
+	}
+	return ConvertKepubs202Response{}, nil
+}
+
+// NotifyKobo tells UIs that devices changed (also called by internal/kobo
+// after a device synced).
+func (s *Server) NotifyKobo() { s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("devices")}) }

@@ -16,9 +16,11 @@ import (
 
 	"bookserver/internal/config"
 	"bookserver/internal/events"
-	"bookserver/internal/importer"
 	"bookserver/internal/hardcover"
+	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
+	"bookserver/internal/kepub"
+	"bookserver/internal/kobo"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -31,6 +33,8 @@ type Server struct {
 	Importer  *importer.Importer
 	Review    *review.Queue
 	Hardcover *hardcover.Service
+	Kobo      *kobo.Service  // feat/kobo
+	Kepub     *kepub.Service // feat/kobo
 	Paths     config.Paths
 	Version   string
 	StartedAt time.Time

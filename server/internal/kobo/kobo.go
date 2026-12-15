@@ -1,0 +1,284 @@
+// Package kobo lets Kobo eReaders sync with the library.
+//
+// A Kobo talks to the Kobo store at the address in its configuration
+// (api_endpoint in "Kobo eReader.conf"). Pointing that address at
+// /kobo/<token> on this server makes the Kobo ask us instead: we answer
+// library sync, book downloads, covers and reading state for the library's
+// books, and pass everything else on to the real Kobo store (when the store
+// proxy is on), so purchases, the store and Kobo Plus keep working and the
+// store's books sync alongside ours.
+//
+// The protocol follows what Calibre-Web (cps/kobo.py) and Komga answer; this
+// is an independent implementation, no code is copied.
+//
+// Rules (decided by the user, 2026-12-15):
+//   - Every book goes to every Kobo, unless a device is limited to shelves.
+//   - Books are sent as KEPUB (internal/kepub makes them right after import);
+//     a book whose conversion failed is sent as EPUB.
+//   - Reading progress comes only from the Kobo. The server sends a Kobo a
+//     book's reading state only when it first sends the book (so a new Kobo
+//     starts where the last one was), and later only "Finished" when a book
+//     became read elsewhere (e.g. marked read on Hardcover).
+//   - Shelves go to the Kobo as collections, one way.
+//   - Removing a book on the Kobo never deletes it from the library; a book
+//     deleted from the library is removed from the Kobo.
+//   - Each Kobo has its own token and sync state.
+package kobo
+
+import (
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"sync"
+	"time"
+
+	"bookserver/internal/config"
+	"bookserver/internal/store"
+)
+
+// StoreURL is the real Kobo store API.
+const StoreURL = "https://storeapi.kobo.com"
+
+// Settings keys (settings table).
+const (
+	settingProxy     = "kobo.proxy"     // "0" turns the store proxy off
+	settingResources = "kobo.resources" // last initialization resources from the store
+)
+
+type Service struct {
+	Store *store.Store
+	Paths config.Paths
+
+	// Library publishes a library event (the API's NotifyLibrary).
+	Library func(action string, ids []int64)
+	// Changed tells UIs that devices changed (a sync). May be nil.
+	Changed func()
+	// ReadingChanged is called after a Kobo changed books' reading state,
+	// so they can go on to Hardcover. May be nil.
+	ReadingChanged func(ctx context.Context, bookIDs []int64)
+
+	// ListenAddr is the server's listen address (for the sync addresses).
+	ListenAddr string
+
+	// StoreURL overrides the Kobo store address (tests).
+	StoreURL string
+	Client   *http.Client
+
+	syncMu sync.Map // device id -> *sync.Mutex: one sync per device at a time
+}
+
+func (s *Service) storeURL() string {
+	if s.StoreURL != "" {
+		return s.StoreURL
+	}
+	return StoreURL
+}
+
+func (s *Service) client() *http.Client {
+	if s.Client != nil {
+		return s.Client
+	}
+	return &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse // pass redirects on to the Kobo
+	}}
+}
+
+// ---- settings ----
+
+type Settings struct {
+	// ProxyStore passes requests the server does not answer on to the Kobo
+	// store (on by default).
+	ProxyStore bool `json:"proxyStore"`
+}
+
+func (s *Service) Settings(ctx context.Context) (Settings, error) {
+	v, err := s.setting(ctx, settingProxy)
+	if err != nil {
+		return Settings{}, err
+	}
+	return Settings{ProxyStore: v != "0"}, nil
+}
+
+func (s *Service) SetSettings(ctx context.Context, st Settings) error {
+	v := "1"
+	if !st.ProxyStore {
+		v = "0"
+	}
+	return s.putSetting(ctx, settingProxy, v)
+}
+
+func (s *Service) setting(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.Store.R.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = ?", key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return v, err
+}
+
+func (s *Service) putSetting(ctx context.Context, key, value string) error {
+	_, err := s.Store.W.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		key, value, time.Now().UTC())
+	return err
+}
+
+// ---- devices ----
+
+type Device struct {
+	ID          int64      `json:"id"`
+	Token       string     `json:"token"`
+	Name        string     `json:"name"`
+	OnlyShelves []int64    `json:"onlyShelves"` // nil = every book
+	UserAgent   string     `json:"userAgent"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	LastSyncAt  *time.Time `json:"lastSyncAt"`
+	BookCount   int        `json:"bookCount"` // books on the device (sent, not removed)
+}
+
+var ErrNotFound = errors.New("not found")
+
+const deviceCols = `d.id, d.token, d.name, d.only_shelves, COALESCE(d.user_agent, ''), d.created_at, d.last_sync_at,
+	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0)`
+
+func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
+	var d Device
+	var shelves sql.NullString
+	var last sql.NullTime
+	if err := sc.Scan(&d.ID, &d.Token, &d.Name, &shelves, &d.UserAgent, &d.CreatedAt, &last, &d.BookCount); err != nil {
+		return d, err
+	}
+	if shelves.Valid {
+		_ = json.Unmarshal([]byte(shelves.String), &d.OnlyShelves)
+		if d.OnlyShelves == nil {
+			d.OnlyShelves = []int64{}
+		}
+	}
+	if last.Valid {
+		d.LastSyncAt = &last.Time
+	}
+	return d, nil
+}
+
+func (s *Service) Devices(ctx context.Context) ([]Device, error) {
+	rows, err := s.Store.R.QueryContext(ctx, "SELECT "+deviceCols+" FROM kobo_devices d ORDER BY d.id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Device{}
+	for rows.Next() {
+		d, err := scanDevice(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Service) Device(ctx context.Context, id int64) (Device, error) {
+	d, err := scanDevice(s.Store.R.QueryRowContext(ctx, "SELECT "+deviceCols+" FROM kobo_devices d WHERE d.id = ?", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	return d, err
+}
+
+// DeviceByToken finds the device of a sync URL.
+func (s *Service) DeviceByToken(ctx context.Context, token string) (Device, error) {
+	d, err := scanDevice(s.Store.R.QueryRowContext(ctx, "SELECT "+deviceCols+" FROM kobo_devices d WHERE d.token = ?", token))
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, ErrNotFound
+	}
+	return d, err
+}
+
+func (s *Service) CreateDevice(ctx context.Context, name string) (Device, error) {
+	if name == "" {
+		name = "Kobo"
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return Device{}, err
+	}
+	res, err := s.Store.W.ExecContext(ctx, "INSERT INTO kobo_devices (token, name, created_at) VALUES (?, ?, ?)",
+		hex.EncodeToString(b), name, time.Now().UTC())
+	if err != nil {
+		return Device{}, err
+	}
+	id, _ := res.LastInsertId()
+	return s.Device(ctx, id)
+}
+
+// DeviceUpdate changes a device; nil fields stay. OnlyShelves limits the
+// device to those shelves; ClearShelves gives it every book again.
+type DeviceUpdate struct {
+	Name         *string
+	OnlyShelves  *[]int64
+	ClearShelves bool
+}
+
+func (s *Service) UpdateDevice(ctx context.Context, id int64, u DeviceUpdate) (Device, error) {
+	if _, err := s.Device(ctx, id); err != nil {
+		return Device{}, err
+	}
+	if u.Name != nil && *u.Name != "" {
+		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET name = ? WHERE id = ?", *u.Name, id); err != nil {
+			return Device{}, err
+		}
+	}
+	if u.ClearShelves {
+		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET only_shelves = NULL WHERE id = ?", id); err != nil {
+			return Device{}, err
+		}
+	} else if u.OnlyShelves != nil {
+		data, _ := json.Marshal(*u.OnlyShelves)
+		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET only_shelves = ? WHERE id = ?", string(data), id); err != nil {
+			return Device{}, err
+		}
+	}
+	return s.Device(ctx, id)
+}
+
+func (s *Service) DeleteDevice(ctx context.Context, id int64) error {
+	res, err := s.Store.W.ExecContext(ctx, "DELETE FROM kobo_devices WHERE id = ?", id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ResetDevice forgets what the device was sent, so its next sync sends
+// every book again (with reading state), including books removed on it.
+func (s *Service) ResetDevice(ctx context.Context, id int64) (Device, error) {
+	if _, err := s.Device(ctx, id); err != nil {
+		return Device{}, err
+	}
+	tx, err := s.Store.W.BeginTx(ctx, nil)
+	if err != nil {
+		return Device{}, err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{"DELETE FROM kobo_device_books WHERE device_id = ?", "DELETE FROM kobo_device_tags WHERE device_id = ?"} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return Device{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return Device{}, err
+	}
+	return s.Device(ctx, id)
+}
+
+func (s *Service) deviceLock(id int64) *sync.Mutex {
+	m, _ := s.syncMu.LoadOrStore(id, &sync.Mutex{})
+	return m.(*sync.Mutex)
+}

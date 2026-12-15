@@ -146,6 +146,53 @@ type Job struct {
 	FinishedAt sql.NullTime
 }
 
+type KepubStatus struct {
+	BookID       int64
+	SourceSha256 string
+	MetaHash     string
+	Converter    string
+	Error        sql.NullString
+	UpdatedAt    time.Time
+}
+
+type KoboDevice struct {
+	ID          int64
+	Token       string
+	Name        string
+	OnlyShelves sql.NullString
+	UserAgent   sql.NullString
+	CreatedAt   time.Time
+	LastSyncAt  sql.NullTime
+}
+
+type KoboDeviceBook struct {
+	DeviceID   int64
+	BookUuid   string
+	Version    string
+	Archived   int64
+	KoboStatus sql.NullString
+	SyncedAt   time.Time
+}
+
+type KoboDeviceTag struct {
+	DeviceID int64
+	TagID    string
+	Version  string
+}
+
+type KoboReading struct {
+	BookID           int64
+	DeviceID         sql.NullInt64
+	Status           string
+	ProgressPercent  sql.NullFloat64
+	ContentPercent   sql.NullFloat64
+	Location         sql.NullString
+	SpentMinutes     sql.NullInt64
+	RemainingMinutes sql.NullInt64
+	TimesStarted     sql.NullInt64
+	LastModified     time.Time
+}
+
 type Pref struct {
 	Key       string
 	Value     string
