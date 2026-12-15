@@ -174,20 +174,7 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	}
 	out := ListBooks200JSONResponse{Items: make([]BookSummary, len(items)), Total: total, Offset: q.Offset}
 	for i, it := range items {
-		b := BookSummary{
-			Id: it.ID, Uuid: parseUUID(it.UUID), Title: it.Title, AddedAt: it.AddedAt,
-			Status:   ReadingStatus(it.Status),
-			Progress: floatPtr(it.Progress), Rating: floatPtr(it.Rating),
-			CoverUrl: coverURL(it.ID, it.CoverVersion), CoverColor: nullStrPtr(it.CoverColor),
-			Authors: make([]AuthorRef, len(it.Authors)),
-		}
-		for k, a := range it.Authors {
-			b.Authors[k] = AuthorRef{Id: a.ID, Name: a.Name}
-		}
-		if it.SeriesID.Valid {
-			b.Series = &SeriesRef{Id: it.SeriesID.Int64, Name: it.SeriesName.String, Index: floatPtr(it.SeriesIndex)}
-		}
-		out.Items[i] = b
+		out.Items[i] = bookSummary(it)
 	}
 	return out, nil
 }

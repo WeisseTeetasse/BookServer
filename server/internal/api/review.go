@@ -94,8 +94,7 @@ func (s *Server) NotifyReview(action string, ids []int64) {
 	s.Events.Publish("review", ReviewEvent{Action: ReviewEventAction(action), ItemIds: ids})
 }
 
-// bookSummary is the API shape of a library list row.
-// TODO(merge): ListBooks builds the same shape inline; use this there too.
+// bookSummary is the API shape of a library list row (ListBooks, review).
 func bookSummary(it store.BookListItem) BookSummary {
 	b := BookSummary{
 		Id: it.ID, Uuid: parseUUID(it.UUID), Title: it.Title, AddedAt: it.AddedAt,

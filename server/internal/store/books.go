@@ -37,8 +37,9 @@ type BookListItem struct {
 	Authors      []dbq.AuthorsForBooksRow
 }
 
-// ListBooks returns one page of books and the total number of matches.
-func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem, int, error) {
+// bookFilter builds the FROM/WHERE part shared by ListBooks and
+// LibraryCounts. Tables: b = books, s = series, rs = reading_states.
+func bookFilter(lq BookListQuery) (string, []any) {
 	var where []string
 	var args []any
 	if q := strings.TrimSpace(lq.Q); q != "" {
@@ -79,6 +80,12 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 	if len(where) > 0 {
 		from += " WHERE " + strings.Join(where, " AND ")
 	}
+	return from, args
+}
+
+// ListBooks returns one page of books and the total number of matches.
+func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem, int, error) {
+	from, args := bookFilter(lq)
 
 	dir := " ASC"
 	if lq.Desc {

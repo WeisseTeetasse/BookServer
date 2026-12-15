@@ -491,6 +491,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many books match, in total and per reading status
+         * @description Takes the same filters as `listBooks` (except `status`), so a UI can
+         *     show counts next to its status filters for the current search.
+         */
+        get: operations["getLibraryCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/authors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every author with at least one book */
+        get: operations["listAuthors"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/authors/{authorId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authorId: number;
+            };
+            cookie?: never;
+        };
+        get: operations["getAuthor"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every series with at least one book */
+        get: operations["listSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/series/{seriesId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                seriesId: number;
+            };
+            cookie?: never;
+        };
+        get: operations["getSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change reading status, progress or rating
+         * @description Only the fields sent change. The server applies the rules: `read`
+         *     sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
+         *     first time; going back to `unread` or `want` clears progress.
+         *     Publishes a `library` event (`updated`) and returns the whole book.
+         */
+        patch: operations["updateReadingState"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -622,6 +738,57 @@ export interface components {
             /** @description Number of matches for the query */
             total: number;
             offset: number;
+        };
+        CoverRef: {
+            /** Format: int64 */
+            bookId: number;
+            /** @description Thumbnail URL; absent when the book has no cover */
+            url?: string;
+            /** @description #rrggbb placeholder colour */
+            color?: string;
+        };
+        AuthorSummary: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description "Le Guin, Ursula K." */
+            sortName: string;
+            bookCount: number;
+            /** @description Books with status `read` */
+            readCount: number;
+            /** @description Up to 4 covers, series order first, then newest */
+            covers: components["schemas"]["CoverRef"][];
+        };
+        SeriesSummary: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            bookCount: number;
+            readCount: number;
+            authors: components["schemas"]["AuthorRef"][];
+            /** @description Up to 4 covers in series order */
+            covers: components["schemas"]["CoverRef"][];
+        };
+        LibraryCounts: {
+            total: number;
+            /** @description Count per reading status (every status is present) */
+            status: {
+                unread: number;
+                want: number;
+                reading: number;
+                read: number;
+                dnf: number;
+            };
+        };
+        ReadingStateUpdate: {
+            status?: components["schemas"]["ReadingStatus"];
+            /** Format: double */
+            progress?: number;
+            /**
+             * Format: double
+             * @description Half steps; 0 clears the rating
+             */
+            rating?: number;
         };
         Pref: {
             key: string;
@@ -1626,6 +1793,157 @@ export interface operations {
                     "application/json": components["schemas"]["HardcoverMatch"];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getLibraryCounts: {
+        parameters: {
+            query?: {
+                q?: string;
+                authorId?: number;
+                seriesId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryCounts"];
+                };
+            };
+        };
+    };
+    listAuthors: {
+        parameters: {
+            query?: {
+                /** @description Only authors whose name contains this text */
+                q?: string;
+                /** @description `name` sorts by last name; `books` by number of books; `added` by the newest book. */
+                sort?: "name" | "books" | "added";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AuthorSummary"][];
+                    };
+                };
+            };
+        };
+    };
+    getAuthor: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                authorId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthorSummary"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listSeries: {
+        parameters: {
+            query?: {
+                /** @description Only series whose name or author contains this text */
+                q?: string;
+                sort?: "name" | "books" | "added";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SeriesSummary"][];
+                    };
+                };
+            };
+        };
+    };
+    getSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                seriesId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesSummary"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateReadingState: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReadingStateUpdate"];
+            };
+        };
+        responses: {
+            /** @description The book after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Book"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

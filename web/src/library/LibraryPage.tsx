@@ -1,0 +1,312 @@
+// /library, /library/authors, /library/series: the whole collection, as
+// covers, as authors or as series. Filters live in the URL, so back and
+// forward work and every view can be linked to.
+import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useSearchParams } from "react-router";
+import { useUploadBooks } from "../api/uploads";
+import {
+  isBookFile,
+  useAuthors,
+  useLibraryCounts,
+  useSeriesList,
+  type BookFilter,
+  type BookSort,
+  type GroupSort,
+  type ReadingStatus,
+} from "../api/library";
+import { CoverGrid } from "./CoverGrid";
+import { Icon } from "./icons";
+import { CoverFan, Empty, STATUS, Seg } from "./parts";
+import "./library.css";
+
+const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
+  { value: "added", label: "Recently added", order: "desc" },
+  { value: "title", label: "Title", order: "asc" },
+  { value: "author", label: "Author", order: "asc" },
+  { value: "series", label: "Series", order: "asc" },
+  { value: "published", label: "Year published", order: "desc" },
+];
+
+/** Reads and writes the book filter in the URL's query string. */
+export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "added" }) {
+  const [sp, setSp] = useSearchParams();
+  const sort = (sp.get("sort") as BookSort | null) ?? defaults.sort;
+  const def = SORTS.find((s) => s.value === sort)?.order ?? "asc";
+  const order = (sp.get("order") as "asc" | "desc" | null) ?? def;
+  const status = (sp.get("status") as ReadingStatus | null) ?? undefined;
+  const q = sp.get("q") ?? "";
+  const update = (patch: Record<string, string | undefined>) =>
+    setSp(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === undefined || v === "") next.delete(k);
+          else next.set(k, v);
+        }
+        if (next.get("sort") === defaults.sort) next.delete("sort");
+        const nextSort = (next.get("sort") as BookSort | null) ?? defaults.sort;
+        if (next.get("order") === (SORTS.find((s) => s.value === nextSort)?.order ?? "asc")) next.delete("order");
+        return next;
+      },
+      { replace: true },
+    );
+  return { q, sort, order, status, update };
+}
+
+export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" }) {
+  const f = useBookFilterParams();
+  const [text, setText] = useState(f.q);
+  const q = useDeferredValue(text.trim());
+  // Typing updates the URL a moment later, without adding history entries.
+  useEffect(() => {
+    if (q === f.q) return;
+    const t = window.setTimeout(() => f.update({ q: q || undefined }), 150);
+    return () => window.clearTimeout(t);
+  }, [q]);
+  useEffect(() => setText((t) => (t.trim() === f.q ? t : f.q)), [f.q]);
+
+  const counts = useLibraryCounts({ q: q || undefined });
+  const loc = useLocation();
+  const keep = loc.search; // tabs keep the search
+
+  return (
+    <div className="lib">
+      <header className="lib-head">
+        <div className="lib-title">
+          <h1>{q ? <>Results for “{q}”</> : "Library"}</h1>
+          {counts.data && <span className="lib-total">{counts.data.total.toLocaleString()} books</span>}
+        </div>
+        <nav className="lib-tabs" aria-label="Library views">
+          <NavLink to={`/library${keep}`} end>
+            <Icon name="grid" size={16} />
+            Books
+          </NavLink>
+          <NavLink to={`/library/authors${keep}`}>
+            <Icon name="user" size={16} />
+            Authors
+          </NavLink>
+          <NavLink to={`/library/series${keep}`}>
+            <Icon name="stack" size={16} />
+            Series
+          </NavLink>
+        </nav>
+        <span className="grow" />
+        <label className="lib-search">
+          <Icon name="search" size={17} />
+          <input
+            type="search"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => e.key === "Escape" && setText("")}
+            placeholder={tab === "books" ? "Search titles, authors, series" : `Search ${tab}`}
+            aria-label="Search the library"
+          />
+          {text && (
+            <button type="button" className="clear" onClick={() => setText("")} aria-label="Clear search">
+              <Icon name="x" size={14} stroke={2.4} />
+            </button>
+          )}
+        </label>
+        <AddBooksButton />
+      </header>
+
+      {tab === "books" && <BooksTab q={q} />}
+      {tab === "authors" && <AuthorsTab q={q} />}
+      {tab === "series" && <SeriesTab q={q} />}
+    </div>
+  );
+}
+
+function BooksTab({ q }: { q: string }) {
+  const f = useBookFilterParams();
+  const counts = useLibraryCounts({ q: q || undefined });
+  const filter: BookFilter = { q: q || undefined, sort: f.sort, order: f.order, status: f.status };
+  return (
+    <>
+      <Toolbar f={f} total={counts.data?.total} byStatus={counts.data?.status} />
+      <CoverGrid
+        filter={filter}
+        empty={
+          q || f.status ? (
+            <Empty icon="search" title="Nothing matches">
+              Try a shorter search or another filter.{" "}
+              <button className="lnk" onClick={() => f.update({ q: undefined, status: undefined })}>
+                Show everything
+              </button>
+            </Empty>
+          ) : (
+            <Empty icon="upload" title="No books yet">
+              Drop EPUB files anywhere on this page, or use Add books.
+            </Empty>
+          )
+        }
+      />
+    </>
+  );
+}
+
+/** Status filter, sort and order: shared by the library, author and series pages. */
+export function Toolbar({
+  f,
+  total,
+  byStatus,
+  sorts = SORTS,
+}: {
+  f: ReturnType<typeof useBookFilterParams>;
+  total?: number;
+  byStatus?: Record<ReadingStatus, number>;
+  sorts?: typeof SORTS;
+}) {
+  const opts = [
+    { value: "all", label: "All", count: total },
+    ...STATUS.map((s) => ({ value: s.key as string, label: s.label, count: byStatus?.[s.key] })),
+  ].filter((o) => o.value === "all" || o.value === f.status || !byStatus || (o.count ?? 0) > 0);
+  return (
+    <div className="lib-bar">
+      <Seg
+        label="Reading status"
+        value={f.status ?? "all"}
+        options={opts}
+        onChange={(v) => f.update({ status: v === "all" ? undefined : v })}
+      />
+      <span className="grow" />
+      <label className="sel">
+        <span className="sr">Sort by</span>
+        <select value={f.sort} onChange={(e) => f.update({ sort: e.target.value, order: undefined })}>
+          {sorts.map((s) => (
+            <option key={s.value} value={s.value}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        type="button"
+        className="ibtn"
+        onClick={() => f.update({ order: f.order === "asc" ? "desc" : "asc" })}
+        title={f.order === "asc" ? "Ascending; click for descending" : "Descending; click for ascending"}
+        aria-label="Reverse order"
+      >
+        <Icon name="sort" size={17} className={f.order === "desc" ? "flip" : ""} />
+      </button>
+    </div>
+  );
+}
+
+const GROUP_SORTS: { value: GroupSort; label: string }[] = [
+  { value: "name", label: "Name" },
+  { value: "books", label: "Most books" },
+  { value: "added", label: "Recently added" },
+];
+
+function useGroupSort() {
+  const [sp, setSp] = useSearchParams();
+  const sort = (sp.get("gsort") as GroupSort | null) ?? "name";
+  const set = (v: GroupSort) =>
+    setSp(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (v === "name") n.delete("gsort");
+        else n.set("gsort", v);
+        return n;
+      },
+      { replace: true },
+    );
+  return [sort, set] as const;
+}
+
+function AuthorsTab({ q }: { q: string }) {
+  const [sort, setSort] = useGroupSort();
+  const { data, isPending, isError, error, isPlaceholderData } = useAuthors({ q: q || undefined, sort });
+  return (
+    <>
+      <div className="lib-bar">
+        <span className="muted">{data ? `${data.items.length.toLocaleString()} authors` : ""}</span>
+        <span className="grow" />
+        <Seg label="Sort authors" value={sort} options={GROUP_SORTS} onChange={setSort} />
+      </div>
+      {isError && <p className="error">{String(error)}</p>}
+      {!isPending && data?.items.length === 0 && <Empty icon="user" title={q ? "No author matches" : "No authors yet"} />}
+      <div className={`groups ${isPlaceholderData ? "stale" : ""}`}>
+        {data?.items.map((a) => (
+          <Link key={a.id} to={`/authors/${a.id}`} className="group">
+            <CoverFan covers={a.covers} />
+            <b>{a.name}</b>
+            <small>
+              {a.bookCount} {a.bookCount === 1 ? "book" : "books"}
+              {a.readCount > 0 && ` · ${a.readCount} finished`}
+            </small>
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function SeriesTab({ q }: { q: string }) {
+  const [sort, setSort] = useGroupSort();
+  const { data, isPending, isError, error, isPlaceholderData } = useSeriesList({ q: q || undefined, sort });
+  return (
+    <>
+      <div className="lib-bar">
+        <span className="muted">{data ? `${data.items.length.toLocaleString()} series` : ""}</span>
+        <span className="grow" />
+        <Seg label="Sort series" value={sort} options={GROUP_SORTS} onChange={setSort} />
+      </div>
+      {isError && <p className="error">{String(error)}</p>}
+      {!isPending && data?.items.length === 0 && <Empty icon="stack" title={q ? "No series matches" : "No series yet"} />}
+      <div className={`groups ${isPlaceholderData ? "stale" : ""}`}>
+        {data?.items.map((s) => (
+          <Link key={s.id} to={`/series/${s.id}`} className="group">
+            <CoverFan covers={s.covers} />
+            <b>{s.name}</b>
+            <small>
+              {s.authors.slice(0, 2).map((a) => a.name).join(", ")}
+              {s.authors.length > 2 && " and others"}
+            </small>
+            <SeriesMeter read={s.readCount} total={s.bookCount} />
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+}
+
+export function SeriesMeter({ read, total }: { read: number; total: number }) {
+  return (
+    <span className="smeter" title={`${read} of ${total} finished`}>
+      <span className="smeter-bar">
+        <i style={{ transform: `scaleX(${total ? read / total : 0})` }} />
+      </span>
+      <span>
+        {read}/{total}
+      </span>
+    </span>
+  );
+}
+
+/** Opens the file picker; the files go to the server in the background. */
+export function AddBooksButton() {
+  const upload = useUploadBooks();
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" className="btn-dark" onClick={() => input.current?.click()}>
+        <Icon name="plus" size={16} stroke={2.4} />
+        Add books
+      </button>
+      <input
+        ref={input}
+        type="file"
+        accept=".epub,.kepub,application/epub+zip"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []).filter(isBookFile);
+          if (files.length) upload.mutate({ files });
+          e.target.value = "";
+        }}
+      />
+    </>
+  );
+}
