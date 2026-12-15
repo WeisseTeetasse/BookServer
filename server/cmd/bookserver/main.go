@@ -19,6 +19,7 @@ import (
 	"bookserver/internal/api"
 	"bookserver/internal/config"
 	"bookserver/internal/events"
+	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/webui"
@@ -89,6 +90,9 @@ func run(cfg config.Config) error {
 	srv.Jobs = jm
 	jm.Register("demo", jobs.Demo)
 	// Feature packages register their job kinds here.
+	srv.Importer = &importer.Importer{Store: st, Paths: paths, Library: srv.NotifyLibrary}
+	jm.Register(importer.KindImport, srv.Importer.ImportKind())
+	jm.Register(importer.KindThumbnails, srv.Importer.ThumbnailsKind())
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
@@ -106,6 +110,7 @@ func run(cfg config.Config) error {
 	jobsCtx, stopJobs := context.WithCancel(context.Background())
 	jobsDone := make(chan struct{})
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
+	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
 
 	errc := make(chan error, 1)
 	go func() {

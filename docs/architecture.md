@@ -39,6 +39,7 @@ Everything the server writes is under one folder (`-data`, default `./data`;
 | `covers/<uuid>/full.jpg`     | original cover |
 | `covers/<uuid>/thumb.jpg`    | pre-made thumbnail for grids |
 | `tmp/`                       | scratch for uploads and conversions, emptied at startup |
+| `incoming/`                  | uploaded files waiting for their import job (kept across restarts) |
 | `.lock`                      | prevents two servers on one folder |
 
 ## Contracts every feature follows
@@ -77,6 +78,25 @@ then `scripts/gen.sh`.
 (TanStack Query). The event stream (`web/src/api/events.ts`) patches or
 invalidates the cache. No business rules in the UI: if a screen needs a
 computed value, the API provides it.
+
+## Import (feat/import)
+
+`POST /api/uploads` streams the files of a multipart upload into
+`incoming/<batch>/` (hashing them on the way), writes a manifest and queues
+one `import` job; the response is that job. The job
+(`internal/importer`) reads each EPUB with `internal/epub`, cleans the
+description (`internal/htmlclean`), checks for duplicates (same file hash
+always; same ISBN or same title and first author unless `duplicates=add`),
+stores the cover and a 360x540 thumbnail with its dominant colour
+(`internal/covers`), files the book as `books/<uuid>/<title>.epub` and writes
+it to the database in one transaction. Added books go out as `library`
+events in batches. A rerun after a restart reports already imported files as
+imported. Leftover batches of cancelled jobs are swept after a day. The
+`thumbnails` job rebuilds every thumbnail and bumps `cover_version`.
+
+Web: `web/src/api/uploads.ts` (`useUploadBooks`, `uploadBooks` with byte
+progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`
+(uploads still sending).
 
 ## Working in parallel (Phase 1+)
 

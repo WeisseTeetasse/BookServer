@@ -21,6 +21,7 @@ tags:
   - name: events
   - name: library
   - name: prefs
+  - name: import
 
 paths:
   /health:
@@ -99,6 +100,8 @@ paths:
         For maintenance jobs that are not started by another endpoint.
         Kinds available now: `demo` (counts through `steps` steps, about one
         per `delayMs`; used to test progress reporting).
+        `thumbnails` rebuilds every cover thumbnail from the stored originals
+        (for example after the thumbnail size changed).
       requestBody:
         required: true
         content:
@@ -232,6 +235,55 @@ paths:
               schema: { type: string, format: binary }
         "404":
           $ref: "#/components/responses/NotFound"
+
+  # ---- import (feat/import) ----
+  /uploads:
+    post:
+      tags: [import]
+      operationId: uploadBooks
+      summary: Upload EPUB files and import them in the background
+      description: |
+        Send one or many EPUB files as `multipart/form-data`, each in a part
+        named `files` (drag and drop of a whole folder is one request). The
+        files are stored as they stream in, then one `import` job reads them:
+        metadata, cover, thumbnail and duplicate check. The response is that
+        job (`202`); its progress arrives as `job` events and every added
+        book as a `library` event with action `added`.
+
+        Parts that are not EPUB files (by name or content) are not stored;
+        they show up in the job result under `failed`.
+
+        The job's `params` are `{batch, files, duplicates}` (`files` is the
+        number of uploaded files); the finished job's `result` has the
+        `ImportResult` shape.
+      parameters:
+        - name: duplicates
+          in: query
+          required: false
+          description: |
+            What to do with a book that is already in the library.
+            `skip` leaves it out (it is listed under `duplicates`), `add`
+            imports it anyway as a separate book. An identical file is
+            always skipped.
+          schema: { type: string, enum: [skip, add], default: skip }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files:
+                  type: array
+                  items: { type: string, format: binary }
+      responses:
+        "202":
+          description: Files received; the import job is queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
 
   /prefs/{key}:
     parameters:
@@ -451,6 +503,44 @@ components:
         key: { type: string }
         value: {}
         updatedAt: { type: string, format: date-time }
+
+    # ---- import (feat/import) ----
+    ImportResult:
+      description: "`result` of a finished `import` job."
+      type: object
+      required: [imported, duplicates, failed]
+      properties:
+        imported:
+          type: array
+          items: { $ref: "#/components/schemas/ImportedFile" }
+        duplicates:
+          type: array
+          items: { $ref: "#/components/schemas/ImportDuplicate" }
+        failed:
+          type: array
+          items: { $ref: "#/components/schemas/ImportFailure" }
+    ImportedFile:
+      type: object
+      required: [file, bookId, title]
+      properties:
+        file: { type: string, description: Uploaded file name }
+        bookId: { type: integer, format: int64 }
+        title: { type: string }
+    ImportDuplicate:
+      type: object
+      required: [file, bookId, reason]
+      properties:
+        file: { type: string }
+        bookId: { type: integer, format: int64, description: The book already in the library }
+        reason:
+          type: string
+          enum: [sameFile, sameIsbn, sameTitleAuthor]
+    ImportFailure:
+      type: object
+      required: [file, error]
+      properties:
+        file: { type: string }
+        error: { type: string }
 
     # ---- event payloads (data of SSE messages) ----
     EventEnvelope:

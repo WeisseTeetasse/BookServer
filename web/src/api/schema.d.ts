@@ -66,6 +66,8 @@ export interface paths {
          * @description For maintenance jobs that are not started by another endpoint.
          *     Kinds available now: `demo` (counts through `steps` steps, about one
          *     per `delayMs`; used to test progress reporting).
+         *     `thumbnails` rebuilds every cover thumbnail from the stored originals
+         *     (for example after the thumbnail size changed).
          */
         post: operations["createJob"];
         delete?: never;
@@ -164,6 +166,38 @@ export interface paths {
         get: operations["getBookCover"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload EPUB files and import them in the background
+         * @description Send one or many EPUB files as `multipart/form-data`, each in a part
+         *     named `files` (drag and drop of a whole folder is one request). The
+         *     files are stored as they stream in, then one `import` job reads them:
+         *     metadata, cover, thumbnail and duplicate check. The response is that
+         *     job (`202`); its progress arrives as `job` events and every added
+         *     book as a `library` event with action `added`.
+         *
+         *     Parts that are not EPUB files (by name or content) are not stored;
+         *     they show up in the job result under `failed`.
+         *
+         *     The job's `params` are `{batch, files, duplicates}` (`files` is the
+         *     number of uploaded files); the finished job's `result` has the
+         *     `ImportResult` shape.
+         */
+        post: operations["uploadBooks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -332,6 +366,33 @@ export interface components {
             value: unknown;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /** @description `result` of a finished `import` job. */
+        ImportResult: {
+            imported: components["schemas"]["ImportedFile"][];
+            duplicates: components["schemas"]["ImportDuplicate"][];
+            failed: components["schemas"]["ImportFailure"][];
+        };
+        ImportedFile: {
+            /** @description Uploaded file name */
+            file: string;
+            /** Format: int64 */
+            bookId: number;
+            title: string;
+        };
+        ImportDuplicate: {
+            file: string;
+            /**
+             * Format: int64
+             * @description The book already in the library
+             */
+            bookId: number;
+            /** @enum {string} */
+            reason: "sameFile" | "sameIsbn" | "sameTitleAuthor";
+        };
+        ImportFailure: {
+            file: string;
+            error: string;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
         EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ResyncEvent"];
@@ -603,6 +664,41 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    uploadBooks: {
+        parameters: {
+            query?: {
+                /**
+                 * @description What to do with a book that is already in the library.
+                 *     `skip` leaves it out (it is listed under `duplicates`), `add`
+                 *     imports it anyway as a separate book. An identical file is
+                 *     always skipped.
+                 */
+                duplicates?: "skip" | "add";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    files?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Files received; the import job is queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
     getPref: {
