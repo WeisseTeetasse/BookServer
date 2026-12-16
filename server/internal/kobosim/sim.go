@@ -1,0 +1,327 @@
+package kobosim
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// View is what the pretend Kobo's screen shows. Any front end (the text
+// console now, a web page later) draws it from State + View.
+type View struct {
+	Screen string `json:"screen"` // home | library | collections | collection | book
+	Page   int    `json:"page"`   // library / collection page, from 1
+	Item   int    `json:"item"`   // book number (book) or collection index from 1 (collection)
+}
+
+// Sim is the pretend Kobo with its screen and commands. Front ends call
+// Exec and draw Status(); nothing about the device lives in a front end.
+type Sim struct {
+	Dev *Device
+	Log *Log
+
+	mu       sync.Mutex
+	view     View
+	syncing  string
+	auto     time.Duration
+	autoStop chan struct{}
+	changed  []func()
+	cmdMu    sync.Mutex // one command at a time
+}
+
+func New(dev *Device) *Sim {
+	s := &Sim{Dev: dev, Log: dev.Log, view: View{Screen: "home", Page: 1}}
+	dev.OnProgress = func(t string) {
+		s.mu.Lock()
+		s.syncing = t
+		s.mu.Unlock()
+		s.notify()
+	}
+	dev.Log.Watch(func(Line) { s.notify() })
+	return s
+}
+
+// OnChange registers a function called whenever the screen may differ.
+func (s *Sim) OnChange(f func()) {
+	s.mu.Lock()
+	s.changed = append(s.changed, f)
+	s.mu.Unlock()
+}
+
+func (s *Sim) notify() {
+	s.mu.Lock()
+	fs := append([]func(){}, s.changed...)
+	s.mu.Unlock()
+	for _, f := range fs {
+		f()
+	}
+}
+
+// Status is everything a front end needs to draw.
+type Status struct {
+	State    State         `json:"state"`
+	View     View          `json:"view"`
+	Syncing  string        `json:"syncing,omitempty"` // what a running sync is doing
+	AutoSync time.Duration `json:"autoSyncNs,omitempty"`
+}
+
+func (s *Sim) Status() Status {
+	st := s.Dev.Snapshot()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return Status{State: st, View: s.view, Syncing: s.syncing, AutoSync: s.auto}
+}
+
+func (s *Sim) setView(v View) {
+	s.mu.Lock()
+	s.view = v
+	s.mu.Unlock()
+	s.notify()
+}
+
+// ErrQuit is returned by Exec for "quit".
+var ErrQuit = errors.New("quit")
+
+// Help lists the commands.
+const Help = `Commands (book numbers are the # on the screen):
+  sync                 sync now, like tapping "Sync now"
+  read <#> <percent>   read a book up to that percent (e.g. read 3 42)
+  finish <#>           mark a book finished
+  unread <#>           mark a book unread (back to 0%)
+  remove <#>           remove a book from the device
+  home | library [page] | next | prev | collections | collection <#> | book <#>
+                       change what the screen shows
+  auto <minutes>|off   sync by itself every few minutes
+  status               device and server details
+  reset yes            factory reset: forget all books (keeps the sync link)
+  help                 this list
+  quit                 stop the pretend Kobo`
+
+// Exec runs one command. from says who typed it ("you", "api"); commands
+// from elsewhere than the console are shown in the log so you can watch.
+func (s *Sim) Exec(line, from string) ([]string, error) {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) == 0 {
+		return nil, nil
+	}
+	s.cmdMu.Lock()
+	defer s.cmdMu.Unlock()
+	if from != "" && from != "you" {
+		s.Log.add(Cmd, "%s: %s", from, strings.Join(fields, " "))
+	}
+	cmd, args := strings.ToLower(fields[0]), fields[1:]
+	num := func(i int) (int, error) {
+		if len(args) <= i {
+			return 0, fmt.Errorf("%s needs a number", cmd)
+		}
+		n, err := strconv.Atoi(strings.TrimPrefix(args[i], "#"))
+		if err != nil {
+			return 0, fmt.Errorf("%q is not a number", args[i])
+		}
+		return n, nil
+	}
+	switch cmd {
+	case "help", "h", "?":
+		return strings.Split(Help, "\n"), nil
+	case "quit", "exit":
+		return nil, ErrQuit
+	case "sync", "s":
+		return s.sync()
+	case "read", "progress", "r":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		pct, err := num(1)
+		if err != nil {
+			return nil, errors.New("read needs a book number and a percent, e.g. read 3 42")
+		}
+		if pct < 0 || pct > 100 {
+			return nil, errors.New("percent must be 0 to 100")
+		}
+		status := "Reading"
+		if pct == 100 {
+			status = "Finished"
+		}
+		return s.reading(n, status, float64(pct))
+	case "finish", "done", "f":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		return s.reading(n, "Finished", 100)
+	case "unread", "u":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		return s.reading(n, "ReadyToRead", 0)
+	case "remove", "delete", "rm":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		b, err := s.Dev.Remove(n)
+		if err != nil {
+			return nil, err
+		}
+		s.Log.Goodf("Removed %q from the device; told BookServer.", b.Title)
+		if v := s.Status().View; v.Screen == "book" && v.Item == n {
+			s.setView(View{Screen: "library", Page: 1})
+		}
+		s.notify()
+		return nil, nil
+	case "home":
+		s.setView(View{Screen: "home", Page: 1})
+		return nil, nil
+	case "library", "lib", "l", "books":
+		p := 1
+		if len(args) > 0 {
+			var err error
+			if p, err = num(0); err != nil {
+				return nil, err
+			}
+		}
+		s.setView(View{Screen: "library", Page: max(p, 1)})
+		return nil, nil
+	case "next", "n", "prev", "p":
+		v := s.Status().View
+		if v.Screen != "library" && v.Screen != "collection" {
+			v = View{Screen: "library", Page: 1}
+		} else if cmd[0] == 'n' {
+			v.Page++
+		} else if v.Page > 1 {
+			v.Page--
+		}
+		s.setView(v)
+		return nil, nil
+	case "collections", "shelves", "c":
+		s.setView(View{Screen: "collections", Page: 1})
+		return nil, nil
+	case "collection", "shelf":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		if n < 1 || n > len(s.Dev.Snapshot().Tags) {
+			return nil, fmt.Errorf("there is no collection %d", n)
+		}
+		s.setView(View{Screen: "collection", Page: 1, Item: n})
+		return nil, nil
+	case "book", "open", "b":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		if s.Dev.Snapshot().ByN(n) == nil {
+			return nil, fmt.Errorf("there is no book %d", n)
+		}
+		s.setView(View{Screen: "book", Item: n})
+		return nil, nil
+	case "auto":
+		if len(args) == 0 || args[0] == "off" {
+			s.setAuto(0)
+			s.Log.Infof("Automatic sync is off.")
+			return nil, nil
+		}
+		m, err := num(0)
+		if err != nil || m < 1 {
+			return nil, errors.New("auto needs minutes (1 or more) or off")
+		}
+		s.setAuto(time.Duration(m) * time.Minute)
+		s.Log.Infof("Syncing by itself every %d minute(s).", m)
+		return nil, nil
+	case "status":
+		st := s.Dev.Snapshot()
+		last := "never"
+		if !st.LastSync.IsZero() {
+			last = st.LastSync.Format("2006-01-02 15:04:05")
+		}
+		token := st.Token
+		if len(token) > 6 {
+			token = token[:6] + "…"
+		}
+		return []string{
+			"Device:    " + s.Dev.Name + " (" + DeviceModel + ", firmware " + AppVersion + ")",
+			"Server:    " + st.Server,
+			"Sync link: /kobo-sync/" + token,
+			fmt.Sprintf("Books:     %d, collections: %d", len(st.Books), len(st.Tags)),
+			"Last sync: " + last,
+			"Data:      " + s.Dev.Dir,
+		}, nil
+	case "reset":
+		if len(args) == 0 || args[0] != "yes" {
+			return nil, errors.New(`type "reset yes" to forget every book on the pretend Kobo`)
+		}
+		if err := s.Dev.Reset(); err != nil {
+			return nil, err
+		}
+		s.Log.Infof("Factory reset: the pretend Kobo forgot all its books.")
+		s.setView(View{Screen: "home", Page: 1})
+		return nil, nil
+	}
+	return nil, fmt.Errorf("unknown command %q; type help", cmd)
+}
+
+func (s *Sim) sync() ([]string, error) {
+	s.Log.Infof("Sync started.")
+	res, err := s.Dev.Sync()
+	if err != nil {
+		s.Log.Badf("Sync failed: %v", err)
+		return nil, err
+	}
+	st := s.Dev.Snapshot()
+	msg := fmt.Sprintf("Sync done in %.1fs: %s %d book(s) on the device.", res.Took.Seconds(), describe(SyncResult{}, res), len(st.Books))
+	if res.Downloads > 0 || res.Failed > 0 {
+		msg += fmt.Sprintf(" Downloaded %d, failed %d.", res.Downloads, res.Failed)
+	}
+	if res.Failed > 0 {
+		s.Log.Warnf("%s", msg)
+	} else {
+		s.Log.Goodf("%s", msg)
+	}
+	return []string{msg}, nil
+}
+
+func (s *Sim) reading(n int, status string, pct float64) ([]string, error) {
+	b, err := s.Dev.SetReading(n, status, pct)
+	if err != nil {
+		if b != nil {
+			s.Log.Badf("%q: %v", b.Title, err)
+		}
+		return nil, err
+	}
+	s.Log.Goodf("%q is now %s%s; sent to BookServer.", b.Title, statusWord(status), progressWord(b))
+	s.notify()
+	return nil, nil
+}
+
+func (s *Sim) setAuto(every time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.autoStop != nil {
+		close(s.autoStop)
+		s.autoStop = nil
+	}
+	s.auto = every
+	if every <= 0 {
+		return
+	}
+	stop := make(chan struct{})
+	s.autoStop = stop
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-t.C:
+				_, _ = s.Exec("sync", "auto")
+			}
+		}
+	}()
+}
