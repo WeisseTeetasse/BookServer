@@ -13,6 +13,11 @@ Self-hosted book library: EPUB library, Hardcover metadata and reading sync, Kob
 | `deploy/` | Files installed on the host (systemd unit, etc).                     |
 | `scripts/`| Build and deploy helpers.                                            |
 
+## Testing Kobo sync without a Kobo
+
+`kobosim` is a pretend Kobo with a text screen, a live sync log and commands
+(`sync`, `read 3 42`, `finish 3`, `unread 3`). See [docs/kobosim.md](docs/kobosim.md).
+
 ## Rules
 
 - **The UI is replaceable.** No business logic in `web/`. Anything a UI needs is an

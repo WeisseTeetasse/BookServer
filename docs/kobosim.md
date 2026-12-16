@@ -9,6 +9,45 @@ its own little device (books, collections, progress) and checks what the
 server sends: missing fields, wrong sizes, files that are not EPUBs, unknown
 sync entries, collections that name unknown books.
 
+## What it looks like
+
+```text
+╭────────────────────────────────────────────╮ ── SYNC LOG ─────────────────────────────────────────────────────────────
+│ 17:59                        Wi-Fi ▂▄▆ 82% │
+│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │
+│ CONTINUE READING                           │
+│ ▣ #2 Against All Gods                      │
+│   Miles Cameron                            │
+│   ████████████░░░░░░░░░░░░░░░░░░░░░░  36%  │
+│ ▣ #31 Eden's Revenge                       │
+│   Barry Kirwan                             │
+│   ████████████████████████████░░░░░░  81%  │
+│ ▣ #50 God’s Junk Drawer                    │
+│   Peter Clines                             │
+│   ██████████░░░░░░░░░░░░░░░░░░░░░░░░  30%  │
+│   … and 3 more                             │
+│                                            │
+│ RECENTLY ADDED                             │
+│ 117       Written on the Dark — Guy Gavri… │
+│ 116       World Walkers — Neal Asher       │
+│ 115       Wind and Truth — Brandon Sander… │
+│ 114       What Moves the Dead — T. Kingfi… │
+│ 113 ✓     Whalesong — Miles Cameron        │
+│                                            │ 17:59:49   Pretend Kobo "Mock Kobo" (535c807) for http://127.0.0.1:8200.
+│ 117 books · 6 reading · 7 finished         │            Control API on 127.0.0.1:8210.
+│ Last sync: just now                        │ 17:59:49   Type help for the commands. Detach from tmux with Ctrl-b d.
+│                                            │ 17:59:49 ▶ api: status
+│                                            │ 17:59:54 ▶ api: home
+│                                            │ 17:59:59 ▶ api: sync
+│                                            │ 17:59:59   Sync started.
+│                                            │ 17:59:59   Start-up: BookServer sent 4 addresses.
+│                                            │ 17:59:59 ✓ Sync done in 0.6s: nothing new. 117 book(s) on the device.
+│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ 17:59:59 ▶ api: read 2 36
+│     [Home]    Library     Collections      │ 17:59:59 ✓ "Against All Gods" is now reading (36%); sent to BookServer.
+╰────────────────────────────────────────────╯ 17:59:59 ▶ api: home
+kobo>
+```
+
 ## Pieces
 
 - `internal/kobosim/device.go`: the device and the protocol. No UI.
