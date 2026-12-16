@@ -123,6 +123,39 @@ Web: `web/src/api/uploads.ts` (`useUploadBooks`, `uploadBooks` with byte
 progress, `filesFromDrop` for dropped folders) and `web/src/state/uploads.ts`
 (uploads still sending).
 
+## Shelves (feat/shelves)
+
+Two kinds, one table (`shelves`):
+
+- **manual**: the books put on it (`shelf_books`), in the shelf's own order
+  (`position`, `sort=shelf`).
+- **smart**: a saved library filter (`shelves.filter`, JSON with the same
+  fields as `listBooks`: `q`, `status`, `authorId`, `seriesId`, `shelfId`,
+  `minRating`, `language`, `addedWithinDays`). Always up to date; a smart
+  shelf may refer to another shelf (loops match nothing).
+
+Every book list takes `shelfId` for either kind (`internal/store/shelves.go`
+resolves it into SQL), so a new library filter is a new smart-shelf field
+too: add it to `BookListQuery`, `bookFilter`, `ShelfFilter` (store and API)
+and the `listBooks`/`getLibraryCounts` parameters. Each shelf also keeps
+the sort it is shown in (`sort`, `sort_order`); `hardcover_list_id` is
+reserved for mirroring a Hardcover list later.
+
+API: `GET/POST /shelves`, `PUT /shelves/order`, `GET/PATCH/DELETE
+/shelves/{id}`, `POST /shelves/{id}/books` (add), `/books/remove`,
+`/books/move` (reorder), `GET /books/{id}/shelves`, `GET /library/languages`.
+`GET /shelves` also returns the four reading statuses as built-in shelves.
+Event `shelves`; the web client keeps shelf queries under `["books", ...]`,
+so `library` events refresh smart shelves as books change.
+
+Kobo: every shelf, smart ones included (their current matches), goes to
+every Kobo as a collection, one way.
+
+Web: `web/src/api/shelves.ts`, `web/src/library/ShelvesPage.tsx` (Shelves
+tab at `/library/shelves`, shelf page `/shelves/:id`, selection bar, the
+book page's shelves), `ShelfParts.tsx` (cover spread, picker, editor),
+`selection.ts` (multi-select in `CoverGrid`).
+
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).
 

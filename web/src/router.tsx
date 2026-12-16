@@ -9,6 +9,8 @@ import { ReviewPage } from "./review/ReviewPage";
 import { HardcoverSyncPage } from "./settings/HardcoverSyncPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { KoboPage } from "./pages/KoboPage";
+import { ShelfPage } from "./library/ShelvesPage";
+import { Navigate } from "react-router";
 
 export const router = createBrowserRouter([
   {
@@ -18,6 +20,9 @@ export const router = createBrowserRouter([
       { path: "/library", element: <LibraryPage tab="books" /> },
       { path: "/library/authors", element: <LibraryPage tab="authors" /> },
       { path: "/library/series", element: <LibraryPage tab="series" /> },
+      { path: "/library/shelves", element: <LibraryPage tab="shelves" /> },
+      { path: "/shelves", element: <Navigate to="/library/shelves" replace /> },
+      { path: "/shelves/:shelfId", element: <ShelfPage /> },
       { path: "/books/:bookId", element: <BookPage /> },
       { path: "/authors/:authorId", element: <AuthorPage /> },
       { path: "/series/:seriesId", element: <SeriesPage /> },

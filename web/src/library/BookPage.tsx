@@ -8,6 +8,7 @@ import { useBook, useBookWindow, useUpdateReading, type ReadingStatus } from "..
 import { Icon } from "./icons";
 import { BookTile, Cover, Empty, STATUS, fmtIndex } from "./parts";
 import { MetadataSourceNote } from "../review/MetadataSettings";
+import { BookShelves } from "./ShelvesPage";
 import "./library.css";
 
 export function BookPage() {
@@ -70,6 +71,7 @@ export function BookPage() {
         <MetadataSourceNote b={b} />
 
         <ReadingControls b={b} />
+        <BookShelves bookId={b.id} />
 
         {b.description ? (
           <div className="bk-desc" dangerouslySetInnerHTML={{ __html: b.description }} />

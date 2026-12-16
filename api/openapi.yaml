@@ -25,6 +25,7 @@ tags:
   - name: review
   - name: hardcover
   - name: kobo
+  - name: shelves
 
 paths:
   /health:
@@ -50,7 +51,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -166,8 +167,9 @@ paths:
           required: false
           schema:
             type: string
-            enum: [added, title, author, series, published]
+            enum: [added, title, author, series, published, shelf]
             default: added
+          description: "`shelf` is a manual shelf's own order (with `shelfId`); otherwise like `added`."
         - name: order
           in: query
           required: false
@@ -184,6 +186,26 @@ paths:
           in: query
           required: false
           schema: { type: integer, format: int64 }
+        - name: shelfId
+          in: query
+          required: false
+          description: Books on this shelf (manual) or matching it (smart)
+          schema: { type: integer, format: int64 }
+        - name: minRating
+          in: query
+          required: false
+          description: Books you rated at least this
+          schema: { type: number, format: double, minimum: 0, maximum: 5 }
+        - name: language
+          in: query
+          required: false
+          description: Language code as stored on the book (e.g. `en`, `de`)
+          schema: { type: string }
+        - name: addedWithinDays
+          in: query
+          required: false
+          description: Books added in the last N days
+          schema: { type: integer, minimum: 1 }
         - name: offset
           in: query
           required: false
@@ -944,6 +966,26 @@ paths:
           in: query
           required: false
           schema: { type: integer, format: int64 }
+        - name: shelfId
+          in: query
+          required: false
+          description: Books on this shelf (manual) or matching it (smart)
+          schema: { type: integer, format: int64 }
+        - name: minRating
+          in: query
+          required: false
+          description: Books you rated at least this
+          schema: { type: number, format: double, minimum: 0, maximum: 5 }
+        - name: language
+          in: query
+          required: false
+          description: Language code as stored on the book (e.g. `en`, `de`)
+          schema: { type: string }
+        - name: addedWithinDays
+          in: query
+          required: false
+          description: Books added in the last N days
+          schema: { type: integer, minimum: 1 }
       responses:
         "200":
           description: OK
@@ -1072,6 +1114,234 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+
+  # ---- shelves (feat/shelves) ----
+
+  /shelves:
+    get:
+      tags: [shelves]
+      operationId: listShelves
+      summary: Every shelf, in your order, plus the reading statuses as built-in shelves
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShelfList" }
+    post:
+      tags: [shelves]
+      operationId: createShelf
+      summary: Make a shelf (manual, or smart from a filter)
+      description: |
+        A manual shelf holds the books you put on it, in your order
+        (`bookIds` puts books on it straight away). A smart shelf holds every
+        book that matches `filter`, always up to date. New shelves go last.
+        Publishes a `shelves` event.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelfCreate" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /shelves/order:
+    put:
+      tags: [shelves]
+      operationId: orderShelves
+      summary: Put the shelves in this order
+      description: Shelves left out keep their place after the listed ones.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [shelfIds]
+              properties:
+                shelfIds:
+                  type: array
+                  items: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: The shelves in their new order
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShelfList" }
+
+  /shelves/{shelfId}:
+    parameters:
+      - $ref: "#/components/parameters/ShelfId"
+    get:
+      tags: [shelves]
+      operationId: getShelf
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [shelves]
+      operationId: updateShelf
+      summary: Rename a shelf, change its description, sort or (smart) filter
+      description: Only the fields sent change. An empty description removes it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelfUpdate" }
+      responses:
+        "200":
+          description: The shelf after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [shelves]
+      operationId: deleteShelf
+      summary: Delete a shelf (its books stay in the library)
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /shelves/{shelfId}/books:
+    parameters:
+      - $ref: "#/components/parameters/ShelfId"
+    post:
+      tags: [shelves]
+      operationId: addShelfBooks
+      summary: Put books on a manual shelf
+      description: |
+        Books not yet on the shelf go at the end (or before `before`, a book
+        on the shelf), in the order given. Books already on it stay where
+        they are. Publishes a `shelves` event.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelfBooksChange" }
+      responses:
+        "200":
+          description: The shelf after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /shelves/{shelfId}/books/remove:
+    parameters:
+      - $ref: "#/components/parameters/ShelfId"
+    post:
+      tags: [shelves]
+      operationId: removeShelfBooks
+      summary: Take books off a manual shelf (they stay in the library)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelfBooksChange" }
+      responses:
+        "200":
+          description: The shelf after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /shelves/{shelfId}/books/move:
+    parameters:
+      - $ref: "#/components/parameters/ShelfId"
+    post:
+      tags: [shelves]
+      operationId: moveShelfBooks
+      summary: Reorder books on a manual shelf
+      description: |
+        Moves the given books (in the order given) before `before`, or to the
+        end without it. Books not on the shelf are ignored. This is the
+        shelf's own order, `sort=shelf` in `listBooks`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelfBooksChange" }
+      responses:
+        "200":
+          description: The shelf after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shelf" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /library/languages:
+    get:
+      tags: [library]
+      operationId: listLanguages
+      summary: The languages of the books in the library, for the language filter
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    description: Most books first
+                    items:
+                      type: object
+                      required: [language, bookCount]
+                      properties:
+                        language: { type: string, description: "Lower-case code without region (en, de)" }
+                        bookCount: { type: integer }
+
+  /books/{bookId}/shelves:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [shelves]
+      operationId: getBookShelves
+      summary: The shelves a book is on
+      description: Manual shelves it was put on, and smart shelves it matches.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShelfRef" }
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   # ---- Kobo (feat/kobo) ----
 
@@ -1216,6 +1486,11 @@ components:
       schema: { type: integer, format: int64 }
     BookId:
       name: bookId
+      in: path
+      required: true
+      schema: { type: integer, format: int64 }
+    ShelfId:
+      name: shelfId
       in: path
       required: true
       schema: { type: integer, format: int64 }
@@ -1773,6 +2048,7 @@ components:
         - $ref: "#/components/schemas/ResyncEvent"
         - $ref: "#/components/schemas/HardcoverEvent"
         - $ref: "#/components/schemas/KoboEvent"
+        - $ref: "#/components/schemas/ShelfEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -2010,3 +2286,114 @@ components:
         authors: { type: string }
         status: { type: string, description: Reading status on that side }
         match: { type: string, description: "Library-only: matching state (none, rejected, review, pending)" }
+
+    # ---- shelves (feat/shelves) ----
+    ShelfKind:
+      type: string
+      description: "`manual`: the books you put on it, in your order. `smart`: every book matching its filter."
+      enum: [manual, smart]
+    ShelfSort:
+      type: string
+      description: "`shelf` is a manual shelf's own order."
+      enum: [shelf, added, title, author, series, published]
+    ShelfFilter:
+      description: |
+        A smart shelf's rule: the same filters as `listBooks`, all of which
+        must match. Absent fields do not filter.
+      type: object
+      properties:
+        q: { type: string }
+        status: { $ref: "#/components/schemas/ReadingStatus" }
+        authorId: { type: integer, format: int64 }
+        seriesId: { type: integer, format: int64 }
+        shelfId: { type: integer, format: int64, description: On (or matching) another shelf }
+        minRating: { type: number, format: double, minimum: 0, maximum: 5 }
+        language: { type: string }
+        addedWithinDays: { type: integer, minimum: 1 }
+    Shelf:
+      type: object
+      required: [id, name, kind, sort, order, bookCount, readCount, covers, createdAt, updatedAt]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        description: { type: string }
+        kind: { $ref: "#/components/schemas/ShelfKind" }
+        filter: { $ref: "#/components/schemas/ShelfFilter" }
+        sort: { $ref: "#/components/schemas/ShelfSort" }
+        order: { type: string, enum: [asc, desc] }
+        bookCount: { type: integer }
+        readCount: { type: integer, description: Books with status `read` }
+        covers:
+          type: array
+          description: Up to 6 covers, in the shelf's sort
+          items: { $ref: "#/components/schemas/CoverRef" }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    StatusShelf:
+      description: A reading status shown as a built-in shelf (not editable).
+      type: object
+      required: [status, bookCount, covers]
+      properties:
+        status: { $ref: "#/components/schemas/ReadingStatus" }
+        bookCount: { type: integer }
+        covers:
+          type: array
+          description: Up to 6 covers, newest first
+          items: { $ref: "#/components/schemas/CoverRef" }
+    ShelfList:
+      type: object
+      required: [items, statuses]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Shelf" }
+        statuses:
+          type: array
+          description: want, reading, read, dnf, in that order
+          items: { $ref: "#/components/schemas/StatusShelf" }
+    ShelfRef:
+      type: object
+      required: [id, name, kind]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        kind: { $ref: "#/components/schemas/ShelfKind" }
+    ShelfCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        kind: { $ref: "#/components/schemas/ShelfKind" }
+        filter: { $ref: "#/components/schemas/ShelfFilter" }
+        sort: { $ref: "#/components/schemas/ShelfSort" }
+        order: { type: string, enum: [asc, desc] }
+        bookIds:
+          type: array
+          description: Manual shelves only; books to put on it
+          items: { type: integer, format: int64 }
+    ShelfUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        description: { type: string }
+        filter: { $ref: "#/components/schemas/ShelfFilter" }
+        sort: { $ref: "#/components/schemas/ShelfSort" }
+        order: { type: string, enum: [asc, desc] }
+    ShelfBooksChange:
+      type: object
+      required: [bookIds]
+      properties:
+        bookIds:
+          type: array
+          items: { type: integer, format: int64 }
+        before: { type: integer, format: int64, description: A book on the shelf; absent = the end }
+    ShelfEvent:
+      description: "event: shelves. Shelves were created, changed, reordered or deleted, or books put on or taken off; refetch shelves and shelf book lists."
+      type: object
+      required: [action, shelfIds]
+      properties:
+        action: { type: string, enum: [created, updated, deleted, books, order] }
+        shelfIds:
+          type: array
+          items: { type: integer, format: int64 }

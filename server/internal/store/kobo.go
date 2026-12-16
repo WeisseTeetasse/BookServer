@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"time"
 )
@@ -162,17 +163,25 @@ func (s *Store) BookIDs(ctx context.Context) ([]int64, error) {
 	return s.ids(ctx, "SELECT id FROM books ORDER BY id")
 }
 
-// BookIDsOnShelves returns the books on any of the given shelves.
+// BookIDsOnShelves returns the books on any of the given shelves (manual
+// shelves' books and smart shelves' matches), by id.
 func (s *Store) BookIDsOnShelves(ctx context.Context, shelfIDs []int64) ([]int64, error) {
-	if len(shelfIDs) == 0 {
-		return []int64{}, nil
+	seen := map[int64]bool{}
+	out := []int64{}
+	for _, sid := range shelfIDs {
+		ids, err := s.ShelfBookIDs(ctx, sid)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if !seen[id] {
+				seen[id] = true
+				out = append(out, id)
+			}
+		}
 	}
-	ph := strings.TrimSuffix(strings.Repeat("?,", len(shelfIDs)), ",")
-	args := make([]any, len(shelfIDs))
-	for i, id := range shelfIDs {
-		args[i] = id
-	}
-	return s.ids(ctx, "SELECT DISTINCT book_id FROM shelf_books WHERE shelf_id IN ("+ph+") ORDER BY book_id", args...)
+	slices.Sort(out)
+	return out, nil
 }
 
 func (s *Store) ids(ctx context.Context, q string, args ...any) ([]int64, error) {

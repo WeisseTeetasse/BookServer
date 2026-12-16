@@ -291,13 +291,17 @@ type Setting struct {
 }
 
 type Shelf struct {
-	ID        int64
-	Name      string
-	Kind      string
-	Filter    sql.NullString
-	Position  int64
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID              int64
+	Name            string
+	Kind            string
+	Filter          sql.NullString
+	Position        int64
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	Description     sql.NullString
+	Sort            sql.NullString
+	SortOrder       sql.NullString
+	HardcoverListID sql.NullInt64
 }
 
 type ShelfBook struct {

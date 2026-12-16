@@ -205,19 +205,19 @@ func (e HardcoverSyncSettingsLibraryOnly) Valid() bool {
 
 // Defines values for HardcoverSyncSettingsPush.
 const (
-	Batched HardcoverSyncSettingsPush = "batched"
-	Instant HardcoverSyncSettingsPush = "instant"
-	Manual  HardcoverSyncSettingsPush = "manual"
+	HardcoverSyncSettingsPushBatched HardcoverSyncSettingsPush = "batched"
+	HardcoverSyncSettingsPushInstant HardcoverSyncSettingsPush = "instant"
+	HardcoverSyncSettingsPushManual  HardcoverSyncSettingsPush = "manual"
 )
 
 // Valid indicates whether the value is a known member of the HardcoverSyncSettingsPush enum.
 func (e HardcoverSyncSettingsPush) Valid() bool {
 	switch e {
-	case Batched:
+	case HardcoverSyncSettingsPushBatched:
 		return true
-	case Instant:
+	case HardcoverSyncSettingsPushInstant:
 		return true
-	case Manual:
+	case HardcoverSyncSettingsPushManual:
 		return true
 	default:
 		return false
@@ -437,6 +437,135 @@ func (e ReviewEventAction) Valid() bool {
 	}
 }
 
+// Defines values for ShelfOrder.
+const (
+	ShelfOrderAsc  ShelfOrder = "asc"
+	ShelfOrderDesc ShelfOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ShelfOrder enum.
+func (e ShelfOrder) Valid() bool {
+	switch e {
+	case ShelfOrderAsc:
+		return true
+	case ShelfOrderDesc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ShelfCreateOrder.
+const (
+	ShelfCreateOrderAsc  ShelfCreateOrder = "asc"
+	ShelfCreateOrderDesc ShelfCreateOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ShelfCreateOrder enum.
+func (e ShelfCreateOrder) Valid() bool {
+	switch e {
+	case ShelfCreateOrderAsc:
+		return true
+	case ShelfCreateOrderDesc:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ShelfEventAction.
+const (
+	ShelfEventActionBooks   ShelfEventAction = "books"
+	ShelfEventActionCreated ShelfEventAction = "created"
+	ShelfEventActionDeleted ShelfEventAction = "deleted"
+	ShelfEventActionOrder   ShelfEventAction = "order"
+	ShelfEventActionUpdated ShelfEventAction = "updated"
+)
+
+// Valid indicates whether the value is a known member of the ShelfEventAction enum.
+func (e ShelfEventAction) Valid() bool {
+	switch e {
+	case ShelfEventActionBooks:
+		return true
+	case ShelfEventActionCreated:
+		return true
+	case ShelfEventActionDeleted:
+		return true
+	case ShelfEventActionOrder:
+		return true
+	case ShelfEventActionUpdated:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ShelfKind.
+const (
+	ShelfKindManual ShelfKind = "manual"
+	ShelfKindSmart  ShelfKind = "smart"
+)
+
+// Valid indicates whether the value is a known member of the ShelfKind enum.
+func (e ShelfKind) Valid() bool {
+	switch e {
+	case ShelfKindManual:
+		return true
+	case ShelfKindSmart:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ShelfSort.
+const (
+	ShelfSortAdded     ShelfSort = "added"
+	ShelfSortAuthor    ShelfSort = "author"
+	ShelfSortPublished ShelfSort = "published"
+	ShelfSortSeries    ShelfSort = "series"
+	ShelfSortShelf     ShelfSort = "shelf"
+	ShelfSortTitle     ShelfSort = "title"
+)
+
+// Valid indicates whether the value is a known member of the ShelfSort enum.
+func (e ShelfSort) Valid() bool {
+	switch e {
+	case ShelfSortAdded:
+		return true
+	case ShelfSortAuthor:
+		return true
+	case ShelfSortPublished:
+		return true
+	case ShelfSortSeries:
+		return true
+	case ShelfSortShelf:
+		return true
+	case ShelfSortTitle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ShelfUpdateOrder.
+const (
+	ShelfUpdateOrderAsc  ShelfUpdateOrder = "asc"
+	ShelfUpdateOrderDesc ShelfUpdateOrder = "desc"
+)
+
+// Valid indicates whether the value is a known member of the ShelfUpdateOrder enum.
+func (e ShelfUpdateOrder) Valid() bool {
+	switch e {
+	case ShelfUpdateOrderAsc:
+		return true
+	case ShelfUpdateOrderDesc:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListAuthorsParamsSort.
 const (
 	ListAuthorsParamsSortAdded ListAuthorsParamsSort = "added"
@@ -464,6 +593,7 @@ const (
 	ListBooksParamsSortAuthor    ListBooksParamsSort = "author"
 	ListBooksParamsSortPublished ListBooksParamsSort = "published"
 	ListBooksParamsSortSeries    ListBooksParamsSort = "series"
+	ListBooksParamsSortShelf     ListBooksParamsSort = "shelf"
 	ListBooksParamsSortTitle     ListBooksParamsSort = "title"
 )
 
@@ -478,6 +608,8 @@ func (e ListBooksParamsSort) Valid() bool {
 		return true
 	case ListBooksParamsSortSeries:
 		return true
+	case ListBooksParamsSortShelf:
+		return true
 	case ListBooksParamsSortTitle:
 		return true
 	default:
@@ -487,16 +619,16 @@ func (e ListBooksParamsSort) Valid() bool {
 
 // Defines values for ListBooksParamsOrder.
 const (
-	Asc  ListBooksParamsOrder = "asc"
-	Desc ListBooksParamsOrder = "desc"
+	ListBooksParamsOrderAsc  ListBooksParamsOrder = "asc"
+	ListBooksParamsOrderDesc ListBooksParamsOrder = "desc"
 )
 
 // Valid indicates whether the value is a known member of the ListBooksParamsOrder enum.
 func (e ListBooksParamsOrder) Valid() bool {
 	switch e {
-	case Asc:
+	case ListBooksParamsOrderAsc:
 		return true
-	case Desc:
+	case ListBooksParamsOrderDesc:
 		return true
 	default:
 		return false
@@ -1373,6 +1505,144 @@ type SeriesSummary struct {
 	ReadCount int        `json:"readCount"`
 }
 
+// Shelf defines model for Shelf.
+type Shelf struct {
+	BookCount int `json:"bookCount"`
+
+	// Covers Up to 6 covers, in the shelf's sort
+	Covers      []CoverRef `json:"covers"`
+	CreatedAt   time.Time  `json:"createdAt"`
+	Description *string    `json:"description,omitempty"`
+
+	// Filter A smart shelf's rule: the same filters as `listBooks`, all of which
+	// must match. Absent fields do not filter.
+	Filter *ShelfFilter `json:"filter,omitempty"`
+	Id     int64        `json:"id"`
+
+	// Kind `manual`: the books you put on it, in your order. `smart`: every book matching its filter.
+	Kind  ShelfKind  `json:"kind"`
+	Name  string     `json:"name"`
+	Order ShelfOrder `json:"order"`
+
+	// ReadCount Books with status `read`
+	ReadCount int `json:"readCount"`
+
+	// Sort `shelf` is a manual shelf's own order.
+	Sort      ShelfSort `json:"sort"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ShelfOrder defines model for Shelf.Order.
+type ShelfOrder string
+
+// ShelfBooksChange defines model for ShelfBooksChange.
+type ShelfBooksChange struct {
+	// Before A book on the shelf; absent = the end
+	Before  *int64  `json:"before,omitempty"`
+	BookIds []int64 `json:"bookIds"`
+}
+
+// ShelfCreate defines model for ShelfCreate.
+type ShelfCreate struct {
+	// BookIds Manual shelves only; books to put on it
+	BookIds     *[]int64 `json:"bookIds,omitempty"`
+	Description *string  `json:"description,omitempty"`
+
+	// Filter A smart shelf's rule: the same filters as `listBooks`, all of which
+	// must match. Absent fields do not filter.
+	Filter *ShelfFilter `json:"filter,omitempty"`
+
+	// Kind `manual`: the books you put on it, in your order. `smart`: every book matching its filter.
+	Kind  *ShelfKind        `json:"kind,omitempty"`
+	Name  string            `json:"name"`
+	Order *ShelfCreateOrder `json:"order,omitempty"`
+
+	// Sort `shelf` is a manual shelf's own order.
+	Sort *ShelfSort `json:"sort,omitempty"`
+}
+
+// ShelfCreateOrder defines model for ShelfCreate.Order.
+type ShelfCreateOrder string
+
+// ShelfEvent event: shelves. Shelves were created, changed, reordered or deleted, or books put on or taken off; refetch shelves and shelf book lists.
+type ShelfEvent struct {
+	Action   ShelfEventAction `json:"action"`
+	ShelfIds []int64          `json:"shelfIds"`
+}
+
+// ShelfEventAction defines model for ShelfEvent.Action.
+type ShelfEventAction string
+
+// ShelfFilter A smart shelf's rule: the same filters as `listBooks`, all of which
+// must match. Absent fields do not filter.
+type ShelfFilter struct {
+	AddedWithinDays *int     `json:"addedWithinDays,omitempty"`
+	AuthorId        *int64   `json:"authorId,omitempty"`
+	Language        *string  `json:"language,omitempty"`
+	MinRating       *float64 `json:"minRating,omitempty"`
+	Q               *string  `json:"q,omitempty"`
+	SeriesId        *int64   `json:"seriesId,omitempty"`
+
+	// ShelfId On (or matching) another shelf
+	ShelfId *int64 `json:"shelfId,omitempty"`
+
+	// Status `want` is every book you have not started (Hardcover "Want to Read"),
+	// `dnf` is "did not finish".
+	Status *ReadingStatus `json:"status,omitempty"`
+}
+
+// ShelfKind `manual`: the books you put on it, in your order. `smart`: every book matching its filter.
+type ShelfKind string
+
+// ShelfList defines model for ShelfList.
+type ShelfList struct {
+	Items []Shelf `json:"items"`
+
+	// Statuses want, reading, read, dnf, in that order
+	Statuses []StatusShelf `json:"statuses"`
+}
+
+// ShelfRef defines model for ShelfRef.
+type ShelfRef struct {
+	Id int64 `json:"id"`
+
+	// Kind `manual`: the books you put on it, in your order. `smart`: every book matching its filter.
+	Kind ShelfKind `json:"kind"`
+	Name string    `json:"name"`
+}
+
+// ShelfSort `shelf` is a manual shelf's own order.
+type ShelfSort string
+
+// ShelfUpdate defines model for ShelfUpdate.
+type ShelfUpdate struct {
+	Description *string `json:"description,omitempty"`
+
+	// Filter A smart shelf's rule: the same filters as `listBooks`, all of which
+	// must match. Absent fields do not filter.
+	Filter *ShelfFilter      `json:"filter,omitempty"`
+	Name   *string           `json:"name,omitempty"`
+	Order  *ShelfUpdateOrder `json:"order,omitempty"`
+
+	// Sort `shelf` is a manual shelf's own order.
+	Sort *ShelfSort `json:"sort,omitempty"`
+}
+
+// ShelfUpdateOrder defines model for ShelfUpdate.Order.
+type ShelfUpdateOrder string
+
+// StatusShelf A reading status shown as a built-in shelf (not editable).
+type StatusShelf struct {
+	BookCount int `json:"bookCount"`
+
+	// Covers Up to 6 covers, newest first
+	Covers []CoverRef `json:"covers"`
+
+	// Status `want` is every book you have not started (Hardcover "Want to Read"),
+	// `dnf` is "did not finish".
+	Status ReadingStatus `json:"status"`
+}
+
 // BookId defines model for BookId.
 type BookId = int64
 
@@ -1381,6 +1651,9 @@ type JobId = int64
 
 // KoboDeviceId defines model for KoboDeviceId.
 type KoboDeviceId = int64
+
+// ShelfId defines model for ShelfId.
+type ShelfId = int64
 
 // BadRequest defines model for BadRequest.
 type BadRequest = Error
@@ -1406,14 +1679,28 @@ type ListAuthorsParamsSort string
 // ListBooksParams defines parameters for ListBooks.
 type ListBooksParams struct {
 	// Q Free-text search over title, author and series
-	Q        *string               `form:"q,omitempty" json:"q,omitempty"`
+	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Sort `shelf` is a manual shelf's own order (with `shelfId`); otherwise like `added`.
 	Sort     *ListBooksParamsSort  `form:"sort,omitempty" json:"sort,omitempty"`
 	Order    *ListBooksParamsOrder `form:"order,omitempty" json:"order,omitempty"`
 	Status   *ReadingStatus        `form:"status,omitempty" json:"status,omitempty"`
 	AuthorId *int64                `form:"authorId,omitempty" json:"authorId,omitempty"`
 	SeriesId *int64                `form:"seriesId,omitempty" json:"seriesId,omitempty"`
-	Offset   *int                  `form:"offset,omitempty" json:"offset,omitempty"`
-	Limit    *int                  `form:"limit,omitempty" json:"limit,omitempty"`
+
+	// ShelfId Books on this shelf (manual) or matching it (smart)
+	ShelfId *int64 `form:"shelfId,omitempty" json:"shelfId,omitempty"`
+
+	// MinRating Books you rated at least this
+	MinRating *float64 `form:"minRating,omitempty" json:"minRating,omitempty"`
+
+	// Language Language code as stored on the book (e.g. `en`, `de`)
+	Language *string `form:"language,omitempty" json:"language,omitempty"`
+
+	// AddedWithinDays Books added in the last N days
+	AddedWithinDays *int `form:"addedWithinDays,omitempty" json:"addedWithinDays,omitempty"`
+	Offset          *int `form:"offset,omitempty" json:"offset,omitempty"`
+	Limit           *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
 
 // ListBooksParamsSort defines parameters for ListBooks.
@@ -1493,6 +1780,18 @@ type GetLibraryCountsParams struct {
 	Q        *string `form:"q,omitempty" json:"q,omitempty"`
 	AuthorId *int64  `form:"authorId,omitempty" json:"authorId,omitempty"`
 	SeriesId *int64  `form:"seriesId,omitempty" json:"seriesId,omitempty"`
+
+	// ShelfId Books on this shelf (manual) or matching it (smart)
+	ShelfId *int64 `form:"shelfId,omitempty" json:"shelfId,omitempty"`
+
+	// MinRating Books you rated at least this
+	MinRating *float64 `form:"minRating,omitempty" json:"minRating,omitempty"`
+
+	// Language Language code as stored on the book (e.g. `en`, `de`)
+	Language *string `form:"language,omitempty" json:"language,omitempty"`
+
+	// AddedWithinDays Books added in the last N days
+	AddedWithinDays *int `form:"addedWithinDays,omitempty" json:"addedWithinDays,omitempty"`
 }
 
 // PutPrefJSONBody defines body for PutPref for application/json ContentType.
@@ -1516,6 +1815,11 @@ type ListSeriesParams struct {
 
 // ListSeriesParamsSort defines parameters for ListSeries.
 type ListSeriesParamsSort string
+
+// OrderShelvesJSONBody defines body for OrderShelves for application/json ContentType.
+type OrderShelvesJSONBody struct {
+	ShelfIds []int64 `json:"shelfIds"`
+}
 
 // UploadBooksMultipartBody defines body for UploadBooks for multipart/form-data ContentType.
 type UploadBooksMultipartBody struct {
@@ -1577,6 +1881,24 @@ type PutPrefJSONRequestBody PutPrefJSONBody
 
 // ResolveReviewItemJSONRequestBody defines body for ResolveReviewItem for application/json ContentType.
 type ResolveReviewItemJSONRequestBody = ReviewResolve
+
+// CreateShelfJSONRequestBody defines body for CreateShelf for application/json ContentType.
+type CreateShelfJSONRequestBody = ShelfCreate
+
+// OrderShelvesJSONRequestBody defines body for OrderShelves for application/json ContentType.
+type OrderShelvesJSONRequestBody OrderShelvesJSONBody
+
+// UpdateShelfJSONRequestBody defines body for UpdateShelf for application/json ContentType.
+type UpdateShelfJSONRequestBody = ShelfUpdate
+
+// AddShelfBooksJSONRequestBody defines body for AddShelfBooks for application/json ContentType.
+type AddShelfBooksJSONRequestBody = ShelfBooksChange
+
+// MoveShelfBooksJSONRequestBody defines body for MoveShelfBooks for application/json ContentType.
+type MoveShelfBooksJSONRequestBody = ShelfBooksChange
+
+// RemoveShelfBooksJSONRequestBody defines body for RemoveShelfBooks for application/json ContentType.
+type RemoveShelfBooksJSONRequestBody = ShelfBooksChange
 
 // UploadBooksMultipartRequestBody defines body for UploadBooks for multipart/form-data ContentType.
 type UploadBooksMultipartRequestBody UploadBooksMultipartBody
@@ -1789,6 +2111,32 @@ func (t *EventEnvelope) MergeKoboEvent(v KoboEvent) error {
 	return err
 }
 
+// AsShelfEvent returns the union data inside the EventEnvelope as a ShelfEvent
+func (t EventEnvelope) AsShelfEvent() (ShelfEvent, error) {
+	var body ShelfEvent
+	err := runtime.JSONUnmarshal(t.union, &body)
+	return body, err
+}
+
+// FromShelfEvent overwrites any union data inside the EventEnvelope as the provided ShelfEvent
+func (t *EventEnvelope) FromShelfEvent(v ShelfEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	t.union = b
+	return err
+}
+
+// MergeShelfEvent performs a merge with any union data inside the EventEnvelope, using the provided ShelfEvent
+func (t *EventEnvelope) MergeShelfEvent(v ShelfEvent) error {
+	b, err := runtime.JSONMarshal(v)
+	if err != nil {
+		return err
+	}
+
+	merged, err := runtime.JSONMerge(t.union, b)
+	t.union = merged
+	return err
+}
+
 func (t EventEnvelope) MarshalJSON() ([]byte, error) {
 	b, err := t.union.MarshalJSON()
 	return b, err
@@ -1819,6 +2167,9 @@ type ServerInterface interface {
 	// UpdateReadingState Change reading status, progress or rating
 	// (PATCH /books/{bookId}/reading)
 	UpdateReadingState(w http.ResponseWriter, r *http.Request, bookId BookId)
+	// GetBookShelves The shelves a book is on
+	// (GET /books/{bookId}/shelves)
+	GetBookShelves(w http.ResponseWriter, r *http.Request, bookId BookId)
 	// GetHardcoverStatus Hardcover connection, last sync and cache counts
 	// (GET /hardcover)
 	GetHardcoverStatus(w http.ResponseWriter, r *http.Request)
@@ -1927,6 +2278,9 @@ type ServerInterface interface {
 	// GetLibraryCounts How many books match, in total and per reading status
 	// (GET /library/counts)
 	GetLibraryCounts(w http.ResponseWriter, r *http.Request, params GetLibraryCountsParams)
+	// ListLanguages The languages of the books in the library, for the language filter
+	// (GET /library/languages)
+	ListLanguages(w http.ResponseWriter, r *http.Request)
 	// GetPref Read a UI preference blob
 	// (GET /prefs/{key})
 	GetPref(w http.ResponseWriter, r *http.Request, key string)
@@ -1945,6 +2299,33 @@ type ServerInterface interface {
 
 	// (GET /series/{seriesId})
 	GetSeries(w http.ResponseWriter, r *http.Request, seriesId int64)
+	// ListShelves Every shelf, in your order, plus the reading statuses as built-in shelves
+	// (GET /shelves)
+	ListShelves(w http.ResponseWriter, r *http.Request)
+	// CreateShelf Make a shelf (manual, or smart from a filter)
+	// (POST /shelves)
+	CreateShelf(w http.ResponseWriter, r *http.Request)
+	// OrderShelves Put the shelves in this order
+	// (PUT /shelves/order)
+	OrderShelves(w http.ResponseWriter, r *http.Request)
+	// DeleteShelf Delete a shelf (its books stay in the library)
+	// (DELETE /shelves/{shelfId})
+	DeleteShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
+
+	// (GET /shelves/{shelfId})
+	GetShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
+	// UpdateShelf Rename a shelf, change its description, sort or (smart) filter
+	// (PATCH /shelves/{shelfId})
+	UpdateShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
+	// AddShelfBooks Put books on a manual shelf
+	// (POST /shelves/{shelfId}/books)
+	AddShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
+	// MoveShelfBooks Reorder books on a manual shelf
+	// (POST /shelves/{shelfId}/books/move)
+	MoveShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
+	// RemoveShelfBooks Take books off a manual shelf (they stay in the library)
+	// (POST /shelves/{shelfId}/books/remove)
+	RemoveShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId)
 	// UploadBooks Upload EPUB files and import them in the background
 	// (POST /uploads)
 	UploadBooks(w http.ResponseWriter, r *http.Request, params UploadBooksParams)
@@ -2118,6 +2499,58 @@ func (siw *ServerInterfaceWrapper) ListBooks(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	// ------------- Optional query parameter "shelfId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "shelfId", r.URL.Query(), &params.ShelfId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "shelfId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "minRating" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "minRating", r.URL.Query(), &params.MinRating, runtime.BindQueryParameterOptions{Type: "number", Format: "double"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "minRating"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "minRating", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "language" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "language", r.URL.Query(), &params.Language, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "language"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "language", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "addedWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "addedWithinDays", r.URL.Query(), &params.AddedWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "addedWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addedWithinDays", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "offset" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "offset", r.URL.Query(), &params.Offset, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -2224,6 +2657,32 @@ func (siw *ServerInterfaceWrapper) UpdateReadingState(w http.ResponseWriter, r *
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UpdateReadingState(w, r, bookId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetBookShelves operation middleware
+func (siw *ServerInterfaceWrapper) GetBookShelves(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "bookId" -------------
+	var bookId BookId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bookId", r.PathValue("bookId"), &bookId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bookId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetBookShelves(w, r, bookId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3058,8 +3517,74 @@ func (siw *ServerInterfaceWrapper) GetLibraryCounts(w http.ResponseWriter, r *ht
 		return
 	}
 
+	// ------------- Optional query parameter "shelfId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "shelfId", r.URL.Query(), &params.ShelfId, runtime.BindQueryParameterOptions{Type: "integer", Format: "int64"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "shelfId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "minRating" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "minRating", r.URL.Query(), &params.MinRating, runtime.BindQueryParameterOptions{Type: "number", Format: "double"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "minRating"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "minRating", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "language" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "language", r.URL.Query(), &params.Language, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "language"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "language", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "addedWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "addedWithinDays", r.URL.Query(), &params.AddedWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "addedWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addedWithinDays", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetLibraryCounts(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListLanguages operation middleware
+func (siw *ServerInterfaceWrapper) ListLanguages(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListLanguages(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3265,6 +3790,204 @@ func (siw *ServerInterfaceWrapper) GetSeries(w http.ResponseWriter, r *http.Requ
 	handler.ServeHTTP(w, r)
 }
 
+// ListShelves operation middleware
+func (siw *ServerInterfaceWrapper) ListShelves(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListShelves(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateShelf operation middleware
+func (siw *ServerInterfaceWrapper) CreateShelf(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateShelf(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OrderShelves operation middleware
+func (siw *ServerInterfaceWrapper) OrderShelves(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OrderShelves(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteShelf operation middleware
+func (siw *ServerInterfaceWrapper) DeleteShelf(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteShelf(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetShelf operation middleware
+func (siw *ServerInterfaceWrapper) GetShelf(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetShelf(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateShelf operation middleware
+func (siw *ServerInterfaceWrapper) UpdateShelf(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateShelf(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddShelfBooks operation middleware
+func (siw *ServerInterfaceWrapper) AddShelfBooks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddShelfBooks(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// MoveShelfBooks operation middleware
+func (siw *ServerInterfaceWrapper) MoveShelfBooks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.MoveShelfBooks(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveShelfBooks operation middleware
+func (siw *ServerInterfaceWrapper) RemoveShelfBooks(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "shelfId" -------------
+	var shelfId ShelfId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "shelfId", r.PathValue("shelfId"), &shelfId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "integer", Format: "int64", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "shelfId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveShelfBooks(w, r, shelfId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // UploadBooks operation middleware
 func (siw *ServerInterfaceWrapper) UploadBooks(w http.ResponseWriter, r *http.Request) {
 
@@ -3460,6 +4183,17 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series", wrapper.ListSeries)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/series/{seriesId}", wrapper.GetSeries)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/books/{bookId}/reading", wrapper.UpdateReadingState)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/shelves", wrapper.ListShelves)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shelves", wrapper.CreateShelf)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/shelves/order", wrapper.OrderShelves)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/shelves/{shelfId}", wrapper.DeleteShelf)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/shelves/{shelfId}", wrapper.GetShelf)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/shelves/{shelfId}", wrapper.UpdateShelf)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shelves/{shelfId}/books", wrapper.AddShelfBooks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shelves/{shelfId}/books/remove", wrapper.RemoveShelfBooks)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/shelves/{shelfId}/books/move", wrapper.MoveShelfBooks)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/library/languages", wrapper.ListLanguages)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/books/{bookId}/shelves", wrapper.GetBookShelves)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/kobo", wrapper.GetKoboStatus)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/kobo/settings", wrapper.SetKoboSettings)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/kobo/devices", wrapper.CreateKoboDevice)
@@ -3672,6 +4406,44 @@ func (response UpdateReadingState400JSONResponse) VisitUpdateReadingStateRespons
 type UpdateReadingState404JSONResponse struct{ NotFoundJSONResponse }
 
 func (response UpdateReadingState404JSONResponse) VisitUpdateReadingStateResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBookShelvesRequestObject struct {
+	BookId BookId `json:"bookId"`
+}
+
+type GetBookShelvesResponseObject interface {
+	VisitGetBookShelvesResponse(w http.ResponseWriter) error
+}
+
+type GetBookShelves200JSONResponse struct {
+	Items []ShelfRef `json:"items"`
+}
+
+func (response GetBookShelves200JSONResponse) VisitGetBookShelvesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetBookShelves404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetBookShelves404JSONResponse) VisitGetBookShelvesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
@@ -4763,6 +5535,35 @@ func (response GetLibraryCounts200JSONResponse) VisitGetLibraryCountsResponse(w 
 	return err
 }
 
+type ListLanguagesRequestObject struct {
+}
+
+type ListLanguagesResponseObject interface {
+	VisitListLanguagesResponse(w http.ResponseWriter) error
+}
+
+type ListLanguages200JSONResponse struct {
+	// Items Most books first
+	Items []struct {
+		BookCount int `json:"bookCount"`
+
+		// Language Lower-case code without region (en, de)
+		Language string `json:"language"`
+	} `json:"items"`
+}
+
+func (response ListLanguages200JSONResponse) VisitListLanguagesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetPrefRequestObject struct {
 	Key string `json:"key"`
 }
@@ -4969,6 +5770,355 @@ func (response GetSeries404JSONResponse) VisitGetSeriesResponse(w http.ResponseW
 	return err
 }
 
+type ListShelvesRequestObject struct {
+}
+
+type ListShelvesResponseObject interface {
+	VisitListShelvesResponse(w http.ResponseWriter) error
+}
+
+type ListShelves200JSONResponse ShelfList
+
+func (response ListShelves200JSONResponse) VisitListShelvesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateShelfRequestObject struct {
+	Body *CreateShelfJSONRequestBody
+}
+
+type CreateShelfResponseObject interface {
+	VisitCreateShelfResponse(w http.ResponseWriter) error
+}
+
+type CreateShelf201JSONResponse Shelf
+
+func (response CreateShelf201JSONResponse) VisitCreateShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateShelf400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateShelf400JSONResponse) VisitCreateShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OrderShelvesRequestObject struct {
+	Body *OrderShelvesJSONRequestBody
+}
+
+type OrderShelvesResponseObject interface {
+	VisitOrderShelvesResponse(w http.ResponseWriter) error
+}
+
+type OrderShelves200JSONResponse ShelfList
+
+func (response OrderShelves200JSONResponse) VisitOrderShelvesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteShelfRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+}
+
+type DeleteShelfResponseObject interface {
+	VisitDeleteShelfResponse(w http.ResponseWriter) error
+}
+
+type DeleteShelf204Response struct {
+}
+
+func (response DeleteShelf204Response) VisitDeleteShelfResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteShelf404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response DeleteShelf404JSONResponse) VisitDeleteShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetShelfRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+}
+
+type GetShelfResponseObject interface {
+	VisitGetShelfResponse(w http.ResponseWriter) error
+}
+
+type GetShelf200JSONResponse Shelf
+
+func (response GetShelf200JSONResponse) VisitGetShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetShelf404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetShelf404JSONResponse) VisitGetShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateShelfRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+	Body    *UpdateShelfJSONRequestBody
+}
+
+type UpdateShelfResponseObject interface {
+	VisitUpdateShelfResponse(w http.ResponseWriter) error
+}
+
+type UpdateShelf200JSONResponse Shelf
+
+func (response UpdateShelf200JSONResponse) VisitUpdateShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateShelf400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateShelf400JSONResponse) VisitUpdateShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateShelf404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateShelf404JSONResponse) VisitUpdateShelfResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddShelfBooksRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+	Body    *AddShelfBooksJSONRequestBody
+}
+
+type AddShelfBooksResponseObject interface {
+	VisitAddShelfBooksResponse(w http.ResponseWriter) error
+}
+
+type AddShelfBooks200JSONResponse Shelf
+
+func (response AddShelfBooks200JSONResponse) VisitAddShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddShelfBooks400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response AddShelfBooks400JSONResponse) VisitAddShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddShelfBooks404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response AddShelfBooks404JSONResponse) VisitAddShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveShelfBooksRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+	Body    *MoveShelfBooksJSONRequestBody
+}
+
+type MoveShelfBooksResponseObject interface {
+	VisitMoveShelfBooksResponse(w http.ResponseWriter) error
+}
+
+type MoveShelfBooks200JSONResponse Shelf
+
+func (response MoveShelfBooks200JSONResponse) VisitMoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveShelfBooks400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response MoveShelfBooks400JSONResponse) VisitMoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MoveShelfBooks404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response MoveShelfBooks404JSONResponse) VisitMoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveShelfBooksRequestObject struct {
+	ShelfId ShelfId `json:"shelfId"`
+	Body    *RemoveShelfBooksJSONRequestBody
+}
+
+type RemoveShelfBooksResponseObject interface {
+	VisitRemoveShelfBooksResponse(w http.ResponseWriter) error
+}
+
+type RemoveShelfBooks200JSONResponse Shelf
+
+func (response RemoveShelfBooks200JSONResponse) VisitRemoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveShelfBooks400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveShelfBooks400JSONResponse) VisitRemoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.BadRequestJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveShelfBooks404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveShelfBooks404JSONResponse) VisitRemoveShelfBooksResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFoundJSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type UploadBooksRequestObject struct {
 	Params UploadBooksParams
 	Body   *multipart.Reader
@@ -5026,6 +6176,9 @@ type StrictServerInterface interface {
 	// UpdateReadingState Change reading status, progress or rating
 	// (PATCH /books/{bookId}/reading)
 	UpdateReadingState(ctx context.Context, request UpdateReadingStateRequestObject) (UpdateReadingStateResponseObject, error)
+	// GetBookShelves The shelves a book is on
+	// (GET /books/{bookId}/shelves)
+	GetBookShelves(ctx context.Context, request GetBookShelvesRequestObject) (GetBookShelvesResponseObject, error)
 	// GetHardcoverStatus Hardcover connection, last sync and cache counts
 	// (GET /hardcover)
 	GetHardcoverStatus(ctx context.Context, request GetHardcoverStatusRequestObject) (GetHardcoverStatusResponseObject, error)
@@ -5134,6 +6287,9 @@ type StrictServerInterface interface {
 	// GetLibraryCounts How many books match, in total and per reading status
 	// (GET /library/counts)
 	GetLibraryCounts(ctx context.Context, request GetLibraryCountsRequestObject) (GetLibraryCountsResponseObject, error)
+	// ListLanguages The languages of the books in the library, for the language filter
+	// (GET /library/languages)
+	ListLanguages(ctx context.Context, request ListLanguagesRequestObject) (ListLanguagesResponseObject, error)
 	// GetPref Read a UI preference blob
 	// (GET /prefs/{key})
 	GetPref(ctx context.Context, request GetPrefRequestObject) (GetPrefResponseObject, error)
@@ -5152,6 +6308,33 @@ type StrictServerInterface interface {
 
 	// (GET /series/{seriesId})
 	GetSeries(ctx context.Context, request GetSeriesRequestObject) (GetSeriesResponseObject, error)
+	// ListShelves Every shelf, in your order, plus the reading statuses as built-in shelves
+	// (GET /shelves)
+	ListShelves(ctx context.Context, request ListShelvesRequestObject) (ListShelvesResponseObject, error)
+	// CreateShelf Make a shelf (manual, or smart from a filter)
+	// (POST /shelves)
+	CreateShelf(ctx context.Context, request CreateShelfRequestObject) (CreateShelfResponseObject, error)
+	// OrderShelves Put the shelves in this order
+	// (PUT /shelves/order)
+	OrderShelves(ctx context.Context, request OrderShelvesRequestObject) (OrderShelvesResponseObject, error)
+	// DeleteShelf Delete a shelf (its books stay in the library)
+	// (DELETE /shelves/{shelfId})
+	DeleteShelf(ctx context.Context, request DeleteShelfRequestObject) (DeleteShelfResponseObject, error)
+
+	// (GET /shelves/{shelfId})
+	GetShelf(ctx context.Context, request GetShelfRequestObject) (GetShelfResponseObject, error)
+	// UpdateShelf Rename a shelf, change its description, sort or (smart) filter
+	// (PATCH /shelves/{shelfId})
+	UpdateShelf(ctx context.Context, request UpdateShelfRequestObject) (UpdateShelfResponseObject, error)
+	// AddShelfBooks Put books on a manual shelf
+	// (POST /shelves/{shelfId}/books)
+	AddShelfBooks(ctx context.Context, request AddShelfBooksRequestObject) (AddShelfBooksResponseObject, error)
+	// MoveShelfBooks Reorder books on a manual shelf
+	// (POST /shelves/{shelfId}/books/move)
+	MoveShelfBooks(ctx context.Context, request MoveShelfBooksRequestObject) (MoveShelfBooksResponseObject, error)
+	// RemoveShelfBooks Take books off a manual shelf (they stay in the library)
+	// (POST /shelves/{shelfId}/books/remove)
+	RemoveShelfBooks(ctx context.Context, request RemoveShelfBooksRequestObject) (RemoveShelfBooksResponseObject, error)
 	// UploadBooks Upload EPUB files and import them in the background
 	// (POST /uploads)
 	UploadBooks(ctx context.Context, request UploadBooksRequestObject) (UploadBooksResponseObject, error)
@@ -5362,6 +6545,32 @@ func (sh *strictHandler) UpdateReadingState(w http.ResponseWriter, r *http.Reque
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateReadingStateResponseObject); ok {
 		if err := validResponse.VisitUpdateReadingStateResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetBookShelves operation middleware
+func (sh *strictHandler) GetBookShelves(w http.ResponseWriter, r *http.Request, bookId BookId) {
+	var request GetBookShelvesRequestObject
+
+	request.BookId = bookId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetBookShelves(ctx, request.(GetBookShelvesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetBookShelves")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetBookShelvesResponseObject); ok {
+		if err := validResponse.VisitGetBookShelvesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6348,6 +7557,30 @@ func (sh *strictHandler) GetLibraryCounts(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// ListLanguages operation middleware
+func (sh *strictHandler) ListLanguages(w http.ResponseWriter, r *http.Request) {
+	var request ListLanguagesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListLanguages(ctx, request.(ListLanguagesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListLanguages")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListLanguagesResponseObject); ok {
+		if err := validResponse.VisitListLanguagesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetPref operation middleware
 func (sh *strictHandler) GetPref(w http.ResponseWriter, r *http.Request, key string) {
 	var request GetPrefRequestObject
@@ -6518,6 +7751,276 @@ func (sh *strictHandler) GetSeries(w http.ResponseWriter, r *http.Request, serie
 	}
 }
 
+// ListShelves operation middleware
+func (sh *strictHandler) ListShelves(w http.ResponseWriter, r *http.Request) {
+	var request ListShelvesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.ListShelves(ctx, request.(ListShelvesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListShelves")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListShelvesResponseObject); ok {
+		if err := validResponse.VisitListShelvesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateShelf operation middleware
+func (sh *strictHandler) CreateShelf(w http.ResponseWriter, r *http.Request) {
+	var request CreateShelfRequestObject
+
+	var body CreateShelfJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.CreateShelf(ctx, request.(CreateShelfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateShelf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateShelfResponseObject); ok {
+		if err := validResponse.VisitCreateShelfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OrderShelves operation middleware
+func (sh *strictHandler) OrderShelves(w http.ResponseWriter, r *http.Request) {
+	var request OrderShelvesRequestObject
+
+	var body OrderShelvesJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.OrderShelves(ctx, request.(OrderShelvesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OrderShelves")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OrderShelvesResponseObject); ok {
+		if err := validResponse.VisitOrderShelvesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteShelf operation middleware
+func (sh *strictHandler) DeleteShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request DeleteShelfRequestObject
+
+	request.ShelfId = shelfId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.DeleteShelf(ctx, request.(DeleteShelfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteShelf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteShelfResponseObject); ok {
+		if err := validResponse.VisitDeleteShelfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetShelf operation middleware
+func (sh *strictHandler) GetShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request GetShelfRequestObject
+
+	request.ShelfId = shelfId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.GetShelf(ctx, request.(GetShelfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetShelf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetShelfResponseObject); ok {
+		if err := validResponse.VisitGetShelfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateShelf operation middleware
+func (sh *strictHandler) UpdateShelf(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request UpdateShelfRequestObject
+
+	request.ShelfId = shelfId
+
+	var body UpdateShelfJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.UpdateShelf(ctx, request.(UpdateShelfRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateShelf")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateShelfResponseObject); ok {
+		if err := validResponse.VisitUpdateShelfResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddShelfBooks operation middleware
+func (sh *strictHandler) AddShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request AddShelfBooksRequestObject
+
+	request.ShelfId = shelfId
+
+	var body AddShelfBooksJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.AddShelfBooks(ctx, request.(AddShelfBooksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddShelfBooks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddShelfBooksResponseObject); ok {
+		if err := validResponse.VisitAddShelfBooksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MoveShelfBooks operation middleware
+func (sh *strictHandler) MoveShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request MoveShelfBooksRequestObject
+
+	request.ShelfId = shelfId
+
+	var body MoveShelfBooksJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.MoveShelfBooks(ctx, request.(MoveShelfBooksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MoveShelfBooks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(MoveShelfBooksResponseObject); ok {
+		if err := validResponse.VisitMoveShelfBooksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveShelfBooks operation middleware
+func (sh *strictHandler) RemoveShelfBooks(w http.ResponseWriter, r *http.Request, shelfId ShelfId) {
+	var request RemoveShelfBooksRequestObject
+
+	request.ShelfId = shelfId
+
+	var body RemoveShelfBooksJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request any) (any, error) {
+		return sh.ssi.RemoveShelfBooks(ctx, request.(RemoveShelfBooksRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveShelfBooks")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveShelfBooksResponseObject); ok {
+		if err := validResponse.VisitRemoveShelfBooksResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // UploadBooks operation middleware
 func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, params UploadBooksParams) {
 	var request UploadBooksRequestObject
@@ -6556,196 +8059,222 @@ func (sh *strictHandler) UploadBooks(w http.ResponseWriter, r *http.Request, par
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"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",
-	"4Jc2KD74EV00Nx9u/t8A",
+	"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",
+	"R0wXCP72esLNh5v/NwA=",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

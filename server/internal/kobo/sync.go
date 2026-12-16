@@ -239,24 +239,24 @@ func (s *Service) deviceBooks(ctx context.Context, deviceID int64) (map[string]d
 	return out, rows.Err()
 }
 
-// tagEntries sends the device's collections: every manual shelf, with the
-// shelf's books that are on the device.
+// tagEntries sends the device's collections: every shelf, with the shelf's
+// books that are on the device (a smart shelf: the books matching it now).
 func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device, onDevice map[string]bool) ([]obj, error) {
 	type shelf struct {
 		id                int64
-		name              string
+		name, kind        string
 		created, modified time.Time
 		books             []string
 	}
 	var shelves []*shelf
 	byID := map[int64]*shelf{}
-	rows, err := tx.QueryContext(ctx, "SELECT id, name, created_at, updated_at FROM shelves WHERE kind = 'manual' ORDER BY position, id")
+	rows, err := tx.QueryContext(ctx, "SELECT id, name, kind, created_at, updated_at FROM shelves ORDER BY position, id")
 	if err != nil {
 		return nil, err
 	}
 	for rows.Next() {
 		sh := &shelf{}
-		if err := rows.Scan(&sh.id, &sh.name, &sh.created, &sh.modified); err != nil {
+		if err := rows.Scan(&sh.id, &sh.name, &sh.kind, &sh.created, &sh.modified); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -279,13 +279,34 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device, onDevi
 			rows.Close()
 			return nil, err
 		}
-		if sh := byID[id]; sh != nil && onDevice[u] {
+		if sh := byID[id]; sh != nil && sh.kind == "manual" && onDevice[u] {
 			sh.books = append(sh.books, u)
 		}
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// Smart shelves: their current matches.
+	var uuids map[int64]string
+	for _, sh := range shelves {
+		if sh.kind != "smart" {
+			continue
+		}
+		if uuids == nil {
+			if uuids, err = bookUUIDs(ctx, tx); err != nil {
+				return nil, err
+			}
+		}
+		ids, err := s.Store.ShelfBookIDs(ctx, sh.id)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			if u := uuids[id]; onDevice[u] {
+				sh.books = append(sh.books, u)
+			}
+		}
 	}
 
 	sentTags := map[string]string{}
@@ -355,4 +376,22 @@ func (s *Service) isOurTag(ctx context.Context, deviceID int64, id string) bool 
 	var one int
 	err := s.Store.R.QueryRowContext(ctx, "SELECT 1 FROM kobo_device_tags WHERE device_id = ? AND tag_id = ?", deviceID, id).Scan(&one)
 	return err == nil
+}
+
+func bookUUIDs(ctx context.Context, tx *sql.Tx) (map[int64]string, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id, uuid FROM books")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var u string
+		if err := rows.Scan(&id, &u); err != nil {
+			return nil, err
+		}
+		out[id] = u
+	}
+	return out, rows.Err()
 }

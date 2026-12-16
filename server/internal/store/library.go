@@ -13,6 +13,10 @@ import (
 // in total. lq.Status is ignored.
 func (s *Store) LibraryCounts(ctx context.Context, lq BookListQuery) (map[string]int, int, error) {
 	lq.Status = ""
+	lq, err := s.resolveShelf(ctx, lq)
+	if err != nil {
+		return nil, 0, err
+	}
 	from, args := bookFilter(lq)
 	rows, err := s.R.QueryContext(ctx, "SELECT COALESCE(rs.status, 'want'), COUNT(*)"+from+" GROUP BY 1", args...)
 	if err != nil {

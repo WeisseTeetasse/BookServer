@@ -1,5 +1,5 @@
 // Small building blocks shared by the library views.
-import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLAttributes, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { absoluteUrl, type BookSummary } from "../api/client";
 import type { CoverRef, ReadingStatus } from "../api/library";
@@ -53,11 +53,39 @@ export const Cover = memo(function Cover({
 
 export const authorsText = (b: { authors: { name: string }[] }) => b.authors.map((a) => a.name).join(", ");
 
+/** Optional extras for a tile: selection (multi-select) and drag to reorder (shelves). */
+export type TileExtras = {
+  selected?: boolean;
+  /** When set, a click selects instead of opening the book. */
+  onSelect?: (e: MouseEvent) => void;
+  drag?: HTMLAttributes<HTMLElement> & { draggable?: boolean };
+  className?: string;
+};
+
 /** One book in the cover grid. */
-export const BookTile = memo(function BookTile({ book }: { book: BookSummary }) {
+export const BookTile = memo(function BookTile({ book, x }: { book: BookSummary; x?: TileExtras }) {
   return (
-    <Link className="tile" to={`/books/${book.id}`} title={`${book.title}, ${authorsText(book)}`}>
+    <Link
+      className={`tile ${x?.onSelect ? "selecting" : ""} ${x?.selected ? "selected" : ""} ${x?.className ?? ""}`}
+      to={`/books/${book.id}`}
+      title={`${book.title}, ${authorsText(book)}`}
+      aria-pressed={x?.onSelect ? !!x.selected : undefined}
+      onClick={
+        x?.onSelect
+          ? (e) => {
+              e.preventDefault();
+              x.onSelect!(e);
+            }
+          : undefined
+      }
+      {...x?.drag}
+    >
       <span className="tile-cv">
+        {x?.onSelect && (
+          <span className="tick" aria-hidden="true">
+            {x.selected && <Icon name="check" size={13} stroke={3} />}
+          </span>
+        )}
         <Cover url={book.coverUrl} color={book.coverColor} title={book.title} />
         {book.status === "read" && (
           <span className="flag ok" title="Finished">

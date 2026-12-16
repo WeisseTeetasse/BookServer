@@ -43,9 +43,10 @@ export function useCancelJob() {
 
 export type BookListParams = {
   q?: string;
-  sort?: "added" | "title" | "author" | "series" | "published";
+  sort?: "added" | "title" | "author" | "series" | "published" | "shelf";
   order?: "asc" | "desc";
   status?: ReadingStatus;
+  shelfId?: number;
   limit?: number;
 };
 

@@ -56,6 +56,27 @@ const P = {
     </>
   ),
   star: <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" />,
+  // shelves (feat/shelves)
+  sparkle: <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" />,
+  shelf: (
+    <>
+      <path d="M3 20h18" />
+      <rect x="4.5" y="6" width="4" height="14" rx="1" />
+      <rect x="10" y="3.5" width="4" height="16.5" rx="1" />
+      <path d="M16 8.5l3.6-1 3 12" />
+    </>
+  ),
+  pencil: <path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5zM13.5 7l3 3" />,
+  trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
+  grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />,
+  sliders: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5" />,
+  select: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="4" />
+      <path d="M8.5 12.2l2.4 2.4 4.6-5" />
+    </>
+  ),
+  minus: <path d="M5 12h14" />,
 } as const;
 
 export type IconName = keyof typeof P;
