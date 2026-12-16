@@ -152,7 +152,7 @@ func (s *Service) updateState(ctx context.Context, fn func(*syncState)) {
 	fn(&st)
 	b, _ := json.Marshal(st)
 	if err := s.putSetting(ctx, keyState, string(b)); err != nil {
-		slog.Error("hardcover: save state", "err", err)
+		slog.Error("Could not save the Hardcover connection state", "code", "HC-901", "err", err)
 	}
 	s.publish(Event{What: "status"})
 }
@@ -335,7 +335,7 @@ func (s *Service) Start(ctx context.Context) {
 		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery
 		if full || st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
 			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
-				slog.Warn("hardcover: schedule refresh", "err", err)
+				slog.Warn("Could not schedule the regular Hardcover refresh", "code", "HC-902", "err", err)
 			}
 		}
 	}
@@ -343,7 +343,7 @@ func (s *Service) Start(ctx context.Context) {
 	// unlinked ones still showing them.
 	if ids, err := s.Store.RQ.BooksNeedingMetadata(ctx); err == nil && len(ids) > 0 {
 		if _, err := s.EnqueueApply(ctx, ApplyParams{All: true}); err != nil && ctx.Err() == nil {
-			slog.Warn("hardcover: queue metadata", "err", err)
+			slog.Warn("Could not queue Hardcover details for linked books", "code", "HC-903", "err", err)
 		}
 	}
 	// Books imported while the server was down or the token was missing.
@@ -402,7 +402,7 @@ func (s *Service) watchLibrary(ctx context.Context) {
 				pending = nil
 				if s.Client.HasToken() && len(ids) > 0 {
 					if _, err := s.EnqueueMatch(ctx, MatchParams{BookIDs: ids}); err != nil {
-						slog.Warn("hardcover: match new books", "err", err)
+						slog.Warn("Could not queue new books for matching on Hardcover", "code", "HC-904", "err", err)
 					}
 				}
 			}
@@ -418,6 +418,11 @@ func (s *Service) failState(ctx context.Context, err error) {
 		return
 	}
 	t := now()
+	if errors.Is(err, ErrUnauthorized) {
+		slog.Error("Hardcover refused the API token, so syncing has stopped. Enter a new token on the Sync page", "code", "HC-910", "err", err)
+	} else {
+		slog.Warn("Talking to Hardcover failed; it is tried again at the next refresh", "code", "HC-230", "err", err)
+	}
 	s.updateState(ctx, func(st *syncState) {
 		st.LastError, st.LastErrorAt = err.Error(), &t
 		if errors.Is(err, ErrUnauthorized) {
@@ -482,7 +487,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		slog.Warn("hardcover: followed lists", "err", err) // optional; own lists still sync
+		slog.WarnContext(ctx, "Could not load the Hardcover lists you follow; your own lists still sync", "code", "HC-220", "err", err)
 	} else {
 		lists = append(lists, followed...)
 	}
@@ -556,7 +561,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		slog.Warn("hardcover: reading journal and goals", "err", err)
+		slog.WarnContext(ctx, "Could not load your reading journal and goals from Hardcover", "code", "HC-270", "err", err)
 	}
 
 	t := now()
@@ -800,17 +805,22 @@ func (s *Service) runMatch(ctx context.Context, r *jobs.Run) (any, error) {
 				s.failState(ctx, err)
 				return res, err
 			}
-			slog.Warn("hardcover: match", "book", id, "err", err)
+			slog.WarnContext(ctx, "Could not look up a book on Hardcover; it is skipped this time", "code", "HC-210", "book", id, "err", err)
 			res.Skipped++
 			continue
 		}
 		switch d {
 		case DecideAuto:
 			res.Matched++
+			if linked {
+				slog.InfoContext(ctx, fmt.Sprintf("Linked book %d to Hardcover (confident match).", id), "code", "HC-110", "book", id)
+			}
 		case DecideReview:
 			res.Review++
+			slog.DebugContext(ctx, fmt.Sprintf("Book %d has only uncertain Hardcover matches; they wait on the review page.", id), "code", "HC-120", "book", id)
 		case DecideNone:
 			res.None++
+			slog.InfoContext(ctx, fmt.Sprintf("Found no match on Hardcover for book %d.", id), "code", "HC-130", "book", id)
 		default:
 			res.Skipped++
 			continue
@@ -867,7 +877,7 @@ func (s *Service) printedISBNs(ctx context.Context, bookID int64) []string {
 		}
 		isbns, err := isbnscan.Scan(filepath.Join(s.DataDir, filepath.FromSlash(f.Path)))
 		if err != nil {
-			slog.Debug("hardcover: scan isbn", "book", bookID, "err", err)
+			slog.DebugContext(ctx, "Could not read a printed ISBN from the book file", "code", "HC-101", "book", bookID, "err", err)
 			continue
 		}
 		return isbns

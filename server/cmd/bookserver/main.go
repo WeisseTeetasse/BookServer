@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -25,6 +26,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
+	"bookserver/internal/logs"
 	"bookserver/internal/palette"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -50,19 +52,15 @@ func main() {
 	if *cors != "" {
 		cfg.CORSOrigins = strings.Split(*cors, ",")
 	}
-	level := slog.LevelInfo
-	if *debug {
-		level = slog.LevelDebug
-	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level})))
+	logger := logs.New(os.Stderr, *debug)
 
-	if err := run(cfg); err != nil {
-		slog.Error("fatal", "err", err)
+	if err := run(cfg, logger); err != nil {
+		slog.Error("BookServer stopped because of an error", "code", "SYS-900", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(cfg config.Config) error {
+func run(cfg config.Config, logger *logs.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -87,11 +85,20 @@ func run(cfg config.Config) error {
 		return err
 	}
 	defer st.Close()
+	if err := logger.LoadLevel(ctx, st); err != nil {
+		return err
+	}
 
 	closing, beginClose := context.WithCancel(context.Background())
 	defer beginClose()
 	broker := events.NewBroker()
-	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC(), Closing: closing}
+	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC(), Closing: closing, Log: logger}
+	// The app's copy of the log; stops last, after jobs and requests, so
+	// their final lines are saved too.
+	sinkCtx, stopSink := context.WithCancel(context.Background())
+	sinkDone := make(chan struct{})
+	go func() { logger.Attach(st, srv.NotifyLog).Run(sinkCtx); close(sinkDone) }()
+	defer func() { stopSink(); <-sinkDone }()
 	jm := jobs.NewManager(st, cfg.Workers, srv.NotifyJob)
 	srv.Jobs = jm
 	srv.Home = &home.Service{Store: st} // feat/widget-home
@@ -139,7 +146,8 @@ func run(cfg config.Config) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info("bookserver listening", "addr", cfg.Addr, "data", dataDir, "version", version)
+		slog.Info(fmt.Sprintf("BookServer %s started: listening on %s, data in %s, %d job workers, log level %s.",
+			version, cfg.Addr, dataDir, cfg.Workers, logs.LevelName(logger.Level.Level())), "code", "SYS-001")
 		errc <- hs.ListenAndServe()
 	}()
 
@@ -150,7 +158,7 @@ func run(cfg config.Config) error {
 		return err
 	case <-ctx.Done():
 	}
-	slog.Info("shutting down")
+	slog.Info("Shutting down: finishing requests; running jobs pause and continue after the next start.", "code", "SYS-002")
 	beginClose() // end event streams
 	stopJobs()   // interrupt jobs; they stay "running" and resume on next start
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -160,6 +168,7 @@ func run(cfg config.Config) error {
 	if err := <-errc; err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	slog.Info("BookServer stopped.", "code", "SYS-003")
 	return nil
 }
 
@@ -187,15 +196,57 @@ func withCORS(origins []string, next http.Handler) http.Handler {
 	})
 }
 
+// slowRequest is when a finished request is worth a line at info level.
+const slowRequest = 3 * time.Second
+
+// logRequests logs every request at debug level; failed (5xx) and slow ones
+// at info/warn level.
 func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The event stream never ends; reading the log would log itself (and
+		// a live log page would refetch for its own line, forever).
+		if r.URL.Path == "/api/events" || (r.URL.Path == "/api/logs" && r.Method == http.MethodGet) {
+			next.ServeHTTP(w, r)
+			return
+		}
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		if r.URL.Path != "/api/events" {
-			slog.Debug("http", "method", r.Method, "path", r.URL.Path, "dur", time.Since(start))
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		dur := time.Since(start)
+		req := r.Method + " " + r.URL.Path
+		switch {
+		case sw.status >= 500:
+			slog.Warn(fmt.Sprintf("Request %s failed with status %d after %s.", req, sw.status, logs.Duration(dur)),
+				"code", "HTTP-500", "from", r.RemoteAddr)
+		case dur >= slowRequest && !strings.HasPrefix(r.URL.Path, "/api/uploads") && !strings.HasPrefix(r.URL.Path, kobo.Prefix):
+			slog.Info(fmt.Sprintf("Request %s was slow: %s (status %d).", req, logs.Duration(dur), sw.status),
+				"code", "HTTP-200", "from", r.RemoteAddr)
+		default:
+			slog.Debug(fmt.Sprintf("%s → %d in %s", req, sw.status, logs.Duration(dur)), "code", "HTTP-100")
 		}
 	})
 }
+
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if !w.wrote {
+		w.status, w.wrote = code, true
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach Flush and deadlines.
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {

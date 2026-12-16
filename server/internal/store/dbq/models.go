@@ -260,6 +260,18 @@ type KoboReading struct {
 	LastModified     time.Time
 }
 
+type LogEntry struct {
+	ID      int64
+	At      time.Time
+	Level   int64
+	Area    string
+	Code    string
+	Message string
+	BookID  sql.NullInt64
+	JobID   sql.NullInt64
+	Details string
+}
+
 type Pref struct {
 	Key       string
 	Value     string

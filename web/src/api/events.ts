@@ -51,6 +51,8 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
     es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
+    // New log lines (at most one event a second): refetch the log if it is on screen.
+    es.addEventListener("log", () => qc.invalidateQueries({ queryKey: [...keys.logs, "list"] }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });

@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
 	"time"
 
 	"bookserver/internal/store"
@@ -115,6 +118,17 @@ func (s *Server) UpdateReadingState(ctx context.Context, req UpdateReadingStateR
 		return nil, err
 	}
 	s.Events.Publish("library", LibraryEvent{Action: LibraryEventActionUpdated, BookIds: []int64{req.BookId}})
+	var what []string
+	if u.Status != nil {
+		what = append(what, "status "+*u.Status)
+	}
+	if u.Progress != nil {
+		what = append(what, fmt.Sprintf("progress %.0f%%", *u.Progress*100))
+	}
+	if u.Rating != nil {
+		what = append(what, fmt.Sprintf("rating %v", *u.Rating))
+	}
+	slog.Info(fmt.Sprintf("You changed the reading state of book %d: %s.", req.BookId, strings.Join(what, ", ")), "code", "LIB-001", "book", req.BookId)
 
 	res, err := s.GetBook(ctx, GetBookRequestObject{BookId: req.BookId})
 	if err != nil {

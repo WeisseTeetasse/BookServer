@@ -31,7 +31,7 @@ func (im *Importer) rebuildThumbnails(ctx context.Context, r *jobs.Run) (any, er
 		r.Progress(float64(i)/float64(len(books)), fmt.Sprintf("%d of %d", i+1, len(books)))
 		color, err := covers.RebuildThumb(im.Paths, b.Uuid)
 		if err != nil {
-			slog.Warn("thumbnails: rebuild failed", "book", b.ID, "err", err)
+			slog.WarnContext(ctx, "Could not rebuild a cover thumbnail", "code", "THM-210", "book", b.ID, "err", err)
 			failed++
 			continue
 		}

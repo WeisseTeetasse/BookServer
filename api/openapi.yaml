@@ -27,6 +27,7 @@ tags:
   - name: kobo
   - name: shelves
   - name: home
+  - name: logs
 
 paths:
   /health:
@@ -52,7 +53,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -1638,6 +1639,99 @@ paths:
                     type: array
                     items: { $ref: "#/components/schemas/HardcoverGoal" }
 
+  /logs:
+    get:
+      tags: [logs]
+      operationId: listLogs
+      summary: The server log, newest first
+      description: |
+        What the server did and what went wrong, kept for 14 days. Every
+        entry is a readable sentence; `code` (like `IMP-110`) names the exact
+        place in the server that wrote it. New entries also arrive live as
+        `log` events. Only entries at or above the current log level are
+        recorded.
+      parameters:
+        - name: level
+          in: query
+          required: false
+          description: Lowest level to include
+          schema: { $ref: "#/components/schemas/LogLevel" }
+        - name: area
+          in: query
+          required: false
+          description: Comma separated areas (see LogEntry.area)
+          schema: { type: string }
+        - name: q
+          in: query
+          required: false
+          description: Text to look for in the message or code
+          schema: { type: string }
+        - name: bookId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: jobId
+          in: query
+          required: false
+          schema: { type: integer, format: int64 }
+        - name: before
+          in: query
+          required: false
+          description: Only entries with a smaller id (paging)
+          schema: { type: integer, format: int64 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, areas]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/LogEntry" }
+                  areas:
+                    type: array
+                    description: Every area the log can contain, for filters
+                    items: { $ref: "#/components/schemas/LogArea" }
+
+  /logs/settings:
+    get:
+      tags: [logs]
+      operationId: getLogSettings
+      summary: Log level and how long entries are kept
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogSettings" }
+    put:
+      tags: [logs]
+      operationId: updateLogSettings
+      summary: Change the log level (takes effect at once, no restart)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [level]
+              properties:
+                level: { $ref: "#/components/schemas/LogLevel" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
 components:
   parameters:
     KoboDeviceId:
@@ -2218,6 +2312,7 @@ components:
         - $ref: "#/components/schemas/HardcoverEvent"
         - $ref: "#/components/schemas/KoboEvent"
         - $ref: "#/components/schemas/ShelfEvent"
+        - $ref: "#/components/schemas/LogEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -2678,3 +2773,44 @@ components:
         completedAt: { type: string, format: date-time }
         expected: { type: number, format: double, description: Progress an even pace would have reached today }
         ahead: { type: number, format: double, description: progress minus expected; negative means behind }
+
+    LogLevel:
+      type: string
+      enum: [debug, info, warn, error]
+    LogArea:
+      type: object
+      required: [id, label]
+      properties:
+        id: { type: string, description: "server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, logs" }
+        label: { type: string }
+    LogEntry:
+      type: object
+      required: [id, at, level, area, code, message, details]
+      properties:
+        id: { type: integer, format: int64 }
+        at: { type: string, format: date-time }
+        level: { $ref: "#/components/schemas/LogLevel" }
+        area: { type: string }
+        code: { type: string, description: "Where in the server this was written, like IMP-110; empty for lines without one" }
+        message: { type: string, description: A readable sentence }
+        bookId: { type: integer, format: int64 }
+        jobId: { type: integer, format: int64 }
+        details:
+          type: object
+          description: Extra facts (error text, counts, durations) as text
+          additionalProperties: { type: string }
+    LogSettings:
+      type: object
+      required: [level, keepDays, forcedDebug]
+      properties:
+        level: { $ref: "#/components/schemas/LogLevel" }
+        keepDays: { type: integer }
+        forcedDebug: { type: boolean, description: "The server was started with -debug; the level stays debug until restart" }
+    LogEvent:
+      description: "event: log. New log entries (sent at most once a second), oldest first."
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LogEntry" }

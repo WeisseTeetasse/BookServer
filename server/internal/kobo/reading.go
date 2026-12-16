@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"bookserver/internal/store"
@@ -206,6 +208,14 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if err := s.Store.UpdateReadingState(ctx, b.ID, lu, now); err != nil {
 		return false, err
 	}
-	slog.Debug("kobo: reading state", "device", dev.ID, "book", b.ID, "status", r.Status)
+	var what []string
+	if lu.Status != nil {
+		what = append(what, "now "+map[string]string{"read": "read", "reading": "reading", "want": "want to read"}[*lu.Status])
+	}
+	if lu.Progress != nil {
+		what = append(what, fmt.Sprintf("at %.0f%%", *lu.Progress*100))
+	}
+	slog.Info(fmt.Sprintf("Reading on Kobo %q: %q is %s.", dev.Name, b.Title, strings.Join(what, ", ")),
+		"code", "KOB-150", "device", dev.ID, "book", b.ID, "koboStatus", r.Status)
 	return true, nil
 }

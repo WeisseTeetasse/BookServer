@@ -3,6 +3,8 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"bookserver/internal/kobo"
 )
@@ -62,6 +64,11 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 	if err := s.Kobo.SetSettings(ctx, kobo.Settings{ProxyStore: req.Body.ProxyStore}); err != nil {
 		return nil, err
 	}
+	if req.Body.ProxyStore {
+		slog.Info("You turned on passing Kobo store requests through BookServer.", "code", "KOB-001")
+	} else {
+		slog.Info("You turned off passing Kobo store requests through BookServer.", "code", "KOB-002")
+	}
 	s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("settings")})
 	return SetKoboSettings200JSONResponse(*req.Body), nil
 }
@@ -75,6 +82,7 @@ func (s *Server) CreateKoboDevice(ctx context.Context, req CreateKoboDeviceReque
 	if err != nil {
 		return nil, err
 	}
+	slog.Info(fmt.Sprintf("You added Kobo %q.", d.Name), "code", "KOB-003", "device", d.ID)
 	s.NotifyKobo()
 	return CreateKoboDevice201JSONResponse(s.koboDevice(d)), nil
 }
@@ -93,6 +101,7 @@ func (s *Server) UpdateKoboDevice(ctx context.Context, req UpdateKoboDeviceReque
 	if err != nil {
 		return nil, err
 	}
+	slog.Info(fmt.Sprintf("You changed the settings of Kobo %q.", d.Name), "code", "KOB-004", "device", d.ID)
 	s.NotifyKobo()
 	return UpdateKoboDevice200JSONResponse(s.koboDevice(d)), nil
 }
@@ -105,6 +114,7 @@ func (s *Server) DeleteKoboDevice(ctx context.Context, req DeleteKoboDeviceReque
 	if err != nil {
 		return nil, err
 	}
+	slog.Info(fmt.Sprintf("You removed Kobo %d; its sync link no longer works.", req.DeviceId), "code", "KOB-005", "device", req.DeviceId)
 	s.NotifyKobo()
 	return DeleteKoboDevice204Response{}, nil
 }
@@ -117,6 +127,7 @@ func (s *Server) ResetKoboDevice(ctx context.Context, req ResetKoboDeviceRequest
 	if err != nil {
 		return nil, err
 	}
+	slog.Info(fmt.Sprintf("You reset Kobo %q; it gets every book again on its next sync.", d.Name), "code", "KOB-006", "device", d.ID)
 	s.NotifyKobo()
 	return ResetKoboDevice200JSONResponse(s.koboDevice(d)), nil
 }

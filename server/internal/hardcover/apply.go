@@ -217,7 +217,7 @@ func (s *Service) enqueueApplyQuietly(ctx context.Context, ids []int64) {
 		return
 	}
 	if _, err := s.EnqueueApply(ctx, ApplyParams{BookIDs: ids}); err != nil && ctx.Err() == nil {
-		slog.Warn("hardcover: queue metadata", "err", err)
+		slog.Warn("Could not queue Hardcover details for changed books", "code", "HC-905", "err", err)
 	}
 }
 
@@ -277,7 +277,7 @@ func (s *Service) runApply(ctx context.Context, r *jobs.Run) (any, error) {
 				if ctx.Err() != nil {
 					return res, ctx.Err()
 				}
-				slog.Warn("hardcover: apply metadata", "book", id, "err", err)
+				slog.WarnContext(ctx, "Could not apply Hardcover details to a book", "code", "HC-240", "book", id, "err", err)
 				res.Failed++
 			case did:
 				res.Updated++
@@ -318,11 +318,11 @@ func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) {
 	}
 	books, err := s.Client.Books(ctx, Background, want)
 	if err != nil {
-		slog.Warn("hardcover: fetch details for metadata", "err", err)
+		slog.WarnContext(ctx, "Could not fetch book details from Hardcover", "code", "HC-250", "err", err)
 		return
 	}
 	if err := s.saveBooks(ctx, books); err != nil {
-		slog.Warn("hardcover: save details", "err", err)
+		slog.WarnContext(ctx, "Could not save book details from Hardcover", "code", "HC-906", "err", err)
 	}
 }
 
@@ -516,7 +516,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		}
 		data, err := s.download(ctx, hc.ImageUrl.String)
 		if err != nil {
-			slog.Warn("hardcover: cover", "book", b.ID, "err", err)
+			slog.WarnContext(ctx, fmt.Sprintf("Could not download the Hardcover cover for %q; the current cover stays", b.Title), "code", "HC-260", "book", b.ID, "err", err)
 			break // keep whatever is shown
 		}
 		if d.HadCover && !betterCover(paths, b.Uuid, meta.FileCover == 1, data) {
@@ -530,7 +530,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		}
 		res, err := covers.Save(*paths, b.Uuid, data)
 		if err != nil {
-			slog.Warn("hardcover: cover", "book", b.ID, "err", err)
+			slog.WarnContext(ctx, fmt.Sprintf("The Hardcover cover for %q could not be used; the current cover stays", b.Title), "code", "HC-261", "book", b.ID, "err", err)
 			break
 		}
 		newColor, meta.HcCover = &res.Color, 1

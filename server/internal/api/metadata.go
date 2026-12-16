@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"bookserver/internal/hardcover"
 )
@@ -35,6 +37,9 @@ func (s *Server) SetHardcoverMetadataSettings(ctx context.Context, req SetHardco
 		}
 		return nil, err
 	}
+	slog.Info("You changed which book details come from Hardcover.", "code", "HC-003",
+		"title", b.Title, "subtitle", b.Subtitle, "authors", b.Authors, "series", b.Series, "description", b.Description,
+		"cover", b.Cover, "pages", b.Pages, "published", b.Published)
 	return SetHardcoverMetadataSettings200JSONResponse(metadataSettingsOut(s.Hardcover.MetadataSettings(ctx))), nil
 }
 
@@ -46,5 +51,6 @@ func (s *Server) SetBookMetadataSource(ctx context.Context, req SetBookMetadataS
 	if err != nil {
 		return nil, err
 	}
+	slog.Info(fmt.Sprintf("You set book %d to show details from: %s.", req.BookId, req.Body.Source), "code", "HC-004", "book", req.BookId)
 	return SetBookMetadataSource202JSONResponse(JobFromDB(j)), nil
 }

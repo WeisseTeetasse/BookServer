@@ -69,6 +69,10 @@ handlers must be safe to repeat (idempotent).
 `s.Events.Publish("library", api.LibraryEvent{Action: "updated", BookIds: ids})`.
 The web client invalidates the matching queries; it never polls.
 
+**Log what happens** with `log/slog`: a readable sentence plus a unique
+`code` (see `docs/logging.md`). Lines go to the journal and to the app's
+log page.
+
 **Schema changes** go in a new file
 `server/internal/store/migrations/<UTC timestamp>_<name>.sql` with
 `-- +goose Up` / `-- +goose Down`. Queries go in `internal/store/queries/*.sql`,

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/url"
 	"runtime"
+	"strings"
 
 	"github.com/pressly/goose/v3"
 	_ "modernc.org/sqlite"
@@ -113,5 +114,9 @@ func migrate(ctx context.Context, db *sql.DB) error {
 
 type gooseLogger struct{}
 
-func (gooseLogger) Fatalf(format string, v ...any) { slog.Error(fmt.Sprintf(format, v...)) }
-func (gooseLogger) Printf(format string, v ...any) { slog.Debug(fmt.Sprintf(format, v...)) }
+func (gooseLogger) Fatalf(format string, v ...any) {
+	slog.Error("Database upgrade failed: "+strings.TrimSpace(fmt.Sprintf(format, v...)), "code", "SYS-902")
+}
+func (gooseLogger) Printf(format string, v ...any) {
+	slog.Debug("Database upgrade: "+strings.TrimSpace(fmt.Sprintf(format, v...)), "code", "SYS-101")
+}

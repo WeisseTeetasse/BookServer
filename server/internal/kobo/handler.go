@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -31,7 +32,7 @@ func (s *Service) Handler(prefix string) http.Handler {
 		dev, err := s.DeviceByToken(r.Context(), token)
 		if err != nil {
 			if !errors.Is(err, ErrNotFound) {
-				slog.Error("kobo: device lookup", "err", err)
+				slog.Error("Could not look up which Kobo is syncing", "code", "KOB-901", "err", err)
 			}
 			http.Error(w, "unknown Kobo sync link", http.StatusUnauthorized)
 			return
@@ -46,7 +47,7 @@ func (s *Service) Handler(prefix string) http.Handler {
 			return
 		}
 		c.proxy = st.ProxyStore
-		slog.Debug("kobo", "device", dev.ID, "method", r.Method, "path", c.tail)
+		slog.Debug(fmt.Sprintf("Kobo %q asked for %s %s.", dev.Name, r.Method, c.tail), "code", "KOB-100", "device", dev.ID)
 		c.route()
 	})
 }
@@ -110,7 +111,7 @@ func (c *call) json(status int, v any) {
 }
 
 func (c *call) fail(err error) {
-	slog.Error("kobo", "device", c.dev.ID, "path", c.tail, "err", err)
+	slog.Error(fmt.Sprintf("A request from Kobo %q failed (%s)", c.dev.Name, c.tail), "code", "KOB-900", "device", c.dev.ID, "err", err)
 	http.Error(c.w, "internal error", http.StatusInternalServerError)
 }
 
@@ -156,9 +157,9 @@ func (c *call) initialization() {
 			_ = c.s.putSetting(c.ctx(), settingResources, string(body))
 		}
 	} else if err != nil {
-		slog.Warn("kobo: store initialization unavailable", "err", err)
+		slog.Warn("The Kobo store did not answer the start-up request; using the saved answer", "code", "KOB-210", "err", err)
 	} else {
-		slog.Warn("kobo: store initialization", "status", resp.Status)
+		slog.Warn(fmt.Sprintf("The Kobo store answered the start-up request with %s; using the saved answer.", resp.Status), "code", "KOB-211")
 	}
 	if res == nil {
 		if cached, _ := c.s.setting(c.ctx(), settingResources); cached != "" {
@@ -195,7 +196,7 @@ func (c *call) auth() {
 			c.relay(resp, body)
 			return
 		}
-		slog.Warn("kobo: store auth unavailable, answering locally", "err", err)
+		slog.Warn("The Kobo store did not answer the sign-in; BookServer answered it itself", "code", "KOB-220", "err", err)
 	}
 	var req struct {
 		UserKey string `json:"UserKey"`
@@ -229,15 +230,15 @@ func (c *call) sync() {
 		resp, body, err := c.toStore(h)
 		switch {
 		case err != nil:
-			slog.Warn("kobo: store sync failed", "err", err)
+			slog.Warn("Could not reach the Kobo store during sync; only BookServer books were sent", "code", "KOB-230", "err", err)
 		case resp.StatusCode == http.StatusUnauthorized && c.r.Header.Get("Authorization") != "":
 			// The Kobo's store sign-in expired: tell it, so it renews it
 			// (through us) and syncs again. Nothing is recorded as sent.
-			slog.Info("kobo: store sign-in expired, device will renew it", "device", c.dev.Name)
+			slog.Info(fmt.Sprintf("The Kobo store sign-in of %q expired; the Kobo renews it and syncs again.", c.dev.Name), "code", "KOB-130", "device", c.dev.ID)
 			c.relay(resp, body)
 			return
 		case resp.StatusCode != http.StatusOK:
-			slog.Warn("kobo: store sync", "status", resp.Status)
+			slog.Warn(fmt.Sprintf("The Kobo store answered the sync with %s; only BookServer books were sent.", resp.Status), "code", "KOB-231")
 		default:
 			if json.Unmarshal(body, &storeEntries) != nil {
 				storeEntries = nil
@@ -268,7 +269,17 @@ func (c *call) sync() {
 	if c.s.Changed != nil {
 		c.s.Changed()
 	}
-	slog.Info("kobo: sync", "device", c.dev.Name, "ours", len(ours), "store", len(storeEntries), "more", more || storeMore)
+	{
+		msg := fmt.Sprintf("Kobo %q synced: %d book change(s) from BookServer, %d from the Kobo store.", c.dev.Name, len(ours), len(storeEntries))
+		if more || storeMore {
+			msg = strings.TrimSuffix(msg, ".") + "; more follow in the next round."
+		}
+		lvl := slog.LevelInfo
+		if len(ours) == 0 && len(storeEntries) == 0 {
+			lvl = slog.LevelDebug // nothing new: the Kobo checks often
+		}
+		slog.Log(c.ctx(), lvl, msg, "code", "KOB-110", "device", c.dev.ID)
+	}
 	c.json(http.StatusOK, out)
 }
 
@@ -314,6 +325,8 @@ func (c *call) download(bookUUID, format string) {
 		return
 	}
 	name := filepath.Base(f.Path)
+	slog.Info(fmt.Sprintf("Kobo %q is downloading %q (%s, %d KB).", c.dev.Name, b.Title, format, st.Size()/1024),
+		"code", "KOB-120", "device", c.dev.ID, "book", b.ID)
 	c.w.Header().Set("Content-Type", "application/epub+zip")
 	c.w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
 	http.ServeContent(c.w, c.r, name, st.ModTime(), fh)
@@ -360,7 +373,7 @@ func (c *call) archive(bookUUID string) {
 		c.fail(err)
 		return
 	}
-	slog.Info("kobo: book removed on device", "device", c.dev.Name, "book", b.ID)
+	slog.Info(fmt.Sprintf("%q was removed on Kobo %q; it stays in the library.", b.Title, c.dev.Name), "code", "KOB-140", "device", c.dev.ID, "book", b.ID)
 	if c.s.Changed != nil {
 		c.s.Changed()
 	}
@@ -502,7 +515,7 @@ func (c *call) toStore(extra http.Header) (*http.Response, []byte, error) {
 func (c *call) passThrough(extra http.Header) {
 	resp, body, err := c.toStore(extra)
 	if err != nil {
-		slog.Warn("kobo: store unreachable", "path", c.tail, "err", err)
+		slog.Warn(fmt.Sprintf("Could not reach the Kobo store for %s", c.tail), "code", "KOB-240", "err", err)
 		http.Error(c.w, "Kobo store unreachable", http.StatusBadGateway)
 		return
 	}

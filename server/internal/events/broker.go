@@ -6,6 +6,7 @@ package events
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -39,7 +40,7 @@ func NewBroker() *Broker {
 func (b *Broker) Publish(name string, payload any) {
 	data, err := json.Marshal(payload)
 	if err != nil {
-		slog.Error("events: marshal", "event", name, "err", err)
+		slog.Error(fmt.Sprintf("Could not send a %q live update (a bug in the server)", name), "code", "SYS-901", "err", err)
 		return
 	}
 	b.mu.Lock()

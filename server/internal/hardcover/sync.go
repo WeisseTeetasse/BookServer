@@ -914,6 +914,9 @@ func (s *Service) writeLog(ctx context.Context, cs []SyncChange) {
 	if len(cs) == 0 {
 		return
 	}
+	for _, c := range cs {
+		logChange(ctx, c)
+	}
 	err := s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
 		t := now()
 		for _, c := range cs {
@@ -928,7 +931,43 @@ func (s *Service) writeLog(ctx context.Context, cs []SyncChange) {
 		return err
 	})
 	if err != nil {
-		slog.Warn("hardcover sync: write log", "err", err)
+		slog.Warn("Could not save the Hardcover sync history", "code", "HCS-901", "err", err)
+	}
+}
+
+// logChange writes one sync change to the server log as a sentence.
+func logChange(ctx context.Context, c SyncChange) {
+	val := func(v string) string {
+		if v == "" {
+			return "nothing"
+		}
+		return strconv.Quote(v)
+	}
+	field := map[string]string{"status": "reading status", "progress": "progress", "rating": "rating",
+		"started": "start date", "finished": "finish date", "book": "book"}[c.Field]
+	if field == "" {
+		field = c.Field
+	}
+	args := []any{"book", c.BookID, "hcBook", c.HCBookID, "field", c.Field}
+	switch {
+	case c.Outcome == "done" && c.Direction == DirTo:
+		slog.InfoContext(ctx, fmt.Sprintf("Sent the %s of %q to Hardcover: %s (Hardcover had %s).", field, c.Title, val(c.To), val(c.From)),
+			append(args, "code", "HCS-110")...)
+	case c.Outcome == "done" && c.Direction == DirFrom:
+		slog.InfoContext(ctx, fmt.Sprintf("Took the %s of %q from Hardcover: %s (the library had %s).", field, c.Title, val(c.To), val(c.From)),
+			append(args, "code", "HCS-120")...)
+	case c.Outcome == "failed":
+		slog.WarnContext(ctx, fmt.Sprintf("Could not sync the %s of %q with Hardcover: %s", field, c.Title, c.Message),
+			append(args, "code", "HCS-210")...)
+	case c.Outcome == "conflict":
+		slog.InfoContext(ctx, fmt.Sprintf("The %s of %q differs: the library has %s, Hardcover has %s (%s).", field, c.Title, val(c.To), val(c.From), c.Message),
+			append(args, "code", "HCS-140")...)
+	default:
+		msg := fmt.Sprintf("Left the %s of %q as it is", field, c.Title)
+		if c.Message != "" {
+			msg += ": " + c.Message
+		}
+		slog.DebugContext(ctx, msg+".", append(args, "code", "HCS-130", "outcome", c.Outcome)...)
 	}
 }
 
@@ -964,7 +1003,7 @@ func (s *Service) PushReading(ctx context.Context, bookIDs []int64) {
 		return
 	}
 	if err := s.queueBooks(ctx, bookIDs); err != nil {
-		slog.Warn("hardcover sync: queue", "err", err)
+		slog.Warn("Could not queue Kobo reading progress for Hardcover", "code", "HCS-902", "err", err)
 	}
 	s.wake()
 }
@@ -1031,7 +1070,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, queued_at, attempts FROM hc_sync_queue
 			WHERE next_at <= ? AND queued_at <= ? ORDER BY next_at, book_id LIMIT 50`, now(), settledBefore)
 		if err != nil {
-			slog.Warn("hardcover sync: read queue", "err", err)
+			slog.Warn("Could not read the Hardcover sync queue", "code", "HCS-903", "err", err)
 			return
 		}
 		var items []item
@@ -1063,7 +1102,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 				msg := "push pending"
 				if err != nil {
 					msg = err.Error()
-					slog.Warn("hardcover sync: book", "book", it.id, "err", err)
+					slog.Warn("Could not sync a book with Hardcover; it will be tried again later", "code", "HCS-220", "book", it.id, "err", err)
 				}
 				_, _ = s.Store.W.ExecContext(ctx, `UPDATE hc_sync_queue SET attempts = attempts + 1, next_at = ?, last_error = ?
 					WHERE book_id = ?`, now().Add(backoff(it.attempts+1)), msg, it.id)
