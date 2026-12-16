@@ -30,7 +30,7 @@ func (s *Server) Handler() http.Handler {
 			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			slog.Error("api", "method", r.Method, "path", r.URL.Path, "err", err)
+			slog.Error(fmt.Sprintf("The server failed to answer %s %s", r.Method, r.URL.Path), "code", "HTTP-900", "err", err)
 			writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
 		},
 	})

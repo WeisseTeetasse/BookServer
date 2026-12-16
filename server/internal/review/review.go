@@ -10,7 +10,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -84,7 +86,31 @@ func (q *Queue) Add(ctx context.Context, it Item) (dbq.ReviewItem, error) {
 }
 
 // Added publishes items stored with AddTx.
-func (q *Queue) Added(ids ...int64) { q.notify("added", ids) }
+func (q *Queue) Added(ids ...int64) {
+	for _, id := range ids {
+		if it, err := q.Store.RQ.GetReviewItem(context.Background(), id); err == nil {
+			msg := fmt.Sprintf("Book %d needs a decision on the review page: %s.", it.BookID, kindText(it.Kind))
+			if it.Reason != "" {
+				msg = strings.TrimSuffix(msg, ".") + " (" + it.Reason + ")."
+			}
+			slog.Info(msg, "code", "REV-110", "book", it.BookID, "item", it.ID)
+		}
+	}
+	q.notify("added", ids)
+}
+
+// kindText names a kind of item in words, for the log.
+func kindText(kind string) string {
+	switch kind {
+	case "duplicate":
+		return "possible duplicate"
+	case "hardcover.match":
+		return "uncertain Hardcover match"
+	case "hardcover.conflict":
+		return "Hardcover sync conflict"
+	}
+	return kind
+}
 
 // RemoveTx drops the item of this kind for a book inside the caller's
 // transaction, e.g. when the question was settled some other way. Call
@@ -127,6 +153,11 @@ func (q *Queue) Resolve(ctx context.Context, id int64, action string, choice *in
 		return 0, err
 	}
 	q.notify("resolved", []int64{id})
+	msg := fmt.Sprintf("Review decision for book %d (%s): %s.", item.BookID, kindText(item.Kind), action)
+	if kept != 0 && kept != item.BookID {
+		msg = strings.TrimSuffix(msg, ".") + fmt.Sprintf(", book %d stays.", kept)
+	}
+	slog.Info(msg, "code", "REV-120", "book", item.BookID, "item", id)
 	return kept, nil
 }
 

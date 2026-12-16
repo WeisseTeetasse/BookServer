@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"bookserver/internal/hardcover"
@@ -31,6 +32,7 @@ func (s *Server) SetHardcoverToken(ctx context.Context, req SetHardcoverTokenReq
 	if err != nil {
 		return nil, err
 	}
+	slog.Info("You saved a new Hardcover API token; checking it and refreshing now.", "code", "HC-001", "job", j.ID)
 	return SetHardcoverToken202JSONResponse(JobFromDB(j)), nil
 }
 
@@ -38,6 +40,7 @@ func (s *Server) DeleteHardcoverToken(ctx context.Context, _ DeleteHardcoverToke
 	if err := s.Hardcover.ClearToken(ctx); err != nil {
 		return nil, err
 	}
+	slog.Info("You removed the Hardcover API token; Hardcover sync is off until a new one is saved.", "code", "HC-002")
 	st, err := s.Hardcover.Status(ctx)
 	if err != nil {
 		return nil, err

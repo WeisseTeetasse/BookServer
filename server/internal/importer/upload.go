@@ -184,7 +184,7 @@ func (im *Importer) Sweep(ctx context.Context, minAge time.Duration) error {
 		}
 	}
 	if removed > 0 {
-		slog.Info("import: removed leftover uploads", "count", removed)
+		slog.Info(fmt.Sprintf("Removed %d unfinished upload(s) older than a day.", removed), "code", "IMP-140")
 	}
 	return nil
 }
@@ -195,7 +195,7 @@ func (im *Importer) SweepLoop(ctx context.Context, interval time.Duration) {
 	defer t.Stop()
 	for {
 		if err := im.Sweep(ctx, 24*time.Hour); err != nil && ctx.Err() == nil {
-			slog.Error("import: sweep", "err", err)
+			slog.Error("Could not clean up old unfinished uploads", "code", "IMP-901", "err", err)
 		}
 		select {
 		case <-ctx.Done():

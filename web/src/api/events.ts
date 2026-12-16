@@ -48,6 +48,8 @@ export function startEventStream(qc: QueryClient): () => void {
       qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" }),
     );
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
+    // New log lines (at most one event a second): refetch the log if it is on screen.
+    es.addEventListener("log", () => qc.invalidateQueries({ queryKey: [...keys.logs, "list"] }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });

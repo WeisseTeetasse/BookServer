@@ -16,6 +16,13 @@ const P = {
     </>
   ),
   x: <path d="M6 6l12 12M18 6L6 18" />,
+  search: (
+    <>
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="M16 16l4.5 4.5" />
+    </>
+  ),
+  list: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   right: <path d="M9 5l7 7-7 7" />,
   arrow: <path d="M4 12h16M14 6l6 6-6 6" />,

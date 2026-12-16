@@ -9,6 +9,7 @@ import { ReviewPage } from "./review/ReviewPage";
 import { HardcoverSyncPage } from "./settings/HardcoverSyncPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { KoboPage } from "./pages/KoboPage";
+import { LogPage } from "./activity/LogPage";
 
 export const router = createBrowserRouter([
   {
@@ -22,6 +23,7 @@ export const router = createBrowserRouter([
       { path: "/authors/:authorId", element: <AuthorPage /> },
       { path: "/series/:seriesId", element: <SeriesPage /> },
       { path: "/jobs", element: <JobsPage /> },
+      { path: "/log", element: <LogPage /> },
       { path: "/review", element: <ReviewPage /> },
       { path: "/kobo", element: <KoboPage /> },
       { path: "/settings/hardcover", element: <HardcoverSyncPage /> },

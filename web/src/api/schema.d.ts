@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `log`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -921,6 +921,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The server log, newest first
+         * @description What the server did and what went wrong, kept for 14 days. Every
+         *     entry is a readable sentence; `code` (like `IMP-110`) names the exact
+         *     place in the server that wrote it. New entries also arrive live as
+         *     `log` events. Only entries at or above the current log level are
+         *     recorded.
+         */
+        get: operations["listLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/logs/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Log level and how long entries are kept */
+        get: operations["getLogSettings"];
+        /** Change the log level (takes effect at once, no restart) */
+        put: operations["updateLogSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1384,7 +1426,7 @@ export interface components {
             force?: boolean;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["LogEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -1598,6 +1640,43 @@ export interface components {
             status: string;
             /** @description Library-only: matching state (none, rejected, review, pending) */
             match?: string;
+        };
+        /** @enum {string} */
+        LogLevel: "debug" | "info" | "warn" | "error";
+        LogArea: {
+            /** @description server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, logs */
+            id: string;
+            label: string;
+        };
+        LogEntry: {
+            /** Format: int64 */
+            id: number;
+            /** Format: date-time */
+            at: string;
+            level: components["schemas"]["LogLevel"];
+            area: string;
+            /** @description Where in the server this was written, like IMP-110; empty for lines without one */
+            code: string;
+            /** @description A readable sentence */
+            message: string;
+            /** Format: int64 */
+            bookId?: number;
+            /** Format: int64 */
+            jobId?: number;
+            /** @description Extra facts (error text, counts, durations) as text */
+            details: {
+                [key: string]: string;
+            };
+        };
+        LogSettings: {
+            level: components["schemas"]["LogLevel"];
+            keepDays: number;
+            /** @description The server was started with -debug; the level stays debug until restart */
+            forcedDebug: boolean;
+        };
+        /** @description event: log. New log entries (sent at most once a second), oldest first. */
+        LogEvent: {
+            items: components["schemas"]["LogEntry"][];
         };
     };
     responses: {
@@ -2905,6 +2984,89 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    listLogs: {
+        parameters: {
+            query?: {
+                /** @description Lowest level to include */
+                level?: components["schemas"]["LogLevel"];
+                /** @description Comma separated areas (see LogEntry.area) */
+                area?: string;
+                /** @description Text to look for in the message or code */
+                q?: string;
+                bookId?: number;
+                jobId?: number;
+                /** @description Only entries with a smaller id (paging) */
+                before?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LogEntry"][];
+                        /** @description Every area the log can contain, for filters */
+                        areas: components["schemas"]["LogArea"][];
+                    };
+                };
+            };
+        };
+    };
+    getLogSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogSettings"];
+                };
+            };
+        };
+    };
+    updateLogSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    level: components["schemas"]["LogLevel"];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
 }

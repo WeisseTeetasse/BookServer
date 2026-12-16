@@ -3,6 +3,7 @@ package palette
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
@@ -58,7 +59,7 @@ func (w Worker) Run(ctx context.Context) {
 		case <-time.After(500 * time.Millisecond):
 		}
 		if err := w.fill(ctx); err != nil && ctx.Err() == nil {
-			slog.Error("palette: fill", "err", err)
+			slog.Error("Could not work out the cover colours of new books", "code", "PAL-901", "err", err)
 		}
 	}
 }
@@ -106,7 +107,7 @@ func (w Worker) fill(ctx context.Context) error {
 			}
 			done = append(done, r.ID)
 		}
-		slog.Debug("palette: computed", "books", len(done))
+		slog.Debug(fmt.Sprintf("Worked out the cover colours of %d book(s).", len(done)), "code", "PAL-100")
 		w.Events.Publish("library", map[string]any{"action": "updated", "bookIds": done})
 	}
 	return ctx.Err()
@@ -121,7 +122,7 @@ func FromFile(path string) []string {
 	defer f.Close()
 	img, _, err := image.Decode(f)
 	if err != nil {
-		slog.Warn("palette: decode", "file", path, "err", err)
+		slog.Warn("Could not read a cover image to work out its colours", "code", "PAL-210", "file", path, "err", err)
 		return nil
 	}
 	return FromImage(img, MaxColors)

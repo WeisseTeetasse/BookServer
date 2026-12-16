@@ -97,7 +97,7 @@ func (s *Service) Start(ctx context.Context) {
 	if ids, err := s.Store.BookIDs(ctx); err == nil {
 		s.Check(ids...)
 	} else if ctx.Err() == nil {
-		slog.Error("kepub: listing books", "err", err)
+		slog.Error("Could not list the books to check their KEPUBs", "code", "KEP-901", "err", err)
 	}
 
 	// Batch checks: an import publishes its books in small groups.
@@ -120,7 +120,7 @@ func (s *Service) Start(ctx context.Context) {
 		s.pending = map[int64]bool{}
 		s.mu.Unlock()
 		if err := s.enqueueStale(ctx, ids); err != nil && ctx.Err() == nil {
-			slog.Error("kepub: checking books", "err", err)
+			slog.Error("Could not check which books need a new KEPUB", "code", "KEP-902", "err", err)
 		}
 	}
 }
@@ -296,7 +296,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
-		slog.Warn("kepub: conversion failed", "book", b.ID, "err", err)
+		slog.WarnContext(ctx, fmt.Sprintf("Could not convert %q to KEPUB for the Kobo", b.Title), "code", "KEP-210", "book", b.ID, "err", err)
 		st.Error = err.Error()
 		old, err := s.Store.SetKepubFailed(ctx, b.ID, st, now)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -318,6 +318,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 	if old != "" {
 		os.Remove(filepath.Join(s.Paths.Root, old))
 	}
+	slog.DebugContext(ctx, fmt.Sprintf("Made the KEPUB of %q (%d KB).", b.Title, res.Size/1024), "code", "KEP-110", "book", b.ID)
 	return true, nil
 }
 

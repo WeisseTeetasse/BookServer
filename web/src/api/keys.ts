@@ -13,4 +13,6 @@ export const keys = {
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
   kobo: ["kobo"] as const,
+  // Server log: everything under ["logs"] refetches on `log` events.
+  logs: ["logs"] as const,
 };

@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
 
 	"bookserver/internal/hardcover"
 )
@@ -98,6 +100,8 @@ func (s *Server) SetHardcoverSyncSettings(ctx context.Context, req SetHardcoverS
 	if err != nil {
 		return nil, err
 	}
+	rules, _ := json.Marshal(req.Body)
+	slog.Info("You changed the Hardcover sync rules.", "code", "HCS-001", "rules", string(rules))
 	return SetHardcoverSyncSettings200JSONResponse(syncSettingsOut(st)), nil
 }
 

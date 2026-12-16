@@ -21,6 +21,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
+	"bookserver/internal/logs"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -35,6 +36,7 @@ type Server struct {
 	Hardcover *hardcover.Service
 	Kobo      *kobo.Service  // feat/kobo
 	Kepub     *kepub.Service // feat/kobo
+	Log       *logs.Logger
 	Paths     config.Paths
 	Version   string
 	StartedAt time.Time

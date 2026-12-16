@@ -19,9 +19,11 @@ import (
 	"fmt"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 	"sync"
 	"time"
 
+	"bookserver/internal/logs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
@@ -33,6 +35,7 @@ type Handler func(ctx context.Context, r *Run) (result any, err error)
 type Kind struct {
 	Title string // default title for jobs of this kind
 	Run   Handler
+	Quiet bool // per-item jobs: "finished" goes to debug level, failures still warn
 }
 
 type Notifier func(job dbq.Job)
@@ -137,9 +140,9 @@ func (m *Manager) Cancel(ctx context.Context, id int64) (dbq.Job, error) {
 // them up again.
 func (m *Manager) Run(ctx context.Context) {
 	if n, err := m.store.WQ.RequeueRunningJobs(ctx); err != nil {
-		slog.Error("jobs: requeue", "err", err)
+		slog.Error("Could not queue the jobs that were interrupted by the last stop again", "code", "JOB-901", "err", err)
 	} else if n > 0 {
-		slog.Info("jobs: resumed interrupted jobs", "count", n)
+		slog.Info(fmt.Sprintf("Continuing %d job(s) that were interrupted when the server last stopped.", n), "code", "JOB-001")
 	}
 
 	var wg sync.WaitGroup
@@ -178,7 +181,7 @@ func (m *Manager) worker(ctx context.Context) {
 		case ctx.Err() != nil:
 			return
 		default:
-			slog.Error("jobs: claim", "err", err)
+			slog.Error("Could not pick up the next job", "code", "JOB-902", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -204,6 +207,9 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 
 	m.notify(j)
 	r := &Run{m: m, job: j, Params: json.RawMessage(j.Params)}
+	ctx = logs.WithJob(ctx, j.ID)
+	started := time.Now()
+	slog.Debug(fmt.Sprintf("Started job %q.", j.Title), "code", "JOB-101", "job", j.ID, "kind", j.Kind)
 
 	var result any
 	var err error
@@ -222,10 +228,25 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 	switch {
 	case err != nil && ctx.Err() != nil:
 		status = "canceled"
+		slog.Info(fmt.Sprintf("Job %q was canceled after %s.", j.Title, logs.Duration(time.Since(started))),
+			"code", "JOB-120", "job", j.ID, "kind", j.Kind)
 	case err != nil:
 		status = "failed"
 		errText = sql.NullString{String: err.Error(), Valid: true}
-		slog.Warn("jobs: failed", "id", j.ID, "kind", j.Kind, "err", err)
+		slog.Warn(fmt.Sprintf("Job %q failed after %s", j.Title, logs.Duration(time.Since(started))),
+			"code", "JOB-210", "job", j.ID, "kind", j.Kind, "err", err)
+	default:
+		msg := fmt.Sprintf("Finished job %q in %s.", j.Title, logs.Duration(time.Since(started)))
+		if last := r.lastMessage(); last != "" {
+			msg = strings.TrimSuffix(msg, ".") + ": " + last
+		}
+		// Per-book jobs (one KEPUB, one cover) only at debug level, or the
+		// log fills up with them; their package logs what matters.
+		lvl := slog.LevelInfo
+		if k.Quiet {
+			lvl = slog.LevelDebug
+		}
+		slog.Log(context.Background(), lvl, msg, "code", "JOB-110", "job", j.ID, "kind", j.Kind)
 	}
 	var res sql.NullString
 	if result != nil {
@@ -244,7 +265,7 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 		FinishedAt: sql.NullTime{Time: now(), Valid: true}, ID: j.ID,
 	})
 	if ferr != nil {
-		slog.Error("jobs: finish", "id", j.ID, "err", ferr)
+		slog.Error(fmt.Sprintf("Could not save the result of job %q", j.Title), "code", "JOB-903", "job", j.ID, "err", ferr)
 		return
 	}
 	m.notify(fin)
@@ -253,7 +274,8 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 func safeRun(ctx context.Context, h Handler, r *Run) (res any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			slog.Error("jobs: panic", "kind", r.job.Kind, "panic", p, "stack", string(debug.Stack()))
+			slog.Error(fmt.Sprintf("Job %q crashed (a bug in the server): %v", r.job.Title, p),
+				"code", "JOB-900", "job", r.job.ID, "kind", r.job.Kind, "stack", string(debug.Stack()))
 			err = fmt.Errorf("internal error: %v", p)
 		}
 	}()
@@ -265,7 +287,7 @@ func (m *Manager) pruneLoop(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if _, err := m.store.WQ.PruneFinishedJobs(ctx, sql.NullTime{Time: now().Add(-keepFor), Valid: true}); err != nil && ctx.Err() == nil {
-			slog.Error("jobs: prune", "err", err)
+			slog.Error("Could not delete old finished jobs", "code", "JOB-904", "err", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -287,6 +309,12 @@ type Run struct {
 }
 
 func (r *Run) ID() int64 { return r.job.ID }
+
+func (r *Run) lastMessage() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.job.Message
+}
 
 // Decode unmarshals the job's params into v.
 func (r *Run) Decode(v any) error { return json.Unmarshal(r.Params, v) }

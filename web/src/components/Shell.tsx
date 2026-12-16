@@ -13,7 +13,8 @@ import { ReviewNavLink } from "../review/ReviewNavLink";
 // picture; on other pages a low band of it sits behind the bar.
 export function Shell() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  const home = useLocation().pathname === "/";
+  const loc = useLocation();
+  const home = loc.pathname === "/";
   return (
     <div className={`shell ${home ? "shell-home" : ""}`}>
       {!home && (
@@ -40,7 +41,7 @@ export function Shell() {
             <Icon name="ereader" size={16} stroke={2.1} />
             <span>Kobo</span>
           </NavLink>
-          <NavLink to="/jobs">
+          <NavLink to="/jobs" className={({ isActive }) => (isActive || loc.pathname === "/log" ? "active" : "")}>
             <Icon name="bolt" size={16} stroke={2.1} />
             <span>Activity</span>
           </NavLink>

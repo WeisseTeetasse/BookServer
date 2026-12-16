@@ -172,6 +172,9 @@ func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
 	// whatever the first became.
 	bySHA := map[string]int64{}
 
+	for _, f := range p.Rejected {
+		slog.WarnContext(ctx, fmt.Sprintf("Did not import %q: %s", f.File, f.Error), "code", "IMP-201")
+	}
 	n := len(p.Files)
 	for i, f := range p.Files {
 		if err := ctx.Err(); err != nil {
@@ -180,15 +183,18 @@ func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
 		r.Progress(float64(i)/float64(max(n, 1)), fmt.Sprintf("%d of %d: %s", i+1, n, f.Name))
 		if prev, ok := bySHA[f.SHA256]; ok {
 			os.Remove(im.incomingPath(p, f))
+			nDup, nFail := len(res.Duplicates), len(res.Failed)
 			if prev != 0 {
 				res.Duplicates = append(res.Duplicates, Duplicate{File: f.Name, BookID: prev, Reason: ReasonSameFile})
 			} else {
 				res.Failed = append(res.Failed, Failure{File: f.Name, Error: "same file as one that failed above"})
 			}
+			logOutcome(ctx, res, len(res.Imported), nDup, nFail)
 			continue
 		}
-		nImp, nDup := len(res.Imported), len(res.Duplicates)
+		nImp, nDup, nFail := len(res.Imported), len(res.Duplicates), len(res.Failed)
 		id, err := im.importOne(ctx, p, f, res)
+		logOutcome(ctx, res, nImp, nDup, nFail)
 		switch {
 		case len(res.Imported) > nImp:
 			bySHA[f.SHA256] = res.Imported[nImp].BookID
@@ -214,6 +220,39 @@ func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
 	r.Progress(1, summary(res))
 	im.Unstage(p)
 	return res, nil
+}
+
+// reasonText says in words why a file counts as a duplicate.
+func reasonText(reason string) string {
+	switch reason {
+	case ReasonSameFile:
+		return "the same file"
+	case ReasonSameISBN:
+		return "the same ISBN"
+	case ReasonSameTitleAuthor:
+		return "the same title and author"
+	}
+	return reason
+}
+
+// logOutcome writes one line for what happened to one file: whatever was
+// added to res since the counts were taken.
+func logOutcome(ctx context.Context, res *Result, nImp, nDup, nFail int) {
+	for _, i := range res.Imported[nImp:] {
+		if i.DuplicateOf != 0 {
+			slog.InfoContext(ctx, fmt.Sprintf("Imported %q from %q. It may be a duplicate of book %d (%s), so it is waiting on the review page.",
+				i.Title, i.File, i.DuplicateOf, reasonText(i.Reason)), "code", "IMP-120", "book", i.BookID, "duplicateOf", i.DuplicateOf)
+		} else {
+			slog.InfoContext(ctx, fmt.Sprintf("Imported %q from %q.", i.Title, i.File), "code", "IMP-110", "book", i.BookID)
+		}
+	}
+	for _, d := range res.Duplicates[nDup:] {
+		slog.InfoContext(ctx, fmt.Sprintf("Skipped %q: the library already has %s (book %d).", d.File, reasonText(d.Reason), d.BookID),
+			"code", "IMP-130", "book", d.BookID)
+	}
+	for _, f := range res.Failed[nFail:] {
+		slog.WarnContext(ctx, fmt.Sprintf("Could not import %q: %s", f.File, f.Error), "code", "IMP-210")
+	}
 }
 
 func countReview(r *Result) int {
@@ -292,7 +331,7 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 			if cover, err = covers.Save(im.Paths, bookUUID, data); err == nil {
 				hasCover = true
 			} else {
-				slog.Warn("import: cover unusable", "file", f.Name, "err", err)
+				slog.WarnContext(ctx, fmt.Sprintf("The cover in %q could not be used; the book is imported without one", f.Name), "code", "IMP-220", "err", err)
 			}
 		}
 	}
