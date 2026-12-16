@@ -291,7 +291,7 @@ func TestKoboHighlights(t *testing.T) {
 	if res.StatusCode != 200 || imp.Imported != 2 || imp.Books != 1 || imp.UnmatchedBooks != 1 {
 		t.Fatalf("import: %d %+v", res.StatusCode, imp)
 	}
-	getJSON(t, fmt.Sprintf("%s/api/highlights?bookId=%d&kinds=highlight,note,bookmark", ts.URL, bookID(t, st, sim.Status().State.ByN(2).UUID)), &page)
+	getJSON(t, fmt.Sprintf("%s/api/highlights?bookId=%d&kinds=highlight&kinds=note&kinds=bookmark", ts.URL, bookID(t, st, sim.Status().State.ByN(2).UUID)), &page)
 	if page.Total != 3 { // the bookmark synced earlier, plus 2 imported
 		t.Fatalf("after import: %+v", page)
 	}

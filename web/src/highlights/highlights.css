@@ -5,8 +5,8 @@
 .hl-trash-note { margin: -10px 0 16px; }
 .hl-end { text-align: center; margin: 24px 0; }
 
-.hl-wall { columns: 340px auto; column-gap: 20px; }
-.hl-wall > .hl-card { break-inside: avoid; margin: 0 0 20px; }
+/* A grid, not CSS columns: WebKit draws card shadows into the next column. */
+.hl-wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 20px; align-items: start; }
 .hl-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
 
 .hl-card {
@@ -24,8 +24,9 @@
   margin: 0; font: 400 19px/1.55 var(--serif); color: var(--l-ink, #2b2a26); text-wrap: pretty;
   hanging-punctuation: first;
 }
-.hl-quote::before { content: "“"; }
-.hl-quote::after { content: "”"; }
+.hl-quote:not(.own)::before { content: "“"; }
+.hl-quote:not(.own):not(.own-end)::after { content: "”"; }
+.hl-quote.own-end:not(.own)::before, .hl-quote.own:not(.own-end)::after { content: none; }
 .hl-note {
   display: flex; gap: 8px; align-items: baseline; margin: -4px 0 0; padding: 10px 12px; border-radius: 10px;
   background: var(--l-soft); color: var(--l-ink2, #5d594f); font-size: 14.5px; line-height: 1.45; font-style: italic;

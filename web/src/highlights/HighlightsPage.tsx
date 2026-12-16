@@ -2,7 +2,7 @@
 // by book, and the trash (30 days). Settings: Hardcover quotes.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
-import { Icon } from "../components/Icon";
+import { Icon } from "../library/icons";
 import { Empty, Seg } from "../library/parts";
 import {
   useHighlightSettings,

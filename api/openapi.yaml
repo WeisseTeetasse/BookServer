@@ -1847,8 +1847,9 @@ paths:
         - name: kinds
           in: query
           required: false
+          description: Repeat for several (kinds=note&kinds=bookmark)
           style: form
-          explode: false
+          explode: true
           schema: { type: array, items: { $ref: "#/components/schemas/HighlightKind" } }
         - { name: starred, in: query, required: false, schema: { type: boolean } }
         - { name: trash, in: query, required: false, schema: { type: boolean } }

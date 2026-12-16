@@ -234,7 +234,29 @@ starts where the last one was), and afterwards only "Finished" for books
 that became read elsewhere. The web page is `/kobo`; the management API is
 `/api/kobo*`.
 
-## Working in parallel (Phase 1+)
+## Highlights (feat/highlights)
+
+Highlights, notes and bookmarks come only from the Kobo (one way). Start-up
+points the Kobo's `reading_services_host` at the sync address, so the Kobo
+sends its annotation calls (`/api/v3/content/checkforchanges`,
+`/api/v3/content/<book>/annotations` GET/PATCH) to the server; a Kobo that
+drops the path calls them at the server root (`kobo.RootHandler`, device
+found by `x-kobo-deviceid`).
+
+- Store proxy on and a signed-in Kobo: every call goes on to Kobo's own
+  reading services unchanged and the server keeps a copy (uploads and full
+  downloads), plus a one-time copy of existing highlights per book. Kobo's
+  cloud stays what the Kobo syncs against.
+- Otherwise: uploads are kept, `checkforchanges` says "nothing changed" and
+  downloads answer 401. A Kobo takes a download as the complete set for the
+  book and deletes what is missing, so it is never sent one.
+- `internal/highlights` owns the `annotations` table (the Kobo's JSON kept
+  whole), page numbers (printed page from the EPUB page list, else an
+  estimate from the page count; `locate.go`), the 30-day trash, the
+  KoboReader.sqlite import and Hardcover quotes (reading journal, off by
+  default; `hardcover/quotes.go`).
+- API: `/api/highlights*`; live updates: the `highlights` event.
+
 
 Each chunk is a branch in its own worktree inside the BookServer folder:
 

@@ -4563,6 +4563,7 @@ export interface operations {
                 bookId?: number;
                 /** @description Search quote, note, book, author and chapter */
                 q?: string;
+                /** @description Repeat for several (kinds=note&kinds=bookmark) */
                 kinds?: components["schemas"]["HighlightKind"][];
                 starred?: boolean;
                 trash?: boolean;

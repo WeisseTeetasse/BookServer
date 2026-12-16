@@ -1,7 +1,7 @@
 // One highlight as a quote card: the words, your note, and where it is from.
 import { memo } from "react";
 import { Link } from "react-router";
-import { Icon } from "../components/Icon";
+import { Icon } from "../library/icons";
 import { Cover } from "../library/parts";
 import {
   coverUrl,
@@ -11,6 +11,10 @@ import {
   whereLabel,
   type Highlight,
 } from "../api/highlights";
+
+/** Text that already starts with a quotation mark gets no extra ones. */
+const QUOTED = /^["“‘'«„]/;
+const CLOSED = /["”’'»]$/;
 
 const day = (s: string) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -22,7 +26,7 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
   const inTrash = h.deletedAt != null;
   return (
     <figure className={`hl-card ${h.starred ? "starred" : ""}`} style={{ ["--cc" as string]: h.coverColor ?? "#8c7f6a" }}>
-      <blockquote className="hl-quote">{h.text}</blockquote>
+      <blockquote className={`hl-quote ${QUOTED.test(h.text) ? "own" : ""} ${CLOSED.test(h.text) ? "own-end" : ""}`}>{h.text}</blockquote>
       {h.note && (
         <p className="hl-note">
           <Icon name="quote" size={13} stroke={2} />

@@ -1,7 +1,7 @@
 // The book page's highlights, notes and bookmarks, in reading order.
 import { useState } from "react";
 import { Link } from "react-router";
-import { Icon } from "../components/Icon";
+import { Icon } from "../library/icons";
 import { useBookHighlights, whereLabel } from "../api/highlights";
 import { HighlightCard } from "./HighlightCard";
 import "./highlights.css";
