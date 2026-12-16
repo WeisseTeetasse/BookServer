@@ -2,6 +2,8 @@
 
 Self-hosted book library: EPUB library, Hardcover metadata and reading sync, Kobo sync.
 
+![BookServer home page: continue reading, now reading, reading goal and up next widgets over the Vista landscape](docs/screenshots/home.jpg)
+
 ## Layout
 
 | Folder    | What                                                                 |
