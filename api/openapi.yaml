@@ -1097,11 +1097,13 @@ paths:
     patch:
       tags: [library]
       operationId: updateReadingState
-      summary: Change reading status, progress or rating
+      summary: Change reading status or rating
       description: |
         Only the fields sent change. The server applies the rules: `read`
         sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
         first time; going back to `want` clears progress and dates.
+        Reading progress itself comes only from the Kobo (owner, 2026-12-16):
+        a request with `progress` is refused with 400.
         Publishes a `library` event (`updated`) and returns the whole book.
       requestBody:
         required: true
@@ -1976,7 +1978,13 @@ components:
             For tinting a page or picture to match the book. Absent while it is
             still being worked out (a `library` event follows) or without a cover.
         status: { $ref: "#/components/schemas/ReadingStatus" }
-        progress: { type: number, format: double, minimum: 0, maximum: 1 }
+        progress:
+          type: number
+          format: double
+          minimum: 0
+          maximum: 1
+          deprecated: true
+          description: Not accepted; progress comes only from the Kobo. Sending it gives 400.
         rating: { type: number, format: double, minimum: 0, maximum: 5 }
         addedAt: { type: string, format: date-time }
 
@@ -2564,7 +2572,9 @@ components:
       properties:
         enabled: { type: boolean, description: "Master switch. Off: nothing is pushed or pulled." }
         status: { $ref: "#/components/schemas/HardcoverSyncDirection" }
-        progress: { $ref: "#/components/schemas/HardcoverSyncDirection" }
+        progress:
+          allOf: [{ $ref: "#/components/schemas/HardcoverSyncDirection" }]
+          description: Only `toHardcover` or `off`; progress comes only from the Kobo.
         rating: { $ref: "#/components/schemas/HardcoverSyncDirection" }
         dates: { $ref: "#/components/schemas/HardcoverSyncDirection" }
         lists: { $ref: "#/components/schemas/HardcoverSyncDirection" }

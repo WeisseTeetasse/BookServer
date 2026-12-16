@@ -102,7 +102,11 @@ func (s *Server) UpdateReadingState(ctx context.Context, req UpdateReadingStateR
 	if req.Body == nil {
 		return UpdateReadingState400JSONResponse{BadRequestJSONResponse(errBody("missing body"))}, nil
 	}
-	u := store.ReadingUpdate{Progress: req.Body.Progress, Rating: req.Body.Rating}
+	if req.Body.Progress != nil {
+		return UpdateReadingState400JSONResponse{BadRequestJSONResponse(errBody(
+			"reading progress comes only from the Kobo and cannot be changed here; change the status instead"))}, nil
+	}
+	u := store.ReadingUpdate{Rating: req.Body.Rating}
 	if st := req.Body.Status; st != nil {
 		if !st.Valid() {
 			return UpdateReadingState400JSONResponse{BadRequestJSONResponse(errBody("unknown status %q", *st))}, nil
@@ -121,9 +125,6 @@ func (s *Server) UpdateReadingState(ctx context.Context, req UpdateReadingStateR
 	var what []string
 	if u.Status != nil {
 		what = append(what, "status "+*u.Status)
-	}
-	if u.Progress != nil {
-		what = append(what, fmt.Sprintf("progress %.0f%%", *u.Progress*100))
 	}
 	if u.Rating != nil {
 		what = append(what, fmt.Sprintf("rating %v", *u.Rating))
