@@ -82,7 +82,12 @@ func DefaultSyncSettings() SyncSettings {
 // Validate checks every value; the error names the bad one.
 func (s SyncSettings) Validate() error {
 	dirs := []string{DirBoth, DirTo, DirFrom, DirOff}
-	for name, v := range map[string]string{"status": s.Status, "progress": s.Progress, "rating": s.Rating, "dates": s.Dates, "lists": s.Lists} {
+	// Progress comes only from the Kobo (owner, 2026-12-16): it can go to
+	// Hardcover, never come from it.
+	if !slices.Contains([]string{DirTo, DirOff}, s.Progress) {
+		return fmt.Errorf("progress: %q is not one of [%s %s] (progress comes only from the Kobo)", s.Progress, DirTo, DirOff)
+	}
+	for name, v := range map[string]string{"status": s.Status, "rating": s.Rating, "dates": s.Dates, "lists": s.Lists} {
 		if !slices.Contains(dirs, v) {
 			return fmt.Errorf("%s: %q is not one of %v", name, v, dirs)
 		}
@@ -144,7 +149,13 @@ func (s *Service) SyncSettings(ctx context.Context) (SyncSettings, error) {
 		}
 		dirs := []string{DirBoth, DirTo, DirFrom, DirOff}
 		fix(&st.Status, d.Status, dirs...)
-		fix(&st.Progress, d.Progress, dirs...)
+		switch st.Progress {
+		case DirBoth:
+			st.Progress = DirTo
+		case DirFrom:
+			st.Progress = DirOff
+		}
+		fix(&st.Progress, d.Progress, DirTo, DirOff)
 		fix(&st.Rating, d.Rating, dirs...)
 		fix(&st.Dates, d.Dates, dirs...)
 		fix(&st.Lists, d.Lists, dirs...)

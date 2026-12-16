@@ -215,10 +215,17 @@ func TestKoboEndToEnd(t *testing.T) {
 	}
 
 	// Progress in the library does not go to the Kobo, "read" does.
-	doJSON(t, "PATCH", ts.URL+"/api/books/1/reading", `{"progress":0.5}`, &book)
+	// Progress cannot be changed in the library at all: it comes only from the Kobo.
+	if res := doJSON(t, "PATCH", ts.URL+"/api/books/1/reading", `{"progress":0.5}`, nil); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("progress edit accepted: %d", res.StatusCode)
+	}
+	getJSON(t, ts.URL+"/api/books/1", &book)
+	if book.Progress == nil || *book.Progress != 0.42 {
+		t.Fatalf("progress changed: %v", book.Progress)
+	}
 	entries, tok, _ = koboSync(t, base, tok)
 	if len(entries) != 0 {
-		t.Fatalf("progress went to the Kobo: %s", js(entries))
+		t.Fatalf("unexpected entries: %s", js(entries))
 	}
 	doJSON(t, "PATCH", ts.URL+"/api/books/1/reading", `{"status":"read"}`, &book)
 	entries, tok, _ = koboSync(t, base, tok)
