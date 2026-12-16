@@ -270,7 +270,7 @@ func commandPane(w, maxRows int) []string {
 	var cells []string
 	colW := 0
 	for cols := 3; cols >= 1; cols-- {
-		colW = (w - (cols - 1)) / cols
+		colW = (w - 3*(cols-1)) / cols
 		rows := (len(Commands) + cols - 1) / cols
 		if cols == 1 && rows > maxRows-1 {
 			// Too little room for a line each: just the commands, wrapped.
@@ -307,7 +307,7 @@ func commandPane(w, maxRows int) []string {
 						line = append(line, cells[i])
 					}
 				}
-				out = append(out, strings.TrimRight(strings.Join(line, " "), " "))
+				out = append(out, strings.TrimRight(strings.Join(line, "   "), " "))
 			}
 			return out
 		}
