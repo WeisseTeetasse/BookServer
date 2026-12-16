@@ -221,7 +221,8 @@ func (c *Console) draw() {
 	if w >= ScreenWidth+30 {
 		dev := Render(st, rows, time.Now())
 		logW := w - ScreenWidth - 1
-		logLines := c.logPane(scroll, logW, rows)
+		cmds := commandPane(logW, rows/2)
+		logLines := append(cmds, c.logPane(scroll, logW, rows-len(cmds))...)
 		for i := 0; i < rows; i++ {
 			left := strings.Repeat(" ", ScreenWidth)
 			if i < len(dev) {
@@ -235,7 +236,9 @@ func (c *Console) draw() {
 		for _, l := range dev {
 			frame = append(frame, l)
 		}
-		frame = append(frame, c.logPane(scroll, w, rows-len(dev))...)
+		cmds := commandPane(w, (rows-len(dev))/2)
+		frame = append(frame, cmds...)
+		frame = append(frame, c.logPane(scroll, w, rows-len(dev)-len(cmds))...)
 	}
 	prompt := "kobo> "
 	if busy != "" {
@@ -251,6 +254,65 @@ func (c *Console) draw() {
 	sb.WriteString("\x1b[1m" + prompt + "\x1b[0m" + input + "\x1b[K")
 	sb.WriteString(fmt.Sprintf("\x1b[%d;%dH\x1b[?25h", h, min(width(line)+1, w)))
 	os.Stdout.WriteString(sb.String())
+}
+
+// commandPane: every command, always on screen, in as many columns as fit,
+// at most maxRows lines (title included).
+func commandPane(w, maxRows int) []string {
+	if maxRows < 2 {
+		return nil
+	}
+	useW := 0
+	for _, c := range Commands {
+		useW = max(useW, width(c.Use))
+	}
+	head := "\x1b[2m── COMMANDS " + strings.Repeat("─", max(0, w-12)) + "\x1b[0m"
+	var cells []string
+	colW := 0
+	for cols := 3; cols >= 1; cols-- {
+		colW = (w - (cols - 1)) / cols
+		rows := (len(Commands) + cols - 1) / cols
+		if cols == 1 && rows > maxRows-1 {
+			// Too little room for a line each: just the commands, wrapped.
+			out := []string{head}
+			line := ""
+			for _, c := range Commands {
+				switch {
+				case line == "":
+					line = c.Use
+				case width(line)+3+width(c.Use) <= w:
+					line += " · " + c.Use
+				default:
+					out = append(out, line)
+					line = c.Use
+				}
+			}
+			out = append(out, line)
+			return out[:min(len(out), maxRows)]
+		}
+		if (colW >= useW+16 && rows <= maxRows-1) || cols == 1 {
+			cells = make([]string, 0, len(Commands))
+			for _, c := range Commands {
+				what := c.What
+				if colW < useW+1+width(what) {
+					what = pad(what, max(colW-useW-1, 1))
+				}
+				cells = append(cells, pad("\x1b[1m"+pad(c.Use, useW)+"\x1b[0m "+what, colW+8))
+			}
+			out := []string{head}
+			for r := 0; r < rows && len(out) < maxRows; r++ {
+				var line []string
+				for col := 0; col < cols; col++ {
+					if i := col*rows + r; i < len(cells) {
+						line = append(line, cells[i])
+					}
+				}
+				out = append(out, strings.TrimRight(strings.Join(line, " "), " "))
+			}
+			return out
+		}
+	}
+	return nil
 }
 
 // logPane: the newest log lines, wrapped to w, exactly rows lines long.
