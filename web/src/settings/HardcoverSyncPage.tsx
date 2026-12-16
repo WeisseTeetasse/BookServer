@@ -54,7 +54,7 @@ const DIRS: Opt<SyncDirection>[] = [
 
 const FIELDS: { key: "status" | "progress" | "rating" | "dates" | "lists"; label: string; hint: string }[] = [
   { key: "status", label: "Reading status", hint: "Want to read, Reading, Read, DNF. Hardcover's Paused counts as Reading." },
-  { key: "progress", label: "Reading progress", hint: "Hardcover stores pages, so it needs the edition's page count." },
+  { key: "progress", label: "Reading progress", hint: "Comes only from your Kobo, so it can only go to Hardcover. Hardcover stores pages, so it needs the edition's page count." },
   { key: "rating", label: "Rating", hint: "Half stars." },
   { key: "dates", label: "Start and finish dates", hint: "Of the current (or last) read." },
   { key: "lists", label: "Shelves and lists", hint: "Takes effect once shelves exist." },
@@ -136,7 +136,11 @@ export function HardcoverSyncPage() {
                   <div className="rule-label">{f.label}</div>
                   <div className="muted small">{f.hint}</div>
                 </div>
-                <Segmented value={s[f.key]} options={DIRS} onChange={(v) => set({ [f.key]: v })} />
+                <Segmented
+                  value={s[f.key]}
+                  options={f.key === "progress" ? DIRS.filter((d) => d.value === "toHardcover" || d.value === "off") : DIRS}
+                  onChange={(v) => set({ [f.key]: v })}
+                />
               </div>
             ))}
           </div>

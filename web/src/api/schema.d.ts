@@ -787,10 +787,12 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change reading status, progress or rating
+         * Change reading status or rating
          * @description Only the fields sent change. The server applies the rules: `read`
          *     sets progress to 1 and `finishedAt`; `reading` sets `startedAt` the
          *     first time; going back to `want` clears progress and dates.
+         *     Reading progress itself comes only from the Kobo (owner, 2026-12-16):
+         *     a request with `progress` is refused with 400.
          *     Publishes a `library` event (`updated`) and returns the whole book.
          */
         patch: operations["updateReadingState"];
@@ -1380,7 +1382,11 @@ export interface components {
              */
             coverPalette?: string[];
             status: components["schemas"]["ReadingStatus"];
-            /** Format: double */
+            /**
+             * Format: double
+             * @deprecated
+             * @description Not accepted; progress comes only from the Kobo. Sending it gives 400.
+             */
             progress?: number;
             /** Format: double */
             rating?: number;
@@ -1858,6 +1864,7 @@ export interface components {
             /** @description Master switch. Off: nothing is pushed or pulled. */
             enabled: boolean;
             status: components["schemas"]["HardcoverSyncDirection"];
+            /** @description Only `toHardcover` or `off`; progress comes only from the Kobo. */
             progress: components["schemas"]["HardcoverSyncDirection"];
             rating: components["schemas"]["HardcoverSyncDirection"];
             dates: components["schemas"]["HardcoverSyncDirection"];

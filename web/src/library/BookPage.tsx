@@ -1,6 +1,7 @@
 // /books/:id: one book as an open spread. Cover on the left over its own
-// colour, everything about it on the right. Reading status, progress and
-// rating change in place (optimistic; the server confirms).
+// colour, everything about it on the right. Reading status and rating change
+// in place (optimistic; the server confirms). Progress is shown only: it comes
+// from the Kobo.
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { Book } from "../api/client";
@@ -122,7 +123,7 @@ function ReadingControls({ b }: { b: Book }) {
         ))}
       </div>
       {(b.status === "reading" || b.status === "dnf") && (
-        <ProgressSlider value={b.progress ?? 0} pages={b.pageCount} onCommit={(progress) => upd.mutate({ progress })} />
+        <ProgressReadout value={b.progress ?? 0} pages={b.pageCount} />
       )}
       <Stars value={b.rating ?? 0} onChange={(rating) => upd.mutate({ rating })} />
       {upd.isError && <p className="error small">Could not save: {String(upd.error)}</p>}
@@ -130,26 +131,18 @@ function ReadingControls({ b }: { b: Book }) {
   );
 }
 
-function ProgressSlider({ value, pages, onCommit }: { value: number; pages?: number; onCommit: (v: number) => void }) {
-  const [v, setV] = useState(Math.round(value * 100));
-  useEffect(() => setV(Math.round(value * 100)), [value]);
-  const commit = () => v !== Math.round(value * 100) && onCommit(v / 100);
+/** Reading progress, read only: it comes from the Kobo. */
+function ProgressReadout({ value, pages }: { value: number; pages?: number }) {
+  const v = Math.round(value * 100);
   return (
-    <div className="bk-prog">
-      <input
-        type="range"
-        min={0}
-        max={100}
-        value={v}
-        style={{ ["--v" as string]: `${v}%` }}
-        onChange={(e) => setV(Number(e.target.value))}
-        onPointerUp={commit}
-        onKeyUp={commit}
-        onBlur={commit}
-        aria-label="Progress"
-      />
+    <div className="bk-prog" title="Progress comes from your Kobo">
+      <span className="bk-prog-bar" role="progressbar" aria-label="Progress" aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
+        <i style={{ width: `${v}%` }} />
+      </span>
       <output>{v} %</output>
-      {pages ? <small>Page {Math.round((v / 100) * pages)} of {pages}</small> : null}
+      <small>
+        {pages ? `Page ${Math.round(value * pages)} of ${pages} · ` : ""}from your Kobo
+      </small>
     </div>
   );
 }

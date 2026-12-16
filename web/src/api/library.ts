@@ -176,15 +176,15 @@ export function useBook(id: number) {
 }
 
 /**
- * Changes status, progress or rating. The screen updates at once with what
- * was sent; the server's answer (which applies its rules, e.g. "read" sets
- * progress to 100 %) replaces it a moment later.
+ * Changes status or rating (progress comes only from the Kobo). The screen
+ * updates at once with what was sent; the server's answer (which applies its
+ * rules, e.g. "read" sets progress to 100 %) replaces it a moment later.
  */
 export function useUpdateReading(id: number) {
   const qc = useQueryClient();
   return useMutation({
     mutationKey: ["reading", id],
-    mutationFn: async (body: ReadingStateUpdate) =>
+    mutationFn: async (body: Omit<ReadingStateUpdate, "progress">) =>
       unwrap(await api.PATCH("/books/{bookId}/reading", { params: { path: { bookId: id } }, body })),
     onMutate: async (body) => {
       await qc.cancelQueries({ queryKey: keys.book(id) });
@@ -192,7 +192,6 @@ export function useUpdateReading(id: number) {
       const patch = (b: BookSummary): BookSummary => ({
         ...b,
         ...(body.status ? { status: body.status } : {}),
-        ...(body.progress !== undefined ? { progress: body.progress } : {}),
         ...(body.rating !== undefined ? { rating: body.rating || undefined } : {}),
       });
       if (prev) qc.setQueryData<Book>(keys.book(id), patch(prev) as Book);
