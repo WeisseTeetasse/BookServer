@@ -16,3 +16,35 @@ A self-hosted book server for one reader: a cover-first library for your EPUBs, 
 ## Built with
 
 Go (single binary, SQLite) and a React + TypeScript web UI, behind a documented REST API (`api/openapi.yaml`).
+
+## Run with Docker
+
+Every push to `main` builds an image for 64-bit Raspberry Pi (`linux/arm64`) and PCs (`linux/amd64`) and publishes it to the GitHub Container Registry as `ghcr.io/weisseteetasse/bookserver`, tagged `latest` and with the short commit id.
+
+```bash
+docker run -d --name bookserver --restart unless-stopped \
+  -p 8200:8200 -v bookserver-data:/data \
+  ghcr.io/weisseteetasse/bookserver:latest
+```
+
+Then open `http://<your-host>:8200`. Everything the server keeps (database, books, covers, logs) lives in `/data`, so keep that volume when you update.
+
+With Docker Compose (`compose.yaml`):
+
+```yaml
+services:
+  bookserver:
+    image: ghcr.io/weisseteetasse/bookserver:latest
+    restart: unless-stopped
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./data:/data
+    environment:
+      TZ: Etc/UTC              # your time zone, e.g. Europe/London
+      BOOKSERVER_WORKERS: "2"  # background job workers
+```
+
+The server runs as user id 1000. If you mount a host folder as in the Compose example, give it to that user first: `sudo chown -R 1000:1000 ./data`. To update, run `docker compose pull && docker compose up -d`.
+
+To build the image yourself: `docker build -t bookserver .`

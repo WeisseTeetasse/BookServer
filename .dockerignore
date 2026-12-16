@@ -1,0 +1,17 @@
+# Only the sources the image build needs; keep secrets, data and builds out.
+**/node_modules
+**/dist
+**/.DS_Store
+**/*.db*
+**/*.epub
+.git
+.github
+.secrets
+secrets
+data
+library
+tmp
+docs
+prototypes
+*.log
+web/tsconfig.tsbuildinfo
