@@ -7,6 +7,8 @@ import { JobTray } from "./JobTray";
 import { UploadDropZone } from "../library/UploadDropZone";
 import { TopbarSlot } from "./TopbarActions";
 import { ReviewNavLink } from "../review/ReviewNavLink";
+import { SearchBox } from "../search/SearchBox";
+import { useSettingFocus } from "../search/focus";
 
 // The top bar floats over the landscape (the Vista look): no bar of its own,
 // just the brand and glass pills. On the home page the landscape is the big
@@ -15,6 +17,7 @@ export function Shell() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const loc = useLocation();
   const home = loc.pathname === "/";
+  useSettingFocus();
   return (
     <div className={`shell ${home ? "shell-home" : ""}`}>
       {!home && (
@@ -50,6 +53,7 @@ export function Shell() {
             <span>Sync</span>
           </NavLink>
         </nav>
+        <SearchBox />
         <span className="grow" />
         <div className="topbar-actions" ref={setSlot} />
         <LinkBadge />

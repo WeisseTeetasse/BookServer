@@ -35,7 +35,7 @@ slog.WarnContext(ctx, "Could not look up a book on Hardcover", "code", "HC-210",
 - `code` is `PREFIX-NNN`, unique in the code base (a test checks). The
   prefix picks the area: SYS server, HTTP requests, JOB jobs, IMP import,
   KEP KEPUB, THM thumbnails, PAL cover colours, LIB library, REV review,
-  HC Hardcover, HCS Hardcover sync, KOB Kobo, LOG the log itself
+  HC Hardcover, HCS Hardcover sync, KOB Kobo, SRC search, LOG the log itself
   (`internal/logs.Areas`).
 - Numbers: 0xx start-up, shutdown and changes the owner made in the app, 1xx normal events,
   2xx problems the server works around, 9xx errors / bugs.

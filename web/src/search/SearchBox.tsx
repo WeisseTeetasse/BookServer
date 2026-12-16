@@ -1,0 +1,523 @@
+// The search field in the floating top bar (every page, home too). Finds
+// books, authors, series, shelves, reading statuses and settings (from the
+// server) plus this UI's pages, commands and widgets, in one list ranked
+// best first. ⌘K or / focuses it; arrows and Enter pick; Esc closes.
+//
+// Searching inside the books is separate, so common words don't flood the
+// list: the last line offers it, `in:` or "quotes" run it at once, and it
+// runs by itself when nothing is found by name.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { api, absoluteUrl } from "../api/client";
+import { usePref } from "../api/hooks";
+import { useSearch, useTextSearch, type SearchHit, type SearchKind, type TextSearchBook } from "../api/search";
+import { useUploadBooks } from "../api/uploads";
+import { isBookFile } from "../api/library";
+import { Icon, type IconName } from "../components/Icon";
+import { defaultItems, LAYOUT_KEY, type HomeLayout } from "../home/layout";
+import { widgetList } from "../widgets/registry";
+import { ACTIONS, PAGES, scoreEntry, settingHref, textQuery } from "./local";
+import { Snippet } from "./Snippet";
+import "./search.css";
+
+type Row = { key: string; go: () => void; node: (active: boolean) => ReactNode };
+type Section = { key: string; title: string; best: number; order: number; rows: Row[]; footer?: ReactNode };
+
+const KIND_TITLE: Record<SearchKind, string> = {
+  book: "Books",
+  author: "Authors",
+  series: "Series",
+  shelf: "Shelves",
+  status: "Reading status",
+  setting: "Settings",
+};
+const KIND_ORDER: SearchKind[] = ["book", "author", "series", "shelf", "status", "setting"];
+const STATUS_LABEL: Record<string, string> = { want: "Want to read", reading: "Reading", read: "Finished", dnf: "DNF" };
+
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+function useDebounced<T>(v: T, ms: number): T {
+  const [d, setD] = useState(v);
+  useEffect(() => {
+    const t = window.setTimeout(() => setD(v), ms);
+    return () => window.clearTimeout(t);
+  }, [v, ms]);
+  return d;
+}
+
+export function SearchBox() {
+  const nav = useNavigate();
+  const loc = useLocation();
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const [textOn, setTextOn] = useState(false); // asked for the search inside books
+  const [more, setMore] = useState<SearchKind | null>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const file = useRef<HTMLInputElement>(null);
+  const upload = useUploadBooks();
+  const { data: layout } = usePref<HomeLayout>(LAYOUT_KEY);
+
+  const dq = useDebounced(q, 80);
+  const tq = textQuery(dq); // `in:` / "quotes": straight inside the books
+  const nameQ = tq === null ? dq.trim() : "";
+  const res = useSearch(nameQ);
+  const moreRes = useSearch(more ? nameQ : "", { kind: more ?? undefined, limit: 50 });
+
+  // A new query starts fresh.
+  useEffect(() => {
+    setActive(0);
+    setTextOn(false);
+    setMore(null);
+  }, [nameQ, tq]);
+
+  // Close on navigation.
+  useEffect(() => {
+    setOpen(false);
+  }, [loc.pathname, loc.search]);
+
+  // ⌘K / Ctrl-K anywhere, "/" outside fields.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      const typing = t.closest("input, textarea, select, [contenteditable=true]");
+      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
+        e.preventDefault();
+        input.current?.focus();
+        input.current?.select();
+        setOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Click outside closes.
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener("pointerdown", onDown);
+    return () => window.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  const done = (to?: string, state?: unknown) => {
+    setOpen(false);
+    setQ("");
+    input.current?.blur();
+    if (to) nav(to, { state });
+  };
+
+  const runAction = (id: string) => {
+    switch (id) {
+      case "upload":
+        file.current?.click();
+        return done();
+      case "arrange":
+        return done("/", { arrange: true });
+      case "hcsync":
+        void api.POST("/hardcover/sync/run");
+        return done();
+      case "hcfetch":
+        void api.POST("/hardcover/refresh");
+        return done();
+      case "newshelf":
+        return done("/library/shelves", { newShelf: "manual" });
+    }
+  };
+
+  // ---- sections ----
+  // Never saved yet: the board shows its defaults.
+  const onHome = useMemo(() => new Set((layout?.items ?? defaultItems()).map((i) => i.type)), [layout]);
+  const sections: Section[] = useMemo(() => {
+    const out: Section[] = [];
+    if (!nameQ) return out;
+    const groups = res.data?.groups ?? [];
+    for (const g of groups) {
+      const shown = more === g.kind && moreRes.data?.groups[0] ? moreRes.data.groups[0] : g;
+      const rows = shown.items.map((h, i) => hitRow(h, `${g.kind}-${i}`, done));
+      let footer: ReactNode;
+      if (g.total > shown.items.length) {
+        footer =
+          g.kind === "book" ? (
+            <button type="button" className="sr-more" onClick={() => done(`/library?q=${encodeURIComponent(nameQ)}`)}>
+              All {g.total} books in the library <Icon name="right" size={13} stroke={2.4} />
+            </button>
+          ) : (
+            <button type="button" className="sr-more" onClick={() => setMore(g.kind)}>
+              {g.total - shown.items.length} more
+            </button>
+          );
+      }
+      out.push({
+        key: g.kind,
+        title: KIND_TITLE[g.kind],
+        best: g.items[0]?.score ?? 0,
+        order: KIND_ORDER.indexOf(g.kind),
+        rows,
+        footer,
+      });
+    }
+
+    // This UI's own: pages and commands, widgets.
+    const go: { s: number; row: Row }[] = [];
+    for (const p of PAGES) {
+      const s = scoreEntry(nameQ, p.label, p.keywords);
+      if (s > 0)
+        go.push({
+          s,
+          row: simpleRow(`page-${p.id}`, p.icon, p.label, p.hint, "Page", () => done(p.to)),
+        });
+    }
+    for (const a of ACTIONS) {
+      const s = scoreEntry(nameQ, a.label, a.keywords);
+      if (s > 0) go.push({ s, row: simpleRow(`act-${a.id}`, a.icon, a.label, a.hint, "Command", () => runAction(a.id)) });
+    }
+    go.sort((a, b) => b.s - a.s);
+    if (go.length)
+      out.push({ key: "go", title: "Pages and commands", best: go[0].s, order: 10, rows: go.slice(0, 6).map((x) => x.row) });
+
+    const ws: { s: number; row: Row }[] = [];
+    for (const w of widgetList) {
+      const s = scoreEntry(nameQ, w.name, [w.desc, "widget"]);
+      if (s <= 0) continue;
+      const there = onHome.has(w.type);
+      ws.push({
+        s,
+        row: simpleRow(
+          `w-${w.type}`,
+          w.icon,
+          w.name,
+          w.desc,
+          there ? "Show on home" : "Add to home",
+          () => done("/", { widget: w.type, add: !there }),
+        ),
+      });
+    }
+    ws.sort((a, b) => b.s - a.s);
+    if (ws.length) out.push({ key: "widgets", title: "Widgets", best: ws[0].s, order: 11, rows: ws.slice(0, 5).map((x) => x.row) });
+
+    out.sort((a, b) => b.best - a.best || a.order - b.order);
+    return out;
+  }, [res.data, moreRes.data, more, nameQ, onHome]);
+
+  // ---- inside the books ----
+  const nameDone = nameQ !== "" && res.isSuccess && !res.isPlaceholderData && !res.isFetching;
+  const nothing = nameDone && sections.length === 0;
+  const textQ = tq ?? dq.trim();
+  const textWanted = tq !== null || textOn || nothing;
+  const text = useTextSearch(textWanted ? textQ : "");
+
+  const textRows: Row[] = (text.data?.items ?? []).map((it) => textRow(it, textQ, () => done(`/books/${it.book.id}?find=${encodeURIComponent(textQ)}`)));
+  const offerRow: Row | null =
+    dq.trim() && !textWanted
+      ? {
+          key: "offer",
+          go: () => setTextOn(true),
+          node: (a) => (
+            <div className={`sr-row sr-offer ${a ? "on" : ""}`}>
+              <span className="sr-ic"><Icon name="search" size={16} stroke={2.2} /></span>
+              <span className="sr-main">
+                <span className="sr-title">Search inside all books for “{dq.trim()}”</span>
+                <span className="sr-sub">Every word of every book. Tip: type in: or use "quotes" to go there at once.</span>
+              </span>
+              <kbd className="sr-kbd">↵</kbd>
+            </div>
+          ),
+        }
+      : null;
+
+  // Order of rows for the keyboard: text results first when they were asked for explicitly.
+  const explicitText = tq !== null || textOn;
+  const nameRows = sections.flatMap((s) => s.rows);
+  const allRows: Row[] = explicitText
+    ? [...textRows, ...nameRows]
+    : nothing
+      ? textRows
+      : [...nameRows, ...(offerRow ? [offerRow] : [])];
+  const idx = new Map(allRows.map((r, i) => [r.key, i]));
+  const isOn = (r: Row) => idx.get(r.key) === active;
+
+  useEffect(() => {
+    list.current?.querySelector(".sr-row.on")?.scrollIntoView({ block: "nearest" });
+  }, [active]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setOpen(true);
+      setActive((a) => Math.min(a + 1, allRows.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      allRows[active]?.go();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      if (q) setQ("");
+      else {
+        setOpen(false);
+        input.current?.blur();
+      }
+    }
+  };
+
+  const renderRow = (r: Row) => (
+    <div key={r.key} role="option" aria-selected={isOn(r)} onMouseMove={() => setActive(idx.get(r.key) ?? 0)} onClick={r.go}>
+      {r.node(isOn(r))}
+    </div>
+  );
+
+  const textBlock = textWanted && (
+    <div className="sr-sec sr-text">
+      <div className="sr-head">
+        <span>{nothing ? `Nothing by that name. Inside the books` : "Inside the books"}</span>
+        {text.data && (
+          <span className="sr-count">
+            {text.data.total === 0 ? "no matches" : `${text.data.total} ${text.data.total === 1 ? "book" : "books"}`}
+            {text.data.index.indexed < text.data.index.books &&
+              ` · still reading ${text.data.index.books - text.data.index.indexed} books`}
+          </span>
+        )}
+        {text.isFetching && <span className="sr-spin" />}
+      </div>
+      {textRows.map(renderRow)}
+      {text.data && text.data.total === 0 && <p className="sr-none">No book has “{textQ}” in it.</p>}
+    </div>
+  );
+
+  const show = open;
+  return (
+    <div className={`sbox ${show ? "is-open" : ""}`} ref={wrap}>
+      <label className="sbox-field glass">
+        <Icon name="search" size={16} stroke={2.2} />
+        <input
+          ref={input}
+          type="search"
+          value={q}
+          placeholder="Search"
+          aria-label="Search everything"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          onChange={(e) => {
+            setQ(e.target.value);
+            setOpen(true);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={onKeyDown}
+          role="combobox"
+          aria-expanded={show}
+          aria-controls="sbox-list"
+        />
+        {!q && <kbd className="sbox-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>}
+        {q && (
+          <button type="button" className="sbox-clear" aria-label="Clear" onClick={() => { setQ(""); input.current?.focus(); }}>
+            <Icon name="x" size={14} stroke={2.4} />
+          </button>
+        )}
+      </label>
+      <input
+        ref={file}
+        type="file"
+        accept=".epub,.kepub,application/epub+zip"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []).filter(isBookFile);
+          if (files.length) upload.mutate({ files });
+          e.target.value = "";
+        }}
+      />
+      {show && (
+        <div className="sbox-panel" id="sbox-list" role="listbox" ref={list}>
+          {!dq.trim() ? (
+            <Start go={(to) => done(to)} />
+          ) : (
+            <>
+              {explicitText && textBlock}
+              {!(tq !== null) &&
+                sections.map((s) => (
+                  <div className="sr-sec" key={s.key}>
+                    <div className="sr-head">
+                      <span>{s.title}</span>
+                    </div>
+                    {s.rows.map(renderRow)}
+                    {s.footer}
+                  </div>
+                ))}
+              {!explicitText && nothing && textBlock}
+              {!explicitText && !nothing && nameQ && res.isPending && <p className="sr-none">Searching…</p>}
+              {offerRow && renderRow(offerRow)}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Start({ go }: { go: (to: string) => void }) {
+  return (
+    <div className="sr-start">
+      <p className="sr-hint">
+        Books, authors, series, shelves, settings, pages and widgets. Type <b>in:</b> or use <b>"quotes"</b> to search inside every book.
+      </p>
+      <div className="sr-chips">
+        {PAGES.map((p) => (
+          <button key={p.id} type="button" className="sr-chip" onClick={() => go(p.to)}>
+            <Icon name={p.icon} size={14} stroke={2.1} />
+            {p.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function simpleRow(key: string, icon: IconName, title: string, sub: string, tag: string, go: () => void): Row {
+  return {
+    key,
+    go,
+    node: (a) => (
+      <div className={`sr-row ${a ? "on" : ""}`}>
+        <span className="sr-ic"><Icon name={icon} size={16} stroke={2} /></span>
+        <span className="sr-main">
+          <span className="sr-title">{title}</span>
+          <span className="sr-sub">{sub}</span>
+        </span>
+        <span className="sr-tag">{tag}</span>
+      </div>
+    ),
+  };
+}
+
+function Thumb({ url, color }: { url?: string; color?: string }) {
+  return (
+    <span className="sr-cv" style={{ background: color ?? "#d9d0bf" }}>
+      {url && <img src={absoluteUrl(url)} alt="" loading="lazy" decoding="async" />}
+    </span>
+  );
+}
+
+function hitRow(h: SearchHit, key: string, done: (to?: string) => void): Row {
+  if (h.book) {
+    const b = h.book;
+    const authors = b.authors.map((a) => a.name).join(", ");
+    let sub = authors;
+    if (h.matched === "isbn" && h.isbn) sub = `ISBN ${h.isbn} · ${authors}`;
+    else if (h.matched === "tag" && h.tags?.length) sub = `${h.tags.join(", ")} · ${authors}`;
+    else if (b.series && h.matched === "series") sub = `${b.series.name}${b.series.index != null ? ` #${b.series.index}` : ""} · ${authors}`;
+    return {
+      key,
+      go: () => done(`/books/${b.id}`),
+      node: (a) => (
+        <div className={`sr-row ${a ? "on" : ""}`}>
+          <Thumb url={b.coverUrl} color={b.coverColor} />
+          <span className="sr-main">
+            <span className="sr-title">{b.title}</span>
+            <span className="sr-sub">{sub}</span>
+          </span>
+          <span className="sr-tag">{STATUS_LABEL[b.status] ?? ""}</span>
+        </div>
+      ),
+    };
+  }
+  if (h.author) {
+    const x = h.author;
+    return {
+      key,
+      go: () => done(`/authors/${x.id}`),
+      node: (a) => (
+        <div className={`sr-row ${a ? "on" : ""}`}>
+          <Thumb url={x.covers[0]?.url} color={x.covers[0]?.color} />
+          <span className="sr-main">
+            <span className="sr-title">{x.name}</span>
+            <span className="sr-sub">{x.bookCount} {x.bookCount === 1 ? "book" : "books"}{x.readCount ? ` · ${x.readCount} read` : ""}</span>
+          </span>
+          <span className="sr-tag">Author</span>
+        </div>
+      ),
+    };
+  }
+  if (h.series) {
+    const x = h.series;
+    return {
+      key,
+      go: () => done(`/series/${x.id}`),
+      node: (a) => (
+        <div className={`sr-row ${a ? "on" : ""}`}>
+          <Thumb url={x.covers[0]?.url} color={x.covers[0]?.color} />
+          <span className="sr-main">
+            <span className="sr-title">{x.name}</span>
+            <span className="sr-sub">{x.authors.map((y) => y.name).join(", ")} · {x.bookCount} {x.bookCount === 1 ? "book" : "books"}</span>
+          </span>
+          <span className="sr-tag">Series</span>
+        </div>
+      ),
+    };
+  }
+  if (h.shelf) {
+    const x = h.shelf;
+    return {
+      key,
+      go: () => done(`/shelves/${x.id}`),
+      node: (a) => (
+        <div className={`sr-row ${a ? "on" : ""}`}>
+          <Thumb url={x.covers[0]?.url} color={x.covers[0]?.color} />
+          <span className="sr-main">
+            <span className="sr-title">{x.name}</span>
+            <span className="sr-sub">{x.kind === "smart" ? "Smart shelf" : "Shelf"} · {x.bookCount} {x.bookCount === 1 ? "book" : "books"}</span>
+          </span>
+          <span className="sr-tag">Shelf</span>
+        </div>
+      ),
+    };
+  }
+  if (h.status) {
+    const x = h.status;
+    return {
+      key,
+      go: () => done(`/library?status=${x.status}`),
+      node: (a) => (
+        <div className={`sr-row ${a ? "on" : ""}`}>
+          <Thumb url={x.covers[0]?.url} color={x.covers[0]?.color} />
+          <span className="sr-main">
+            <span className="sr-title">{STATUS_LABEL[x.status]}</span>
+            <span className="sr-sub">{x.bookCount} {x.bookCount === 1 ? "book" : "books"}</span>
+          </span>
+          <span className="sr-tag">Status</span>
+        </div>
+      ),
+    };
+  }
+  const s = h.setting!;
+  return simpleRow(key, "gear", s.label, `${s.sectionLabel} · ${s.description}`, "Setting", () => done(settingHref(s)));
+}
+
+function textRow(it: TextSearchBook, q: string, go: () => void): Row {
+  const b = it.book;
+  return {
+    key: `text-${b.id}`,
+    go,
+    node: (a) => (
+      <div className={`sr-row sr-trow ${a ? "on" : ""}`} data-q={q}>
+        <Thumb url={b.coverUrl} color={b.coverColor} />
+        <span className="sr-main">
+          <span className="sr-title">
+            {b.title} <span className="sr-by">{b.authors.map((x) => x.name).join(", ")}</span>
+          </span>
+          {it.snippets.map((s, i) => (
+            <Snippet key={i} s={s} className="sr-snip" />
+          ))}
+        </span>
+        <span className="sr-tag">{it.chapters} {it.chapters === 1 ? "chapter" : "chapters"}</span>
+      </div>
+    ),
+  };
+}

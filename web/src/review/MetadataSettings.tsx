@@ -29,7 +29,8 @@ const MODES: { key: MetadataFieldMode; label: string; hint: string }[] = [
 ];
 
 export function MetadataSettingsButton() {
-  const [open, setOpen] = useState(false);
+  // ?metadata=1 (a link from search) opens it.
+  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).has("metadata"));
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -66,7 +67,7 @@ function SettingsPanel() {
         <table>
           <tbody>
             {FIELDS.map((f) => (
-              <tr key={f.key}>
+              <tr key={f.key} id={`setting-hardcoverMetadata.${f.key}`}>
                 <th>{f.label}</th>
                 <td>
                   <div className="seg" role="radiogroup" aria-label={f.label}>

@@ -9,6 +9,7 @@ import { Icon } from "./icons";
 import { BookTile, Cover, Empty, STATUS, fmtIndex } from "./parts";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { BookShelves } from "./ShelvesPage";
+import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
 
 export function BookPage() {
@@ -85,6 +86,8 @@ export function BookPage() {
             ))}
           </div>
         )}
+
+        <BookTextSearch bookId={b.id} />
 
         {b.series && <Strip title={`More in ${b.series.name}`} filter={{ seriesId: b.series.id, sort: "series", order: "asc" }} self={b.id} />}
         {b.authors[0] && (

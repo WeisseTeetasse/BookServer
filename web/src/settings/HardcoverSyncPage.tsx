@@ -108,7 +108,7 @@ export function HardcoverSyncPage() {
 
       <div className="sync-grid">
         <section className="panel">
-          <div className="panel-head">
+          <div className="panel-head" id="setting-hardcoverSync.enabled">
             <div>
               <h2>Two-way sync</h2>
               <p className="muted small">
@@ -131,7 +131,7 @@ export function HardcoverSyncPage() {
           <h3 className="sub">What goes where</h3>
           <div className="rules">
             {FIELDS.map((f) => (
-              <div className="rule" key={f.key}>
+              <div className="rule" key={f.key} id={`setting-hardcoverSync.${f.key}`}>
                 <div>
                   <div className="rule-label">{f.label}</div>
                   <div className="muted small">{f.hint}</div>
@@ -143,7 +143,7 @@ export function HardcoverSyncPage() {
 
           <h3 className="sub">Rules</h3>
           <div className="rules">
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.statusFromHardcover">
               <div>
                 <div className="rule-label">Statuses taken from Hardcover</div>
                 <div className="muted small">Only applies when status comes from Hardcover.</div>
@@ -152,7 +152,7 @@ export function HardcoverSyncPage() {
                 options={[{ value: "all", label: "Every status" }, { value: "readOnly", label: "Only “Read”" }]}
                 onChange={(v) => set({ statusFromHardcover: v })} />
             </div>
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.conflicts">
               <div>
                 <div className="rule-label">When both sides changed</div>
                 <div className="muted small">The same field, since the last sync. “Ask me” puts it in the review queue.</div>
@@ -166,7 +166,7 @@ export function HardcoverSyncPage() {
                 ]}
                 onChange={(v) => set({ conflicts: v })} />
             </div>
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.push">
               <div>
                 <div className="rule-label">Send changes to Hardcover</div>
                 <div className="muted small">Hardcover's own changes come in with the fetch every 30 minutes.</div>
@@ -188,14 +188,14 @@ export function HardcoverSyncPage() {
                 )}
               </div>
             </div>
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.addToHardcover">
               <div>
                 <div className="rule-label">Add library books to Hardcover</div>
                 <div className="muted small">Linked books on no Hardcover shelf go there as Want to read (or their status here). Taking one off Hardcover is respected.</div>
               </div>
               <Switch on={s.addToHardcover} onChange={(v) => set({ addToHardcover: v })} label="Add library books to Hardcover" />
             </div>
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.hardcoverOnly">
               <div>
                 <div className="rule-label">Books only on Hardcover</div>
                 <div className="muted small">On your Hardcover shelves, not in the library.</div>
@@ -203,7 +203,7 @@ export function HardcoverSyncPage() {
               <Segmented value={s.hardcoverOnly} options={[{ value: "list", label: "List them" }, { value: "ignore", label: "Ignore" }]}
                 onChange={(v) => set({ hardcoverOnly: v })} />
             </div>
-            <div className="rule">
+            <div className="rule" id="setting-hardcoverSync.libraryOnly">
               <div>
                 <div className="rule-label">Books not on Hardcover</div>
                 <div className="muted small">In the library, not linked to a Hardcover book.</div>

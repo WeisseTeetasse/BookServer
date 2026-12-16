@@ -16,6 +16,7 @@ import (
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"bookserver/internal/config"
+	"bookserver/internal/content"
 	"bookserver/internal/events"
 	"bookserver/internal/hardcover"
 	"bookserver/internal/importer"
@@ -24,6 +25,7 @@ import (
 	"bookserver/internal/kobo"
 	"bookserver/internal/logs"
 	"bookserver/internal/review"
+	"bookserver/internal/search"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
@@ -35,9 +37,11 @@ type Server struct {
 	Importer  *importer.Importer
 	Review    *review.Queue
 	Hardcover *hardcover.Service
-	Kobo      *kobo.Service  // feat/kobo
-	Kepub     *kepub.Service // feat/kobo
-	Home      *home.Service  // feat/widget-home
+	Kobo      *kobo.Service    // feat/kobo
+	Kepub     *kepub.Service   // feat/kobo
+	Home      *home.Service    // feat/widget-home
+	Finder    *search.Service  // feat/search (Search is the handler)
+	Content   *content.Service // feat/search: text inside books
 	Log       *logs.Logger
 	Paths     config.Paths
 	Version   string

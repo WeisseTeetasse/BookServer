@@ -163,6 +163,47 @@ book page's shelves), `ShelfParts.tsx` (cover spread, picker, editor),
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).
 
+## Search (feat/search)
+
+**By name** (`GET /search?q=`, `internal/search`): books (title, subtitle,
+authors, series, ISBN with or without dashes, tags), authors, series,
+shelves, the reading statuses and every server setting, in groups ranked
+best first. Books and names use two FTS5 tables in the library database
+(`books_fts`, `names_fts`, migration `20261216190000_search.sql`) that
+triggers keep current, so no feature has to tell search about changes.
+Every typed word matches as a word prefix, ignoring case and accents. Each
+hit has a `score` (1 exact name ... 0.4 found in another field); the web UI
+ranks its own pages, commands and widgets (`web/src/search/local.ts`) on
+the same scale and mixes them in. Settings are listed in
+`internal/search/settings.go` (key `<section>.<field>`); a new setting
+gets a line there, and the web UI an element with
+`id="setting-<key>"` (search links to `#setting-<key>`, which scrolls to
+it and marks it).
+
+**Inside the books** (`GET /search/text?q=`, `GET /books/{id}/text-search?q=`,
+`internal/content`): the plain text of every EPUB, page by page (the
+files of the reading order; titles from the table of contents), in a
+contentless FTS5 index in its own file `content.db` in the data folder
+(not in the library database, so backups stay small; delete it any time and
+it is rebuilt). Only the index is stored; passages are cut from the EPUB
+when shown. `content.Service` watches `library` events and queues
+`contentindex` jobs for new or changed EPUBs (bump `content.Version` when
+the extraction changes, to re-read every book). Words must all be on one
+page; "quoted words" are a phrase; the last word is a prefix while typed.
+Results: one row per book (chapters with matches, two best passages), so a
+common word gives one row per book, not thousands of hits.
+
+Cost, measured 2026-12-16 on 117 novels (256 MB of EPUBs, 100 MB of
+text): index 46 MB (with the text stored it would be 150 MB), 33 s to read
+every book on the Pi 4 server (283 ms per book, one core, 8 MB of memory),
+searches 0.3 to 3 ms (a word in nearly every page: about 120 ms).
+`cmd/contentbench -dir <folder> -out <file>` repeats the measurement.
+
+Web: the field in the top bar (`web/src/search/SearchBox.tsx`, ⌘K or /);
+`in:` or "quotes" go straight inside the books; when nothing matches by
+name it searches inside the books by itself; a book's page has its own
+search inside that book (`BookTextSearch.tsx`, `?find=` opens it).
+
 ## KEPUB and Kobo sync (feat/kobo)
 
 **KEPUBs.** `internal/kepub` converts with kepubify (a pinned Go module,
