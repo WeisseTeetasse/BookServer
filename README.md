@@ -36,15 +36,16 @@ services:
   bookserver:
     image: ghcr.io/weisseteetasse/bookserver:latest
     restart: unless-stopped
-    ports:
-      - "8200:8200"
+    network_mode: host         # see the Kobo note below
     volumes:
       - ./data:/data
     environment:
       TZ: Etc/UTC              # your time zone, e.g. Europe/London
-      BOOKSERVER_WORKERS: "2"  # background job workers
+      BOOKSERVER_WORKERS: "2"  # background jobs that run at the same time
 ```
 
 The server runs as user id 1000. If you mount a host folder as in the Compose example, give it to that user first: `sudo chown -R 1000:1000 ./data`. To update, run `docker compose pull && docker compose up -d`.
+
+For Kobo sync, the Kobo page shows a sync link built from the server's own network addresses. Inside Docker's default network those are internal container addresses, so use `network_mode: host` (Linux only), or replace the address in the link with your host's address yourself.
 
 To build the image yourself: `docker build -t bookserver .`
