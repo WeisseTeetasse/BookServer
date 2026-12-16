@@ -102,7 +102,7 @@ var Commands = []Command{
 	{"highlight <#> [words]", "highlight a sentence"},
 	{"note <#> <your note>", "highlight with a note"},
 	{"bookmark <#>", "bookmark a place"},
-	{"unhighlight <id>", "delete a highlight or bookmark"},
+	{"unhighlight <id>", "delete a highlight"},
 	{"highlights [#]", "list highlights"},
 	{"home", "home screen"},
 	{"library [page]", "all books"},

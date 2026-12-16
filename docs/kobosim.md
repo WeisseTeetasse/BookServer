@@ -11,20 +11,22 @@ sync entries, collections that name unknown books.
 
 ## What it looks like
 
+Every command is always listed above the sync log (`help` shows them with examples).
+
 ```text
-╭────────────────────────────────────────────╮ ── SYNC LOG ─────────────────────────────────────────────────────────────
-│ 17:59                        Wi-Fi ▂▄▆ 82% │
-│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │
-│ CONTINUE READING                           │
-│ ▣ #2 Against All Gods                      │
-│   Miles Cameron                            │
-│   ████████████░░░░░░░░░░░░░░░░░░░░░░  36%  │
-│ ▣ #31 Eden's Revenge                       │
-│   Barry Kirwan                             │
-│   ████████████████████████████░░░░░░  81%  │
-│ ▣ #50 God’s Junk Drawer                    │
-│   Peter Clines                             │
-│   ██████████░░░░░░░░░░░░░░░░░░░░░░░░  30%  │
+╭────────────────────────────────────────────╮ ── COMMANDS ─────────────────────────────────────────────────────────────────────────────────
+│ 20:06                        Wi-Fi ▂▄▆ 82% │ sync                  sync now ("Sync now")     library [page]        all books
+│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ read <#> <percent>    read up to a percent      next | prev           turn the page
+│ CONTINUE READING                           │ finish <#>            mark a book finished      collections           list collections
+│ ▣ #2 Against All Gods                      │ unread <#>            mark a book unread (0%)   collection <#>        books in a collection
+│   Miles Cameron                            │ remove <#>            remove a book             book <#>              one book's details
+│   █████████████░░░░░░░░░░░░░░░░░░░░░  37%  │ highlight <#> [words] highlight a sentence      auto <minutes>|off    sync by itself
+│ ▣ #31 Eden's Revenge                       │ note <#> <your note>  highlight with a note     status                device and server deta…
+│   Barry Kirwan                             │ bookmark <#>          bookmark a place          reset yes             factory reset
+│   ███████████████████░░░░░░░░░░░░░░░  56%  │ unhighlight <id>      delete a highlight        help                  this list with more de…
+│ ▣ #50 God’s Junk Drawer                    │ highlights [#]        list highlights           quit                  stop the pretend Kobo
+│   Peter Clines                             │ home                  home screen
+│   ███████████████░░░░░░░░░░░░░░░░░░░  44%  │ ── SYNC LOG ─────────────────────────────────────────────────────────────────────────────────
 │   … and 3 more                             │
 │                                            │
 │ RECENTLY ADDED                             │
@@ -33,18 +35,20 @@ sync entries, collections that name unknown books.
 │ 115       Wind and Truth — Brandon Sander… │
 │ 114       What Moves the Dead — T. Kingfi… │
 │ 113 ✓     Whalesong — Miles Cameron        │
-│                                            │ 17:59:49   Pretend Kobo "Mock Kobo" (535c807) for http://127.0.0.1:8200.
-│ 117 books · 6 reading · 7 finished         │            Control API on 127.0.0.1:8210.
-│ Last sync: just now                        │ 17:59:49   Type help for the commands. Detach from tmux with Ctrl-b d.
-│                                            │ 17:59:49 ▶ api: status
-│                                            │ 17:59:54 ▶ api: home
-│                                            │ 17:59:59 ▶ api: sync
-│                                            │ 17:59:59   Sync started.
-│                                            │ 17:59:59   Start-up: BookServer sent 4 addresses.
-│                                            │ 17:59:59 ✓ Sync done in 0.6s: nothing new. 117 book(s) on the device.
-│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ 17:59:59 ▶ api: read 2 36
-│     [Home]    Library     Collections      │ 17:59:59 ✓ "Against All Gods" is now reading (36%); sent to BookServer.
-╰────────────────────────────────────────────╯ 17:59:59 ▶ api: home
+│                                            │
+│ 117 books · 6 reading · 7 finished         │
+│ Last sync: just now                        │
+│                                            │
+│                                            │
+│                                            │
+│                                            │
+│                                            │
+│                                            │
+│                                            │ 20:06:21   Pretend Kobo "Mock Kobo" (367baa6-dirty) for http://127.0.0.1:8200. Control API on
+│                                            │            127.0.0.1:8210.
+│ ┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄┄ │ 20:06:21   Type help for the commands. Detach from tmux with Ctrl-b d.
+│     [Home]    Library     Collections      │ 20:06:22 ▶ api: status
+╰────────────────────────────────────────────╯ 20:06:22 ▶ api: home
 kobo>
 ```
 
