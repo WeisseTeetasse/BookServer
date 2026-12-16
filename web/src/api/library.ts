@@ -21,7 +21,7 @@ export type CoverRef = components["schemas"]["CoverRef"];
 export type LibraryCounts = components["schemas"]["LibraryCounts"];
 export type ReadingStateUpdate = components["schemas"]["ReadingStateUpdate"];
 
-export type BookSort = "added" | "title" | "author" | "series" | "published";
+export type BookSort = "added" | "title" | "author" | "series" | "published" | "shelf";
 export type GroupSort = "name" | "books" | "added";
 
 /** Filters of a book list. Same names as the listBooks query parameters. */
@@ -32,7 +32,14 @@ export type BookFilter = {
   status?: ReadingStatus;
   authorId?: number;
   seriesId?: number;
+  shelfId?: number;
+  minRating?: number;
+  language?: string;
+  addedWithinDays?: number;
 };
+
+/** The filters of a book list without status and sort (what counts and smart shelves take). */
+export type CountFilter = Omit<BookFilter, "sort" | "order" | "status">;
 
 const lkeys = {
   page: (f: BookFilter, offset: number, limit: number) => [...keys.booksList({ ...f, offset, limit })] as const,
@@ -101,7 +108,7 @@ export function useBookWindow(filter: BookFilter, visible: [number, number]) {
   };
 }
 
-export function useLibraryCounts(f: { q?: string; authorId?: number; seriesId?: number }) {
+export function useLibraryCounts(f: CountFilter) {
   return useQuery({
     queryKey: lkeys.counts(f),
     queryFn: async () => unwrap(await api.GET("/library/counts", { params: { query: f } })),

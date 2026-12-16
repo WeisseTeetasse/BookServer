@@ -341,3 +341,24 @@ func bookFilterParams(q *store.BookListQuery, shelfID *int64, minRating *float64
 		q.AddedWithinDays = *addedWithinDays
 	}
 }
+
+func (s *Server) ListLanguages(ctx context.Context, _ ListLanguagesRequestObject) (ListLanguagesResponseObject, error) {
+	langs, err := s.Store.Languages(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := ListLanguages200JSONResponse{}
+	for _, l := range langs {
+		out.Items = append(out.Items, struct {
+			BookCount int    `json:"bookCount"`
+			Language  string `json:"language"`
+		}{l.BookCount, l.Language})
+	}
+	if out.Items == nil {
+		out.Items = make([]struct {
+			BookCount int    `json:"bookCount"`
+			Language  string `json:"language"`
+		}, 0)
+	}
+	return out, nil
+}

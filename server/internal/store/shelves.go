@@ -744,3 +744,33 @@ func dedupe(ids []int64) []int64 {
 	}
 	return out
 }
+
+// LanguageCount is one language of the library's books.
+type LanguageCount struct {
+	Language  string
+	BookCount int
+}
+
+// Languages lists the books' languages (lower case, without region), most
+// books first. Matches what the Language filter accepts.
+func (s *Store) Languages(ctx context.Context) ([]LanguageCount, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT l, COUNT(*) AS n FROM (
+			SELECT lower(CASE WHEN instr(language, '-') > 0 THEN substr(language, 1, instr(language, '-') - 1)
+			                  WHEN instr(language, '_') > 0 THEN substr(language, 1, instr(language, '_') - 1)
+			                  ELSE language END) AS l
+			FROM books WHERE COALESCE(trim(language), '') != ''
+		) GROUP BY l ORDER BY n DESC, l`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LanguageCount{}
+	for rows.Next() {
+		var lc LanguageCount
+		if err := rows.Scan(&lc.Language, &lc.BookCount); err != nil {
+			return nil, err
+		}
+		out = append(out, lc)
+	}
+	return out, rows.Err()
+}

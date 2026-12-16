@@ -5,6 +5,7 @@ import { CoverGrid } from "./CoverGrid";
 import { Icon } from "./icons";
 import { CoverFan, Empty } from "./parts";
 import { SeriesMeter, Toolbar, useBookFilterParams } from "./LibraryPage";
+import { SaveSmartShelfButton } from "./ShelvesPage";
 import "./library.css";
 
 function Back() {
@@ -51,7 +52,12 @@ export function AuthorPage() {
           )}
         </div>
       </header>
-      <Toolbar f={f} total={counts.data?.total} byStatus={counts.data?.status} />
+      <Toolbar
+        f={f}
+        total={counts.data?.total}
+        byStatus={counts.data?.status}
+        extra={<SaveSmartShelfButton filter={{ authorId: id, status: f.status }} sort={f.sort} order={f.order} />}
+      />
       <CoverGrid filter={{ authorId: id, sort: f.sort, order: f.order, status: f.status }} />
     </div>
   );
@@ -103,7 +109,13 @@ export function SeriesPage() {
           {s && <SeriesMeter read={s.readCount} total={s.bookCount} />}
         </div>
       </header>
-      <Toolbar f={f} total={counts.data?.total} byStatus={counts.data?.status} sorts={SERIES_SORTS} />
+      <Toolbar
+        f={f}
+        total={counts.data?.total}
+        byStatus={counts.data?.status}
+        sorts={SERIES_SORTS}
+        extra={<SaveSmartShelfButton filter={{ seriesId: id, status: f.status }} sort={f.sort} order={f.order} />}
+      />
       <CoverGrid filter={{ seriesId: id, sort: f.sort, order: f.order, status: f.status }} />
     </div>
   );

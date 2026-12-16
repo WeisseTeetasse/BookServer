@@ -1,7 +1,7 @@
 // /library, /library/authors, /library/series: the whole collection, as
 // covers, as authors or as series. Filters live in the URL, so back and
 // forward work and every view can be linked to.
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router";
 import { useUploadBooks } from "../api/uploads";
 import {
@@ -17,6 +17,8 @@ import {
 import { CoverGrid } from "./CoverGrid";
 import { Icon } from "./icons";
 import { CoverFan, Empty, STATUS, Seg } from "./parts";
+import { FiltersButton, SaveSmartShelfButton, SelectButton, SelectionBar, ShelvesTab } from "./ShelvesPage";
+import { useSelection } from "./selection";
 import "./library.css";
 
 const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
@@ -35,6 +37,11 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
   const order = (sp.get("order") as "asc" | "desc" | null) ?? def;
   const status = (sp.get("status") as ReadingStatus | null) ?? undefined;
   const q = sp.get("q") ?? "";
+  // More filters (feat/shelves): rating, language, when added.
+  const num = (k: string) => Number(sp.get(k)) || undefined;
+  const minRating = num("rating");
+  const language = sp.get("lang") || undefined;
+  const addedWithinDays = num("added");
   const update = (patch: Record<string, string | undefined>) =>
     setSp(
       (prev) => {
@@ -50,10 +57,10 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
       },
       { replace: true },
     );
-  return { q, sort, order, status, update };
+  return { q, sort, order, status, minRating, language, addedWithinDays, update };
 }
 
-export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" }) {
+export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "shelves" }) {
   const f = useBookFilterParams();
   const [text, setText] = useState(f.q);
   const q = useDeferredValue(text.trim());
@@ -65,7 +72,7 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" }) {
   }, [q]);
   useEffect(() => setText((t) => (t.trim() === f.q ? t : f.q)), [f.q]);
 
-  const counts = useLibraryCounts({ q: q || undefined });
+  const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays });
   const loc = useLocation();
   const keep = loc.search; // tabs keep the search
 
@@ -89,9 +96,13 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" }) {
             <Icon name="stack" size={16} />
             Series
           </NavLink>
+          <NavLink to="/library/shelves">
+            <Icon name="shelf" size={16} />
+            Shelves
+          </NavLink>
         </nav>
         <span className="grow" />
-        <label className="lib-search">
+        {tab !== "shelves" && <label className="lib-search">
           <Icon name="search" size={17} />
           <input
             type="search"
@@ -106,31 +117,50 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" }) {
               <Icon name="x" size={14} stroke={2.4} />
             </button>
           )}
-        </label>
+        </label>}
         <AddBooksButton />
       </header>
 
       {tab === "books" && <BooksTab q={q} />}
       {tab === "authors" && <AuthorsTab q={q} />}
       {tab === "series" && <SeriesTab q={q} />}
+      {tab === "shelves" && <ShelvesTab />}
     </div>
   );
 }
 
 function BooksTab({ q }: { q: string }) {
   const f = useBookFilterParams();
-  const counts = useLibraryCounts({ q: q || undefined });
-  const filter: BookFilter = { q: q || undefined, sort: f.sort, order: f.order, status: f.status };
+  const more = { minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays };
+  const counts = useLibraryCounts({ q: q || undefined, ...more });
+  const filter: BookFilter = { q: q || undefined, sort: f.sort, order: f.order, status: f.status, ...more };
+  const sel = useSelection();
+  const filtered = !!(q || f.status || f.minRating || f.language || f.addedWithinDays);
   return (
     <>
-      <Toolbar f={f} total={counts.data?.total} byStatus={counts.data?.status} />
+      <Toolbar
+        f={f}
+        total={counts.data?.total}
+        byStatus={counts.data?.status}
+        extra={
+          <>
+            <FiltersButton f={f} />
+            {filtered && <SaveSmartShelfButton filter={{ q: q || undefined, status: f.status, ...more }} sort={f.sort} order={f.order} />}
+            <SelectButton sel={sel} />
+          </>
+        }
+      />
       <CoverGrid
         filter={filter}
+        select={sel}
         empty={
-          q || f.status ? (
+          filtered ? (
             <Empty icon="search" title="Nothing matches">
               Try a shorter search or another filter.{" "}
-              <button className="lnk" onClick={() => f.update({ q: undefined, status: undefined })}>
+              <button
+                className="lnk"
+                onClick={() => f.update({ q: undefined, status: undefined, rating: undefined, lang: undefined, added: undefined })}
+              >
                 Show everything
               </button>
             </Empty>
@@ -141,6 +171,7 @@ function BooksTab({ q }: { q: string }) {
           )
         }
       />
+      <SelectionBar sel={sel} />
     </>
   );
 }
@@ -151,11 +182,14 @@ export function Toolbar({
   total,
   byStatus,
   sorts = SORTS,
+  extra,
 }: {
-  f: ReturnType<typeof useBookFilterParams>;
+  f: Pick<ReturnType<typeof useBookFilterParams>, "sort" | "order" | "status" | "update">;
   total?: number;
   byStatus?: Record<ReadingStatus, number>;
   sorts?: typeof SORTS;
+  /** More buttons, left of the sort (e.g. filters, select). */
+  extra?: ReactNode;
 }) {
   const opts = [
     { value: "all", label: "All", count: total },
@@ -170,6 +204,7 @@ export function Toolbar({
         onChange={(v) => f.update({ status: v === "all" ? undefined : v })}
       />
       <span className="grow" />
+      {extra}
       <label className="sel">
         <span className="sr">Sort by</span>
         <select value={f.sort} onChange={(e) => f.update({ sort: e.target.value, order: undefined })}>

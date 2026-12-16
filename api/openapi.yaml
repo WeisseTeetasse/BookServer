@@ -1296,6 +1296,30 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /library/languages:
+    get:
+      tags: [library]
+      operationId: listLanguages
+      summary: The languages of the books in the library, for the language filter
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    description: Most books first
+                    items:
+                      type: object
+                      required: [language, bookCount]
+                      properties:
+                        language: { type: string, description: "Lower-case code without region (en, de)" }
+                        bookCount: { type: integer }
+
   /books/{bookId}/shelves:
     parameters:
       - $ref: "#/components/parameters/BookId"

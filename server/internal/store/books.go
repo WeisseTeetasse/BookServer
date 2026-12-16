@@ -87,8 +87,8 @@ func bookFilter(lq BookListQuery) (string, []any) {
 		args = append(args, lq.MinRating)
 	}
 	if l := strings.ToLower(strings.TrimSpace(lq.Language)); l != "" {
-		where = append(where, `(lower(b.language) = ? OR lower(b.language) LIKE ? ESCAPE '\')`)
-		args = append(args, l, escapeLike(l)+"-%")
+		where = append(where, `(lower(b.language) = ? OR lower(b.language) LIKE ? ESCAPE '\' OR lower(b.language) LIKE ? ESCAPE '\')`)
+		args = append(args, l, escapeLike(l)+"-%", escapeLike(l)+`\_%`)
 	}
 	if lq.AddedWithinDays > 0 {
 		now := lq.Now

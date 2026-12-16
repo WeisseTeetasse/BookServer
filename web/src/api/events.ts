@@ -48,6 +48,8 @@ export function startEventStream(qc: QueryClient): () => void {
       qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" }),
     );
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
+    // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
+    es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });
