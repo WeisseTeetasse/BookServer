@@ -23,6 +23,7 @@ import (
 	"bookserver/internal/content"
 	"bookserver/internal/events"
 	"bookserver/internal/hardcover"
+	"bookserver/internal/highlights"
 	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
 	"bookserver/internal/kepub"
@@ -130,11 +131,14 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	srv.Content = &content.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Index: textIndex}
 	jm.Register(content.KindIndex, srv.Content.Kind())
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
-	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading // Kobo progress goes on to Hardcover right away
+	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
+	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights
+	srv.Kobo.Highlights = srv.Highlights
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
 	mux.Handle(kobo.Prefix, srv.Kobo.Handler(kobo.Prefix)) // Kobo eReader sync (api_endpoint)
+	mux.Handle("/api/v3/content/", srv.Kobo.RootHandler()) // Kobo highlights, when the Kobo drops the path
 	if cfg.UIDir != "-" {
 		mux.Handle("/", webui.Handler(cfg.UIDir))
 	}
@@ -152,6 +156,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
 	go srv.Hardcover.Start(jobsCtx)
 	go srv.Content.Start(jobsCtx)                                           // text index for searching inside books
+	go srv.Highlights.Start(jobsCtx)                                        // Hardcover quotes, trash
 	go srv.Kepub.Start(jobsCtx)                                             // KEPUBs for every book, kept current
 	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 

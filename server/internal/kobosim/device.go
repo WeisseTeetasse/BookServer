@@ -76,6 +76,11 @@ type State struct {
 	// NoStore: the Kobo store refused this pretend device's sign-in during
 	// a sync, so it syncs without one (BookServer books only).
 	NoStore bool `json:"noStore,omitempty"`
+
+	// Highlights, notes and bookmarks (annotations.go).
+	Annotations        map[string]*Annotation `json:"annotations,omitempty"`
+	DeletedAnnotations map[string][]string    `json:"deletedAnnotations,omitempty"` // book uuid -> ids, not sent yet
+	AnnotationETags    map[string]string      `json:"annotationETags,omitempty"`
 }
 
 // Device is the pretend Kobo.
@@ -212,7 +217,7 @@ func (d *Device) requestH(method, u string, body any, extra map[string]string) (
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
-	if strings.HasPrefix(u, d.st.Server+"/kobo-sync/") {
+	if strings.HasPrefix(u, d.st.Server+"/kobo-sync/") || strings.HasPrefix(u, d.st.Server+"/api/v3/content/") {
 		req.Header.Set("x-kobo-deviceid", d.st.DeviceID)
 		req.Header.Set("x-kobo-devicemodel", DeviceModel)
 		req.Header.Set("x-kobo-appversion", AppVersion)
@@ -310,6 +315,7 @@ func (d *Device) Link() error {
 // SyncResult sums up one sync.
 type SyncResult struct {
 	Rounds, New, Changed, Removed, States, Tags, Store, Downloads, Failed int
+	Highlights                                                            AnnotationResult
 	Took                                                                  time.Duration
 }
 
@@ -458,6 +464,17 @@ func (d *Device) Sync() (SyncResult, error) {
 		}
 		d.cover(b)
 		_ = d.save()
+	}
+
+	// 5. Highlights, notes and bookmarks.
+	progress("Syncing highlights…")
+	if hr, err := d.syncAnnotations(); err != nil {
+		d.Log.Badf("Highlight sync failed: %v", err)
+	} else {
+		res.Highlights = hr
+		if hr.Sent+hr.Deleted+hr.Received+hr.Lost > 0 {
+			d.Log.Infof("Highlights: sent %d, deleted %d, got %d, lost %d.", hr.Sent, hr.Deleted, hr.Received, hr.Lost)
+		}
 	}
 
 	d.st.LastSync = time.Now()

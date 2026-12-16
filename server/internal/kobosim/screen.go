@@ -247,7 +247,18 @@ func bookScreen(st Status) []string {
 	if len(in) > 0 {
 		out = append(out, wrap("In: "+strings.Join(in, ", "), inner)...)
 	}
-	out = append(out, "", fmt.Sprintf("read %d <percent> · finish %d", b.N, b.N), fmt.Sprintf("unread %d · remove %d", b.N, b.N))
+	if hl := st.State.AnnotationsOf(b.UUID); len(hl) > 0 {
+		out = append(out, "", fmt.Sprintf("Highlights: %d", len(hl)))
+		for _, a := range hl[max(len(hl)-3, 0):] {
+			text := a.Text
+			if a.Type == "dogear" {
+				text = "(bookmark)"
+			}
+			out = append(out, clip("  “"+text+"”", inner))
+		}
+	}
+	out = append(out, "", fmt.Sprintf("read %d <percent> · finish %d", b.N, b.N), fmt.Sprintf("unread %d · remove %d", b.N, b.N),
+		fmt.Sprintf("highlight %d · note %d <text> · bookmark %d", b.N, b.N, b.N))
 	return out
 }
 

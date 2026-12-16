@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `ping`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `ping`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -1353,6 +1353,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Highlights, notes and bookmarks from the Kobo
+         * @description Newest first by default. Without `kinds`, highlights and notes
+         *     (bookmarks only when asked for, e.g. on a book page). `trash=true`
+         *     lists deleted ones that can still be restored (30 days).
+         */
+        get: operations["listHighlights"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/highlights/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Counts for the Highlights page */
+        get: operations["getHighlightSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/highlights/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Highlight settings (Hardcover quotes) */
+        get: operations["getHighlightSettings"];
+        /** Change the highlight settings */
+        put: operations["setHighlightSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/highlights/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import highlights from a Kobo's database (KoboReader.sqlite)
+         * @description A one-time import of highlights, notes and bookmarks already on a
+         *     Kobo: upload `.kobo/KoboReader.sqlite` from the Kobo's USB drive as
+         *     `file`. Only books of the library that came to the Kobo through
+         *     BookServer's sync can be matched; already known ones are kept
+         *     (newer wins).
+         */
+        post: operations["importKoboHighlights"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/highlights/{highlightId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Move a highlight to the trash (it stays on the Kobo) */
+        delete: operations["deleteHighlight"];
+        options?: never;
+        head?: never;
+        /** Star or unstar a highlight */
+        patch: operations["updateHighlight"];
+        trace?: never;
+    };
+    "/highlights/{highlightId}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take a highlight out of the trash */
+        post: operations["restoreHighlight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1822,7 +1942,7 @@ export interface components {
             force?: boolean;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["ShelfEvent"] | components["schemas"]["LogEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["ShelfEvent"] | components["schemas"]["LogEvent"] | components["schemas"]["HighlightsEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -1872,6 +1992,12 @@ export interface components {
              *     only the library's books, no Kobo account needed.
              */
             proxyStore: boolean;
+            /**
+             * @description Kobos send their highlights, notes and bookmarks to the server
+             *     (default on; takes effect on the Kobo's next sync). Left out:
+             *     unchanged.
+             */
+            highlights?: boolean;
         };
         KoboStatus: {
             settings: components["schemas"]["KoboSettings"];
@@ -2278,7 +2404,7 @@ export interface components {
         /** @enum {string} */
         LogLevel: "debug" | "info" | "warn" | "error";
         LogArea: {
-            /** @description server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, search, logs */
+            /** @description server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, highlights, search, logs */
             id: string;
             label: string;
         };
@@ -2412,6 +2538,90 @@ export interface components {
             /** @description Matches in the book (items may hold fewer) */
             matches: number;
             items: components["schemas"]["TextSnippet"][];
+        };
+        /** @enum {string} */
+        HighlightKind: "highlight" | "note" | "bookmark";
+        /**
+         * @description A highlight, note (a highlight with typed text) or bookmark made on
+         *     a Kobo. `pageLabel` is the printed page when the book has a page
+         *     list (`pageSource` print), else an estimate from the page count
+         *     (`estimate`, show it as "p. ~123"), else null: show the chapter and
+         *     `position` instead.
+         */
+        Highlight: {
+            /** Format: int64 */
+            id: number;
+            /** Format: int64 */
+            bookId: number;
+            bookTitle: string;
+            authors: string[];
+            /** Format: int64 */
+            coverVersion: number;
+            coverColor?: string;
+            kind: components["schemas"]["HighlightKind"];
+            /** @description The highlighted words (empty for bookmarks) */
+            text: string;
+            note: string | null;
+            /** @description Highlight colour (colour Kobos only) */
+            color: string | null;
+            chapterTitle: string | null;
+            /**
+             * Format: double
+             * @description 0..1 through the book
+             */
+            position: number | null;
+            pageLabel: string | null;
+            /** @enum {string|null} */
+            pageSource: "print" | "estimate" | null;
+            starred: boolean;
+            deviceName: string | null;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            /** Format: date-time */
+            deletedAt: string | null;
+            /** @enum {string|null} */
+            deletedBy: "kobo" | "user" | null;
+            /** @description Sent to Hardcover as a quote */
+            onHardcover: boolean;
+        };
+        HighlightPage: {
+            items: components["schemas"]["Highlight"][];
+            total: number;
+        };
+        HighlightSummary: {
+            /** @description Highlights and notes */
+            highlights: number;
+            books: number;
+            starred: number;
+            trash: number;
+        };
+        HighlightSettings: {
+            /**
+             * @description Send highlights of books linked to Hardcover to its reading journal as quotes (default off)
+             * @enum {string}
+             */
+            hardcoverQuotes: "off" | "starred" | "all";
+            /**
+             * @description Who sees those quotes on Hardcover (default private)
+             * @enum {string}
+             */
+            hardcoverPrivacy: "private" | "followers" | "public";
+        };
+        HighlightImportResult: {
+            /** @description New or changed highlights */
+            imported: number;
+            /** @description Books they belong to */
+            books: number;
+            /** @description Already known or hidden on the Kobo */
+            skipped: number;
+            /** @description Books on the Kobo that are not from BookServer's sync */
+            unmatchedBooks: number;
+        };
+        /** @description event: highlights. Highlights changed; refetch (bookIds empty = any book). */
+        HighlightsEvent: {
+            bookIds: number[];
         };
     };
     responses: {
@@ -4342,6 +4552,203 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BookTextSearchResult"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listHighlights: {
+        parameters: {
+            query?: {
+                bookId?: number;
+                /** @description Search quote, note, book, author and chapter */
+                q?: string;
+                /** @description Repeat for several (kinds=note&kinds=bookmark) */
+                kinds?: components["schemas"]["HighlightKind"][];
+                starred?: boolean;
+                trash?: boolean;
+                sort?: "newest" | "oldest" | "book";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightPage"];
+                };
+            };
+        };
+    };
+    getHighlightSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightSummary"];
+                };
+            };
+        };
+    };
+    getHighlightSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightSettings"];
+                };
+            };
+        };
+    };
+    setHighlightSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HighlightSettings"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    importKoboHighlights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Imported */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightImportResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    deleteHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    starred?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    restoreHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
                 };
             };
             404: components["responses"]["NotFound"];

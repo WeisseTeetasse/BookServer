@@ -67,6 +67,9 @@ const P = {
     </>
   ),
   pencil: <path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5zM13.5 7l3 3" />,
+  // highlights (feat/highlights)
+  quote: <path d="M5 11h4v4.5c0 2.2-1.3 3.6-3.6 4M5 11c0-3 1.2-5 4-6M14 11h4v4.5c0 2.2-1.3 3.6-3.6 4M14 11c0-3 1.2-5 4-6" />,
+  restore: <path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" />,
   trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
   grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />,
   sliders: <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4.5v5M8 14.5v5" />,

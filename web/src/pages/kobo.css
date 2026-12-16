@@ -34,3 +34,8 @@
 .kobo-counts .card-value { font-size: 28px; }
 .kobo-failed { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 4px; }
 .kobo-failed a { color: var(--accent); }
+
+/* Highlights card (feat/highlights) */
+.kobo-import { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.kobo-import code { font-size: 12px; }
+.kobo-import-btn { justify-self: start; cursor: pointer; }

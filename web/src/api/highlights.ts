@@ -1,0 +1,150 @@
+// Highlights, notes and bookmarks from the Kobo (feat/highlights). Lists come
+// from GET /api/highlights; the `highlights` event refetches them.
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { api, unwrap } from "./client";
+import { keys } from "./keys";
+import type { components } from "./schema";
+
+export type Highlight = components["schemas"]["Highlight"];
+export type HighlightKind = components["schemas"]["HighlightKind"];
+export type HighlightPage = components["schemas"]["HighlightPage"];
+export type HighlightSettings = components["schemas"]["HighlightSettings"];
+export type HighlightImportResult = components["schemas"]["HighlightImportResult"];
+
+export type HighlightFilter = {
+  bookId?: number;
+  q?: string;
+  kinds?: HighlightKind[];
+  starred?: boolean;
+  trash?: boolean;
+  sort?: "newest" | "oldest" | "book";
+};
+
+const PAGE = 60;
+
+/** A filtered list, loaded a page at a time. */
+export function useHighlights(f: HighlightFilter) {
+  return useInfiniteQuery({
+    queryKey: [...keys.highlights, "list", f],
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) =>
+      unwrap(await api.GET("/highlights", { params: { query: { ...f, limit: PAGE, offset: pageParam } } })),
+    getNextPageParam: (last, all) => {
+      const n = all.reduce((s, p) => s + p.items.length, 0);
+      return n < last.total ? n : undefined;
+    },
+    staleTime: 60_000,
+    placeholderData: (prev) => prev,
+  });
+}
+
+/** All of one book's highlights, notes and bookmarks, in reading order. */
+export function useBookHighlights(bookId: number) {
+  return useQuery({
+    queryKey: [...keys.highlights, "book", bookId],
+    queryFn: async () =>
+      unwrap(
+        await api.GET("/highlights", {
+          params: { query: { bookId, kinds: ["highlight", "note", "bookmark"], sort: "book", limit: 500 } },
+        }),
+      ),
+    staleTime: 60_000,
+  });
+}
+
+export function useHighlightSummary() {
+  return useQuery({
+    queryKey: [...keys.highlights, "summary"],
+    queryFn: async () => unwrap(await api.GET("/highlights/summary")),
+    staleTime: 60_000,
+  });
+}
+
+/** Patches a highlight in every cached list (optimistic edits). */
+function patchCached(qc: ReturnType<typeof useQueryClient>, id: number, fn: (h: Highlight) => Highlight | null) {
+  qc.setQueriesData<InfiniteData<HighlightPage> | HighlightPage>({ queryKey: [...keys.highlights] }, (old) => {
+    if (!old || typeof old !== "object") return old;
+    const fix = (p: HighlightPage): HighlightPage => {
+      const items = p.items.flatMap((h) => (h.id === id ? (fn(h) ? [fn(h)!] : []) : [h]));
+      return { items, total: p.total - (p.items.length - items.length) };
+    };
+    if ("pages" in old) return { ...old, pages: old.pages.map(fix) };
+    if ("items" in old) return fix(old);
+    return old;
+  });
+}
+
+export function useStarHighlight() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, starred }: { id: number; starred: boolean }) =>
+      unwrap(await api.PATCH("/highlights/{highlightId}", { params: { path: { highlightId: id } }, body: { starred } })),
+    onMutate: ({ id, starred }) => patchCached(qc, id, (h) => ({ ...h, starred })),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+  });
+}
+
+export function useDeleteHighlight() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => {
+      const res = await api.DELETE("/highlights/{highlightId}", { params: { path: { highlightId: id } } });
+      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+    },
+    onMutate: (id) => patchCached(qc, id, () => null),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+  });
+}
+
+export function useRestoreHighlight() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) =>
+      unwrap(await api.POST("/highlights/{highlightId}/restore", { params: { path: { highlightId: id } } })),
+    onMutate: (id) => patchCached(qc, id, () => null),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+  });
+}
+
+export function useHighlightSettings() {
+  return useQuery({
+    queryKey: [...keys.highlights, "settings"],
+    queryFn: async () => unwrap(await api.GET("/highlights/settings")),
+    staleTime: Infinity,
+  });
+}
+
+export function useSetHighlightSettings() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (s: HighlightSettings) => unwrap(await api.PUT("/highlights/settings", { body: s })),
+    onMutate: (s) => qc.setQueryData([...keys.highlights, "settings"], s),
+    onSettled: () => qc.invalidateQueries({ queryKey: [...keys.highlights, "settings"] }),
+  });
+}
+
+export function useImportKoboDB() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch(`${import.meta.env.VITE_API_ORIGIN ?? ""}/api/highlights/import`, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+      return data as HighlightImportResult;
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+  });
+}
+
+/** "p. 123", "p. ~123", or the chapter and percent. */
+export function whereLabel(h: Highlight): string {
+  if (h.pageLabel) return h.pageSource === "estimate" ? `p. ~${h.pageLabel}` : `p. ${h.pageLabel}`;
+  const pct = h.position != null ? `${Math.round(h.position * 100)} %` : "";
+  return [h.chapterTitle, pct].filter(Boolean).join(" · ");
+}
+
+export function coverUrl(h: Highlight): string | undefined {
+  return h.coverVersion ? `/api/books/${h.bookId}/cover?v=${h.coverVersion}` : undefined;
+}

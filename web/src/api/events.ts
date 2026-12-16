@@ -62,6 +62,7 @@ export function startEventStream(qc: QueryClient): () => void {
       const ev = parse<LibraryEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.books });
       qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
+      qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
       ev.bookIds.forEach((id) => qc.invalidateQueries({ queryKey: keys.book(id) }));
     });
     es.addEventListener("prefs", (e) => {
@@ -74,6 +75,10 @@ export function startEventStream(qc: QueryClient): () => void {
       qc.invalidateQueries({ queryKey: ["books", "home"] }); // stats read the Hardcover journal (feat/widget-home)
     });
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
+    es.addEventListener("highlights", (e) => {
+      seen(e);
+      qc.invalidateQueries({ queryKey: keys.highlights });
+    });
     // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
     es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
     // New log lines (at most one event a second): refetch the log if it is on screen.

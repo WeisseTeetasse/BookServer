@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bookserver/internal/highlights"
 	"bookserver/internal/home"
 	"context"
 	"database/sql"
@@ -31,21 +32,22 @@ import (
 )
 
 type Server struct {
-	Store     *store.Store
-	Jobs      *jobs.Manager
-	Events    *events.Broker
-	Importer  *importer.Importer
-	Review    *review.Queue
-	Hardcover *hardcover.Service
-	Kobo      *kobo.Service    // feat/kobo
-	Kepub     *kepub.Service   // feat/kobo
-	Home      *home.Service    // feat/widget-home
-	Finder    *search.Service  // feat/search (Search is the handler)
-	Content   *content.Service // feat/search: text inside books
-	Log       *logs.Logger
-	Paths     config.Paths
-	Version   string
-	StartedAt time.Time
+	Store      *store.Store
+	Jobs       *jobs.Manager
+	Events     *events.Broker
+	Importer   *importer.Importer
+	Review     *review.Queue
+	Hardcover  *hardcover.Service
+	Kobo       *kobo.Service       // feat/kobo
+	Kepub      *kepub.Service      // feat/kobo
+	Home       *home.Service       // feat/widget-home
+	Finder     *search.Service     // feat/search (Search is the handler)
+	Content    *content.Service    // feat/search: text inside books
+	Highlights *highlights.Service // feat/highlights
+	Log        *logs.Logger
+	Paths      config.Paths
+	Version    string
+	StartedAt  time.Time
 
 	// Closing is cancelled when the server starts shutting down, so open
 	// event streams end instead of holding up the shutdown.

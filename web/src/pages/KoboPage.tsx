@@ -13,6 +13,7 @@ import {
   useUpdateKobo,
   type KoboDevice,
 } from "../api/kobo";
+import { useImportKoboDB } from "../api/highlights";
 import "./kobo.css";
 
 export function KoboPage() {
@@ -64,7 +65,7 @@ export function KoboPage() {
                 type="checkbox"
                 checked={data?.settings.proxyStore ?? true}
                 disabled={!data}
-                onChange={(e) => settings.mutate({ proxyStore: e.target.checked })}
+                onChange={(e) => data && settings.mutate({ ...data.settings, proxyStore: e.target.checked })}
               />
               <span>Keep the Kobo store working</span>
             </label>
@@ -72,6 +73,24 @@ export function KoboPage() {
               On: your Kobo account, the store, purchases and Kobo Plus keep working, and your store books sync next to the
               library. Off: only the library's books; no Kobo account needed.
             </p>
+          </div>
+
+          <div className="card" id="setting-kobo.highlights">
+            <h2>Highlights</h2>
+            <label className="kobo-switch">
+              <input
+                type="checkbox"
+                checked={data?.settings.highlights ?? true}
+                disabled={!data}
+                onChange={(e) => data && settings.mutate({ ...data.settings, highlights: e.target.checked })}
+              />
+              <span>Collect highlights, notes and bookmarks</span>
+            </label>
+            <p className="muted small">
+              On: what you highlight on the Kobo shows up under <Link to="/highlights">Highlights</Link> and on each book's
+              page after the next sync. Nothing changes on the Kobo.
+            </p>
+            <KoboImport />
           </div>
 
           {data && <KepubCard kepub={data.kepub} />}
@@ -206,4 +225,38 @@ function ago(iso: string): string {
   if (s < 3600) return `${Math.round(s / 60)} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} h ago`;
   return new Date(iso).toLocaleDateString();
+}
+
+/** One-time import of highlights already on the Kobo, from its database file. */
+function KoboImport() {
+  const imp = useImportKoboDB();
+  return (
+    <div className="kobo-import">
+      <p className="muted small">
+        Highlights you made before: connect the Kobo by USB and upload <code>.kobo/KoboReader.sqlite</code> from its drive.
+      </p>
+      <label className="btn kobo-import-btn">
+        {imp.isPending ? "Importing…" : "Import from KoboReader.sqlite"}
+        <input
+          type="file"
+          accept=".sqlite,.db,application/x-sqlite3"
+          hidden
+          disabled={imp.isPending}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) imp.mutate(f);
+            e.target.value = "";
+          }}
+        />
+      </label>
+      {imp.isError && <p className="error small">{String(imp.error.message)}</p>}
+      {imp.data && (
+        <p className="small">
+          Imported {imp.data.imported} from {imp.data.books} {imp.data.books === 1 ? "book" : "books"}
+          {imp.data.skipped > 0 && `, ${imp.data.skipped} skipped (already here or hidden)`}
+          {imp.data.unmatchedBooks > 0 && `; ${imp.data.unmatchedBooks} book(s) on the Kobo are not in the library`}.
+        </p>
+      )}
+    </div>
+  );
 }

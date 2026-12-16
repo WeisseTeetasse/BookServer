@@ -11,6 +11,7 @@ import { NotFoundPage } from "./pages/NotFoundPage";
 import { KoboPage } from "./pages/KoboPage";
 import { ShelfPage } from "./library/ShelvesPage";
 import { Navigate } from "react-router";
+import { HighlightsPage } from "./highlights/HighlightsPage";
 import { LogPage } from "./activity/LogPage";
 
 export const router = createBrowserRouter([
@@ -31,6 +32,7 @@ export const router = createBrowserRouter([
       { path: "/log", element: <LogPage /> },
       { path: "/review", element: <ReviewPage /> },
       { path: "/kobo", element: <KoboPage /> },
+      { path: "/highlights", element: <HighlightsPage /> },
       { path: "/settings/hardcover", element: <HardcoverSyncPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

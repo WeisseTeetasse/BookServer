@@ -40,6 +40,7 @@ func (s *Service) Handler(prefix string) http.Handler {
 		if ua := r.UserAgent(); ua != "" && ua != dev.UserAgent {
 			_, _ = s.Store.W.ExecContext(r.Context(), "UPDATE kobo_devices SET user_agent = ? WHERE id = ?", ua, dev.ID)
 		}
+		s.noteKoboID(r.Context(), dev, r)
 		c := &call{s: s, w: w, r: r, dev: dev, tail: "/" + tail, base: baseURL(r, prefix+token)}
 		st, err := s.Settings(r.Context())
 		if err != nil {
@@ -47,6 +48,7 @@ func (s *Service) Handler(prefix string) http.Handler {
 			return
 		}
 		c.proxy = st.ProxyStore
+		c.highlights = st.Highlights
 		slog.Debug(fmt.Sprintf("Kobo %q asked for %s %s.", dev.Name, r.Method, c.tail), "code", "KOB-100", "device", dev.ID)
 		c.route()
 	})
@@ -66,13 +68,14 @@ func baseURL(r *http.Request, path string) string {
 }
 
 type call struct {
-	s     *Service
-	w     http.ResponseWriter
-	r     *http.Request
-	dev   Device
-	tail  string // path after the token, with leading "/"
-	base  string // http://host:port/kobo/<token>
-	proxy bool
+	s          *Service
+	w          http.ResponseWriter
+	r          *http.Request
+	dev        Device
+	tail       string // path after the token, with leading "/"
+	base       string // http://host:port/kobo/<token>
+	proxy      bool
+	highlights bool // highlight sync on
 }
 
 func (c *call) ctx() context.Context { return c.r.Context() }
@@ -83,6 +86,8 @@ func (c *call) route() {
 	switch {
 	case c.tail == "/v1/initialization" && m == http.MethodGet:
 		c.initialization()
+	case strings.HasPrefix(c.tail, "/api/v3/content/"):
+		c.annotations()
 	case c.tail == "/v1/auth/device" && m == http.MethodPost:
 		c.auth()
 	case c.tail == "/v1/library/sync" && m == http.MethodGet:
@@ -180,6 +185,13 @@ func (c *call) initialization() {
 		if sv, ok := v.(string); ok && strings.HasPrefix(sv, store) {
 			res[k] = c.base + strings.TrimPrefix(sv, store)
 		}
+	}
+	if c.highlights {
+		// Highlights come to us (annotations.go); remember Kobo's own address.
+		if v, ok := res["reading_services_host"].(string); ok && strings.HasPrefix(v, "http") && !strings.Contains(v, Prefix) {
+			_ = c.s.putSetting(c.ctx(), settingReadingServices, v)
+		}
+		res["reading_services_host"] = c.base
 	}
 	res["library_sync"] = c.base + "/v1/library/sync"
 	res["image_host"] = c.base

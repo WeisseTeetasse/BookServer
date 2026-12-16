@@ -15,4 +15,6 @@ export const keys = {
   kobo: ["kobo"] as const,
   // Server log: everything under ["logs"] refetches on `log` events.
   logs: ["logs"] as const,
+  // Kobo highlights (feat/highlights): everything under ["highlights"] refetches on `highlights` events.
+  highlights: ["highlights"] as const,
 };

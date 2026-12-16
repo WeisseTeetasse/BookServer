@@ -72,6 +72,14 @@ sync link. Commands: `sync`, `read <#> <percent>`, `finish <#>`,
 `collections`, `collection <#>`, `book <#>`, `auto <minutes>|off`,
 `status`, `reset yes`, `help`, `quit`.
 
+Highlights: `highlight <#> [words]` (a sentence with those words, or a
+random one, taken from the book's KEPUB), `note <#> <your note>`,
+`bookmark <#>`, `unhighlight <id>`, `highlights [#]`. They go to
+BookServer on the next `sync`, like a real Kobo: checkforchanges, PATCH,
+then GET for books the server says changed. A GET answer replaces the
+book's set on the device, so a server that sends too little makes it lose
+highlights; the pretend Kobo logs that as "LOST" (the test fails on it).
+
 From another shell: `kobosim cmd read 3 42`.
 
 On bookhost, `scripts/deploy-kobosim.sh` installs it and runs it in the

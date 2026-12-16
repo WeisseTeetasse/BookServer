@@ -9,6 +9,39 @@ import (
 	"time"
 )
 
+type Annotation struct {
+	ID              int64
+	KoboID          string
+	BookID          int64
+	DeviceID        sql.NullInt64
+	Kind            string
+	Text            string
+	Note            sql.NullString
+	Color           sql.NullString
+	ChapterTitle    sql.NullString
+	ChapterFile     sql.NullString
+	ChapterProgress sql.NullFloat64
+	Position        sql.NullFloat64
+	PageLabel       sql.NullString
+	PageSource      sql.NullString
+	Starred         int64
+	KoboJson        string
+	KoboModifiedAt  time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeletedAt       sql.NullTime
+	DeletedBy       sql.NullString
+	Purged          int64
+	HcJournalID     sql.NullInt64
+	HcHash          sql.NullString
+}
+
+type AnnotationBook struct {
+	BookID    int64
+	KoboEtag  sql.NullString
+	FetchedAt time.Time
+}
+
 type Author struct {
 	ID          int64
 	Name        string
@@ -242,13 +275,14 @@ type KepubStatus struct {
 }
 
 type KoboDevice struct {
-	ID          int64
-	Token       string
-	Name        string
-	OnlyShelves sql.NullString
-	UserAgent   sql.NullString
-	CreatedAt   time.Time
-	LastSyncAt  sql.NullTime
+	ID           int64
+	Token        string
+	Name         string
+	OnlyShelves  sql.NullString
+	UserAgent    sql.NullString
+	CreatedAt    time.Time
+	LastSyncAt   sql.NullTime
+	KoboDeviceID sql.NullString
 }
 
 type KoboDeviceBook struct {

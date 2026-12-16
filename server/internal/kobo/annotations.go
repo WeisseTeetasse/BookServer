@@ -1,0 +1,379 @@
+package kobo
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+)
+
+// Highlights, notes and bookmarks (feat/highlights).
+//
+// A Kobo syncs annotations with its "reading services" (the start-up
+// resource reading_services_host, normally https://readingservices.kobo.com):
+//
+//	POST  /api/v3/content/checkforchanges      [{ContentId, etag}] -> which books changed
+//	GET   /api/v3/content/<book>/annotations    {"annotations": [...], "nextPageOffsetToken"}
+//	PATCH /api/v3/content/<book>/annotations    {"updatedAnnotations": [...], "deletedAnnotationIds": [...]}
+//
+// When highlight sync is on, start-up points reading_services_host at this
+// server, and:
+//
+//   - With the store proxy on and a signed-in Kobo ("cloud" mode), every call
+//     goes on to Kobo's reading services unchanged, as before, and the
+//     server keeps a copy of what passes: uploads (PATCH) and full downloads
+//     (GET). Kobo's cloud stays what the Kobo syncs against, so the Kobo
+//     never loses a highlight because of us. Existing highlights of our
+//     books are fetched from the cloud once (backfill).
+//   - Without (no Kobo account, "local" mode), the server keeps the uploads
+//     and answers checkforchanges with "nothing changed" and downloads with
+//     401: the Kobo treats a download as the complete set for a book and
+//     deletes what is missing, so it is never sent one. Highlights only go
+//     Kobo -> server anyway.
+//
+// The Kobo may drop the path of reading_services_host and call
+// /api/v3/content/... at the server's root, without its sync token; it is
+// then known by its x-kobo-deviceid header (RootHandler).
+
+// ReadingServicesURL is Kobo's annotation service.
+const ReadingServicesURL = "https://readingservices.kobo.com"
+
+const (
+	settingHighlights      = "kobo.highlights"       // "0" turns highlight sync off
+	settingReadingServices = "kobo.reading_services" // the store's reading_services_host
+)
+
+// Annotations is what the Kobo protocol needs from the highlights service.
+type Annotations interface {
+	FromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
+	ReplaceFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
+	DeletedOnKobo(ctx context.Context, bookID int64, koboIDs []string) (int, error)
+}
+
+// RootHandler serves /api/v3/content/ for Kobos that call reading services
+// at the server root.
+func (s *Service) RootHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dev, _ := s.deviceByKoboID(r.Context(), r.Header.Get("x-kobo-deviceid"))
+		st, err := s.Settings(r.Context())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		c := &call{s: s, w: w, r: r, dev: dev, tail: r.URL.Path, base: baseURL(r, ""), proxy: st.ProxyStore}
+		c.annotations()
+	})
+}
+
+// deviceByKoboID finds the device with that Kobo device id; with only one
+// device, that one. ID 0 when unknown.
+func (s *Service) deviceByKoboID(ctx context.Context, koboID string) (Device, error) {
+	if koboID != "" {
+		d, err := scanDevice(s.Store.R.QueryRowContext(ctx, "SELECT "+deviceCols+" FROM kobo_devices d WHERE d.kobo_device_id = ?", koboID))
+		if err == nil {
+			return d, nil
+		}
+	}
+	devs, err := s.Devices(ctx)
+	if err == nil && len(devs) == 1 {
+		return devs[0], nil
+	}
+	return Device{Name: "unknown Kobo"}, err
+}
+
+// noteKoboID remembers the device's own id (from a call with its token).
+func (s *Service) noteKoboID(ctx context.Context, dev Device, r *http.Request) {
+	if id := r.Header.Get("x-kobo-deviceid"); id != "" && id != dev.KoboDeviceID {
+		_, _ = s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET kobo_device_id = ? WHERE id = ?", id, dev.ID)
+	}
+}
+
+func (s *Service) readingServicesURL(ctx context.Context) string {
+	if v, _ := s.setting(ctx, settingReadingServices); strings.HasPrefix(v, "http") && !strings.Contains(v, Prefix) {
+		return strings.TrimRight(v, "/")
+	}
+	return ReadingServicesURL
+}
+
+// cloud: annotation calls go on to Kobo's reading services.
+func (c *call) cloud() bool {
+	return c.proxy && c.r.Header.Get("Authorization") != ""
+}
+
+func (c *call) annotations() {
+	tail := c.tail
+	if i := strings.Index(tail, "/api/v3/content/"); i >= 0 {
+		tail = tail[i+len("/api/v3/content/"):]
+	}
+	parts := strings.Split(strings.Trim(tail, "/"), "/")
+	m := c.r.Method
+	switch {
+	case len(parts) == 1 && parts[0] == "checkforchanges" && m == http.MethodPost:
+		c.checkForChanges()
+	case len(parts) == 2 && parts[1] == "annotations" && m == http.MethodGet:
+		c.getAnnotations(parts[0])
+	case len(parts) == 2 && parts[1] == "annotations" && m == http.MethodPatch:
+		c.patchAnnotations(parts[0])
+	default:
+		if c.cloud() {
+			c.toReadingServices(nil)
+			return
+		}
+		http.NotFound(c.w, c.r)
+	}
+}
+
+// toReadingServices passes the call on to Kobo's reading services and
+// relays the answer; it returns the answer (nil on failure).
+func (c *call) toReadingServices(body []byte) (*http.Response, []byte) {
+	if body == nil && c.r.Body != nil {
+		body, _ = io.ReadAll(io.LimitReader(c.r.Body, 16<<20))
+	}
+	path := c.r.URL.Path
+	if i := strings.Index(path, "/api/v3/"); i >= 0 {
+		path = path[i:]
+	}
+	u := c.s.readingServicesURL(c.ctx()) + path
+	if c.r.URL.RawQuery != "" {
+		u += "?" + c.r.URL.RawQuery
+	}
+	req, err := http.NewRequestWithContext(c.ctx(), c.r.Method, u, bytes.NewReader(body))
+	if err != nil {
+		c.fail(err)
+		return nil, nil
+	}
+	copyHeaders(req.Header, c.r.Header)
+	resp, err := c.s.client().Do(req)
+	if err != nil {
+		slog.Warn("Could not reach Kobo's highlight service; the Kobo tries again on its next sync", "code", "KOB-250", "err", err)
+		http.Error(c.w, "Kobo reading services unreachable", http.StatusBadGateway)
+		return nil, nil
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err != nil {
+		http.Error(c.w, "Kobo reading services answer cut off", http.StatusBadGateway)
+		return nil, nil
+	}
+	c.relay(resp, data)
+	return resp, data
+}
+
+func copyHeaders(dst, src http.Header) {
+	for k, vs := range src {
+		if hopHeaders[http.CanonicalHeaderKey(k)] {
+			continue
+		}
+		dst[k] = vs
+	}
+}
+
+func (c *call) checkForChanges() {
+	body, _ := io.ReadAll(io.LimitReader(c.r.Body, 4<<20))
+	if c.cloud() {
+		resp, _ := c.toReadingServices(body)
+		if resp != nil && resp.StatusCode < 300 && c.s.Highlights != nil {
+			c.backfill(body)
+		}
+		return
+	}
+	// Local: nothing here is new to the Kobo (highlights only go one way).
+	c.json(http.StatusOK, []string{})
+}
+
+// contentIDs reads checkforchanges' list: [{"ContentId", "etag"}] or ids.
+func contentIDs(body []byte) []string {
+	var objs []struct {
+		ContentID string `json:"ContentId"`
+	}
+	var ids []string
+	if json.Unmarshal(body, &objs) == nil {
+		for _, o := range objs {
+			if o.ContentID != "" {
+				ids = append(ids, o.ContentID)
+			}
+		}
+		if len(ids) > 0 {
+			return ids
+		}
+	}
+	_ = json.Unmarshal(body, &ids)
+	return ids
+}
+
+// backfillBatch is how many books one checkforchanges copies from the cloud.
+const backfillBatch = 25
+
+// backfill copies the existing highlights of our books from Kobo's cloud,
+// once per book, in the background, with the Kobo's own sign-in.
+func (c *call) backfill(body []byte) {
+	var todo []bookRef
+	for _, id := range contentIDs(body) {
+		if len(todo) >= backfillBatch {
+			break
+		}
+		var bookID int64
+		err := c.s.Store.R.QueryRowContext(c.ctx(), `SELECT b.id FROM books b WHERE b.uuid = ?
+			AND NOT EXISTS (SELECT 1 FROM annotation_books ab WHERE ab.book_id = b.id)`, id).Scan(&bookID)
+		if err == nil {
+			todo = append(todo, bookRef{id, bookID})
+		}
+	}
+	if len(todo) == 0 {
+		return
+	}
+	h := http.Header{}
+	copyHeaders(h, c.r.Header)
+	h.Del("Content-Type")
+	base := c.s.readingServicesURL(c.ctx())
+	dev := c.dev
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		got := 0
+		for _, b := range todo {
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v3/content/"+b.uuid+"/annotations?limit=1000", nil)
+			if err != nil {
+				return
+			}
+			req.Header = h.Clone()
+			resp, err := c.s.client().Do(req)
+			if err != nil {
+				slog.Warn("Could not fetch existing highlights from Kobo's cloud", "code", "KOB-251", "err", err)
+				return
+			}
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				slog.Debug(fmt.Sprintf("Kobo's cloud answered %s for the highlights of a book.", resp.Status), "code", "KOB-252", "book", b.bookID)
+				if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+					return
+				}
+				continue
+			}
+			n, err := c.s.storeDownload(ctx, dev, b.bookID, data, resp.Header.Get("ETag"), false)
+			if err != nil {
+				slog.Warn("Could not keep highlights fetched from Kobo's cloud", "code", "KOB-253", "err", err)
+				continue
+			}
+			got += n
+		}
+		if got > 0 {
+			slog.Info(fmt.Sprintf("Copied %d existing highlight(s) from Kobo's cloud.", got), "code", "KOB-160", "device", dev.ID)
+		}
+	}()
+}
+
+type bookRef struct {
+	uuid   string
+	bookID int64
+}
+
+// storeDownload keeps a book's annotations from a reading-services GET
+// answer. A complete answer (no further pages) replaces the book's set.
+func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool) (int, error) {
+	var doc struct {
+		Annotations         []json.RawMessage `json:"annotations"`
+		NextPageOffsetToken *string           `json:"nextPageOffsetToken"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return 0, err
+	}
+	var n int
+	var err error
+	if partial || (doc.NextPageOffsetToken != nil && *doc.NextPageOffsetToken != "") {
+		n, err = s.Highlights.FromKobo(ctx, dev.ID, bookID, doc.Annotations)
+	} else {
+		n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, bookID, doc.Annotations)
+	}
+	if err != nil {
+		return n, err
+	}
+	_, err = s.Store.W.ExecContext(ctx, `INSERT INTO annotation_books (book_id, kobo_etag, fetched_at) VALUES (?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET kobo_etag = excluded.kobo_etag, fetched_at = excluded.fetched_at`, bookID, etag, time.Now().UTC())
+	return n, err
+}
+
+func (c *call) bookID(bookUUID string) (int64, error) {
+	var id int64
+	err := c.s.Store.R.QueryRowContext(c.ctx(), "SELECT id FROM books WHERE uuid = ?", bookUUID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
+}
+
+func (c *call) getAnnotations(bookUUID string) {
+	if !c.cloud() {
+		// Never hand a Kobo a set it could take as complete (see above).
+		http.Error(c.w, "highlights are not served to the Kobo", http.StatusUnauthorized)
+		return
+	}
+	resp, data := c.toReadingServices(nil)
+	if resp == nil || resp.StatusCode != http.StatusOK || c.s.Highlights == nil {
+		return
+	}
+	id, err := c.bookID(bookUUID)
+	if err != nil || id == 0 {
+		return
+	}
+	partial := c.r.URL.Query().Get("pageOffsetToken") != ""
+	n, err := c.s.storeDownload(context.WithoutCancel(c.ctx()), c.dev, id, data, resp.Header.Get("ETag"), partial)
+	if err != nil {
+		slog.Warn("Could not keep the highlights a Kobo downloaded", "code", "KOB-254", "book", id, "err", err)
+	} else if n > 0 {
+		slog.Info(fmt.Sprintf("Kobo %q: %d highlight change(s) copied from Kobo's cloud.", c.dev.Name, n), "code", "KOB-161", "device", c.dev.ID, "book", id)
+	}
+}
+
+func (c *call) patchAnnotations(bookUUID string) {
+	body, err := io.ReadAll(io.LimitReader(c.r.Body, 16<<20))
+	if err != nil {
+		http.Error(c.w, "bad request", http.StatusBadRequest)
+		return
+	}
+	var req struct {
+		Updated []json.RawMessage `json:"updatedAnnotations"`
+		Deleted []string          `json:"deletedAnnotationIds"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		http.Error(c.w, "bad annotations", http.StatusBadRequest)
+		return
+	}
+	if c.s.Highlights != nil {
+		id, err := c.bookID(bookUUID)
+		if err != nil {
+			c.fail(err)
+			return
+		}
+		if id > 0 {
+			ctx := context.WithoutCancel(c.ctx())
+			n, err := c.s.Highlights.FromKobo(ctx, c.dev.ID, id, req.Updated)
+			if err != nil {
+				c.fail(err)
+				return
+			}
+			d, err := c.s.Highlights.DeletedOnKobo(ctx, id, req.Deleted)
+			if err != nil {
+				c.fail(err)
+				return
+			}
+			if n+d > 0 {
+				slog.Info(fmt.Sprintf("Kobo %q sent %d new or changed highlight(s) and deleted %d.", c.dev.Name, n, d),
+					"code", "KOB-162", "device", c.dev.ID, "book", id)
+			}
+		}
+	}
+	if c.cloud() {
+		c.toReadingServices(body)
+		return
+	}
+	c.w.WriteHeader(http.StatusNoContent)
+}
