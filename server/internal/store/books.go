@@ -17,8 +17,17 @@ type BookListQuery struct {
 	AuthorID int64   // 0 = any
 	SeriesID int64   // 0 = any
 	IDs      []int64 // nil = any; only these books
-	Offset   int
-	Limit    int
+	ShelfID  int64   // 0 = any; on this manual shelf, or matching this smart shelf
+
+	MinRating       float64 // 0 = any
+	Language        string  // "" = any; "en" also matches "en-US"
+	AddedWithinDays int     // 0 = any
+	Now             time.Time // for AddedWithinDays; zero = now
+
+	Offset int
+	Limit  int
+
+	shelf *shelfScope // ShelfID, resolved by resolveShelf
 }
 
 type BookListItem struct {
@@ -73,6 +82,27 @@ func bookFilter(lq BookListQuery) (string, []any) {
 		where = append(where, "b.series_id = ?")
 		args = append(args, lq.SeriesID)
 	}
+	if lq.MinRating > 0 {
+		where = append(where, "rs.rating >= ?")
+		args = append(args, lq.MinRating)
+	}
+	if l := strings.ToLower(strings.TrimSpace(lq.Language)); l != "" {
+		where = append(where, `(lower(b.language) = ? OR lower(b.language) LIKE ? ESCAPE '\')`)
+		args = append(args, l, escapeLike(l)+"-%")
+	}
+	if lq.AddedWithinDays > 0 {
+		now := lq.Now
+		if now.IsZero() {
+			now = time.Now()
+		}
+		where = append(where, "b.added_at >= ?")
+		args = append(args, now.UTC().AddDate(0, 0, -lq.AddedWithinDays))
+	}
+	if lq.ShelfID != 0 || lq.shelf != nil {
+		w, a := lq.shelf.where()
+		where = append(where, w)
+		args = append(args, a...)
+	}
 
 	from := ` FROM books b
 		LEFT JOIN series s ON s.id = b.series_id
@@ -85,6 +115,10 @@ func bookFilter(lq BookListQuery) (string, []any) {
 
 // ListBooks returns one page of books and the total number of matches.
 func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem, int, error) {
+	lq, err := s.resolveShelf(ctx, lq)
+	if err != nil {
+		return nil, 0, err
+	}
 	from, args := bookFilter(lq)
 
 	dir := " ASC"
@@ -92,6 +126,7 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		dir = " DESC"
 	}
 	var order string
+	var oargs []any
 	switch lq.Sort {
 	case "title":
 		order = "b.sort_title COLLATE NOCASE" + dir + ", b.id" + dir
@@ -103,6 +138,13 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		order = "s.sort_name IS NULL, s.sort_name COLLATE NOCASE" + dir + ", b.series_index" + dir + ", b.id"
 	case "published":
 		order = "b.published_date IS NULL, b.published_date" + dir + ", b.id" + dir
+	case "shelf":
+		if lq.shelf != nil && lq.shelf.manual != 0 {
+			order = "(SELECT sbo.position FROM shelf_books sbo WHERE sbo.shelf_id = ? AND sbo.book_id = b.id)" + dir + ", b.id"
+			oargs = append(oargs, lq.shelf.manual)
+			break
+		}
+		order = "b.added_at" + dir + ", b.id" + dir
 	default:
 		order = "b.added_at" + dir + ", b.id" + dir
 	}
@@ -118,7 +160,7 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 	}
 	rows, err := s.R.QueryContext(ctx, `SELECT b.id, b.uuid, b.title, b.series_id, s.name, b.series_index,
 		b.cover_version, b.cover_color, b.added_at, COALESCE(rs.status, 'want'), rs.progress, rs.rating`+
-		from+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, limit, lq.Offset)...)
+		from+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(append(args, oargs...), limit, lq.Offset)...)
 	if err != nil {
 		return nil, 0, err
 	}

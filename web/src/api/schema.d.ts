@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -794,6 +794,162 @@ export interface paths {
         patch: operations["updateReadingState"];
         trace?: never;
     };
+    "/shelves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every shelf, in your order, plus the reading statuses as built-in shelves */
+        get: operations["listShelves"];
+        put?: never;
+        /**
+         * Make a shelf (manual, or smart from a filter)
+         * @description A manual shelf holds the books you put on it, in your order
+         *     (`bookIds` puts books on it straight away). A smart shelf holds every
+         *     book that matches `filter`, always up to date. New shelves go last.
+         *     Publishes a `shelves` event.
+         */
+        post: operations["createShelf"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shelves/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put the shelves in this order
+         * @description Shelves left out keep their place after the listed ones.
+         */
+        put: operations["orderShelves"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shelves/{shelfId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        get: operations["getShelf"];
+        put?: never;
+        post?: never;
+        /** Delete a shelf (its books stay in the library) */
+        delete: operations["deleteShelf"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a shelf, change its description, sort or (smart) filter
+         * @description Only the fields sent change. An empty description removes it.
+         */
+        patch: operations["updateShelf"];
+        trace?: never;
+    };
+    "/shelves/{shelfId}/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Put books on a manual shelf
+         * @description Books not yet on the shelf go at the end (or before `before`, a book
+         *     on the shelf), in the order given. Books already on it stay where
+         *     they are. Publishes a `shelves` event.
+         */
+        post: operations["addShelfBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shelves/{shelfId}/books/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Take books off a manual shelf (they stay in the library) */
+        post: operations["removeShelfBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/shelves/{shelfId}/books/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reorder books on a manual shelf
+         * @description Moves the given books (in the order given) before `before`, or to the
+         *     end without it. Books not on the shelf are ignored. This is the
+         *     shelf's own order, `sort=shelf` in `listBooks`.
+         */
+        post: operations["moveShelfBooks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/shelves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The shelves a book is on
+         * @description Manual shelves it was put on, and smart shelves it matches.
+         */
+        get: operations["getBookShelves"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kobo": {
         parameters: {
             query?: never;
@@ -1384,7 +1540,7 @@ export interface components {
             force?: boolean;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["ShelfEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -1599,6 +1755,108 @@ export interface components {
             /** @description Library-only: matching state (none, rejected, review, pending) */
             match?: string;
         };
+        /**
+         * @description `manual`: the books you put on it, in your order. `smart`: every book matching its filter.
+         * @enum {string}
+         */
+        ShelfKind: "manual" | "smart";
+        /**
+         * @description `shelf` is a manual shelf's own order.
+         * @enum {string}
+         */
+        ShelfSort: "shelf" | "added" | "title" | "author" | "series" | "published";
+        /**
+         * @description A smart shelf's rule: the same filters as `listBooks`, all of which
+         *     must match. Absent fields do not filter.
+         */
+        ShelfFilter: {
+            q?: string;
+            status?: components["schemas"]["ReadingStatus"];
+            /** Format: int64 */
+            authorId?: number;
+            /** Format: int64 */
+            seriesId?: number;
+            /**
+             * Format: int64
+             * @description On (or matching) another shelf
+             */
+            shelfId?: number;
+            /** Format: double */
+            minRating?: number;
+            language?: string;
+            addedWithinDays?: number;
+        };
+        Shelf: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            description?: string;
+            kind: components["schemas"]["ShelfKind"];
+            filter?: components["schemas"]["ShelfFilter"];
+            sort: components["schemas"]["ShelfSort"];
+            /** @enum {string} */
+            order: "asc" | "desc";
+            bookCount: number;
+            /** @description Books with status `read` */
+            readCount: number;
+            /** @description Up to 6 covers, in the shelf's sort */
+            covers: components["schemas"]["CoverRef"][];
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+        };
+        /** @description A reading status shown as a built-in shelf (not editable). */
+        StatusShelf: {
+            status: components["schemas"]["ReadingStatus"];
+            bookCount: number;
+            /** @description Up to 6 covers, newest first */
+            covers: components["schemas"]["CoverRef"][];
+        };
+        ShelfList: {
+            items: components["schemas"]["Shelf"][];
+            /** @description want, reading, read, dnf, in that order */
+            statuses: components["schemas"]["StatusShelf"][];
+        };
+        ShelfRef: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            kind: components["schemas"]["ShelfKind"];
+        };
+        ShelfCreate: {
+            name: string;
+            description?: string;
+            kind?: components["schemas"]["ShelfKind"];
+            filter?: components["schemas"]["ShelfFilter"];
+            sort?: components["schemas"]["ShelfSort"];
+            /** @enum {string} */
+            order?: "asc" | "desc";
+            /** @description Manual shelves only; books to put on it */
+            bookIds?: number[];
+        };
+        ShelfUpdate: {
+            name?: string;
+            description?: string;
+            filter?: components["schemas"]["ShelfFilter"];
+            sort?: components["schemas"]["ShelfSort"];
+            /** @enum {string} */
+            order?: "asc" | "desc";
+        };
+        ShelfBooksChange: {
+            bookIds: number[];
+            /**
+             * Format: int64
+             * @description A book on the shelf; absent = the end
+             */
+            before?: number;
+        };
+        /** @description event: shelves. Shelves were created, changed, reordered or deleted, or books put on or taken off; refetch shelves and shelf book lists. */
+        ShelfEvent: {
+            /** @enum {string} */
+            action: "created" | "updated" | "deleted" | "books" | "order";
+            shelfIds: number[];
+        };
     };
     responses: {
         /** @description Not found */
@@ -1633,6 +1891,7 @@ export interface components {
         KoboDeviceId: number;
         JobId: number;
         BookId: number;
+        ShelfId: number;
     };
     requestBodies: never;
     headers: never;
@@ -1784,11 +2043,20 @@ export interface operations {
             query?: {
                 /** @description Free-text search over title, author and series */
                 q?: string;
-                sort?: "added" | "title" | "author" | "series" | "published";
+                /** @description `shelf` is a manual shelf's own order (with `shelfId`); otherwise like `added`. */
+                sort?: "added" | "title" | "author" | "series" | "published" | "shelf";
                 order?: "asc" | "desc";
                 status?: components["schemas"]["ReadingStatus"];
                 authorId?: number;
                 seriesId?: number;
+                /** @description Books on this shelf (manual) or matching it (smart) */
+                shelfId?: number;
+                /** @description Books you rated at least this */
+                minRating?: number;
+                /** @description Language code as stored on the book (e.g. `en`, `de`) */
+                language?: string;
+                /** @description Books added in the last N days */
+                addedWithinDays?: number;
                 offset?: number;
                 limit?: number;
             };
@@ -2596,6 +2864,14 @@ export interface operations {
                 q?: string;
                 authorId?: number;
                 seriesId?: number;
+                /** @description Books on this shelf (manual) or matching it (smart) */
+                shelfId?: number;
+                /** @description Books you rated at least this */
+                minRating?: number;
+                /** @description Language code as stored on the book (e.g. `en`, `de`) */
+                language?: string;
+                /** @description Books added in the last N days */
+                addedWithinDays?: number;
             };
             header?: never;
             path?: never;
@@ -2738,6 +3014,258 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfList"];
+                };
+            };
+        };
+    };
+    createShelf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfCreate"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    orderShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    shelfIds: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description The shelves in their new order */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShelfList"];
+                };
+            };
+        };
+    };
+    getShelf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteShelf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateShelf: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfUpdate"];
+            };
+        };
+        responses: {
+            /** @description The shelf after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addShelfBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfBooksChange"];
+            };
+        };
+        responses: {
+            /** @description The shelf after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeShelfBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfBooksChange"];
+            };
+        };
+        responses: {
+            /** @description The shelf after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    moveShelfBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                shelfId: components["parameters"]["ShelfId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShelfBooksChange"];
+            };
+        };
+        responses: {
+            /** @description The shelf after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shelf"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getBookShelves: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["ShelfRef"][];
+                    };
+                };
+            };
             404: components["responses"]["NotFound"];
         };
     };

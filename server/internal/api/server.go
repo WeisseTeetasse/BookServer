@@ -152,10 +152,10 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	}
 	if p.Sort != nil {
 		q.Sort = string(*p.Sort)
-		q.Desc = q.Sort == "added" // newest first by default, A-Z otherwise
+		q.Desc = q.Sort == "added" // newest first by default, A-Z (or the shelf's order) otherwise
 	}
 	if p.Order != nil {
-		q.Desc = *p.Order == Desc
+		q.Desc = *p.Order == ListBooksParamsOrderDesc
 	}
 	if p.Status != nil {
 		q.Status = string(*p.Status)
@@ -166,6 +166,7 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	if p.SeriesId != nil {
 		q.SeriesID = *p.SeriesId
 	}
+	bookFilterParams(&q, p.ShelfId, p.MinRating, p.Language, p.AddedWithinDays)
 	if p.Offset != nil {
 		q.Offset = *p.Offset
 	}
