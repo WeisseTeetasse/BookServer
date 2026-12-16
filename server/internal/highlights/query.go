@@ -36,14 +36,14 @@ type Highlight struct {
 
 // Query selects highlights.
 type Query struct {
-	BookID   int64
-	Search   string
-	Kinds    []string // default: highlight, note
-	Starred  bool
-	Trash    bool   // only deleted ones still in the trash
-	Sort     string // newest (default) | oldest | book (book, then position)
-	Limit    int
-	Offset   int
+	BookID  int64
+	Search  string
+	Kinds   []string // default: highlight, note
+	Starred bool
+	Trash   bool   // only deleted ones still in the trash
+	Sort    string // newest (default) | oldest | book (book, then position)
+	Limit   int
+	Offset  int
 }
 
 const cols = `a.id, a.book_id, b.title, b.cover_version, COALESCE(b.cover_color, ''), a.kind, a.text, a.note, a.color,

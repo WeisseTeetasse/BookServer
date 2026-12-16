@@ -3038,7 +3038,7 @@ components:
       type: object
       required: [id, label]
       properties:
-        id: { type: string, description: "server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, search, logs" }
+        id: { type: string, description: "server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, highlights, search, logs" }
         label: { type: string }
     LogEntry:
       type: object

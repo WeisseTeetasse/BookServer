@@ -92,6 +92,11 @@ const Help = `Commands (book numbers are the # on the screen):
   finish <#>           mark a book finished
   unread <#>           mark a book unread (back to 0%)
   remove <#>           remove a book from the device
+  highlight <#> [words]       highlight a sentence (with those words, or a random one)
+  note <#> <your note>        highlight a random sentence and add a note
+  bookmark <#>                bookmark a place in the book
+  unhighlight <id>            delete a highlight, note or bookmark (start of its id)
+  highlights [#]              list highlights (of one book)
   home | library [page] | next | prev | collections | collection <#> | book <#>
                        change what the screen shows
   auto <minutes>|off   sync by itself every few minutes
@@ -174,6 +179,78 @@ func (s *Sim) Exec(line, from string) ([]string, error) {
 		}
 		s.notify()
 		return nil, nil
+	case "highlight", "hl", "note", "bookmark", "dogear":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		kind, find, note := "highlight", strings.Join(args[1:], " "), ""
+		switch cmd {
+		case "note":
+			if find == "" {
+				return nil, errors.New("note needs a book number and your note, e.g. note 3 so true")
+			}
+			note, find = find, ""
+		case "bookmark", "dogear":
+			kind, find = "dogear", ""
+		}
+		b, a, err := s.Dev.Annotate(n, kind, find, note)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case kind == "dogear":
+			s.Log.Goodf("Bookmarked %q (%s). It goes to BookServer on the next sync.", b.Title, short(a.ID))
+		default:
+			s.Log.Goodf("Highlighted in %q (%s): %s. It goes to BookServer on the next sync.", b.Title, short(a.ID), clip(a.Text, 80))
+		}
+		s.notify()
+		return nil, nil
+	case "unhighlight", "unhl":
+		if len(args) == 0 {
+			return nil, errors.New("unhighlight needs the start of an id (see highlights)")
+		}
+		a, err := s.Dev.Unannotate(args[0])
+		if err != nil {
+			return nil, err
+		}
+		s.Log.Goodf("Deleted %s %s. BookServer hears on the next sync.", a.Type, short(a.ID))
+		s.notify()
+		return nil, nil
+	case "highlights", "notes", "annotations":
+		st := s.Dev.Snapshot()
+		uuid := ""
+		if len(args) > 0 {
+			n, err := num(0)
+			if err != nil {
+				return nil, err
+			}
+			b := st.ByN(n)
+			if b == nil {
+				return nil, fmt.Errorf("there is no book %d", n)
+			}
+			uuid = b.UUID
+		}
+		list := st.AnnotationsOf(uuid)
+		if len(list) == 0 {
+			return []string{"No highlights yet."}, nil
+		}
+		var out []string
+		for _, a := range list {
+			title := ""
+			if b := st.Books[a.Book]; b != nil {
+				title = fmt.Sprintf("#%d ", b.N)
+			}
+			line := fmt.Sprintf("%s %s%-9s %s", short(a.ID), title, a.Type, clip(a.Text, 70))
+			if a.Note != "" {
+				line += "  — " + clip(a.Note, 40)
+			}
+			if a.Dirty {
+				line += "  (not synced)"
+			}
+			out = append(out, line)
+		}
+		return out, nil
 	case "home":
 		s.setView(View{Screen: "home", Page: 1})
 		return nil, nil
@@ -278,7 +355,10 @@ func (s *Sim) sync() ([]string, error) {
 	if res.Downloads > 0 || res.Failed > 0 {
 		msg += fmt.Sprintf(" Downloaded %d, failed %d.", res.Downloads, res.Failed)
 	}
-	if res.Failed > 0 {
+	if h := res.Highlights; h.Sent+h.Deleted > 0 {
+		msg += fmt.Sprintf(" Highlights sent: %d, deleted: %d.", h.Sent, h.Deleted)
+	}
+	if res.Failed > 0 || res.Highlights.Lost > 0 {
 		s.Log.Warnf("%s", msg)
 	} else {
 		s.Log.Goodf("%s", msg)
@@ -324,4 +404,12 @@ func (s *Sim) setAuto(every time.Duration) {
 			}
 		}
 	}()
+}
+
+func clip(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
 }

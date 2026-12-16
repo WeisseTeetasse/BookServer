@@ -38,7 +38,7 @@ func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject
 		return nil, err
 	}
 	out := KoboStatus{
-		Settings:   KoboSettings{ProxyStore: st.ProxyStore},
+		Settings:   KoboSettings{ProxyStore: st.ProxyStore, Highlights: &st.Highlights},
 		Devices:    make([]KoboDevice, len(devs)),
 		SetupSteps: kobo.SetupSteps(),
 	}
@@ -61,8 +61,19 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 	if req.Body == nil {
 		return nil, errors.New("missing body")
 	}
-	if err := s.Kobo.SetSettings(ctx, kobo.Settings{ProxyStore: req.Body.ProxyStore}); err != nil {
+	cur, err := s.Kobo.Settings(ctx)
+	if err != nil {
 		return nil, err
+	}
+	next := kobo.Settings{ProxyStore: req.Body.ProxyStore, Highlights: cur.Highlights}
+	if req.Body.Highlights != nil {
+		next.Highlights = *req.Body.Highlights
+	}
+	if err := s.Kobo.SetSettings(ctx, next); err != nil {
+		return nil, err
+	}
+	if next.Highlights != cur.Highlights {
+		slog.Info(fmt.Sprintf("You turned Kobo highlight sync %s.", map[bool]string{true: "on", false: "off"}[next.Highlights]), "code", "KOB-007")
 	}
 	if req.Body.ProxyStore {
 		slog.Info("You turned on passing Kobo store requests through BookServer.", "code", "KOB-001")
@@ -70,7 +81,7 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 		slog.Info("You turned off passing Kobo store requests through BookServer.", "code", "KOB-002")
 	}
 	s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("settings")})
-	return SetKoboSettings200JSONResponse(*req.Body), nil
+	return SetKoboSettings200JSONResponse(KoboSettings{ProxyStore: next.ProxyStore, Highlights: &next.Highlights}), nil
 }
 
 func (s *Server) CreateKoboDevice(ctx context.Context, req CreateKoboDeviceRequestObject) (CreateKoboDeviceResponseObject, error) {

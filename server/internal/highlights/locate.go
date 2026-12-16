@@ -28,12 +28,12 @@ import (
 
 // bookIndex is what locating needs from one book file.
 type bookIndex struct {
-	files  []string         // spine documents, zip paths
-	start  map[string]int   // text offset where each spine file starts
-	length map[string]int   // text length of each spine file
-	ids    map[string]int   // "file#id" -> text offset in the whole book
-	total  int              // text length of the book
-	pages  []pageMark       // printed page breaks, in book order
+	files  []string       // spine documents, zip paths
+	start  map[string]int // text offset where each spine file starts
+	length map[string]int // text length of each spine file
+	ids    map[string]int // "file#id" -> text offset in the whole book
+	total  int            // text length of the book
+	pages  []pageMark     // printed page breaks, in book order
 }
 
 type pageMark struct {
@@ -174,10 +174,12 @@ func indexBook(name string) (*bookIndex, error) {
 			Properties string `xml:"properties,attr"`
 			MediaType  string `xml:"media-type,attr"`
 		} `xml:"manifest>item"`
-		Toc   string `xml:"spine>toc,attr"`
-		Spine []struct {
-			IDRef string `xml:"idref,attr"`
-		} `xml:"spine>itemref"`
+		Spine struct {
+			Toc   string `xml:"toc,attr"`
+			Items []struct {
+				IDRef string `xml:"idref,attr"`
+			} `xml:"itemref"`
+		} `xml:"spine"`
 	}
 	if err := xml.Unmarshal(opfData, &pkg); err != nil {
 		return nil, err
@@ -205,12 +207,12 @@ func indexBook(name string) (*bookIndex, error) {
 			ncxDoc = p
 		}
 	}
-	if pkg.Toc != "" && byID[pkg.Toc] != "" {
-		ncxDoc = byID[pkg.Toc]
+	if pkg.Spine.Toc != "" && byID[pkg.Spine.Toc] != "" {
+		ncxDoc = byID[pkg.Spine.Toc]
 	}
 	ix := &bookIndex{start: map[string]int{}, length: map[string]int{}, ids: map[string]int{}}
 	seen := map[string]bool{}
-	for _, ref := range pkg.Spine {
+	for _, ref := range pkg.Spine.Items {
 		p := byID[ref.IDRef]
 		if p == "" || seen[p] {
 			continue

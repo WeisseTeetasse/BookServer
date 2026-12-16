@@ -266,7 +266,7 @@ func (c *call) backfill(body []byte) {
 			got += n
 		}
 		if got > 0 {
-			slog.Info(fmt.Sprintf("Copied %d existing highlight(s) from Kobo's cloud.", got), "code", "KOB-150", "device", dev.ID)
+			slog.Info(fmt.Sprintf("Copied %d existing highlight(s) from Kobo's cloud.", got), "code", "KOB-160", "device", dev.ID)
 		}
 	}()
 }
@@ -329,7 +329,7 @@ func (c *call) getAnnotations(bookUUID string) {
 	if err != nil {
 		slog.Warn("Could not keep the highlights a Kobo downloaded", "code", "KOB-254", "book", id, "err", err)
 	} else if n > 0 {
-		slog.Info(fmt.Sprintf("Kobo %q: %d highlight change(s) copied from Kobo's cloud.", c.dev.Name, n), "code", "KOB-151", "device", c.dev.ID, "book", id)
+		slog.Info(fmt.Sprintf("Kobo %q: %d highlight change(s) copied from Kobo's cloud.", c.dev.Name, n), "code", "KOB-161", "device", c.dev.ID, "book", id)
 	}
 }
 
@@ -367,7 +367,7 @@ func (c *call) patchAnnotations(bookUUID string) {
 			}
 			if n+d > 0 {
 				slog.Info(fmt.Sprintf("Kobo %q sent %d new or changed highlight(s) and deleted %d.", c.dev.Name, n, d),
-					"code", "KOB-152", "device", c.dev.ID, "book", id)
+					"code", "KOB-162", "device", c.dev.ID, "book", id)
 			}
 		}
 	}

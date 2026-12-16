@@ -68,13 +68,13 @@ func baseURL(r *http.Request, path string) string {
 }
 
 type call struct {
-	s     *Service
-	w     http.ResponseWriter
-	r     *http.Request
-	dev   Device
-	tail  string // path after the token, with leading "/"
-	base  string // http://host:port/kobo/<token>
-	proxy bool
+	s          *Service
+	w          http.ResponseWriter
+	r          *http.Request
+	dev        Device
+	tail       string // path after the token, with leading "/"
+	base       string // http://host:port/kobo/<token>
+	proxy      bool
 	highlights bool // highlight sync on
 }
 

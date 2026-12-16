@@ -400,11 +400,14 @@ func (s *Service) changed(bookID int64) {
 
 // Wake asks the Hardcover loop to look for quotes to send.
 func (s *Service) Wake() {
-	if s.wake == nil {
+	s.mu.Lock()
+	w := s.wake
+	s.mu.Unlock()
+	if w == nil {
 		return
 	}
 	select {
-	case s.wake <- struct{}{}:
+	case w <- struct{}{}:
 	default:
 	}
 }
