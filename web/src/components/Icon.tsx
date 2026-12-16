@@ -98,6 +98,9 @@ const P = {
       <path d="M16 16l4.5 4.5" />
     </>
   ),
+  quote: <path d="M5 11h4v4.5c0 2.2-1.3 3.6-3.6 4M5 11c0-3 1.2-5 4-6M14 11h4v4.5c0 2.2-1.3 3.6-3.6 4M14 11c0-3 1.2-5 4-6" />,
+  bookmark: <path d="M7 3.5h10v17l-5-4-5 4z" />,
+  restore: <path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" />,
   external: <path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />,
 } as const;
 

@@ -2,6 +2,7 @@
 // colour, everything about it on the right. Reading status and rating change
 // in place (optimistic; the server confirms). Progress is shown only: it comes
 // from the Kobo.
+import { BookHighlights } from "../highlights/BookHighlights";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import type { Book } from "../api/client";
@@ -88,6 +89,7 @@ export function BookPage() {
           </div>
         )}
 
+        <BookHighlights bookId={b.id} />
         <BookTextSearch bookId={b.id} />
 
         {b.series && <Strip title={`More in ${b.series.name}`} filter={{ seriesId: b.series.id, sort: "series", order: "asc" }} self={b.id} />}

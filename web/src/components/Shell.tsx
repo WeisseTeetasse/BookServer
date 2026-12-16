@@ -39,6 +39,10 @@ export function Shell() {
             <Icon name="books" size={16} stroke={2.1} />
             <span>Library</span>
           </NavLink>
+          <NavLink to="/highlights">
+            <Icon name="quote" size={16} stroke={2.1} />
+            <span>Highlights</span>
+          </NavLink>
           <ReviewNavLink />
           <NavLink to="/kobo">
             <Icon name="ereader" size={16} stroke={2.1} />
