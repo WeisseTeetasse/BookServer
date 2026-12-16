@@ -3,10 +3,11 @@
 #   /opt/bookserver/bin/bookserver   the binary
 #   /opt/bookserver/data/            all data and settings (never touched by deploys)
 #   bookserver.service               systemd unit, runs as user "bookserver", port 8200
-# Usage: scripts/deploy.sh [host]   (default root@bookhost)
+# Usage: scripts/deploy.sh [host]
+#   host defaults to $BOOKSERVER_DEPLOY_HOST (set it in your local env file), else root@bookhost
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
-HOST="${1:-root@bookhost}"
+HOST="${1:-${BOOKSERVER_DEPLOY_HOST:-root@bookhost}}"
 
 "$REPO/scripts/build.sh"
 
