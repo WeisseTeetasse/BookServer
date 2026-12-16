@@ -111,7 +111,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 		case <-closing.Done():
 			return
 		case <-ping.C:
-			fmt.Fprint(w, ": ping\n\n")
+			fmt.Fprint(w, "event: ping\ndata: {}\n\n") // a real event, so clients can watch for it
 		case ev, ok := <-ch:
 			if !ok {
 				return // fell behind; the client reconnects and catches up

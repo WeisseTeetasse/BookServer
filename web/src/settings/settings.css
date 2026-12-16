@@ -21,15 +21,15 @@
 
 .rules { display: grid; }
 .rule {
-  display: grid; grid-template-columns: minmax(180px, 1fr) auto; gap: 8px 20px; align-items: center;
+  display: grid; grid-template-columns: minmax(140px, 1fr) max-content; gap: 8px 20px; align-items: center;
   padding: 12px 0; border-top: 1px solid var(--line);
 }
 .rule:first-child { border-top: 0; }
 .rule-label { font-weight: 600; }
 .rule-ctl { display: flex; align-items: center; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
-@media (max-width: 760px) { .rule { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .rule { grid-template-columns: 1fr; } .seg { flex-wrap: wrap; } }
 
-.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.seg { display: inline-flex; flex-wrap: nowrap; gap: 2px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .seg button {
   font: inherit; font-size: 13px; font-weight: 600; color: var(--ink-2); cursor: pointer;
   border: 0; background: none; border-radius: 9px; padding: 6px 12px; white-space: nowrap;

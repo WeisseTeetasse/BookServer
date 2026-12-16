@@ -35,12 +35,14 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `ping`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
          *     away too long), it sends `resync`, and the client should refetch
-         *     whatever it shows. A comment line is sent every 20 s as keep-alive.
+         *     whatever it shows. A `ping` event (no `id`, data `{}`) is sent every
+         *     20 s as keep-alive, so clients can tell a silently dropped stream
+         *     (Safari after tab sleep) from a quiet one.
          */
         get: operations["streamEvents"];
         put?: never;

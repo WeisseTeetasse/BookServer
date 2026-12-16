@@ -20,11 +20,36 @@ export function startEventStream(qc: QueryClient): () => void {
   let es: EventSource | null = null;
   let retry: number | undefined;
   let closed = false;
+  // Safari drops the stream without any error when a tab sleeps, the Mac
+  // sleeps or a page comes back from the back/forward cache. The server sends
+  // a `ping` every 20 s, so a stream silent for longer than STALE_MS is dead.
+  const STALE_MS = 50_000;
+  let lastSeen = Date.now();
+  let lastId = 0;
+  const seen = (e: Event) => {
+    lastSeen = Date.now();
+    const id = Number((e as MessageEvent).lastEventId);
+    if (id > lastId) lastId = id;
+  };
 
-  const parse = <T,>(e: MessageEvent): T => JSON.parse(e.data) as T;
+  const parse = <T,>(e: MessageEvent): T => {
+    seen(e);
+    return JSON.parse(e.data) as T;
+  };
+
+  /** Drops the current stream and opens a new one that picks up after lastId. */
+  const reopen = () => {
+    if (closed) return;
+    window.clearTimeout(retry);
+    es?.close();
+    conn.set({ link: "connecting" });
+    open();
+  };
 
   const open = () => {
-    es = new EventSource(`${API_ORIGIN}/api/events`);
+    lastSeen = Date.now();
+    es = new EventSource(`${API_ORIGIN}/api/events${lastId ? `?lastEventId=${lastId}` : ""}`);
+    es.addEventListener("ping", seen);
     es.addEventListener("hello", (e) => {
       const h = parse<HelloEvent>(e as MessageEvent);
       const wasOffline = useConnection.getState().link !== "live";
@@ -66,9 +91,27 @@ export function startEventStream(qc: QueryClient): () => void {
   };
   open();
 
+  // A stream is checked when the page wakes up and on a slow timer; timers
+  // in background tabs are throttled, the wake-up events catch that case.
+  const check = () => {
+    if (closed || document.visibilityState === "hidden") return;
+    if (es?.readyState === EventSource.CLOSED || Date.now() - lastSeen > STALE_MS) reopen();
+  };
+  const onPageShow = (e: PageTransitionEvent) => (e.persisted ? reopen() : check());
+  const watchdog = window.setInterval(check, 15_000);
+  document.addEventListener("visibilitychange", check);
+  window.addEventListener("pageshow", onPageShow);
+  window.addEventListener("online", reopen);
+  window.addEventListener("focus", check);
+
   return () => {
     closed = true;
     window.clearTimeout(retry);
+    window.clearInterval(watchdog);
+    document.removeEventListener("visibilitychange", check);
+    window.removeEventListener("pageshow", onPageShow);
+    window.removeEventListener("online", reopen);
+    window.removeEventListener("focus", check);
     es?.close();
   };
 }

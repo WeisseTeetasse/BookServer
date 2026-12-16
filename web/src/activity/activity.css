@@ -38,7 +38,7 @@
 .log-day-head {
   position: sticky; top: 0; z-index: 1;
   font: 600 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3);
-  padding: 14px 22px 6px; background: color-mix(in srgb, var(--card) 92%, transparent); backdrop-filter: blur(6px);
+  padding: 14px 22px 6px; background: color-mix(in srgb, var(--card) 92%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
 }
 .log-row { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
 .log-day-head + .log-row { border-top: 0; }

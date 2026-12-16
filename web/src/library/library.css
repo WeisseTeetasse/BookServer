@@ -83,7 +83,7 @@
 /* ---- virtualized grid ---- */
 .grid-v { position: relative; width: 100%; transition: opacity .2s; }
 .grid-v.stale, .groups.stale { opacity: .6; }
-.grid-row { position: absolute; top: 0; left: 0; width: 100%; display: grid; align-items: start; }
+.grid-row { position: absolute; top: 0; left: 0; width: 100%; display: grid; align-items: start; contain: layout style; }
 .tile { display: block; min-width: 0; text-decoration: none; color: inherit; outline: none; }
 .tile-cv { position: relative; display: block; transition: transform .2s cubic-bezier(.2, .8, .2, 1); }
 .tile:hover .tile-cv, .tile:focus-visible .tile-cv { transform: translateY(-4px); }
@@ -98,10 +98,10 @@
 @keyframes lib-pulse { 50% { opacity: .55; } }
 .flag {
   position: absolute; top: 7px; right: 7px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;
-  border-radius: 99px; background: #fffdf8e8; color: var(--l-ink2); font-size: 11px; font-weight: 700; backdrop-filter: blur(6px);
+  border-radius: 99px; background: #fffdf8f2; color: var(--l-ink2); font-size: 11px; font-weight: 700;
 }
 .flag.ok { width: 22px; height: 22px; padding: 0; justify-content: center; background: var(--ok, #4f7a5f); color: #fff; }
-.pg { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 4px; border-radius: 99px; background: #fffdf899; overflow: hidden; backdrop-filter: blur(4px); }
+.pg { position: absolute; left: 8px; right: 8px; bottom: 8px; height: 4px; border-radius: 99px; background: #fffdf8cc; overflow: hidden; }
 .pg i { display: block; height: 100%; background: var(--l-acc); transform-origin: left; }
 
 /* ---- author and series tiles ---- */
@@ -190,7 +190,7 @@
 .bk-row { display: grid; grid-auto-flow: column; grid-auto-columns: 112px; gap: 18px; overflow-x: auto; padding: 6px 2px 12px; scrollbar-width: thin; }
 
 /* ---- drag and drop, upload cards ---- */
-.dropzone { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: #2a21178a; backdrop-filter: blur(5px); animation: lib-fade .15s ease; pointer-events: none; }
+.dropzone { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: #2a21178a; -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); animation: lib-fade .15s ease; pointer-events: none; }
 .dropzone-card {
   display: grid; justify-items: center; gap: 8px; width: min(560px, 100%); padding: 56px 32px; border-radius: 28px; text-align: center;
   background: var(--l-card, #fffdf9); border: 2px dashed var(--acc, var(--accent, #2f4a3a)); color: var(--ink, #2b2a26);

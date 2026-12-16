@@ -5,7 +5,7 @@
 .otd .strip-item:hover .otd-c .bc { transform: translateY(-3px); }
 .otd-tag {
   position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: 8px; font: 600 11px var(--sans);
-  color: #fff; background: #2b2a26cc; backdrop-filter: blur(4px);
+  color: #fff; background: #2b2a26cc; -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
 }
 .otd-tag.otd-finished { background: color-mix(in srgb, var(--ok) 88%, transparent); }
 @container (max-height: 230px) { .otd-c { height: 100%; } }
