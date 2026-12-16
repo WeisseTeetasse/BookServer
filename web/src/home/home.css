@@ -117,6 +117,13 @@
   cursor: grab; user-select: none; -webkit-user-select: none; touch-action: none;
 }
 .board.arranging .w-body { pointer-events: none; }
+/* a widget kept below the grid (WidgetDef.place = "bottom"): full width, grows with its content */
+.w-bottom { margin-top: var(--gap); min-height: calc(var(--rowh) * var(--h) + var(--gap) * (var(--h) - 1)); }
+.w-bottom > .w-body { position: relative; inset: auto; overflow: visible; container-type: inline-size; min-height: inherit; }
+.w-bottom.arranging { outline: 2px dashed color-mix(in srgb, var(--home-acc) 50%, transparent); outline-offset: 3px; }
+.w-bottom.arranging .w-tools { display: flex; }
+.w-bottom.arranging .w-body { pointer-events: none; }
+.w-bottom .w-grip { display: none; }
 .w-sizing { outline-style: solid !important; z-index: 5; }
 .w-hole { opacity: .3; }
 .w-hole .w-tools, .w-hole .w-resize { visibility: hidden; }

@@ -1,0 +1,16 @@
+/* ---------- Up next ---------- */
+.un .strip-item { position: relative; }
+.un-c { position: relative; display: block; height: calc(100% - 44px); flex: none; }
+.un-c .bc { height: 100%; width: auto; transition: transform .15s; }
+.un .strip-item:hover .un-c .bc { transform: translateY(-3px); }
+.un-n {
+  position: absolute; left: -6px; top: -6px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
+  display: grid; place-items: center; font: 700 12.5px var(--sans); color: #fff; background: var(--home-acc);
+  box-shadow: 0 2px 6px #0003;
+}
+.un .strip-item.un-away .bc { filter: saturate(.75); }
+.un .strip-item.un-away .strip-cap small::after { content: " · on Hardcover"; color: var(--ink-3); }
+.un-own { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+@container (max-height: 230px) { .un-c { height: 100%; } }
+@container (max-width: 420px) { .un-own { display: none; } }
+.strip.un { padding: 8px 2px 0 8px; }

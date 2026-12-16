@@ -7,14 +7,34 @@ import shelf from "./shelf/Shelf";
 import activity from "./activity/Activity";
 import glance from "./glance/AtAGlance";
 import review from "./review/ReviewQueue";
+import nowreading from "./nowreading/NowReading";
+import upnext from "./upnext/UpNext";
+import uploads from "./uploads/Uploads";
+import stats from "./stats/Stats";
+import goals from "./goals/Goals";
+import streak from "./streak/Streak";
+import rediscover from "./rediscover/Rediscover";
+import onthisday from "./onthisday/OnThisDay";
+import year from "./year/YearInCovers";
+import library from "./library/LibraryWidget";
 
 /** Order here is the order in the widget tray. */
 export const widgetList: WidgetDef[] = [
+  nowreading,
+  upnext,
   recent,
+  stats,
+  goals,
+  streak,
+  review,
+  uploads,
+  rediscover,
+  onthisday,
+  year,
+  library,
   shelf,
   activity,
   glance,
-  review,
 ];
 
 export const widgetDefs: Record<string, WidgetDef> = Object.fromEntries(widgetList.map((d) => [d.type, d]));

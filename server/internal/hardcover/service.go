@@ -551,6 +551,13 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	// Two-way sync: compare the books whose Hardcover entry changed.
 	progress(0.97, "Comparing with the library")
 	s.syncAfterRefresh(ctx, full, changedHC)
+	// Reading history and goals for the home widgets (feat/widget-home).
+	if err := s.refreshJournalAndGoals(ctx, me.ID); err != nil {
+		if ctx.Err() != nil {
+			return res, ctx.Err()
+		}
+		slog.Warn("hardcover: reading journal and goals", "err", err)
+	}
 
 	t := now()
 	s.updateState(ctx, func(st *syncState) {
@@ -583,8 +590,10 @@ func (s *Service) switchUser(ctx context.Context, me User) error {
 			if err := q.DeleteAllHCLists(ctx); err != nil {
 				return err
 			}
-			_, err := tx.ExecContext(ctx, `DELETE FROM hc_user_books`)
-			return err
+			if _, err := tx.ExecContext(ctx, `DELETE FROM hc_user_books`); err != nil {
+				return err
+			}
+			return s.dropJournal(ctx, tx)
 		})
 		if err != nil {
 			return err

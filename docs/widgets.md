@@ -14,7 +14,9 @@ resize it, Esc leaves arranging.
 | `web/src/widgets/registry.ts` | the list of widgets; one import and one entry per widget |
 | `web/src/widgets/types.ts` | `WidgetDef` and `WidgetProps`, the contract with the board |
 | `web/src/widgets/shared.tsx` | header, cover, cover strip, empty and loading states, `bookHref` |
-| `web/src/widgets/<name>/` | one folder per widget |
+| `web/src/widgets/<name>/` | one folder per widget (component, CSS, definition) |
+| `web/src/api/home.ts` | hooks for widget data (`/home/*`, Hardcover lists and goals) |
+| `server/internal/home` | what the widgets show: current reads, picks, stats, streak, goals |
 | `web/src/home/Board.tsx` | grid, drag, resize, tray, FLIP animation |
 | `web/src/home/layout.ts` | layout model, defaults, load and save |
 | `web/src/home/Vista.tsx` | landscape and current book |
@@ -39,7 +41,7 @@ keeps its own layout under its own key. The value is:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "items": [
     { "id": "wmxox9qkj3qor", "type": "recent", "w": 8, "h": 4, "opts": {} },
     { "id": "wmxox9qkjeojl", "type": "shelf", "w": 6, "h": 3, "opts": { "status": "want" } }
@@ -58,54 +60,158 @@ keeps its own layout under its own key. The value is:
   tab replaces the layout unless there are unsaved local changes. A copy in
   localStorage paints the board before the server answers.
 
+## The widgets
+
+Chosen by the owner on 2026-12-16. `type` is stored in layouts: never rename.
+
+| type | Name | Data (API) | Settings |
+|------|------|------------|----------|
+| `nowreading` | Now reading | `GET /home/reading` | – |
+| `upnext` | Up next | `GET /hardcover/lists`, `GET /hardcover/lists/{id}` (entries carry `libraryBook` when the book is in the library) | which Hardcover list (automatic: a list called "Up next", else the first own list) |
+| `recent` | Recently added | `GET /books?sort=added` | – |
+| `stats` | Stats | `GET /home/stats` | which figures: pages per day, books per month, this year, pace against goal, reading time, average rating |
+| `goals` | Reading goal | `GET /hardcover/goals` | – |
+| `streak` | Reading streak | `GET /home/streak?weeks=53` | – |
+| `review` | Review queue | `GET /review` | – |
+| `uploads` | Uploads | jobs (`import`, `kepubify`) + uploads still sending; "Add books" uses `POST /uploads` | – |
+| `rediscover` | Rediscover | `GET /home/rediscover?count&offset` | one, three or five books |
+| `onthisday` | This day last year | `GET /home/on-this-day?yearsAgo` | 1, 2, 3, 5 or 10 years back |
+| `year` | Year in covers | `GET /home/finished?year` | this year or last year |
+| `library` | Library | `GET /books` (the `/library` cover grid) | sort and status, set from its own bar |
+| `shelf`, `activity`, `glance` | Shelf, Activity, At a glance | from Phase 1 | in the tray, not on the default board |
+
+The default board (`DEFAULT_LAYOUT` in `web/src/home/layout.ts`) holds the
+chosen set with the library last. Layouts are `version: 2`; a stored
+`version: 1` layout (from before the set was chosen) is replaced by the new
+default once.
+
+## Settings per widget
+
+Each widget on the board is an instance with its own `opts`, saved on the
+server as part of the layout (`web.home.layout`), so every browser shows the
+same. The gear opens the settings popover (`web/src/home/SettingsPopover.tsx`):
+
+- `choices` in the definition: simple selects, drawn by the board.
+- `Settings`: a component of the widget's own (e.g. the Hardcover list
+  picker in `upnext/UpNext.tsx`, the figure checkboxes in `stats/Stats.tsx`).
+  It gets `opts` and `setOpts`; it may read the API through hooks.
+- A widget can also change its own options (`setOpts` in its props), as the
+  library's sort and status chips do.
+
+`multi: true` widgets can be on the board several times with different
+settings (two Up next widgets for two lists, Stats with different figures).
+
+## Live refresh
+
+Widgets never poll. Their queries use keys the event stream already
+refreshes (`web/src/api/events.ts`):
+
+| Key prefix | Refreshed by | Used for |
+|------------|--------------|----------|
+| `["books", …]` | `library` events; also `hardcover` events for `["books", "home"]` | book lists, everything under `/home/*` |
+| `["hardcover", …]` | `hardcover` events | lists, goals |
+| `["review"]` | `review` events | review queue |
+| `["jobs"]` | `job` events (patched in place) | uploads, activity |
+
+Hooks for widget data live in `web/src/api/home.ts`. A new endpoint whose
+data changes with the library goes under `["books", "home", …]` and needs no
+event of its own.
+
+## Reading history
+
+Stats and the streak need to know what was read on which day. The
+`reading_log` table (migration `20261216180000_reading_log.sql`) gets:
+
+- **library** rows from triggers: whenever a book's progress goes forward
+  (web UI, Kobo, or a value taken over from Hardcover), and when a Kobo
+  reports more reading minutes. Pages = progress step × the book's page
+  count (the library's, else the Hardcover edition's); without a page count
+  the day still counts as read.
+- **hardcover** rows copied from the Hardcover reading journal on every
+  refresh (see [hardcover.md](hardcover.md)), which reaches back before
+  BookServer.
+
+A Kobo step pushed to Hardcover is journaled there too, so
+`internal/home` counts each book and day once, taking the larger side.
+Books finished per month count the library's reads plus books finished on
+Hardcover that are not in the library. Pace compares the current Hardcover
+goal with an even pace from its start to its end date.
+
+Server code: `internal/home` (what the widgets show, read only) and its
+handlers in `internal/api/home.go`.
+
 ## Adding a widget
 
-1. Make a folder, e.g. `web/src/widgets/upnext/`, with a component and its
+1. **Data first.** If the widget needs anything computed (counts, a pick, a
+   figure), add an endpoint under `/home/…` in `api/openapi.yaml` (the "Home
+   widgets" block), run `scripts/gen.sh`, implement it in `internal/home`
+   and a handler in `internal/api/home.go`. No business logic in the widget.
+2. **A hook** in `web/src/api/home.ts`, with a key under `["books", "home", …]`
+   (or `["hardcover", …]`) so it refreshes live (see above).
+3. **A folder** `web/src/widgets/<name>/` with the component, its CSS and the
    definition:
 
    ```tsx
-   import { useBooks } from "../../api/hooks";
+   import { useHardcoverList, useHardcoverLists } from "../../api/home";
    import { defineWidget, type WidgetProps } from "../types";
-   import { CoverStrip, WidgetHeader } from "../shared";
+   import { WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+   import "./mywidget.css";
 
-   type Opts = { listId: string };
+   type Opts = { listId: number };
 
-   function UpNext({ opts, size }: WidgetProps<Opts>) {
-     const { data } = useSomething(opts.listId); // data only through api/hooks.ts
+   function MyWidget({ opts, size, arranging }: WidgetProps<Opts>) {
+     const { data, isPending } = useHardcoverList(opts.listId);
+     if (isPending) return <WidgetLoading />;
      return (
        <>
-         <WidgetHeader icon="books" title="Up next" />
-         {/* … */}
+         <WidgetHeader icon="list" title={data?.name ?? "My widget"} />
+         {/* … fill the space; links get tabIndex={arranging ? -1 : 0} */}
        </>
      );
    }
 
+   function Pick({ opts, setOpts }: { opts: Opts; setOpts: (p: Partial<Opts>) => void }) {
+     const lists = useHardcoverLists();
+     return (
+       <label>
+         List
+         <select value={opts.listId} onChange={(e) => setOpts({ listId: Number(e.target.value) })}>
+           {lists.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+         </select>
+       </label>
+     );
+   }
+
    export default defineWidget<Opts>({
-     type: "upnext",              // stored in layouts: never rename
-     name: "Up next",
-     desc: "Books from a Hardcover list",
-     icon: "books",
-     size: { w: 4, h: 4, minW: 3, minH: 3 },
-     defaults: { listId: "" },
-     Settings: ListPicker,        // optional custom settings UI; or `choices` for simple selects
-     Component: UpNext,
+     type: "mywidget",          // stored in layouts: never rename
+     name: "My widget",
+     desc: "One line for the widget tray",
+     icon: "list",              // a name from components/Icon.tsx (add one there if needed)
+     size: { w: 4, h: 3, minW: 3, minH: 2 },
+     multi: true,               // optional: several on one board
+     defaults: { listId: 0 },
+     Settings: Pick,            // optional; or `choices` for simple selects
+     title: (o) => "My widget", // optional: name of this instance in tools and settings
+     Component: MyWidget,
    });
    ```
 
-2. Add it to `web/src/widgets/registry.ts` (import plus one entry).
-3. Optional: add it to `DEFAULT_LAYOUT` in `web/src/home/layout.ts`.
+4. Add it to `web/src/widgets/registry.ts` (one import, one entry; the order
+   is the tray's order).
+5. Optional: put it in `DEFAULT_LAYOUT` (`web/src/home/layout.ts`).
 
 Rules:
 
-- Read data only through hooks in `web/src/api/hooks.ts`. If a widget needs a
-  computed value (counts, goals, stats), add it to the API; no business logic
-  in the widget.
+- Read data only through hooks in `web/src/api/`. If a widget needs a
+  computed value, add it to the API.
 - Fill the space you get. `.w-body` is a CSS size container, so use
   `@container (max-height: …)` / `(max-width: …)` to adapt; `size` in props
-  gives the cell count when layout logic needs it.
+  gives the cell count when layout logic needs it (e.g. how many items fit).
 - Don't handle clicks while `arranging` is true (the board already blocks
-  pointer events on widget bodies then).
-- Styles for a widget go in `web/src/home/home.css` under a comment with its
-  name, or in a CSS file imported by the widget.
-- `multi: true` lets the board hold several; give them a `title(opts)` so the
-  tools and settings name each one.
+  pointer events on widget bodies then); take links out of the tab order.
+- Styles go in a CSS file in the widget's folder, with class names of the
+  widget's own prefix; shared parts (`.wh`, `.strip`, `.bc`, `.w-empty`) are
+  in `web/src/home/home.css`.
+- `place: "bottom"` keeps a widget after the grid, full width and as tall as
+  its content (at least `size.h` rows); it is not dragged or resized. The
+  library uses it so scrolling down past the widgets shows the whole library.

@@ -82,8 +82,24 @@ func (s *Server) GetHardcoverList(ctx context.Context, req GetHardcoverListReque
 		Ranked: hl.Ranked, Own: hl.Own, UpdatedAt: hl.UpdatedAt,
 		Books: make([]HardcoverListEntry, len(entries)),
 	}
+	var owned []int64
 	for i, e := range entries {
 		out.Books[i] = HardcoverListEntry{Position: e.Position, Book: hcBook(e.Book)}
+		if len(e.Book.LibraryBookIDs) > 0 {
+			owned = append(owned, e.Book.LibraryBookIDs[0])
+		}
+	}
+	// The library's copy of each book, for its cover and link (feat/widget-home).
+	books, err := s.summaries(ctx, owned)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range entries {
+		if len(e.Book.LibraryBookIDs) > 0 {
+			if b, ok := books[e.Book.LibraryBookIDs[0]]; ok {
+				out.Books[i].LibraryBook = &b
+			}
+		}
 	}
 	return out, nil
 }

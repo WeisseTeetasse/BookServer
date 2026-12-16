@@ -1,0 +1,32 @@
+/* ---------- Stats ---------- */
+.st {
+  flex: 1; min-height: 0; display: grid; gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); grid-auto-rows: minmax(0, 1fr); grid-auto-flow: dense;
+}
+.st-tile {
+  min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px;
+  border-radius: 12px; background: var(--paper-2); overflow: hidden;
+}
+.st-tile.wide { grid-column: span 2; }
+.st-label { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--ink-3); }
+.st-big { font: 600 22px/1.15 var(--serif); color: var(--ink); }
+.st-big small { font: 400 12.5px var(--sans); color: var(--ink-3); }
+.st-big.behind { color: var(--bad); }
+.st-sub { font-size: 12.5px; color: var(--ink-2); }
+.st-bars { flex: 1; min-height: 28px; display: flex; flex-direction: column; margin-top: 6px; }
+.st-plot { position: relative; flex: 1; min-height: 0; display: flex; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--line); }
+.st-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; cursor: default; }
+.st-bar i { display: block; width: 100%; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--home-acc) 78%, var(--paper)); }
+.st-bar.on i { background: var(--home-acc); }
+.st-tip {
+  position: absolute; bottom: calc(100% + 4px); transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+  font-size: 12px; padding: 3px 8px; border-radius: 7px; background: var(--ink); color: var(--paper); z-index: 2;
+}
+.st-ticks { display: flex; gap: 2px; margin-top: 3px; }
+.st-ticks span { flex: 1; text-align: center; font-size: 10.5px; color: var(--ink-3); }
+@container (max-width: 330px) { .st-tile.wide { grid-column: auto; } }
+@container (max-height: 150px) { .st-bars, .st-sub { display: none; } }
+/* settings: one checkbox per figure */
+.w-pop .st-pick { display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); }
+.w-pop .st-pick .st-check { display: flex; flex-direction: row; align-items: center; gap: 8px; font-weight: 400; font-size: 13.5px; color: var(--ink); margin: 0; letter-spacing: 0; text-transform: none; }
+.w-pop .st-pick input { width: 16px; height: 16px; accent-color: var(--home-acc); margin: 0; }

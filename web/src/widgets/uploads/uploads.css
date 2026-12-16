@@ -1,0 +1,25 @@
+/* ---------- Uploads ---------- */
+.up-drop {
+  flex: none; display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; margin-bottom: 10px;
+  border: 1.5px dashed color-mix(in srgb, var(--home-acc) 45%, var(--line)); border-radius: 14px;
+  background: color-mix(in srgb, var(--home-wash) 35%, transparent); color: var(--home-acc);
+  font: inherit; text-align: left; cursor: pointer; transition: background .12s, border-color .12s;
+}
+.up-drop:hover { background: color-mix(in srgb, var(--home-wash) 70%, transparent); border-color: var(--home-acc); }
+.up-drop span { display: flex; flex-direction: column; min-width: 0; }
+.up-drop b { font-size: 14px; color: var(--ink); }
+.up-drop small { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: hidden; }
+.up-line {
+  position: relative; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; flex: none;
+  border-radius: 10px; background: var(--paper-2); overflow: hidden;
+}
+.up-ic { width: 18px; display: grid; place-items: center; color: var(--home-acc); flex: none; }
+.up-t { display: flex; flex-direction: column; min-width: 0; flex: 1; line-height: 1.2; }
+.up-t b { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-t small { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.up-pct { font-size: 12px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.up-stop { width: 24px; height: 24px; border-radius: 8px; border: 0; background: none; color: var(--ink-3); display: grid; place-items: center; cursor: pointer; }
+.up-stop:hover { background: var(--paper); color: var(--ink); }
+.up-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: var(--p); background: var(--home-acc); transition: width .3s; }
+@container (max-height: 130px) { .up-drop small { display: none; } .up-drop { padding: 6px 12px; } }
