@@ -21,11 +21,14 @@ type Config struct {
 // Paths is the fixed layout inside the data directory. Feature code must use
 // these instead of inventing its own locations.
 type Paths struct {
-	Root   string
-	DB     string // bookserver.db (SQLite)
-	Books  string // books/<uuid>/<file>.epub|.kepub.epub
-	Covers string // covers/<uuid>/full.jpg and thumb.jpg
-	Tmp    string // scratch space for uploads and conversions; emptied at startup
+	Root string
+	DB   string // bookserver.db (SQLite)
+	// ContentDB is the index of the books' text (search inside books). It
+	// can be deleted at any time; it is rebuilt in the background.
+	ContentDB string
+	Books     string // books/<uuid>/<file>.epub|.kepub.epub
+	Covers    string // covers/<uuid>/full.jpg and thumb.jpg
+	Tmp       string // scratch space for uploads and conversions; emptied at startup
 
 	// Incoming holds uploaded files until their import job has read them.
 	// Unlike Tmp it survives restarts, so an interrupted import can resume.
@@ -34,11 +37,12 @@ type Paths struct {
 
 func NewPaths(root string) Paths {
 	return Paths{
-		Root:   root,
-		DB:     filepath.Join(root, "bookserver.db"),
-		Books:  filepath.Join(root, "books"),
-		Covers: filepath.Join(root, "covers"),
-		Tmp:    filepath.Join(root, "tmp"),
+		Root:      root,
+		DB:        filepath.Join(root, "bookserver.db"),
+		ContentDB: filepath.Join(root, "content.db"),
+		Books:     filepath.Join(root, "books"),
+		Covers:    filepath.Join(root, "covers"),
+		Tmp:       filepath.Join(root, "tmp"),
 
 		Incoming: filepath.Join(root, "incoming"),
 	}

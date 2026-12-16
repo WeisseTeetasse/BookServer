@@ -129,7 +129,7 @@ export function LogPage() {
         )}
       </section>
 
-      <footer className="log-record">
+      <footer className="log-record" id="setting-logs.level">
         <div>
           <strong>What the server records</strong>
           <p className="muted">

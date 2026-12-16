@@ -19,9 +19,9 @@ type BookListQuery struct {
 	IDs      []int64 // nil = any; only these books
 	ShelfID  int64   // 0 = any; on this manual shelf, or matching this smart shelf
 
-	MinRating       float64 // 0 = any
-	Language        string  // "" = any; "en" also matches "en-US"
-	AddedWithinDays int     // 0 = any
+	MinRating       float64   // 0 = any
+	Language        string    // "" = any; "en" also matches "en-US"
+	AddedWithinDays int       // 0 = any
 	Now             time.Time // for AddedWithinDays; zero = now
 
 	Offset int

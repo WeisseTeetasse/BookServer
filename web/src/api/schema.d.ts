@@ -1282,6 +1282,77 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search everything (books, authors, series, shelves, reading statuses, settings)
+         * @description Matches every word as the start of a word (`le gu` finds Le Guin),
+         *     ignoring case and accents. Books match on title, subtitle, authors,
+         *     series, ISBN (with or without dashes) and tags. Groups come best
+         *     first; each hit has a `score` (1 = exact name, 0.9 = name starts
+         *     with the text, 0.8 = words in order, 0.7 = any order, 0.6 = inside
+         *     a word, about 0.4-0.55 = found in another field), so a UI can rank
+         *     its own entries (pages, commands) next to these with the same scale.
+         *     Text inside books is not searched here; see `searchText`.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search/text": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search inside the text of every book
+         * @description One item per book, best first, with the number of chapters (pages
+         *     of the reading order) that match and up to two passages. Words
+         *     must all be on the same page; the last word matches as a prefix
+         *     unless followed by a space; `"quoted words"` match as a phrase.
+         *     The text index is built in the background (`contentindex` jobs);
+         *     `index` says how far it is.
+         */
+        get: operations["searchText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/text-search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Find passages inside one book, in reading order */
+        get: operations["searchBookText"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2207,7 +2278,7 @@ export interface components {
         /** @enum {string} */
         LogLevel: "debug" | "info" | "warn" | "error";
         LogArea: {
-            /** @description server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, logs */
+            /** @description server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, search, logs */
             id: string;
             label: string;
         };
@@ -2240,6 +2311,107 @@ export interface components {
         /** @description event: log. New log entries (sent at most once a second), oldest first. */
         LogEvent: {
             items: components["schemas"]["LogEntry"][];
+        };
+        /** @enum {string} */
+        SearchKind: "book" | "author" | "series" | "shelf" | "status" | "setting";
+        SearchResult: {
+            query: string;
+            /** @description Only groups with hits, best first */
+            groups: components["schemas"]["SearchGroup"][];
+        };
+        SearchGroup: {
+            kind: components["schemas"]["SearchKind"];
+            /** @description All matches of this kind (items holds up to `limit`) */
+            total: number;
+            items: components["schemas"]["SearchHit"][];
+        };
+        /** @description One hit; the field named like its kind is set. */
+        SearchHit: {
+            kind: components["schemas"]["SearchKind"];
+            /** Format: double */
+            score: number;
+            book?: components["schemas"]["BookSummary"];
+            /**
+             * @description Books: the field the text was found in
+             * @enum {string}
+             */
+            matched?: "title" | "subtitle" | "author" | "series" | "isbn" | "tag";
+            /** @description Books matched by ISBN: the ISBN */
+            isbn?: string;
+            /** @description Books matched by tag: the book's matching tags */
+            tags?: string[];
+            author?: components["schemas"]["AuthorSummary"];
+            series?: components["schemas"]["SeriesSummary"];
+            shelf?: components["schemas"]["Shelf"];
+            status?: components["schemas"]["StatusShelf"];
+            setting?: components["schemas"]["SettingInfo"];
+        };
+        /**
+         * @description A server setting. `section` names the settings group (its API:
+         *     hardcoverSync = /hardcover/sync/settings, hardcoverMetadata =
+         *     /hardcover/metadata, kobo = /kobo/settings, logs = /logs/settings);
+         *     `key` is `<section>.<field>` with the field as in that API.
+         */
+        SettingInfo: {
+            key: string;
+            /** @enum {string} */
+            section: "hardcoverSync" | "hardcoverMetadata" | "kobo" | "logs";
+            sectionLabel: string;
+            label: string;
+            description: string;
+        };
+        TextIndexStatus: {
+            /** @description Library books with an EPUB */
+            books: number;
+            /** @description Of those */
+            indexed: number;
+            /** @description Books whose text could not be read */
+            failed: number;
+            pages: number;
+            /**
+             * Format: int64
+             * @description Plain text read from the books
+             */
+            textBytes: number;
+            /**
+             * Format: int64
+             * @description Size of the text index on disk
+             */
+            sizeBytes: number;
+        };
+        TextSnippetPart: {
+            text: string;
+            /** @description These words matched */
+            hit?: boolean;
+        };
+        TextSnippet: {
+            /** @description Position in the book's reading order (0-based) */
+            page: number;
+            /** @description The page's first heading */
+            chapter?: string;
+            parts: components["schemas"]["TextSnippetPart"][];
+        };
+        TextSearchBook: {
+            book: components["schemas"]["BookSummary"];
+            /** @description Chapters (pages of the reading order) with matches */
+            chapters: number;
+            snippets: components["schemas"]["TextSnippet"][];
+        };
+        TextSearchResult: {
+            query: string;
+            /** @description Books with matches */
+            total: number;
+            offset: number;
+            items: components["schemas"]["TextSearchBook"][];
+            index: components["schemas"]["TextIndexStatus"];
+        };
+        BookTextSearchResult: {
+            query: string;
+            /** @description The book's text is in the index (false: not yet, or unreadable) */
+            indexed: boolean;
+            /** @description Matches in the book (items may hold fewer) */
+            matches: number;
+            items: components["schemas"]["TextSnippet"][];
         };
     };
     responses: {
@@ -4096,6 +4268,83 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    search: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description Only this kind (e.g. to show more of one group) */
+                kind?: components["schemas"]["SearchKind"];
+                /** @description Hits per group */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResult"];
+                };
+            };
+        };
+    };
+    searchText: {
+        parameters: {
+            query: {
+                q: string;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TextSearchResult"];
+                };
+            };
+        };
+    };
+    searchBookText: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description Most passages to return */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookTextSearchResult"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
 }

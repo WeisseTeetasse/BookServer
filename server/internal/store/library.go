@@ -70,6 +70,7 @@ type AuthorRefItem struct {
 // GroupQuery selects authors or series. ID != 0 returns just that one.
 type GroupQuery struct {
 	ID   int64
+	IDs  []int64 // nil = any; only these (search)
 	Q    string
 	Sort string // name | books | added
 }
@@ -83,6 +84,10 @@ func (s *Store) ListAuthors(ctx context.Context, gq GroupQuery) ([]AuthorItem, e
 	if gq.ID != 0 {
 		where = append(where, "a.id = ?")
 		args = append(args, gq.ID)
+	}
+	if gq.IDs != nil {
+		w, a := idsIn("a.id", gq.IDs)
+		where, args = append(where, w), append(args, a...)
 	}
 	for _, term := range strings.Fields(gq.Q) {
 		where = append(where, `a.name LIKE ? ESCAPE '\'`)
@@ -132,6 +137,9 @@ func (s *Store) ListAuthors(ctx context.Context, gq GroupQuery) ([]AuthorItem, e
 	cw, cargs := "", []any{}
 	if gq.ID != 0 {
 		cw, cargs = " WHERE ba.author_id = ?", []any{gq.ID}
+	} else if gq.IDs != nil {
+		w, a := idsIn("ba.author_id", gq.IDs)
+		cw, cargs = " WHERE "+w, a
 	}
 	crows, err := s.R.QueryContext(ctx, `SELECT author_id, id, cover_version, cover_color FROM (
 			SELECT ba.author_id, b.id, b.cover_version, b.cover_color,
@@ -163,6 +171,10 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 	if gq.ID != 0 {
 		where = append(where, "s.id = ?")
 		args = append(args, gq.ID)
+	}
+	if gq.IDs != nil {
+		w, a := idsIn("s.id", gq.IDs)
+		where, args = append(where, w), append(args, a...)
 	}
 	for _, term := range strings.Fields(gq.Q) {
 		like := "%" + escapeLike(term) + "%"
@@ -213,6 +225,9 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 	cw, cargs := " WHERE series_id IS NOT NULL", []any{}
 	if gq.ID != 0 {
 		cw, cargs = " WHERE series_id = ?", []any{gq.ID}
+	} else if gq.IDs != nil {
+		w, a := idsIn("series_id", gq.IDs)
+		cw, cargs = " WHERE "+w, a
 	}
 	crows, err := s.R.QueryContext(ctx, `SELECT series_id, id, cover_version, cover_color FROM (
 			SELECT series_id, id, cover_version, cover_color,
@@ -241,6 +256,9 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 	aw, aargs := " WHERE b.series_id IS NOT NULL", []any{}
 	if gq.ID != 0 {
 		aw, aargs = " WHERE b.series_id = ?", []any{gq.ID}
+	} else if gq.IDs != nil {
+		w, a := idsIn("b.series_id", gq.IDs)
+		aw, aargs = " WHERE "+w, a
 	}
 	arows, err := s.R.QueryContext(ctx, `SELECT b.series_id, a.id, a.name
 		FROM books b JOIN book_authors ba ON ba.book_id = b.id JOIN authors a ON a.id = ba.author_id`+aw+`
@@ -260,4 +278,16 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 		}
 	}
 	return items, arows.Err()
+}
+
+// idsIn is "col IN (?, ...)" for ids; an empty list matches nothing.
+func idsIn(col string, ids []int64) (string, []any) {
+	if len(ids) == 0 {
+		return "0", nil
+	}
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return col + " IN (" + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + ")", args
 }

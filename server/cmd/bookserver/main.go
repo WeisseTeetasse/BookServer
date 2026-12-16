@@ -20,6 +20,7 @@ import (
 
 	"bookserver/internal/api"
 	"bookserver/internal/config"
+	"bookserver/internal/content"
 	"bookserver/internal/events"
 	"bookserver/internal/hardcover"
 	"bookserver/internal/importer"
@@ -29,6 +30,7 @@ import (
 	"bookserver/internal/logs"
 	"bookserver/internal/palette"
 	"bookserver/internal/review"
+	"bookserver/internal/search"
 	"bookserver/internal/store"
 	"bookserver/internal/webui"
 )
@@ -119,6 +121,14 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	}
 	srv.Kepub = &kepub.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Library: srv.NotifyLibrary}
 	jm.Register(kepub.KindKepubify, srv.Kepub.Kind())
+	srv.Finder = &search.Service{Store: st}
+	textIndex, err := content.Open(ctx, paths.ContentDB, false)
+	if err != nil {
+		return err
+	}
+	defer textIndex.Close()
+	srv.Content = &content.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Index: textIndex}
+	jm.Register(content.KindIndex, srv.Content.Kind())
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading // Kobo progress goes on to Hardcover right away
 
@@ -141,6 +151,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	go func() { jm.Run(jobsCtx); close(jobsDone) }()
 	go srv.Importer.SweepLoop(jobsCtx, 6*time.Hour)
 	go srv.Hardcover.Start(jobsCtx)
+	go srv.Content.Start(jobsCtx)                                           // text index for searching inside books
 	go srv.Kepub.Start(jobsCtx)                                             // KEPUBs for every book, kept current
 	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 

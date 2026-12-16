@@ -52,6 +52,7 @@ var Areas = []Area{
 	{"hardcover", "Hardcover", "HC"},
 	{"sync", "Hardcover sync", "HCS"},
 	{"kobo", "Kobo", "KOB"},
+	{"search", "Search", "SRC"},
 	{"logs", "Log", "LOG"},
 }
 

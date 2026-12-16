@@ -28,6 +28,7 @@ tags:
   - name: shelves
   - name: home
   - name: logs
+  - name: search
 
 paths:
   /health:
@@ -1736,6 +1737,99 @@ paths:
               schema: { $ref: "#/components/schemas/LogSettings" }
         "400": { $ref: "#/components/responses/BadRequest" }
 
+  /search:
+    get:
+      tags: [search]
+      operationId: search
+      summary: Search everything (books, authors, series, shelves, reading statuses, settings)
+      description: |
+        Matches every word as the start of a word (`le gu` finds Le Guin),
+        ignoring case and accents. Books match on title, subtitle, authors,
+        series, ISBN (with or without dashes) and tags. Groups come best
+        first; each hit has a `score` (1 = exact name, 0.9 = name starts
+        with the text, 0.8 = words in order, 0.7 = any order, 0.6 = inside
+        a word, about 0.4-0.55 = found in another field), so a UI can rank
+        its own entries (pages, commands) next to these with the same scale.
+        Text inside books is not searched here; see `searchText`.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: kind
+          in: query
+          required: false
+          description: Only this kind (e.g. to show more of one group)
+          schema: { $ref: "#/components/schemas/SearchKind" }
+        - name: limit
+          in: query
+          required: false
+          description: Hits per group
+          schema: { type: integer, minimum: 1, maximum: 100, default: 6 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResult" }
+
+  /search/text:
+    get:
+      tags: [search]
+      operationId: searchText
+      summary: Search inside the text of every book
+      description: |
+        One item per book, best first, with the number of chapters (pages
+        of the reading order) that match and up to two passages. Words
+        must all be on the same page; the last word matches as a prefix
+        unless followed by a space; `"quoted words"` match as a phrase.
+        The text index is built in the background (`contentindex` jobs);
+        `index` says how far it is.
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: offset
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextSearchResult" }
+
+  /books/{bookId}/text-search:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [search]
+      operationId: searchBookText
+      summary: Find passages inside one book, in reading order
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string }
+        - name: limit
+          in: query
+          required: false
+          description: Most passages to return
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookTextSearchResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   parameters:
     KoboDeviceId:
@@ -2793,7 +2887,7 @@ components:
       type: object
       required: [id, label]
       properties:
-        id: { type: string, description: "server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, logs" }
+        id: { type: string, description: "server, http, jobs, import, kepub, thumbnails, palette, review, hardcover, sync, kobo, search, logs" }
         label: { type: string }
     LogEntry:
       type: object
@@ -2826,3 +2920,117 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/LogEntry" }
+
+    # ---- search (feat/search) ----
+    SearchKind:
+      type: string
+      enum: [book, author, series, shelf, status, setting]
+    SearchResult:
+      type: object
+      required: [query, groups]
+      properties:
+        query: { type: string }
+        groups:
+          type: array
+          description: Only groups with hits, best first
+          items: { $ref: "#/components/schemas/SearchGroup" }
+    SearchGroup:
+      type: object
+      required: [kind, total, items]
+      properties:
+        kind: { $ref: "#/components/schemas/SearchKind" }
+        total: { type: integer, description: All matches of this kind (items holds up to `limit`) }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/SearchHit" }
+    SearchHit:
+      description: One hit; the field named like its kind is set.
+      type: object
+      required: [kind, score]
+      properties:
+        kind: { $ref: "#/components/schemas/SearchKind" }
+        score: { type: number, format: double, minimum: 0, maximum: 1 }
+        book: { $ref: "#/components/schemas/BookSummary" }
+        matched:
+          type: string
+          enum: [title, subtitle, author, series, isbn, tag]
+          description: "Books: the field the text was found in"
+        isbn: { type: string, description: "Books matched by ISBN: the ISBN" }
+        tags:
+          type: array
+          items: { type: string }
+          description: "Books matched by tag: the book's matching tags"
+        author: { $ref: "#/components/schemas/AuthorSummary" }
+        series: { $ref: "#/components/schemas/SeriesSummary" }
+        shelf: { $ref: "#/components/schemas/Shelf" }
+        status: { $ref: "#/components/schemas/StatusShelf" }
+        setting: { $ref: "#/components/schemas/SettingInfo" }
+    SettingInfo:
+      description: |
+        A server setting. `section` names the settings group (its API:
+        hardcoverSync = /hardcover/sync/settings, hardcoverMetadata =
+        /hardcover/metadata, kobo = /kobo/settings, logs = /logs/settings);
+        `key` is `<section>.<field>` with the field as in that API.
+      type: object
+      required: [key, section, sectionLabel, label, description]
+      properties:
+        key: { type: string }
+        section: { type: string, enum: [hardcoverSync, hardcoverMetadata, kobo, logs] }
+        sectionLabel: { type: string }
+        label: { type: string }
+        description: { type: string }
+    TextIndexStatus:
+      type: object
+      required: [books, indexed, failed, pages, textBytes, sizeBytes]
+      properties:
+        books: { type: integer, description: Library books with an EPUB }
+        indexed: { type: integer, description: Of those, read into the index (or failed) }
+        failed: { type: integer, description: Books whose text could not be read }
+        pages: { type: integer }
+        textBytes: { type: integer, format: int64, description: Plain text read from the books }
+        sizeBytes: { type: integer, format: int64, description: Size of the text index on disk }
+    TextSnippetPart:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        hit: { type: boolean, description: These words matched }
+    TextSnippet:
+      type: object
+      required: [page, parts]
+      properties:
+        page: { type: integer, description: Position in the book's reading order (0-based) }
+        chapter: { type: string, description: The page's first heading, if any }
+        parts:
+          type: array
+          items: { $ref: "#/components/schemas/TextSnippetPart" }
+    TextSearchBook:
+      type: object
+      required: [book, chapters, snippets]
+      properties:
+        book: { $ref: "#/components/schemas/BookSummary" }
+        chapters: { type: integer, description: Chapters (pages of the reading order) with matches }
+        snippets:
+          type: array
+          items: { $ref: "#/components/schemas/TextSnippet" }
+    TextSearchResult:
+      type: object
+      required: [query, total, offset, items, index]
+      properties:
+        query: { type: string }
+        total: { type: integer, description: Books with matches }
+        offset: { type: integer }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TextSearchBook" }
+        index: { $ref: "#/components/schemas/TextIndexStatus" }
+    BookTextSearchResult:
+      type: object
+      required: [query, indexed, matches, items]
+      properties:
+        query: { type: string }
+        indexed: { type: boolean, description: "The book's text is in the index (false: not yet, or unreadable)" }
+        matches: { type: integer, description: Matches in the book (items may hold fewer) }
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/TextSnippet" }

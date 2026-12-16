@@ -63,9 +63,28 @@ type BookMetadatum struct {
 	AppliedAt  time.Time
 }
 
+type BookSearchDoc struct {
+	ID       int64
+	Title    string
+	Subtitle string
+	Authors  interface{}
+	Series   interface{}
+	Isbn     string
+	Tags     interface{}
+}
+
 type BookTag struct {
 	BookID int64
 	TagID  int64
+}
+
+type BooksFt struct {
+	Title    string
+	Subtitle string
+	Authors  string
+	Series   string
+	Isbn     string
+	Tags     string
 }
 
 type CoverPalette struct {
@@ -270,6 +289,10 @@ type LogEntry struct {
 	BookID  sql.NullInt64
 	JobID   sql.NullInt64
 	Details string
+}
+
+type NamesFt struct {
+	Name string
 }
 
 type Pref struct {

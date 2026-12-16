@@ -57,7 +57,7 @@ export function KoboPage() {
             <ol className="kobo-steps">{data?.setupSteps.map((s, i) => <li key={i}>{s}</li>)}</ol>
           </div>
 
-          <div className="card">
+          <div className="card" id="setting-kobo.proxyStore">
             <h2>Kobo store</h2>
             <label className="kobo-switch">
               <input

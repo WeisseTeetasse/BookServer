@@ -57,6 +57,8 @@ type Book struct {
 	opfDir  string
 	cover   string // path inside the zip; "" = none found
 	coverMT string
+	spine   []string          // reading order, zip paths (see text.go)
+	toc     map[string]string // zip path -> first table-of-contents label
 }
 
 // Open reads an EPUB's package document.
@@ -160,6 +162,7 @@ func (b *Book) load() error {
 	}
 	b.Metadata = readMetadata(pkg)
 	b.findCover(pkg)
+	b.readSpine(pkg)
 	return nil
 }
 

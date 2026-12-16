@@ -2,7 +2,7 @@
 // one shelf (/shelves/:id), the multi-select action bar, and a book's
 // shelves on its page.
 import { useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
 import {
   describeFilter,
@@ -40,7 +40,11 @@ const STATUS_BLURB: Record<ReadingStatus, string> = {
 export function ShelvesTab() {
   const { data, isPending, isError, error, isPlaceholderData } = useShelves();
   const order = useOrderShelves();
-  const [editor, setEditor] = useState<null | "manual" | "smart">(null);
+  // "New shelf" from search arrives with { newShelf: "manual" } in the location state.
+  const loc = useLocation();
+  const [editor, setEditor] = useState<null | "manual" | "smart">(
+    () => (loc.state as { newShelf?: "manual" | "smart" } | null)?.newShelf ?? null,
+  );
   const [drag, setDrag] = useState<{ id: number; over?: number; after?: boolean } | null>(null);
   const items = data?.items ?? [];
 
