@@ -1,7 +1,7 @@
 // The cover grid. Virtualized by rows against the window scroll, so a library
 // of any size renders only what is on screen; pages of books load as the
 // grid scrolls to them, with colour placeholders until they arrive.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { PAGE_SIZE, useBookWindow, type BookFilter } from "../api/library";
 import { BookTile, Empty, TileSkeleton, useWidth, type TileExtras } from "./parts";
@@ -10,6 +10,13 @@ import type { Selection } from "./selection";
 const GAP_X = 22;
 const GAP_Y = 30;
 const CAPTION = 46; // title + one line under it
+
+/** Safari drags a link as a URL bubble; show the tile itself instead, held where it was grabbed. */
+export function dragPreview(e: DragEvent<HTMLElement>) {
+  const el = e.currentTarget;
+  const r = el.getBoundingClientRect();
+  e.dataTransfer.setDragImage(el, e.clientX - r.left, e.clientY - r.top);
+}
 
 export function CoverGrid({
   filter,
@@ -107,6 +114,7 @@ export function CoverGrid({
           dragging.current = ids;
           e.dataTransfer.effectAllowed = "move";
           e.dataTransfer.setData("text/plain", ids.join(","));
+          dragPreview(e);
         },
         onDragOver: (e) => {
           if (!dragging.current) return;

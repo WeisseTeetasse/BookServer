@@ -19,7 +19,7 @@ import {
 } from "../api/shelves";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
-import { CoverGrid } from "./CoverGrid";
+import { CoverGrid, dragPreview } from "./CoverGrid";
 import { Icon } from "./icons";
 import { Empty, STATUS } from "./parts";
 import { Popover } from "./overlay";
@@ -102,6 +102,7 @@ export function ShelvesTab() {
             onDragStart={(e) => {
               e.dataTransfer.effectAllowed = "move";
               e.dataTransfer.setData("text/plain", String(s.id));
+              dragPreview(e);
               setDrag({ id: s.id });
             }}
             onDragOver={(e) => {
