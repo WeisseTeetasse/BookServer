@@ -29,6 +29,7 @@ tags:
   - name: home
   - name: logs
   - name: search
+  - name: highlights
 
 paths:
   /health:
@@ -54,7 +55,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `ping`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `ping`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -1830,6 +1831,149 @@ paths:
               schema: { $ref: "#/components/schemas/BookTextSearchResult" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  # ---- highlights (feat/highlights) ----
+  /highlights:
+    get:
+      tags: [highlights]
+      operationId: listHighlights
+      summary: Highlights, notes and bookmarks from the Kobo
+      description: |
+        Newest first by default. Without `kinds`, highlights and notes
+        (bookmarks only when asked for, e.g. on a book page). `trash=true`
+        lists deleted ones that can still be restored (30 days).
+      parameters:
+        - { name: bookId, in: query, required: false, schema: { type: integer, format: int64 } }
+        - { name: q, in: query, required: false, description: "Search quote, note, book, author and chapter", schema: { type: string } }
+        - name: kinds
+          in: query
+          required: false
+          style: form
+          explode: false
+          schema: { type: array, items: { $ref: "#/components/schemas/HighlightKind" } }
+        - { name: starred, in: query, required: false, schema: { type: boolean } }
+        - { name: trash, in: query, required: false, schema: { type: boolean } }
+        - { name: sort, in: query, required: false, schema: { type: string, enum: [newest, oldest, book], default: newest } }
+        - { name: limit, in: query, required: false, schema: { type: integer, default: 100, maximum: 500 } }
+        - { name: offset, in: query, required: false, schema: { type: integer, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightPage" }
+
+  /highlights/summary:
+    get:
+      tags: [highlights]
+      operationId: getHighlightSummary
+      summary: Counts for the Highlights page
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightSummary" }
+
+  /highlights/settings:
+    get:
+      tags: [highlights]
+      operationId: getHighlightSettings
+      summary: Highlight settings (Hardcover quotes)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightSettings" }
+    put:
+      tags: [highlights]
+      operationId: setHighlightSettings
+      summary: Change the highlight settings
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/HighlightSettings" }
+      responses:
+        "200":
+          description: The settings after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /highlights/import:
+    post:
+      tags: [highlights]
+      operationId: importKoboHighlights
+      summary: Import highlights from a Kobo's database (KoboReader.sqlite)
+      description: |
+        A one-time import of highlights, notes and bookmarks already on a
+        Kobo: upload `.kobo/KoboReader.sqlite` from the Kobo's USB drive as
+        `file`. Only books of the library that came to the Kobo through
+        BookServer's sync can be matched; already known ones are kept
+        (newer wins).
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Imported
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightImportResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /highlights/{highlightId}:
+    parameters:
+      - { name: highlightId, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [highlights]
+      operationId: updateHighlight
+      summary: Star or unstar a highlight
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                starred: { type: boolean }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Highlight" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [highlights]
+      operationId: deleteHighlight
+      summary: Move a highlight to the trash (it stays on the Kobo)
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /highlights/{highlightId}/restore:
+    parameters:
+      - { name: highlightId, in: path, required: true, schema: { type: integer, format: int64 } }
+    post:
+      tags: [highlights]
+      operationId: restoreHighlight
+      summary: Take a highlight out of the trash
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Highlight" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   parameters:
     KoboDeviceId:
@@ -2417,6 +2561,7 @@ components:
         - $ref: "#/components/schemas/KoboEvent"
         - $ref: "#/components/schemas/ShelfEvent"
         - $ref: "#/components/schemas/LogEvent"
+        - $ref: "#/components/schemas/HighlightsEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -2492,6 +2637,12 @@ components:
             so the Kobo account, store, purchases and Kobo Plus keep working
             and store books sync alongside the library (default on). Off:
             only the library's books, no Kobo account needed.
+        highlights:
+          type: boolean
+          description: |
+            Kobos send their highlights, notes and bookmarks to the server
+            (default on; takes effect on the Kobo's next sync). Left out:
+            unchanged.
 
     KoboStatus:
       type: object
@@ -3034,3 +3185,79 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/TextSnippet" }
+
+    # ---- highlights (feat/highlights) ----
+    HighlightKind:
+      type: string
+      enum: [highlight, note, bookmark]
+    Highlight:
+      description: |
+        A highlight, note (a highlight with typed text) or bookmark made on
+        a Kobo. `pageLabel` is the printed page when the book has a page
+        list (`pageSource` print), else an estimate from the page count
+        (`estimate`, show it as "p. ~123"), else null: show the chapter and
+        `position` instead.
+      type: object
+      required: [id, bookId, bookTitle, authors, coverVersion, kind, text, note, color, chapterTitle, position, pageLabel, pageSource, starred, deviceName, createdAt, updatedAt, deletedAt, deletedBy, onHardcover]
+      properties:
+        id: { type: integer, format: int64 }
+        bookId: { type: integer, format: int64 }
+        bookTitle: { type: string }
+        authors: { type: array, items: { type: string } }
+        coverVersion: { type: integer, format: int64 }
+        coverColor: { type: string }
+        kind: { $ref: "#/components/schemas/HighlightKind" }
+        text: { type: string, description: The highlighted words (empty for bookmarks) }
+        note: { type: string, nullable: true }
+        color: { type: string, nullable: true, description: Highlight colour (colour Kobos only) }
+        chapterTitle: { type: string, nullable: true }
+        position: { type: number, format: double, nullable: true, description: "0..1 through the book" }
+        pageLabel: { type: string, nullable: true }
+        pageSource: { type: string, nullable: true, enum: [print, estimate] }
+        starred: { type: boolean }
+        deviceName: { type: string, nullable: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        deletedAt: { type: string, format: date-time, nullable: true }
+        deletedBy: { type: string, nullable: true, enum: [kobo, user] }
+        onHardcover: { type: boolean, description: Sent to Hardcover as a quote }
+    HighlightPage:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Highlight" } }
+        total: { type: integer }
+    HighlightSummary:
+      type: object
+      required: [highlights, books, starred, trash]
+      properties:
+        highlights: { type: integer, description: Highlights and notes }
+        books: { type: integer }
+        starred: { type: integer }
+        trash: { type: integer }
+    HighlightSettings:
+      type: object
+      required: [hardcoverQuotes, hardcoverPrivacy]
+      properties:
+        hardcoverQuotes:
+          type: string
+          enum: ["off", starred, all]
+          description: Send highlights of books linked to Hardcover to its reading journal as quotes (default off)
+        hardcoverPrivacy:
+          type: string
+          enum: [private, followers, public]
+          description: Who sees those quotes on Hardcover (default private)
+    HighlightImportResult:
+      type: object
+      required: [imported, books, skipped, unmatchedBooks]
+      properties:
+        imported: { type: integer, description: New or changed highlights, notes and bookmarks }
+        books: { type: integer, description: Books they belong to }
+        skipped: { type: integer, description: Already known or hidden on the Kobo }
+        unmatchedBooks: { type: integer, description: Books on the Kobo that are not from BookServer's sync }
+    HighlightsEvent:
+      description: "event: highlights. Highlights changed; refetch (bookIds empty = any book)."
+      type: object
+      required: [bookIds]
+      properties:
+        bookIds: { type: array, items: { type: integer, format: int64 } }

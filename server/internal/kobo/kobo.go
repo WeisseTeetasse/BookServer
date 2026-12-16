@@ -64,6 +64,8 @@ type Service struct {
 	// ReadingChanged is called after a Kobo changed books' reading state,
 	// so they can go on to Hardcover. May be nil.
 	ReadingChanged func(ctx context.Context, bookIDs []int64)
+	// Highlights keeps the Kobos' highlights, notes and bookmarks. May be nil.
+	Highlights Annotations
 
 	// ListenAddr is the server's listen address (for the sync addresses).
 	ListenAddr string
@@ -97,6 +99,9 @@ type Settings struct {
 	// ProxyStore passes requests the server does not answer on to the Kobo
 	// store (on by default).
 	ProxyStore bool `json:"proxyStore"`
+	// Highlights: Kobos send their highlights, notes and bookmarks to the
+	// server (on by default).
+	Highlights bool `json:"highlights"`
 }
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
@@ -104,15 +109,24 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return Settings{ProxyStore: v != "0"}, nil
+	h, err := s.setting(ctx, settingHighlights)
+	if err != nil {
+		return Settings{}, err
+	}
+	return Settings{ProxyStore: v != "0", Highlights: h != "0"}, nil
 }
 
 func (s *Service) SetSettings(ctx context.Context, st Settings) error {
-	v := "1"
-	if !st.ProxyStore {
-		v = "0"
+	onOff := func(b bool) string {
+		if b {
+			return "1"
+		}
+		return "0"
 	}
-	return s.putSetting(ctx, settingProxy, v)
+	if err := s.putSetting(ctx, settingProxy, onOff(st.ProxyStore)); err != nil {
+		return err
+	}
+	return s.putSetting(ctx, settingHighlights, onOff(st.Highlights))
 }
 
 func (s *Service) setting(ctx context.Context, key string) (string, error) {
@@ -142,18 +156,20 @@ type Device struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 	LastSyncAt  *time.Time `json:"lastSyncAt"`
 	BookCount   int        `json:"bookCount"` // books on the device (sent, not removed)
+	// KoboDeviceID is the Kobo's own id (x-kobo-deviceid header).
+	KoboDeviceID string `json:"-"`
 }
 
 var ErrNotFound = errors.New("not found")
 
 const deviceCols = `d.id, d.token, d.name, d.only_shelves, COALESCE(d.user_agent, ''), d.created_at, d.last_sync_at,
-	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0)`
+	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0), COALESCE(d.kobo_device_id, '')`
 
 func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var shelves sql.NullString
 	var last sql.NullTime
-	if err := sc.Scan(&d.ID, &d.Token, &d.Name, &shelves, &d.UserAgent, &d.CreatedAt, &last, &d.BookCount); err != nil {
+	if err := sc.Scan(&d.ID, &d.Token, &d.Name, &shelves, &d.UserAgent, &d.CreatedAt, &last, &d.BookCount, &d.KoboDeviceID); err != nil {
 		return d, err
 	}
 	if shelves.Valid {
