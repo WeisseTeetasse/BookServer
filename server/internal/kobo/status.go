@@ -9,26 +9,14 @@ import (
 
 // Endpoints returns a device's sync address (api_endpoint), once for every
 // address this server is likely reachable at from a Kobo on the network:
-// private IPv4 addresses first (a Kobo often can't resolve local host
-// names), then the host name.
+// private IPv4 addresses of real network interfaces first (a Kobo often
+// can't resolve local host names), then the host name.
 func (s *Service) Endpoints(token string) []string {
 	port := "8200"
 	if _, p, err := net.SplitHostPort(s.ListenAddr); err == nil && p != "" {
 		port = p
 	}
-	var hosts []string
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		var ips []string
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok || ipn.IP.To4() == nil || !ipn.IP.IsPrivate() {
-				continue
-			}
-			ips = append(ips, ipn.IP.String())
-		}
-		sort.Strings(ips)
-		hosts = append(hosts, ips...)
-	}
+	hosts := lanIPs()
 	if h, err := os.Hostname(); err == nil && h != "" {
 		hosts = append(hosts, strings.TrimSuffix(h, ".local"))
 	}
@@ -40,6 +28,46 @@ func (s *Service) Endpoints(token string) []string {
 		out[i] = "http://" + net.JoinHostPort(h, port) + Prefix + token
 	}
 	return out
+}
+
+// virtualPrefixes are interfaces a Kobo can't reach the server through
+// (containers, VMs, VPNs).
+var virtualPrefixes = []string{"docker", "br-", "veth", "virbr", "cni", "flannel", "podman", "lxc", "lxd",
+	"vmnet", "vboxnet", "bridge", "tailscale", "zt", "wg", "tun", "utun", "awdl", "llw", "anpi"}
+
+// lanIPs are the server's private IPv4 addresses on real network
+// interfaces, sorted.
+func lanIPs() []string {
+	ifs, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 || isVirtual(ifc.Name) {
+			continue
+		}
+		addrs, err := ifc.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && ipn.IP.IsPrivate() {
+				ips = append(ips, ipn.IP.String())
+			}
+		}
+	}
+	sort.Strings(ips)
+	return ips
+}
+
+func isVirtual(name string) bool {
+	for _, p := range virtualPrefixes {
+		if strings.HasPrefix(name, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // SetupSteps explains how to point a Kobo at this server.
