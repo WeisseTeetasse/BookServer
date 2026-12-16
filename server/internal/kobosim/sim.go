@@ -85,25 +85,48 @@ func (s *Sim) setView(v View) {
 // ErrQuit is returned by Exec for "quit".
 var ErrQuit = errors.New("quit")
 
+// Command is one line of the command list: how to type it and what it does.
+type Command struct {
+	Use  string `json:"use"`
+	What string `json:"what"`
+}
+
+// Commands is every command, in the order the console lists them. Help and
+// the console's command panel are both made from it.
+var Commands = []Command{
+	{"sync", "sync now (\"Sync now\")"},
+	{"read <#> <percent>", "read up to a percent"},
+	{"finish <#>", "mark a book finished"},
+	{"unread <#>", "mark a book unread (0%)"},
+	{"remove <#>", "remove a book"},
+	{"highlight <#> [words]", "highlight a sentence"},
+	{"note <#> <your note>", "highlight with a note"},
+	{"bookmark <#>", "bookmark a place"},
+	{"unhighlight <id>", "delete a highlight"},
+	{"highlights [#]", "list highlights"},
+	{"home", "home screen"},
+	{"library [page]", "all books"},
+	{"next | prev", "turn the page"},
+	{"collections", "list collections"},
+	{"collection <#>", "books in a collection"},
+	{"book <#>", "one book's details"},
+	{"auto <minutes>|off", "sync by itself"},
+	{"status", "device and server details"},
+	{"reset yes", "factory reset"},
+	{"help", "this list with more detail"},
+	{"quit", "stop the pretend Kobo"},
+}
+
 // Help lists the commands.
-const Help = `Commands (book numbers are the # on the screen):
-  sync                 sync now, like tapping "Sync now"
-  read <#> <percent>   read a book up to that percent (e.g. read 3 42)
-  finish <#>           mark a book finished
-  unread <#>           mark a book unread (back to 0%)
-  remove <#>           remove a book from the device
-  highlight <#> [words]       highlight a sentence (with those words, or a random one)
-  note <#> <your note>        highlight a random sentence and add a note
-  bookmark <#>                bookmark a place in the book
-  unhighlight <id>            delete a highlight, note or bookmark (start of its id)
-  highlights [#]              list highlights (of one book)
-  home | library [page] | next | prev | collections | collection <#> | book <#>
-                       change what the screen shows
-  auto <minutes>|off   sync by itself every few minutes
-  status               device and server details
-  reset yes            factory reset: forget all books (keeps the sync link)
-  help                 this list
-  quit                 stop the pretend Kobo`
+var Help = func() string {
+	var b strings.Builder
+	b.WriteString("Commands (book numbers are the # on the screen):")
+	for _, c := range Commands {
+		fmt.Fprintf(&b, "\n  %-24s %s", c.Use, c.What)
+	}
+	b.WriteString("\nExamples: read 3 42 · highlight 3 the sea · note 3 so true · unhighlight 1a2b")
+	return b.String()
+}()
 
 // Exec runs one command. from says who typed it ("you", "api"); commands
 // from elsewhere than the console are shown in the log so you can watch.
