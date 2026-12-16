@@ -6,7 +6,7 @@
   transition: box-shadow .15s, background-color .15s;
 }
 .sbox.is-open .sbox-field, .sbox-field:focus-within {
-  background: #fffdf9f2;
+  background: #fffdf9;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-2) 30%, transparent), 0 10px 30px -18px #4a321c80;
 }
 .sbox-field input {
@@ -91,7 +91,10 @@
 .sr-chip:hover { color: var(--ink); border-color: var(--ink-3); }
 
 @media (max-width: 900px) {
-  .sbox { flex-basis: 40px; }
+  /* A round button; open, the field spans the top bar. */
+  .sbox { flex: 0 0 40px; }
+  .sbox-field { width: 40px; padding: 0 12px; }
+  .sbox.is-open .sbox-field { position: fixed; left: var(--px); right: var(--px); top: 18px; width: auto; z-index: 41; }
   .sbox-kbd { display: none; }
   .sbox-panel { position: fixed; top: 70px; left: var(--px); right: var(--px); width: auto; max-height: calc(100vh - 90px); }
 }
