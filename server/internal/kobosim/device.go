@@ -73,6 +73,9 @@ type State struct {
 	Tags        map[string]*Tag  `json:"tags"`
 	LastSync    time.Time        `json:"lastSync,omitempty"`
 	Resources   map[string]any   `json:"resources,omitempty"`
+	// NoStore: the Kobo store refused this pretend device's sign-in during
+	// a sync, so it syncs without one (BookServer books only).
+	NoStore bool `json:"noStore,omitempty"`
 }
 
 // Device is the pretend Kobo.
@@ -361,7 +364,7 @@ func (d *Device) Sync() (SyncResult, error) {
 	}
 
 	// 2. Sign-in (once).
-	if d.st.AccessToken == "" && !d.authTried {
+	if d.st.AccessToken == "" && !d.authTried && !d.st.NoStore {
 		d.authTried = true
 		progress("Signing in…")
 		resp, body, err := d.request(http.MethodPost, d.base()+"/v1/auth/device", map[string]string{
@@ -395,11 +398,16 @@ func (d *Device) Sync() (SyncResult, error) {
 			return res, fmt.Errorf("library sync round %d failed: %w", round, err)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && d.st.AccessToken != "" {
-			d.Log.Warnf("Library sync said the sign-in expired; signing in again next sync.")
+			// A real Kobo renews its store sign-in here. The pretend one has
+			// no real store account, so it carries on without one.
+			d.Log.Warnf("The Kobo store refused the sign-in (BookServer passed on its 401, as it should). Syncing on without the store.")
 			d.st.AccessToken = ""
-			d.authTried = false
+			d.st.NoStore = true
 			_ = d.save()
-			return res, errors.New("sign-in expired")
+			resp, body, err = d.requestH(http.MethodGet, syncURL, nil, map[string]string{"X-Kobo-SyncToken": d.st.SyncToken})
+			if err != nil {
+				return res, fmt.Errorf("library sync round %d failed: %w", round, err)
+			}
 		}
 		if resp.StatusCode != http.StatusOK {
 			return res, fmt.Errorf("library sync round %d answered %s", round, resp.Status)
@@ -856,7 +864,7 @@ func (d *Device) Reset() error {
 	defer d.mu.Unlock()
 	_ = os.RemoveAll(filepath.Join(d.Dir, "books"))
 	_ = os.MkdirAll(filepath.Join(d.Dir, "books"), 0o755)
-	d.st = State{Server: d.st.Server, Token: d.st.Token}
+	d.st = State{Server: d.st.Server, Token: d.st.Token, NoStore: d.st.NoStore}
 	d.authTried = false
 	d.fresh()
 	return d.save()
