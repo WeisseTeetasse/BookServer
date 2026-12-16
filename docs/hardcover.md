@@ -197,6 +197,26 @@ cache has no entry (2 requests for a new book).
 | `update_user_book_read` | `id: Int!, object: DatesReadInput!` | `{ id error }` |
 | `insert_list` / `insert_list_book` / `delete_list_book` | `object: ListInput!` / `{list_id, book_id, position}` / `id` | `{ id }` |
 
+## Reading journal and goals (feat/widget-home)
+
+Every refresh (quick and full) also copies, for the home widgets:
+
+- **Goals** (`me { goals }`) into `hc_goals`, whole. Read only in BookServer:
+  goals are set and changed on Hardcover (owner, 2026-12-16). API:
+  `GET /hardcover/goals`, with the pace worked out.
+- **The reading journal** (`reading_journals` of the user, events
+  `progress_updated` and `user_book_read_finished`, only ids above the last
+  one copied) into `reading_log` as `source = 'hardcover'`. A
+  `progress_updated` event knows the pages before and after the step
+  (`progress_pages_was`, `progress_pages`); that difference is stored, since
+  `pages_delta` is sometimes doubled on completion. A completion step entered
+  later than the read's finish date (back-dated reads) is counted on the
+  finish date. `reading_journals_aggregate` is not open to API tokens.
+
+The journal gives pages read per day from before BookServer existed; from
+now on the library logs its own steps too (see [widgets.md](widgets.md),
+"Reading history"). Switching to another Hardcover account drops both.
+
 ## Testing
 
 ```sh

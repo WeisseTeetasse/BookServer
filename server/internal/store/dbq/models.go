@@ -92,6 +92,20 @@ type HcBook struct {
 	FetchedAt      time.Time
 }
 
+type HcGoal struct {
+	ID          int64
+	Metric      string
+	Goal        int64
+	Progress    float64
+	StartDate   string
+	EndDate     string
+	Description string
+	State       string
+	Archived    int64
+	CompletedAt sql.NullTime
+	FetchedAt   time.Time
+}
+
 type HcList struct {
 	ID              int64
 	Name            string
@@ -256,6 +270,20 @@ type ReadingChange struct {
 	BookID    int64
 	Field     string
 	ChangedAt time.Time
+}
+
+type ReadingLog struct {
+	ID          int64
+	Source      string
+	At          time.Time
+	Day         sql.NullString
+	BookID      sql.NullInt64
+	HcBookID    sql.NullInt64
+	ProgressWas sql.NullFloat64
+	Progress    sql.NullFloat64
+	Pages       sql.NullInt64
+	Minutes     sql.NullInt64
+	HcJournalID sql.NullInt64
 }
 
 type ReadingState struct {

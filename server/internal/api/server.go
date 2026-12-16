@@ -4,6 +4,7 @@
 package api
 
 import (
+	"bookserver/internal/home"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -35,6 +36,7 @@ type Server struct {
 	Hardcover *hardcover.Service
 	Kobo      *kobo.Service  // feat/kobo
 	Kepub     *kepub.Service // feat/kobo
+	Home      *home.Service  // feat/widget-home
 	Paths     config.Paths
 	Version   string
 	StartedAt time.Time

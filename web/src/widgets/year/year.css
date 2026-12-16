@@ -1,0 +1,6 @@
+/* ---------- Year in covers ---------- */
+.yc-n { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+.yc { flex: 1; min-height: 0; display: flex; flex-wrap: wrap; align-content: center; justify-content: center; gap: 6px; overflow: hidden; }
+.yc-b { width: var(--cw); flex: none; display: block; transition: transform .15s; }
+.yc-b:hover { transform: translateY(-2px) scale(1.04); z-index: 1; }
+.yc-b .bc { width: 100%; border-radius: 2px 4px 4px 2px; box-shadow: 0 1px 2px #0002, 0 4px 10px -6px #3c321e66; }

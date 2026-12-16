@@ -1094,6 +1094,148 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/home/reading": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Books being read, most recently read first
+         * @description Every book with status `reading`, with what a "Now reading" view
+         *     needs: progress, pages left and when it was last read.
+         */
+        get: operations["getCurrentReads"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/rediscover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Unread books picked at random, the same picks all day
+         * @description Books with status `want`, shuffled once per day (server's local
+         *     date), so every UI and reload shows the same picks until midnight.
+         *     Books added in the last 14 days are left out while older ones
+         *     remain. `offset` moves further along the day's order ("show
+         *     another").
+         */
+        get: operations["getRediscover"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/on-this-day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What was being read in the week around this day, some years ago */
+        get: operations["getOnThisDay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/finished": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Books finished in one year, in the order they were finished */
+        get: operations["getFinishedInYear"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reading figures for a stats view
+         * @description Pages come from the reading history: progress steps logged by the
+         *     library (Kobo, web UI) and the Hardcover reading journal, which
+         *     reaches back before BookServer. A book's reading on one day counts
+         *     once even when both sides logged it. Books finished count the
+         *     library's reads plus books finished on Hardcover that are not in the
+         *     library.
+         */
+        get: operations["getReadingStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/streak": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Days with reading, for a calendar, and the current run */
+        get: operations["getReadingStreak"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/goals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Reading goals as Hardcover has them, from the cache (read only)
+         * @description Copied on every Hardcover refresh (a `hardcover` event with what
+         *     `journal` follows). Goals are changed on Hardcover only.
+         */
+        get: operations["listHardcoverGoals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1454,6 +1596,8 @@ export interface components {
         HardcoverListEntry: {
             position: number;
             book: components["schemas"]["HardcoverBook"];
+            /** @description The library's copy of this book, when there is one (first linked book) */
+            libraryBook?: components["schemas"]["BookSummary"];
         };
         /** @enum {string} */
         HardcoverReadingStatus: "want" | "reading" | "read" | "paused" | "dnf" | "ignored";
@@ -1873,6 +2017,141 @@ export interface components {
             /** @enum {string} */
             action: "created" | "updated" | "deleted" | "books" | "order";
             shelfIds: number[];
+        };
+        CurrentRead: {
+            book: components["schemas"]["BookSummary"];
+            /** Format: date-time */
+            startedAt?: string;
+            /**
+             * Format: date-time
+             * @description When progress last changed (from any source), else when the status did
+             */
+            lastReadAt?: string;
+            /** @description Pages of the book (library */
+            pageCount?: number;
+            pagesLeft?: number;
+            /** @description Reading time left as the Kobo estimates it */
+            minutesLeft?: number;
+        };
+        FinishedBook: {
+            book: components["schemas"]["BookSummary"];
+            /** Format: date-time */
+            finishedAt: string;
+        };
+        OnThisDay: {
+            /**
+             * Format: date
+             * @description The day looked at
+             */
+            day: string;
+            /**
+             * Format: date
+             * @description First day of the week around it
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description Last day of the week around it
+             */
+            to: string;
+            /** @description Books finished in that week */
+            finished: components["schemas"]["BookSummary"][];
+            /** @description Books started in that week */
+            started: components["schemas"]["BookSummary"][];
+            /** @description Books that were being read on that day (started before, finished later) */
+            reading: components["schemas"]["BookSummary"][];
+        };
+        ReadingDay: {
+            /** Format: date */
+            day: string;
+            /** @description Pages read (only books with a known page count add pages) */
+            pages: number;
+            /** @description Minutes read on a Kobo */
+            minutes: number;
+            /** @description Books read in that day */
+            books: number;
+        };
+        MonthCount: {
+            /** @description YYYY-MM */
+            month: string;
+            books: number;
+        };
+        ReadingStats: {
+            /** Format: date */
+            today: string;
+            /** @description Every day of the period, oldest first */
+            days: components["schemas"]["ReadingDay"][];
+            /**
+             * Format: double
+             * @description Average over `days`
+             */
+            pagesPerDay: number;
+            /** @description The last 12 months including this one, oldest first */
+            booksPerMonth: components["schemas"]["MonthCount"][];
+            year: number;
+            /** @description Books finished this year */
+            yearBooks: number;
+            yearPages: number;
+            /** @description Kobo reading minutes logged this year */
+            yearMinutes: number;
+            /**
+             * Format: double
+             * @description Average rating of the books finished this year
+             */
+            ratingAverage?: number;
+            ratingCount: number;
+            /** @description All reading time the Kobos report */
+            koboMinutes: number;
+            pace?: components["schemas"]["HardcoverGoal"];
+        };
+        ReadingStreak: {
+            /**
+             * Format: date
+             * @description A Monday
+             */
+            from: string;
+            /**
+             * Format: date
+             * @description Today
+             */
+            to: string;
+            /** @description Only days with reading, oldest first */
+            days: components["schemas"]["ReadingDay"][];
+            /** @description Days in a row up to today (or yesterday while today has none yet) */
+            current: number;
+            /** @description Longest run in the period */
+            longest: number;
+        };
+        HardcoverGoal: {
+            /** Format: int64 */
+            id: number;
+            /** @description What is counted: `book` or `page` (others possible) */
+            metric: string;
+            goal: number;
+            /**
+             * Format: double
+             * @description As Hardcover counts it
+             */
+            progress: number;
+            /** Format: date */
+            startDate: string;
+            /** Format: date */
+            endDate: string;
+            description: string;
+            state: string;
+            archived: boolean;
+            /** Format: date-time */
+            completedAt?: string;
+            /**
+             * Format: double
+             * @description Progress an even pace would have reached today
+             */
+            expected: number;
+            /**
+             * Format: double
+             * @description progress minus expected; negative means behind
+             */
+            ahead: number;
         };
     };
     responses: {
@@ -3476,6 +3755,175 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getCurrentReads: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CurrentRead"][];
+                    };
+                };
+            };
+        };
+    };
+    getRediscover: {
+        parameters: {
+            query?: {
+                count?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["BookSummary"][];
+                        /** @description How many books take part in the shuffle */
+                        total: number;
+                        /**
+                         * Format: date
+                         * @description The day the order belongs to
+                         */
+                        day: string;
+                    };
+                };
+            };
+        };
+    };
+    getOnThisDay: {
+        parameters: {
+            query?: {
+                yearsAgo?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnThisDay"];
+                };
+            };
+        };
+    };
+    getFinishedInYear: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        year: number;
+                        items: components["schemas"]["FinishedBook"][];
+                    };
+                };
+            };
+        };
+    };
+    getReadingStats: {
+        parameters: {
+            query?: {
+                /** @description How many days `days` and `pagesPerDay` cover, ending today */
+                days?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingStats"];
+                };
+            };
+        };
+    };
+    getReadingStreak: {
+        parameters: {
+            query?: {
+                weeks?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadingStreak"];
+                };
+            };
+        };
+    };
+    listHardcoverGoals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, current goals first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverGoal"][];
+                    };
+                };
             };
         };
     };

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bookserver/internal/home"
 	"context"
 	"errors"
 	"flag"
@@ -93,6 +94,7 @@ func run(cfg config.Config) error {
 	srv := &api.Server{Store: st, Events: broker, Paths: paths, Version: version, StartedAt: time.Now().UTC(), Closing: closing}
 	jm := jobs.NewManager(st, cfg.Workers, srv.NotifyJob)
 	srv.Jobs = jm
+	srv.Home = &home.Service{Store: st} // feat/widget-home
 	jm.Register("demo", jobs.Demo)
 	// Feature packages register their job kinds here.
 	srv.Review = &review.Queue{Store: st, Notify: srv.NotifyReview}

@@ -5,13 +5,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../components/Icon";
-import { widgetList } from "../widgets/registry";
+import { widgetDefs, widgetList } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
 import { fitSize, limits, makeItem, type HomeLayoutApi, type LayoutItem } from "./layout";
 import { SettingsPopover } from "./SettingsPopover";
 import { TileTools, WidgetBody, effectiveW, tileStyle } from "./WidgetFrame";
 
 const DRAG_THRESHOLD = 5;
+
+/** Widgets the board keeps after the grid, full width and as tall as their content (see WidgetDef.place). */
+const atBottom = (it: { type: string }) => widgetDefs[it.type]?.place === "bottom";
 
 type Drag = {
   id: string;
@@ -378,6 +381,16 @@ export function Board({
 
   // ---------- tray ----------
   const onTrayItemDown = (e: React.PointerEvent, type: string) => {
+    if (atBottom({ type })) {
+      const addBottom = () => {
+        const it = add(type, true);
+        requestAnimationFrame(() =>
+          document.querySelector(`[data-wbottom="${it.id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }),
+        );
+      };
+      armDrag(e, addBottom, addBottom);
+      return;
+    }
     armDrag(
       e,
       (m) => {
@@ -416,6 +429,8 @@ export function Board({
     return () => document.body.classList.remove("home-arranging");
   }, [arranging]);
 
+  const gridItems = items.filter((x) => !atBottom(x));
+  const bottomItems = items.filter(atBottom);
   const dragItem = dragId ? items.find((x) => x.id === dragId) : undefined;
   const popItem = popover ? items.find((x) => x.id === popover.id) : undefined;
   const onBoard = new Set(items.map((x) => x.type));
@@ -429,7 +444,7 @@ export function Board({
         data-cols={cols}
         style={{ "--cols": cols } as React.CSSProperties}
       >
-        {items.map((it) => (
+        {gridItems.map((it) => (
           <section
             key={it.id}
             data-wid={it.id}
@@ -479,6 +494,25 @@ export function Board({
           </div>
         )}
       </div>
+
+      {bottomItems.map((it) => (
+        <section
+          key={it.id}
+          data-wbottom={it.id}
+          className={["w", "w-bottom", `w-${it.type}`, arranging ? "arranging" : "", it.id === entering ? "w-in" : "", it.id === popover?.id ? "w-popped" : ""].join(" ")}
+          style={tileStyle(it, cols)}
+        >
+          <WidgetBody item={it} cols={cols} arranging={arranging} setOpts={setOpts} />
+          <TileTools
+            item={it}
+            onSettings={(e) => {
+              const anchor = e.currentTarget.getBoundingClientRect();
+              setPopover((p) => (p?.id === it.id ? null : { id: it.id, anchor }));
+            }}
+            onRemove={() => remove(it.id)}
+          />
+        </section>
+      ))}
 
       {dragItem &&
         createPortal(

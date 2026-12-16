@@ -38,6 +38,12 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
   size: { w: number; h: number; minW?: number; maxW?: number; minH?: number; maxH?: number };
   /** May the board hold more than one of this widget? */
   multi?: boolean;
+  /**
+   * "bottom": the board shows it after all other widgets, full width, as tall
+   * as its content (at least `size.h` rows), e.g. the whole library. It is
+   * not dragged or resized, only removed or set up. One per board.
+   */
+  place?: "bottom";
   defaults?: O;
   /** Simple settings, rendered by the board. */
   choices?: WidgetChoice[];

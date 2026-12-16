@@ -21,18 +21,29 @@ export interface LayoutItem {
 }
 
 export interface HomeLayout {
-  version: 1;
+  /** 2 since the chosen widget set (Dec 2026); a version 1 layout is replaced by the new default once. */
+  version: 1 | 2;
   items: LayoutItem[];
 }
+
+const VERSION = 2;
 
 export const COLS = 12;
 const MAX_H = 10;
 
 export const DEFAULT_LAYOUT: Omit<LayoutItem, "id">[] = [
+  { type: "nowreading", w: 8, h: 3 },
+  { type: "goals", w: 4, h: 3 },
+  { type: "upnext", w: 6, h: 4 },
+  { type: "stats", w: 6, h: 4 },
   { type: "recent", w: 8, h: 4 },
-  { type: "glance", w: 4, h: 2 },
-  { type: "activity", w: 4, h: 2 },
-  { type: "shelf", w: 12, h: 4, opts: { status: "want" } },
+  { type: "review", w: 4, h: 2 },
+  { type: "uploads", w: 4, h: 2 },
+  { type: "streak", w: 6, h: 3 },
+  { type: "rediscover", w: 6, h: 3 },
+  { type: "onthisday", w: 6, h: 4 },
+  { type: "year", w: 6, h: 4 },
+  { type: "library", w: 12, h: 4 },
 ];
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -113,11 +124,13 @@ export function useHomeLayout() {
   const remote = pref.data;
   useEffect(() => {
     if (remote === undefined || dirty.current) return;
-    const next = remote === null ? defaultItems() : normalize(remote.items);
+    const old = remote !== null && remote.version !== VERSION;
+    const next = remote === null || old ? defaultItems() : normalize(remote.items);
     if (!latest.current || !same(latest.current, next)) {
       latest.current = next;
       setItems(next);
     }
+    if (old && !pref.isPlaceholderData) setRef.current?.(next, true); // store the upgrade once
   }, [remote]);
 
   // Server unreachable and nothing cached: start from the defaults rather than an empty page.
@@ -134,7 +147,7 @@ export function useHomeLayout() {
     const value = latest.current;
     if (!value) return;
     save.mutate(
-      { version: 1, items: value },
+      { version: VERSION, items: value },
       {
         onSettled: (_d, err) => {
           if (!err && latest.current === value && timer.current === undefined) dirty.current = false;
@@ -150,7 +163,7 @@ export function useHomeLayout() {
       setItems(next);
       if (persist) {
         try {
-          localStorage.setItem(LOCAL_KEY, JSON.stringify({ version: 1, items: next }));
+          localStorage.setItem(LOCAL_KEY, JSON.stringify({ version: VERSION, items: next }));
         } catch {
           /* storage full or disabled: the server copy is what counts */
         }
@@ -169,7 +182,7 @@ export function useHomeLayout() {
       timer.current = undefined;
       void api.PUT("/prefs/{key}", {
         params: { path: { key: LAYOUT_KEY } },
-        body: { value: { version: 1, items: latest.current } },
+        body: { value: { version: VERSION, items: latest.current } },
         keepalive: true,
       });
     };
@@ -179,6 +192,9 @@ export function useHomeLayout() {
       onHide(); // navigating away inside the app
     };
   }, []);
+
+  const setRef = useRef(set);
+  setRef.current = set;
 
   const reset = useCallback(() => set(defaultItems(), true), [set]);
 

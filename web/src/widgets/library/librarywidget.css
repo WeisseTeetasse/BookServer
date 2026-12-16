@@ -1,0 +1,21 @@
+/* ---------- Library (the bottom of home) ---------- */
+.lw-n { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lw-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 12px; margin: 0 0 22px; }
+.lw-search {
+  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; flex: 0 1 340px; min-width: 200px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink-3);
+}
+.lw-search:focus-within { border-color: var(--home-acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--home-acc) 16%, transparent); }
+.lw-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; color: var(--ink); }
+.lw-chips { display: flex; gap: 2px; padding: 4px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 6%, transparent); flex-wrap: wrap; }
+.lw-chips button {
+  height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: none; color: var(--ink-2);
+  font: 600 13px var(--sans); cursor: pointer; white-space: nowrap;
+}
+.lw-chips button:hover { background: var(--card); color: var(--ink); }
+.lw-chips button.on { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #3c2d1a1a; }
+.lw-bar select {
+  height: 40px; margin-left: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--card);
+  padding: 0 10px; font: 500 14px var(--sans); color: var(--ink);
+}
+.lw-grid { min-height: calc(var(--rowh) * 2); }

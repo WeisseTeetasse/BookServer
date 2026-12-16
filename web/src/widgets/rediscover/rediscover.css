@@ -1,0 +1,22 @@
+/* ---------- Rediscover ---------- */
+.rd-next {
+  display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 13px;
+  border: 1px solid var(--line); background: var(--card); color: var(--home-acc); font: 600 12.5px var(--sans); cursor: pointer;
+}
+.rd-next:hover { background: var(--home-wash); }
+.rd { flex: 1; min-height: 0; display: flex; gap: 16px; transition: opacity .15s; }
+.rd.stale { opacity: .6; }
+.rd-book { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit; }
+.rd-book .bc { height: calc(100% - 44px); width: auto; max-width: 100%; align-self: flex-start; transition: transform .15s; }
+.rd-book:hover .bc { transform: translateY(-3px); }
+.rd-t { display: flex; flex-direction: column; min-width: 0; }
+.rd-t b { font-size: 13px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rd-t small { font-size: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* one book: cover on the left, a little more about it on the right */
+.rd-one .rd-book { flex-direction: row; gap: 16px; }
+.rd-one .rd-book .bc { height: 100%; flex: none; }
+.rd-one .rd-t { justify-content: flex-end; gap: 3px; padding-bottom: 4px; }
+.rd-one .rd-t b { font: 600 19px/1.25 var(--serif); white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.rd-one .rd-t small { font-size: 13px; white-space: normal; }
+.rd-one .rd-since { margin-top: 6px; font-style: italic; }
+@container (max-height: 200px) { .rd:not(.rd-one) .rd-t { display: none; } .rd:not(.rd-one) .rd-book .bc { height: 100%; } }
