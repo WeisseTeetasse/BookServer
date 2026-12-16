@@ -29,7 +29,7 @@ chown bookserver:bookserver /opt/bookserver/data
 # together are a consistent copy), then install the new binary.
 systemctl stop bookserver 2>/dev/null || true
 if [ -f /opt/bookserver/data/bookserver.db ]; then
-  old="$(/opt/bookserver/bin/bookserver -version 2>/dev/null || echo unknown)"
+  old="$(/opt/bookserver/bin/bookserver -version 2>&1 || echo unknown)"  # prints to stderr
   dir="/opt/bookserver/backups/$(date -u +%Y%m%d-%H%M%S)-$old"
   mkdir -p "$dir"
   cp -p /opt/bookserver/data/bookserver.db* "$dir/"
