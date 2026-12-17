@@ -72,9 +72,13 @@ func TestReadingStateTransitions(t *testing.T) {
 	if r = upd(ReadingUpdate{Progress: num(-0.3)}, t2); r.Progress.Float64 != 0 {
 		t.Fatalf("progress below 0: %+v", r)
 	}
+	// Marking it read sets 100 %, even when a lower progress comes with it (owner, 2026-12-17).
 	r = upd(ReadingUpdate{Status: str("read"), Progress: num(0.4)}, t3)
-	if r.Status != "read" || !r.Finished.Time.Equal(t3) || !r.Started.Time.Equal(t1) {
+	if r.Status != "read" || !r.Finished.Time.Equal(t3) || !r.Started.Time.Equal(t1) || !r.Progress.Valid || r.Progress.Float64 != 1 {
 		t.Fatalf("read: %+v", r)
+	}
+	if r = upd(ReadingUpdate{Progress: num(0.7)}, t3); r.Status != "read" || r.Progress.Float64 != 1 {
+		t.Fatalf("progress on a read book: %+v, want read at 100 %%", r)
 	}
 	r = upd(ReadingUpdate{Status: str("reading")}, t4)
 	if r.Status != "reading" || r.Progress.Valid || !r.Started.Time.Equal(t4) || r.Finished.Valid {
