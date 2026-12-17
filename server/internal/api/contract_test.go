@@ -1,0 +1,437 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"image/color"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers"
+	legacyrouter "github.com/getkin/kin-openapi/routers/legacy"
+)
+
+// The contract test: every operation in api/openapi.yaml (the source of
+// truth for any UI) is called through the real router and server, and every
+// response, errors included, is checked against the spec: status code
+// documented, body matches its schema. It ends by checking that no
+// operation was left out.
+
+type contract struct {
+	t      *testing.T
+	env    *apiEnv
+	doc    *openapi3.T
+	router routers.Router
+	hit    map[string]bool // operationId -> answered with a documented 2xx
+}
+
+func newContract(t *testing.T, env *apiEnv) *contract {
+	t.Helper()
+	ctx := context.Background()
+	loader := openapi3.NewLoader()
+	doc, err := loader.LoadFromFile(filepath.Join("..", "..", "..", "api", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := doc.Validate(ctx); err != nil {
+		t.Fatalf("api/openapi.yaml is not a valid OpenAPI document: %v", err)
+	}
+	// Route requests as http://host/api/... against the spec's /api server.
+	doc.Servers = openapi3.Servers{{URL: "http://bookserver.test/api"}}
+	router, err := legacyrouter.NewRouter(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	openapi3filter.RegisterBodyDecoder("image/jpeg", openapi3filter.FileBodyDecoder)
+	return &contract{t: t, env: env, doc: doc, router: router, hit: map[string]bool{}}
+}
+
+// call sends a JSON request (path relative to /api), requires the status and
+// validates request and response against the spec. It returns the body.
+func (c *contract) call(status int, method, path string, body any) []byte {
+	c.t.Helper()
+	var raw []byte
+	ct := ""
+	if body != nil {
+		if s, ok := body.(string); ok {
+			raw = []byte(s)
+		} else {
+			raw, _ = json.Marshal(body)
+		}
+		ct = "application/json"
+	}
+	return c.send(status, method, path, ct, raw)
+}
+
+// send is call with a raw body and content type.
+func (c *contract) send(status int, method, path, ct string, raw []byte) []byte {
+	c.t.Helper()
+	req, _ := http.NewRequest(method, c.env.ts.URL+"/api"+path, bytes.NewReader(raw))
+	if ct != "" {
+		req.Header.Set("Content-Type", ct)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	data, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	name := method + " " + path
+	if res.StatusCode != status {
+		c.t.Errorf("%s: status %d, want %d: %s", name, res.StatusCode, status, clip(data))
+		return data
+	}
+
+	// Find the operation in the spec.
+	vreq, _ := http.NewRequest(method, "http://bookserver.test/api"+path, bytes.NewReader(raw))
+	if ct != "" {
+		vreq.Header.Set("Content-Type", ct)
+	}
+	route, params, err := c.router.FindRoute(vreq)
+	if err != nil {
+		c.t.Errorf("%s: not in api/openapi.yaml: %v", name, err)
+		return data
+	}
+	in := &openapi3filter.RequestValidationInput{Request: vreq, PathParams: params, Route: route,
+		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc}}
+	// Our own requests must follow the spec too, except where a test sends
+	// something invalid on purpose (a 4xx answer).
+	if status < 400 && !strings.HasPrefix(ct, "multipart/") {
+		if err := openapi3filter.ValidateRequest(context.Background(), in); err != nil {
+			c.t.Errorf("%s: the test's request does not match the spec: %v", name, err)
+		}
+	}
+	out := &openapi3filter.ResponseValidationInput{RequestValidationInput: in, Status: res.StatusCode,
+		Header: res.Header, Body: io.NopCloser(bytes.NewReader(data)),
+		Options: &openapi3filter.Options{IncludeResponseStatus: true}}
+	if err := openapi3filter.ValidateResponse(context.Background(), out); err != nil {
+		c.t.Errorf("%s -> %d: response does not match api/openapi.yaml: %v\nbody: %s", name, res.StatusCode, err, clip(data))
+	} else if status < 300 {
+		c.hit[route.Operation.OperationID] = true
+	}
+	return data
+}
+
+func clip(b []byte) string {
+	if len(b) > 600 {
+		return string(b[:600]) + "..."
+	}
+	return string(b)
+}
+
+func decode[T any](t *testing.T, data []byte) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("decode %T: %v: %s", v, err, clip(data))
+	}
+	return v
+}
+
+func TestAPIContract(t *testing.T) {
+	env := newAPIEnv(t)
+	c := newContract(t, env)
+	ctx := context.Background()
+
+	// ---- seed through the API, the way a UI would ----
+	imp := env.uploadBooks(map[string][]byte{
+		"lighthouse.epub": sampleBook("The Lighthouse", "Ada Example", "9780306406157", color.RGBA{30, 60, 120, 255}),
+		"harbour.epub":    sampleBook("Harbour Lights", "Ben Sample", "", color.RGBA{120, 60, 30, 255}),
+	})
+	if imp.Status != Done {
+		t.Fatalf("import: %+v", imp)
+	}
+	// The same ISBN again: imported and queued for review as a duplicate.
+	env.uploadBooks(map[string][]byte{
+		"lighthouse-2.epub": sampleBook("The Lighthouse", "Ada Example", "9780306406157", color.RGBA{10, 10, 10, 255}),
+	})
+
+	books := decode[BookPage](t, c.call(200, "GET", "/books?sort=title&order=asc", nil))
+	if books.Total != 3 {
+		t.Fatalf("books after import: %d", books.Total)
+	}
+	var lighthouse, harbour int64
+	for _, b := range books.Items {
+		switch b.Title {
+		case "Harbour Lights":
+			harbour = b.Id
+		case "The Lighthouse":
+			if lighthouse == 0 {
+				lighthouse = b.Id
+			}
+		}
+	}
+	book := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil))
+	if len(book.Authors) == 0 || book.Series == nil {
+		t.Fatalf("book: %+v", book)
+	}
+	authorID, seriesID := book.Authors[0].Id, book.Series.Id
+
+	// ---- system, jobs ----
+	c.call(200, "GET", "/health", nil)
+	jobs := decode[struct{ Items []Job }](t, c.call(200, "GET", "/jobs?status=done,failed&limit=10", nil))
+	if len(jobs.Items) == 0 {
+		t.Fatal("no finished jobs listed")
+	}
+	c.call(200, "GET", "/jobs", nil)
+	c.call(200, "GET", "/jobs/tasks", nil)
+	c.call(200, "GET", fmt.Sprintf("/jobs/%d", jobs.Items[0].Id), nil)
+	c.call(404, "GET", "/jobs/999999", nil)
+	demo := decode[Job](t, c.call(202, "POST", "/jobs", map[string]any{"kind": "demo", "params": map[string]any{"steps": 1000, "delayMs": 1000}}))
+	c.call(200, "POST", fmt.Sprintf("/jobs/%d/cancel", demo.Id), nil)
+	c.call(404, "POST", "/jobs/999999/cancel", nil)
+	c.call(400, "POST", "/jobs", map[string]any{"kind": "no-such-kind"})
+	c.call(400, "POST", "/jobs", `{"kind": `) // broken JSON
+
+	// ---- library ----
+	c.call(200, "GET", "/books?q=lighthouse&status=want&limit=1&offset=0", nil)
+	c.call(200, "GET", fmt.Sprintf("/books?authorId=%d&seriesId=%d&language=en&addedWithinDays=7&minRating=0", authorID, seriesID), nil)
+	c.call(404, "GET", "/books/999999", nil)
+	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=thumb", lighthouse), "", nil)
+	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=full", lighthouse), "", nil)
+	c.send(404, "GET", "/books/999999/cover", "", nil)
+	c.call(200, "GET", "/library/counts?q=light", nil)
+	c.call(200, "GET", "/library/languages", nil)
+	c.call(200, "GET", "/authors?sort=name", nil)
+	c.call(200, "GET", fmt.Sprintf("/authors/%d", authorID), nil)
+	c.call(404, "GET", "/authors/999999", nil)
+	c.call(200, "GET", "/series?sort=books", nil)
+	c.call(200, "GET", fmt.Sprintf("/series/%d", seriesID), nil)
+	c.call(404, "GET", "/series/999999", nil)
+	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading", "rating": 4.5})
+	c.call(400, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"progress": 0.5}) // progress only from the Kobo
+	c.call(400, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "finished"})
+	c.call(404, "PATCH", "/books/999999/reading", map[string]any{"status": "read"})
+
+	// ---- prefs ----
+	c.call(404, "GET", "/prefs/web.test.unset", nil)
+	c.call(200, "PUT", "/prefs/web.test.layout", map[string]any{"value": map[string]any{"widgets": []string{"a"}}})
+	c.call(200, "GET", "/prefs/web.test.layout", nil)
+
+	// ---- review ----
+	items := decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review", nil))
+	var dupItem int64
+	for _, it := range items.Items {
+		if it.Kind == "duplicate" {
+			dupItem = it.Id
+		}
+	}
+	if dupItem == 0 {
+		t.Fatalf("no duplicate review item: %+v", items)
+	}
+	c.call(200, "GET", "/review?kind=duplicate&limit=5", nil)
+	c.call(400, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "noSuchAction"})
+	c.call(200, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "keepBoth"})
+	c.call(404, "POST", "/review/999999/resolve", map[string]any{"action": "keepBoth"})
+
+	// ---- shelves ----
+	manual := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Beach", "kind": "manual", "bookIds": []int64{harbour}}))
+	smart := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Reading now", "kind": "smart",
+		"filter": map[string]any{"status": "reading"}}))
+	c.call(400, "POST", "/shelves", map[string]any{"name": "", "kind": "manual"})
+	c.call(400, "POST", "/shelves", map[string]any{"name": "Beach", "kind": "manual"}) // names are unique
+	c.call(200, "GET", "/shelves", nil)
+	c.call(200, "PUT", "/shelves/order", map[string]any{"shelfIds": []int64{smart.Id, manual.Id}})
+	c.call(200, "GET", fmt.Sprintf("/shelves/%d", smart.Id), nil)
+	c.call(404, "GET", "/shelves/999999", nil)
+	c.call(200, "PATCH", fmt.Sprintf("/shelves/%d", manual.Id), map[string]any{"description": "Holiday reads", "sort": "shelf"})
+	c.call(404, "PATCH", "/shelves/999999", map[string]any{"name": "x"})
+	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/move", manual.Id), map[string]any{"bookIds": []int64{lighthouse}, "before": harbour})
+	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/remove", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	c.call(400, "POST", fmt.Sprintf("/shelves/%d/books", smart.Id), map[string]any{"bookIds": []int64{lighthouse}}) // smart shelves have no manual books
+	c.call(404, "POST", "/shelves/999999/books", map[string]any{"bookIds": []int64{lighthouse}})
+	c.call(404, "POST", "/shelves/999999/books/remove", map[string]any{"bookIds": []int64{lighthouse}})
+	c.call(404, "POST", "/shelves/999999/books/move", map[string]any{"bookIds": []int64{lighthouse}})
+	c.call(200, "GET", fmt.Sprintf("/books/%d/shelves", harbour), nil)
+	c.call(404, "GET", "/books/999999/shelves", nil)
+	c.call(200, "GET", fmt.Sprintf("/books?shelfId=%d&sort=shelf", manual.Id), nil)
+
+	// ---- Hardcover ----
+	c.call(200, "GET", "/hardcover", nil)
+	c.call(409, "POST", "/hardcover/refresh", nil) // no token yet
+	c.call(400, "PUT", "/hardcover/token", map[string]any{"token": ""})
+	tokenJob := decode[Job](t, c.call(202, "PUT", "/hardcover/token", map[string]any{"token": "Bearer good-token"}))
+	if j := env.waitJob(tokenJob.Id); j.Status != Done {
+		t.Fatalf("Hardcover refresh after setting the token: %+v", j)
+	}
+	refresh := decode[Job](t, c.call(202, "POST", "/hardcover/refresh", nil))
+	env.waitJob(refresh.Id)
+	lists := decode[struct{ Items []HardcoverList }](t, c.call(200, "GET", "/hardcover/lists", nil))
+	if len(lists.Items) == 0 {
+		t.Fatal("no Hardcover lists cached after the refresh")
+	}
+	c.call(200, "GET", fmt.Sprintf("/hardcover/lists/%d", lists.Items[0].Id), nil)
+	c.call(404, "GET", "/hardcover/lists/999999", nil)
+	c.call(200, "GET", "/hardcover/user-books?status=reading", nil)
+	c.call(200, "GET", "/hardcover/books/501", nil)
+	c.call(404, "GET", "/hardcover/books/999999", nil)
+	c.call(200, "GET", "/hardcover/search?q=lighthouse", nil)
+	c.call(200, "GET", "/hardcover/matches", nil)
+	c.call(200, "GET", "/hardcover/matches?state=linked&limit=10&offset=0", nil)
+	match := decode[Job](t, c.call(202, "POST", "/hardcover/matches", map[string]any{"bookIds": []int64{lighthouse}}))
+	env.waitJob(match.Id)
+	c.call(200, "GET", fmt.Sprintf("/hardcover/matches/%d", lighthouse), nil)
+	c.call(404, "GET", "/hardcover/matches/999999", nil)
+	c.call(200, "PUT", fmt.Sprintf("/hardcover/matches/%d", lighthouse), map[string]any{"hardcoverBookId": 501})
+	c.call(404, "PUT", "/hardcover/matches/999999", map[string]any{"hardcoverBookId": 501})
+	meta := c.call(200, "GET", "/hardcover/metadata", nil)
+	c.call(200, "PUT", "/hardcover/metadata", json.RawMessage(meta))
+	c.call(400, "PUT", "/hardcover/metadata", map[string]any{"title": "sometimes"})
+	c.call(202, "PUT", fmt.Sprintf("/books/%d/metadata", lighthouse), map[string]any{"source": "file"})
+	c.call(404, "PUT", "/books/999999/metadata", map[string]any{"source": "file"})
+	c.call(200, "GET", "/hardcover/sync", nil)
+	settings := c.call(200, "GET", "/hardcover/sync/settings", nil)
+	c.call(200, "POST", "/hardcover/sync/preview", json.RawMessage(settings))
+	var set map[string]any
+	_ = json.Unmarshal(settings, &set)
+	set["enabled"] = true
+	c.call(200, "PUT", "/hardcover/sync/settings", set)
+	set["push"] = "sometimes"
+	c.call(400, "PUT", "/hardcover/sync/settings", set)
+	c.call(400, "POST", "/hardcover/sync/preview", set)
+	syncJob := decode[Job](t, c.call(202, "POST", "/hardcover/sync/run", nil))
+	env.waitJob(syncJob.Id)
+	c.call(200, "GET", "/hardcover/sync/log?limit=20", nil)
+	c.call(200, "GET", "/hardcover/sync/conflicts", nil)
+	c.call(200, "GET", "/hardcover/sync/one-sided?limit=10", nil)
+	c.call(200, "GET", "/hardcover/goals", nil)
+
+	// ---- home ----
+	c.call(200, "GET", "/home/reading", nil)
+	c.call(200, "GET", "/home/rediscover?count=3&offset=0", nil)
+	c.call(200, "GET", "/home/on-this-day?yearsAgo=1", nil)
+	c.call(200, "GET", "/home/finished?year=2026", nil)
+	c.call(200, "GET", "/home/stats?days=30", nil)
+	c.call(200, "GET", "/home/streak?weeks=4", nil)
+	sources := decode[ListHomeListSources200JSONResponse](t, c.call(200, "GET", "/home/hardcover-lists", nil))
+	if len(sources.Items) == 0 {
+		t.Fatalf("no home list sources: %+v", sources)
+	}
+	c.call(200, "GET", "/home/hardcover-list?source="+url.QueryEscape(sources.Items[0].Key)+"&limit=5", nil)
+	c.call(404, "GET", "/home/hardcover-list?source=list:999999", nil)
+
+	// ---- Kobo ----
+	c.call(200, "GET", "/kobo", nil)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "highlights": true})
+	dev := decode[KoboDevice](t, c.call(201, "POST", "/kobo/devices", map[string]any{"name": "Test Kobo"}))
+	c.call(200, "PATCH", fmt.Sprintf("/kobo/devices/%d", dev.Id), map[string]any{"name": "Renamed Kobo"})
+	c.call(404, "PATCH", "/kobo/devices/999999", map[string]any{"name": "x"})
+	c.call(200, "POST", fmt.Sprintf("/kobo/devices/%d/reset", dev.Id), nil)
+	c.call(404, "POST", "/kobo/devices/999999/reset", nil)
+	c.call(200, "GET", "/kobo/activity?books=5&log=5", nil)
+	c.call(202, "POST", "/kobo/kepub/convert", map[string]any{"force": false})
+
+	// ---- highlights ----
+	note := "a note"
+	raw, _ := json.Marshal(map[string]any{"id": "contract-1", "type": "note", "highlightedText": "counted the waves",
+		"noteText": note, "clientLastModifiedUtc": "2026-12-01T10:00:00Z",
+		"location": map[string]any{"span": map[string]any{"chapterFilename": "OEBPS/text.xhtml", "startPath": "span#kobo\\.1\\.1"}}})
+	if _, err := env.srv.Highlights.FromKobo(ctx, dev.Id, lighthouse, []json.RawMessage{raw}); err != nil {
+		t.Fatal(err)
+	}
+	hl := decode[struct{ Items []Highlight }](t, c.call(200, "GET", fmt.Sprintf("/highlights?bookId=%d&sort=newest&limit=10", lighthouse), nil))
+	if len(hl.Items) != 1 {
+		t.Fatalf("highlights: %+v", hl)
+	}
+	hid := hl.Items[0].Id
+	c.call(200, "GET", "/highlights?kinds=note&kinds=highlight&starred=false&q=waves", nil)
+	c.call(200, "GET", "/highlights/summary", nil)
+	c.call(200, "GET", "/highlights/widget?mode=quote", nil)
+	c.call(200, "GET", "/highlights/widget?mode=stats", nil)
+	c.call(200, "GET", "/highlights/settings", nil)
+	c.call(200, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "off", "hardcoverPrivacy": "private"})
+	c.call(400, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "loud", "hardcoverPrivacy": "private"})
+	c.call(200, "PATCH", fmt.Sprintf("/highlights/%d", hid), map[string]any{"starred": true})
+	c.call(404, "PATCH", "/highlights/999999", map[string]any{"starred": true})
+	c.call(204, "DELETE", fmt.Sprintf("/highlights/%d", hid), nil)
+	c.call(200, "GET", "/highlights?trash=true", nil)
+	c.call(200, "POST", fmt.Sprintf("/highlights/%d/restore", hid), nil)
+	c.call(404, "POST", "/highlights/999999/restore", nil)
+	c.call(404, "DELETE", "/highlights/999999", nil)
+	koboDB := filepath.Join(t.TempDir(), "KoboReader.sqlite")
+	makeKoboDB(t, koboDB, "file:///mnt/onboard/nothing.kepub.epub")
+	dbBytes, _ := os.ReadFile(koboDB)
+	ct, body := multipartBody("file", map[string][]byte{"KoboReader.sqlite": dbBytes})
+	c.send(200, "POST", "/highlights/import", ct, body)
+	ct, body = multipartBody("file", map[string][]byte{"KoboReader.sqlite": []byte("not a database")})
+	c.send(400, "POST", "/highlights/import", ct, body)
+
+	// ---- search ----
+	c.waitIndexed(lighthouse)
+	c.call(200, "GET", "/search?q=light", nil)
+	c.call(200, "GET", "/search?q=ada&kind=author&limit=3", nil)
+	c.call(200, "GET", "/search/text?q=waves&offset=0&limit=5", nil)
+	c.call(200, "GET", fmt.Sprintf("/books/%d/text-search?q=lighthouse&limit=5", lighthouse), nil)
+	c.call(404, "GET", "/books/999999/text-search?q=x", nil)
+	c.call(400, "GET", "/search", nil) // q is required
+	c.call(400, "GET", "/search/text", nil)
+	c.call(400, "GET", fmt.Sprintf("/books/%d/text-search", lighthouse), nil)
+	c.call(400, "GET", "/hardcover/search", nil)
+
+	// ---- logs ----
+	c.call(200, "GET", "/logs?limit=20", nil)
+	c.call(200, "GET", "/logs?level=info&area=IMP&q=Imported", nil)
+	c.call(200, "GET", "/logs/settings", nil)
+	c.call(200, "PUT", "/logs/settings", map[string]any{"level": "debug"})
+	c.call(400, "PUT", "/logs/settings", map[string]any{"level": "chatty"})
+
+	// ---- uploads (multipart) ----
+	ct, body = multipartBody("files", map[string][]byte{"notes.txt": []byte("plain text")})
+	c.send(202, "POST", "/uploads?duplicates=review", ct, body)
+	c.send(400, "POST", "/uploads", "multipart/form-data; boundary=x", []byte("--x--\r\n"))
+
+	// ---- deletions last ----
+	c.call(204, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
+	c.call(404, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
+	c.call(204, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
+	c.call(404, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
+	c.call(200, "DELETE", "/hardcover/token", nil)
+
+	// ---- everything in the spec was exercised ----
+	c.requireAllOperations("streamEvents") // the SSE stream has its own test
+}
+
+// waitIndexed waits until the text index has the book (search inside books).
+func (c *contract) waitIndexed(bookID int64) {
+	c.t.Helper()
+	c.env.waitFor("the text index", func() bool {
+		ok, err := c.env.srv.Content.Indexed(context.Background(), bookID)
+		return err == nil && ok
+	})
+}
+
+func (c *contract) requireAllOperations(elsewhere ...string) {
+	c.t.Helper()
+	var missing []string
+	for _, p := range c.doc.Paths.InMatchingOrder() {
+		for _, op := range c.doc.Paths.Value(p).Operations() {
+			if !c.hit[op.OperationID] && !contains(elsewhere, op.OperationID) {
+				missing = append(missing, op.OperationID)
+			}
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		c.t.Errorf("operations without a successful, spec-conforming call in the contract test: %s", strings.Join(missing, ", "))
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
