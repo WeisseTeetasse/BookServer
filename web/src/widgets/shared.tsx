@@ -73,6 +73,22 @@ export function WidgetEmpty({ title, children, icon }: { title: string; children
   );
 }
 
+/** A query that failed with nothing cached to show (cached data stays on screen through a failed refetch). */
+export const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined;
+
+/** The server answered with an error and nothing is cached: say so, never pretend it is empty, and offer a retry. */
+export function WidgetError({ onRetry, children }: { onRetry: () => unknown; children?: ReactNode }) {
+  return (
+    <div className="w-empty w-error" role="alert">
+      <b>Couldn’t load this</b>
+      <small>{children ?? "The server answered with an error."}</small>
+      <button type="button" className="w-retry" onClick={() => void onRetry()}>
+        Try again
+      </button>
+    </div>
+  );
+}
+
 /** Placeholder rows while the first fetch runs (normally only on a cold start). */
 export function WidgetLoading() {
   return <div className="w-loading" aria-busy="true" />;

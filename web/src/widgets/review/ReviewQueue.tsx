@@ -1,11 +1,12 @@
 import { Link } from "react-router";
 import { KIND_DUPLICATE, KIND_MATCH, useReviewQueue } from "../../api/review";
 import { defineWidget, type WidgetProps } from "../types";
-import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink } from "../shared";
+import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink, failed, WidgetError } from "../shared";
 
 // How many decisions wait, what kind, and the covers of the next few books.
 function ReviewQueue({ arranging }: WidgetProps) {
-  const { data, isPending } = useReviewQueue();
+  const q = useReviewQueue();
+  const { data, isPending } = q;
   if (isPending) return <WidgetLoading />;
   const dup = data?.byKind[KIND_DUPLICATE] ?? 0;
   const hc = data?.byKind[KIND_MATCH] ?? 0;
@@ -16,7 +17,9 @@ function ReviewQueue({ arranging }: WidgetProps) {
       <WidgetHeader icon="check" title="Review">
         {total > 0 && <MoreLink to="/review">Start</MoreLink>}
       </WidgetHeader>
-      {total === 0 ? (
+      {failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
+      ) : total === 0 ? (
         <WidgetEmpty icon="check" title="All caught up">
           Duplicates and books Hardcover could not place wait here.
         </WidgetEmpty>
@@ -48,6 +51,6 @@ export default defineWidget({
   name: "Review queue",
   desc: "Duplicates and Hardcover matches waiting for you",
   icon: "check",
-  size: { w: 4, h: 3, minW: 3, minH: 2, maxH: 5 },
+  size: { w: 4, h: 4 },
   Component: ReviewQueue,
 });

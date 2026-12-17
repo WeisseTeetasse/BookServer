@@ -177,14 +177,15 @@ describe("Reading goal", () => {
     expect(await screen.findByText(want)).toBeInTheDocument();
   });
 
-  it("says when there is no goal right now, and when Hardcover is not available", async () => {
+  it("says when there is no goal right now, and when the server answers with an error", async () => {
     serve({ "GET /api/hardcover/goals": { items: [] } });
     const v = show("goals");
     expect(await screen.findByText("No goal right now")).toBeInTheDocument();
     v.unmount();
     serve({ "GET /api/hardcover/goals": () => apiError(503, "Hardcover is not connected") });
     show("goals");
-    expect(await screen.findByText("Goals are not available")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load this");
+    expect(screen.queryByText("No goal right now")).toBeNull();
   });
 });
 

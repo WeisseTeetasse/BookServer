@@ -2,7 +2,7 @@ import type { ReadingStatus } from "../../api/client";
 import { useBooks } from "../../api/hooks";
 import { useShelf, useShelves } from "../../api/shelves";
 import { defineWidget, maxOpt, type WidgetProps } from "../types";
-import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 
 // A row of covers: one reading status, or one of your shelves (feat/shelves).
 // shelfId 0 means "show the status"; shelfName is only kept for the title.
@@ -29,7 +29,8 @@ function Shelf(props: WidgetProps<ShelfOpts>) {
 function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
   const status = opts.status in LABELS ? opts.status : "want";
   const max = maxOpt(opts);
-  const { data, isPending } = useBooks({ status, sort: "added", order: "desc", limit: max || 30 });
+  const q = useBooks({ status, sort: "added", order: "desc", limit: max || 30 });
+  const { data, isPending } = q;
   return (
     <>
       <WidgetHeader icon="shelf" title={LABELS[status]}>
@@ -37,6 +38,8 @@ function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : data && data.items.length > 0 ? (
         <CoverStrip books={data.items} max={max} />
       ) : (
@@ -49,7 +52,8 @@ function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
 function UserShelf({ id, max }: { id: number; max: number }) {
   const shelf = useShelf(id);
   const s = shelf.data;
-  const { data, isPending } = useBooks({ shelfId: id, sort: s?.sort, order: s?.order, limit: max || 30 });
+  const q = useBooks({ shelfId: id, sort: s?.sort, order: s?.order, limit: max || 30 });
+  const { data, isPending } = q;
   if (shelf.isError) {
     return (
       <>
@@ -63,7 +67,9 @@ function UserShelf({ id, max }: { id: number; max: number }) {
       <WidgetHeader icon={s?.kind === "smart" ? "sparkle" : "shelf"} title={s?.name ?? " "}>
         {data && data.total > 0 && <MoreLink to={`/shelves/${id}`}>{data.total}</MoreLink>}
       </WidgetHeader>
-      {isPending || !s ? (
+      {failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
+      ) : isPending || !s ? (
         <WidgetLoading />
       ) : data && data.items.length > 0 ? (
         <CoverStrip books={data.items} max={max} />

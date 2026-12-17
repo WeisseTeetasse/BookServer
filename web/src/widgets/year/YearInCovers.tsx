@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useFinishedInYear } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
-import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import "./year.css";
 
 // Every book finished this year (or last year) as a mosaic of covers, in the
@@ -24,7 +24,8 @@ function fit(n: number, w: number, h: number) {
 
 function YearInCovers({ opts, arranging }: WidgetProps<Opts>) {
   const year = new Date().getFullYear() - (opts.which === "last" ? 1 : 0);
-  const { data, isPending } = useFinishedInYear(year);
+  const q = useFinishedInYear(year);
+  const { data, isPending } = q;
   const items = data?.items ?? [];
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
@@ -48,6 +49,8 @@ function YearInCovers({ opts, arranging }: WidgetProps<Opts>) {
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : items.length === 0 ? (
         <WidgetEmpty icon="grid" title="No finished books yet">
           Books you finish in {year} gather here.
@@ -76,7 +79,7 @@ export default defineWidget<Opts>({
   name: "Year in covers",
   desc: "Every book you finished this year, as a wall of covers",
   icon: "grid",
-  size: { w: 6, h: 4, minW: 3, minH: 2 },
+  size: { w: 8, h: 4 },
   multi: true,
   defaults: { which: "this" },
   choices: [

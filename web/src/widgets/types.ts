@@ -39,11 +39,12 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
   icon: IconName;
   /**
    * Default size in grid cells (12 columns; a row is about 76 px). Grid
-   * widgets snap `w` to small, medium or large (4, 8, 12) and are always
-   * ROW_SPAN rows tall, so they must look right in all three widths; the
-   * limits only apply to `place: "bottom"` widgets.
+   * widgets are small, medium or large (`w` 4, 8 or 12) and ROW_SPAN (4)
+   * rows tall, so they must look right in all three widths. `minH`/`maxH`
+   * only apply to `place: "bottom"` widgets, which are as tall as their
+   * content.
    */
-  size: { w: number; h: number; minW?: number; maxW?: number; minH?: number; maxH?: number };
+  size: { w: 4 | 8 | 12; h: number; minH?: number; maxH?: number };
   /**
    * The widget shows a row of items and honours `opts.max` (a number; absent
    * or 0 = as many as fit). The settings popover then shows a field for it,

@@ -72,13 +72,12 @@ const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v
 
 export const newId = () => "w" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
+/** Height limits of a `place: "bottom"` widget (grid widgets are always ROW_SPAN tall). */
 export function limits(type: string) {
-  const s = widgetDefs[type]?.size ?? { w: 4, h: 3 };
+  const s = widgetDefs[type]?.size;
   return {
-    minW: s.minW ?? 2,
-    maxW: Math.min(s.maxW ?? COLS, COLS),
-    minH: s.minH ?? 2,
-    maxH: Math.min(s.maxH ?? MAX_H, MAX_H),
+    minH: s?.minH ?? 2,
+    maxH: Math.min(s?.maxH ?? MAX_H, MAX_H),
   };
 }
 

@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import type { BookSummary } from "../../api/client";
 import { useOnThisDay } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
-import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import { shortDay } from "../shared-time";
 import "./onthisday.css";
 
@@ -19,7 +19,8 @@ const LABEL: Record<"finished" | "started" | "reading", string> = {
 
 function OnThisDay({ opts, arranging }: WidgetProps<Opts>) {
   const years = Math.max(1, Number(opts.yearsAgo) || 1);
-  const { data, isPending } = useOnThisDay(years);
+  const q = useOnThisDay(years);
+  const { data, isPending } = q;
   const title = years === 1 ? "A year ago" : `${years} years ago`;
   const groups = data
     ? (["finished", "started", "reading"] as const).flatMap((k) => data[k].map((b): [typeof k, BookSummary] => [k, b]))
@@ -31,6 +32,8 @@ function OnThisDay({ opts, arranging }: WidgetProps<Opts>) {
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : groups.length === 0 ? (
         <WidgetEmpty icon="calendar" title="A quiet week">
           Nothing was started or finished around this day {years === 1 ? "last year" : `${years} years ago`}.
@@ -60,7 +63,7 @@ export default defineWidget<Opts>({
   name: "This day last year",
   desc: "What you were reading around this day a year ago",
   icon: "calendar",
-  size: { w: 6, h: 4, minW: 3, minH: 3 },
+  size: { w: 8, h: 4 },
   multi: true,
   defaults: { yearsAgo: "1" },
   choices: [

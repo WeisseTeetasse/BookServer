@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useReadingStreak, type ReadingDay } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
-import { WidgetHeader, WidgetLoading } from "../shared";
+import { WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import { shortDay } from "../shared-time";
 import "./streak.css";
 
@@ -22,7 +22,8 @@ function level(d: ReadingDay | undefined, top: number) {
 }
 
 function Streak(_: WidgetProps) {
-  const { data, isPending } = useReadingStreak(WEEKS);
+  const q = useReadingStreak(WEEKS);
+  const { data, isPending } = q;
   const weeks = useMemo(() => {
     if (!data) return [];
     const byDay = new Map(data.days.map((d) => [d.day, d]));
@@ -55,7 +56,9 @@ function Streak(_: WidgetProps) {
           </span>
         )}
       </WidgetHeader>
-      {isPending || !data ? (
+      {failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
+      ) : isPending || !data ? (
         <WidgetLoading />
       ) : (
         <>
@@ -86,6 +89,6 @@ export default defineWidget({
   name: "Reading streak",
   desc: "A calendar of the days you read, and your current run",
   icon: "flame",
-  size: { w: 6, h: 3, minW: 3, minH: 2, maxH: 4 },
+  size: { w: 8, h: 4 },
   Component: Streak,
 });

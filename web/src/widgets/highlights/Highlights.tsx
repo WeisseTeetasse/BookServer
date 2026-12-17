@@ -10,7 +10,7 @@ import {
 } from "../../api/highlights";
 import { Icon } from "../../components/Icon";
 import { defineWidget, maxOpt, type WidgetOpts, type WidgetProps } from "../types";
-import { bookHref, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { bookHref, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading, WidgetError } from "../shared";
 import "./highlights.css";
 
 // Highlights from the Kobo on the home board, in one of four modes chosen in
@@ -164,9 +164,18 @@ function Stats({ data, arranging }: { data: HighlightsWidget; arranging: boolean
 function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   const mode: HighlightWidgetMode = TITLES[opts.mode] ? opts.mode : "quote";
   const max = maxOpt(opts);
-  const { data, isPending } = useHighlightsWidget(mode, Math.min(max || AS_MANY_AS_FIT, 20));
+  const q = useHighlightsWidget(mode, Math.min(max || AS_MANY_AS_FIT, 20));
+  const { data, isPending } = q;
   const live = data?.mode === mode ? data : undefined; // placeholder from another mode: wait
 
+  if (q.isError && !live) {
+    return (
+      <>
+        <WidgetHeader icon="quote" title={TITLES[mode]} />
+        <WidgetError onRetry={q.refetch} />
+      </>
+    );
+  }
   if (isPending || !live) {
     return (
       <>

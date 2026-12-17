@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useReadingStats, type ReadingStats } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
-import { WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { WidgetEmpty, WidgetHeader, WidgetLoading, WidgetError } from "../shared";
 import { duration, shortDay } from "../shared-time";
 import "./stats.css";
 
@@ -145,15 +145,16 @@ function tile(k: StatKey, d: ReadingStats) {
 }
 
 function Stats({ opts }: WidgetProps<Opts>) {
-  const { data, isPending, isError } = useReadingStats(30);
+  const q = useReadingStats(30);
+  const { data, isPending } = q;
   const shown = ORDER.filter((k) => opts[k]);
   return (
     <>
       <WidgetHeader icon="chart" title="Stats" />
       {isPending ? (
         <WidgetLoading />
-      ) : isError || !data ? (
-        <WidgetEmpty title="Stats are not available">The server could not work them out.</WidgetEmpty>
+      ) : !data ? (
+        <WidgetError onRetry={q.refetch}>The server could not work out your stats.</WidgetError>
       ) : shown.length === 0 ? (
         <WidgetEmpty icon="chart" title="Nothing picked">Choose figures in this widget's settings.</WidgetEmpty>
       ) : (
@@ -182,7 +183,7 @@ export default defineWidget<Opts>({
   name: "Stats",
   desc: "Pages per day, books per month, pace against your goal and more",
   icon: "chart",
-  size: { w: 8, h: 4, minW: 3, minH: 2 },
+  size: { w: 8, h: 4 },
   multi: true,
   defaults: { ppd: true, bpm: true, year: true, pace: true, time: false, rating: false },
   Settings: Pick,

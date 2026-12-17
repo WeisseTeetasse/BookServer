@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { useRediscover } from "../../api/home";
 import { Icon } from "../../components/Icon";
 import { defineWidget, type WidgetProps } from "../types";
-import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import { daysAgo } from "../shared-time";
 import "./rediscover.css";
 
@@ -16,7 +16,8 @@ type Opts = { count: string };
 function Rediscover({ opts, arranging }: WidgetProps<Opts>) {
   const count = Math.max(1, Number(opts.count) || 1);
   const [offset, setOffset] = useState(0);
-  const { data, isPending, isPlaceholderData } = useRediscover(count, offset);
+  const q = useRediscover(count, offset);
+  const { data, isPending, isPlaceholderData } = q;
   const books = data?.items ?? [];
   const one = count === 1;
   return (
@@ -36,6 +37,8 @@ function Rediscover({ opts, arranging }: WidgetProps<Opts>) {
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : books.length === 0 ? (
         <WidgetEmpty icon="books" title="Nothing waiting">
           Every book in your library has been started. Time for new ones.
@@ -69,7 +72,7 @@ export default defineWidget<Opts>({
   name: "Rediscover",
   desc: "An unread book from your library, a new pick every day",
   icon: "shuffle",
-  size: { w: 4, h: 4, minW: 3, minH: 3 },
+  size: { w: 4, h: 4 },
   multi: true,
   defaults: { count: "1" },
   choices: [

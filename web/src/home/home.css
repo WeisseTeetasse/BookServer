@@ -222,6 +222,11 @@ body.home-arranging .tray { bottom: 150px; }
 .w-empty b { color: var(--ink); font: 600 17px var(--serif); }
 .w-empty small { font-size: 13px; max-width: 34ch; }
 @container (max-height: 120px) { .w-empty small, .w-empty .ic { display: none; } }
+.w-retry {
+  margin-top: 6px; padding: 6px 14px; border: 1px solid currentColor; border-radius: 999px;
+  background: none; color: var(--home-acc); font: 600 12.5px/1.2 inherit; cursor: pointer;
+}
+.w-retry:hover { background: color-mix(in srgb, var(--home-acc) 10%, transparent); }
 
 .w-loading {
   flex: 1; border-radius: 12px;

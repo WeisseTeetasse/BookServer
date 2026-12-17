@@ -2,10 +2,10 @@ import { Link } from "react-router";
 import type { ReadingStatus } from "../../api/client";
 import { useBooks } from "../../api/hooks";
 import { defineWidget, type WidgetProps } from "../types";
-import { WidgetHeader } from "../shared";
+import { failed, WidgetError, WidgetHeader } from "../shared";
 
 function useCount(status?: ReadingStatus) {
-  return useBooks({ status, limit: 1 }).data?.total;
+  return useBooks({ status, limit: 1 });
 }
 
 function Stat({ label, value }: { label: string; value?: number }) {
@@ -22,15 +22,20 @@ function AtAGlance(_: WidgetProps) {
   const reading = useCount("reading");
   const want = useCount("want");
   const read = useCount("read");
+  const counts = [all, reading, want, read];
   return (
     <>
       <WidgetHeader icon="chart" title="At a glance" />
-      <div className="gl">
-        <Stat label="books" value={all} />
-        <Stat label="reading" value={reading} />
-        <Stat label="want to read" value={want} />
-        <Stat label="finished" value={read} />
-      </div>
+      {counts.some(failed) ? (
+        <WidgetError onRetry={() => Promise.all(counts.filter((c) => c.isError).map((c) => c.refetch()))} />
+      ) : (
+        <div className="gl">
+          <Stat label="books" value={all.data?.total} />
+          <Stat label="reading" value={reading.data?.total} />
+          <Stat label="want to read" value={want.data?.total} />
+          <Stat label="read" value={read.data?.total} />
+        </div>
+      )}
     </>
   );
 }
@@ -40,6 +45,6 @@ export default defineWidget({
   name: "At a glance",
   desc: "How many books you have, are reading and have finished",
   icon: "chart",
-  size: { w: 4, h: 2, minW: 2, minH: 2, maxH: 4 },
+  size: { w: 4, h: 4 },
   Component: AtAGlance,
 });
