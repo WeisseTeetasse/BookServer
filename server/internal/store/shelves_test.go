@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -12,14 +11,10 @@ import (
 func shelfStore(t *testing.T) (*Store, context.Context, time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := openTest(t)
 	now := time.Now().UTC()
 	old := now.AddDate(0, 0, -60)
-	_, err = s.W.ExecContext(ctx, `
+	_, err := s.W.ExecContext(ctx, `
 		INSERT INTO authors (id, name, sort_name) VALUES (1, 'Ursula K. Le Guin', 'Le Guin, Ursula K.'), (2, 'Iain M. Banks', 'Banks, Iain M.');
 		INSERT INTO books (id, uuid, title, sort_title, language, added_at, updated_at) VALUES
 			(1, 'u1', 'A Wizard of Earthsea', 'Wizard of Earthsea, A', 'en', ?, ?),
@@ -51,6 +46,7 @@ func listIDs(t *testing.T, s *Store, q BookListQuery) []int64 {
 	return out
 }
 
+// A manual shelf keeps its books in its own order through add, move and remove; names are unique; delete works.
 func TestManualShelf(t *testing.T) {
 	s, ctx, now := shelfStore(t)
 	id, err := s.CreateShelf(ctx, ShelfInput{Name: "Comfort reads", BookIDs: []int64{3, 1, 99}}, now)
@@ -103,6 +99,7 @@ func TestManualShelf(t *testing.T) {
 	}
 }
 
+// A smart shelf is a saved library filter, may refer to another shelf, and loops match nothing.
 func TestSmartShelf(t *testing.T) {
 	s, ctx, now := shelfStore(t)
 	fav, err := s.CreateShelf(ctx, ShelfInput{Name: "Loved", Filter: &ShelfFilter{MinRating: 4}}, now)
@@ -154,6 +151,7 @@ func TestSmartShelf(t *testing.T) {
 	}
 }
 
+// OrderShelves puts the listed shelves first; StatusShelves are the four reading statuses.
 func TestOrderShelves(t *testing.T) {
 	s, ctx, now := shelfStore(t)
 	a, _ := s.CreateShelf(ctx, ShelfInput{Name: "A"}, now)

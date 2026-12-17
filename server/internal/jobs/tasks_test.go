@@ -3,10 +3,12 @@ package jobs
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 )
 
+// Tasks group runs by kind and variant, recurring ones first, with next run or pause reason.
 func TestTasksGroupRuns(t *testing.T) {
 	m, s, _, _ := setup(t)
 	ctx := context.Background()
@@ -46,5 +48,106 @@ func TestTasksGroupRuns(t *testing.T) {
 	}
 	if demo.Key != "demo" || demo.Failed != 1 || demo.LastRun == nil || demo.LastRun.Status != "failed" || demo.Every != "" {
 		t.Fatalf("demo task: %+v", demo)
+	}
+}
+
+// Tasks: active jobs show as Active and do not count as runs; Recent holds
+// the 12 newest finished runs; LastRun and LastSuccessAt are the newest
+// finished and newest successful runs; described titles win, then the
+// kind's title, then the kind's name; recurring tasks come first in the
+// order they were described, the rest most recently active first; a
+// described task that is not recurring shows only once it ran.
+func TestTasksDetails(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	m := NewManager(s, 1, nil) // not running: the rows below stay as they are
+	noop := func(context.Context, *Run) (any, error) { return nil, nil }
+	m.Register("sync", Kind{Title: "Hardcover sync", Run: noop, Variant: func(p json.RawMessage) string {
+		var v struct{ Full bool }
+		if json.Unmarshal(p, &v) == nil && v.Full {
+			return "full"
+		}
+		return "quick"
+	}})
+	m.Register("import", Kind{Title: "Import", Run: noop})
+	m.Register("thumbs", Kind{Title: "Rebuild thumbnails", Run: noop})
+	next := time.Date(2026, 12, 17, 15, 30, 0, 0, time.FixedZone("x", 3600))
+	m.DescribeTask("sync", "quick", TaskInfo{Title: "Quick sync", Every: "every 30 minutes",
+		Next: func(context.Context) (time.Time, string) { return next, "" }})
+	m.DescribeTask("sync", "full", TaskInfo{Title: "Full sync", Every: "every day",
+		Next: func(context.Context) (time.Time, string) { return time.Time{}, "No Hardcover token" }})
+	m.DescribeTask("import", "", TaskInfo{Title: "Imports", Description: "Books you upload"})
+	m.DescribeTask("cleanup", "", TaskInfo{Title: "Cleanup"})
+
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	n := 0
+	add := func(kind, params, status string) int64 {
+		t.Helper()
+		n++
+		var fin any
+		if status != "queued" && status != "running" {
+			fin = base.Add(time.Duration(n) * time.Minute)
+		}
+		res, err := s.W.ExecContext(ctx, `INSERT INTO jobs (kind, title, status, params, created_at, finished_at) VALUES (?, 'x', ?, ?, ?, ?)`,
+			kind, status, params, base, fin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	var quickDone []int64
+	for i := 0; i < 14; i++ {
+		quickDone = append(quickDone, add("sync", `{}`, "done"))
+	}
+	lastQuickSuccess := base.Add(time.Duration(n) * time.Minute)
+	importDone := add("import", `{"batch":"b"}`, "done")
+	quickFailed := add("sync", `{"full":false}`, "failed")
+	importQueued := add("import", `{"batch":"c"}`, "queued")
+	legacy := add("legacy", `{}`, "failed")
+	thumbs := add("thumbs", `{}`, "canceled")
+	quickRunning := add("sync", `{}`, "running")
+
+	tasks, err := m.Tasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	byKey := map[string]Task{}
+	for _, tk := range tasks {
+		keys = append(keys, tk.Key)
+		byKey[tk.Key] = tk
+	}
+	if want := []string{"sync.quick", "sync.full", "thumbs", "legacy", "import"}; !slices.Equal(keys, want) {
+		t.Fatalf("tasks %v, want %v", keys, want)
+	}
+	q := byKey["sync.quick"]
+	if q.Title != "Quick sync" || q.Kind != "sync" || q.Runs != 15 || q.Failed != 1 || q.Active == nil || q.Active.ID != quickRunning {
+		t.Fatalf("quick: %+v", q)
+	}
+	if q.LastRun == nil || q.LastRun.ID != quickFailed || q.LastSuccessAt == nil || !q.LastSuccessAt.Equal(lastQuickSuccess) {
+		t.Fatalf("quick last run %+v, last success %v (want %v)", q.LastRun, q.LastSuccessAt, lastQuickSuccess)
+	}
+	if len(q.Recent) != 12 || q.Recent[0].ID != quickFailed || q.Recent[0].Status != "failed" ||
+		q.Recent[1].ID != quickDone[13] || q.Recent[11].ID != quickDone[3] || q.Recent[0].FinishedAt == nil {
+		t.Fatalf("quick recent: %+v", q.Recent)
+	}
+	if q.NextRunAt == nil || !q.NextRunAt.Equal(next) || q.NextRunAt.Location() != time.UTC || q.Paused != "" {
+		t.Fatalf("quick next: %v %q", q.NextRunAt, q.Paused)
+	}
+	f := byKey["sync.full"]
+	if f.Runs != 0 || f.LastRun != nil || f.Active != nil || f.Paused != "No Hardcover token" || f.NextRunAt != nil || len(f.Recent) != 0 {
+		t.Fatalf("full: %+v", f)
+	}
+	im := byKey["import"]
+	if im.Title != "Imports" || im.Description != "Books you upload" || im.Runs != 1 || im.LastRun == nil || im.LastRun.ID != importDone ||
+		im.Active == nil || im.Active.ID != importQueued || im.Every != "" {
+		t.Fatalf("import: %+v", im)
+	}
+	if lg := byKey["legacy"]; lg.Title != "legacy" || lg.Failed != 1 || lg.LastRun == nil || lg.LastRun.ID != legacy || lg.LastSuccessAt != nil {
+		t.Fatalf("legacy (kind no longer registered): %+v", lg)
+	}
+	if th := byKey["thumbs"]; th.Title != "Rebuild thumbnails" || th.Runs != 1 || th.Failed != 0 || th.LastRun.ID != thumbs || th.LastSuccessAt != nil {
+		t.Fatalf("thumbs (kind title, canceled run): %+v", th)
 	}
 }

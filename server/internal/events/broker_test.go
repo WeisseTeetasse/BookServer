@@ -2,6 +2,7 @@ package events
 
 import "testing"
 
+// Subscribe(lastID) replays the events after lastID and asks for a resync when they are gone or from another run.
 func TestReplayAndResync(t *testing.T) {
 	b := NewBroker()
 	start := b.LastID()
@@ -30,6 +31,7 @@ func TestReplayAndResync(t *testing.T) {
 	}
 }
 
+// A subscriber that falls a full buffer behind is dropped (its channel closed after the buffered events).
 func TestSlowSubscriberIsDropped(t *testing.T) {
 	b := NewBroker()
 	_, _, ch, cancel := b.Subscribe(0)

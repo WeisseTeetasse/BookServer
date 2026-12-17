@@ -28,11 +28,44 @@ type env struct {
 	st    *store.Store
 	paths config.Paths
 
-	mu    sync.Mutex
-	added []int64
+	mu      sync.Mutex
+	added   []int64
+	library []event // every Library call
+	reviews []event // every review event
 }
 
+// event is one notification: an action and the ids it names.
+type event struct {
+	action string
+	ids    []int64
+}
+
+func (e *env) libraryEvents() []event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]event(nil), e.library...)
+}
+
+func (e *env) reviewEvents() []event {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]event(nil), e.reviews...)
+}
+
+// setup is newEnv with the job manager running, so enqueued imports run.
 func setup(t *testing.T) *env {
+	t.Helper()
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { e.jm.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	return e
+}
+
+// newEnv builds the importer, review queue and job manager without starting
+// the manager's workers: jobs written to the table stay queued.
+func newEnv(t *testing.T) *env {
 	t.Helper()
 	paths := config.NewPaths(t.TempDir())
 	if err := paths.Ensure(); err != nil {
@@ -47,18 +80,19 @@ func setup(t *testing.T) *env {
 	e.im = &Importer{Store: st, Paths: paths, Library: func(action string, ids []int64) {
 		e.mu.Lock()
 		e.added = append(e.added, ids...)
+		e.library = append(e.library, event{action, append([]int64(nil), ids...)})
 		e.mu.Unlock()
 	}}
-	e.rq = &review.Queue{Store: st}
+	e.rq = &review.Queue{Store: st, Notify: func(action string, ids []int64) {
+		e.mu.Lock()
+		e.reviews = append(e.reviews, event{action, append([]int64(nil), ids...)})
+		e.mu.Unlock()
+	}}
 	e.im.Review = e.rq
 	e.rq.Register(KindDuplicate, e.im.DuplicateKind())
 	e.jm = jobs.NewManager(st, 2, nil)
 	e.jm.Register(KindImport, e.im.ImportKind())
 	e.jm.Register(KindThumbnails, e.im.ThumbnailsKind())
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { e.jm.Run(ctx); close(done) }()
-	t.Cleanup(func() { cancel(); <-done })
 	return e
 }
 
@@ -108,15 +142,19 @@ func (e *env) run(t *testing.T, p Batch) Result {
 	return r
 }
 
+// duneCover is made once: drawing it pixel by pixel is slow under -race.
+var duneCover = sync.OnceValue(func() []byte { return epubtest.JPEG(600, 900, color.RGBA{190, 120, 40, 255}) })
+
 func dune(extra string) []byte {
 	return epubtest.Make(epubtest.Book{
 		Title: "Dune", Authors: []string{"Frank Herbert"}, Series: "Dune", SeriesIndex: "1",
 		ISBN: "9780441172719", Description: "Spice.\n\nWorms.", Language: "en", Date: "1965",
-		Subjects: []string{"Science Fiction"}, Cover: epubtest.JPEG(600, 900, color.RGBA{190, 120, 40, 255}),
+		Subjects: []string{"Science Fiction"}, Cover: duneCover(),
 		Extra: extra,
 	})
 }
 
+// An EPUB is imported with its metadata, cover, thumbnail and file; bad parts fail.
 func TestImportBook(t *testing.T) {
 	e := setup(t)
 	r := e.importFiles(t, "", upload{"Dune.epub", dune("a")}, upload{"notes.txt", []byte("hi")}, upload{"broken.epub", []byte("PK\x03\x04junk")})
@@ -161,6 +199,7 @@ func TestImportBook(t *testing.T) {
 	}
 }
 
+// Identical files are skipped; same ISBN or title+first author are imported and queued for review.
 func TestDuplicates(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -184,6 +223,28 @@ func TestDuplicates(t *testing.T) {
 	if len(items) != 2 || items[0].Kind != KindDuplicate || items[0].OtherBookID.Int64 != id {
 		t.Fatalf("review items: %+v", items)
 	}
+	for i, it := range items {
+		if it.BookID != r.Imported[i].BookID || it.Reason != want[i] || it.ID != r.Imported[i].ReviewItemID {
+			t.Fatalf("review item %d: %+v, imported %+v", i, it, r.Imported[i])
+		}
+	}
+	// The skipped identical file added no book: the first book plus two.
+	var nBooks int
+	if err := e.st.R.QueryRow(`SELECT COUNT(*) FROM books`).Scan(&nBooks); err != nil || nBooks != 3 {
+		t.Fatalf("books after duplicates: %d %v", nBooks, err)
+	}
+	// Each queued item was announced with a review "added" event.
+	announced := map[int64]bool{}
+	for _, ev := range e.reviewEvents() {
+		if ev.action == "added" {
+			for _, id := range ev.ids {
+				announced[id] = true
+			}
+		}
+	}
+	if !announced[items[0].ID] || !announced[items[1].ID] {
+		t.Fatalf("review events %+v, items %d and %d", e.reviewEvents(), items[0].ID, items[1].ID)
+	}
 
 	// The same new file twice in one upload: one book, one duplicate.
 	twin := epubtest.Make(epubtest.Book{Title: "Twin", Authors: []string{"A B"}})
@@ -194,11 +255,15 @@ func TestDuplicates(t *testing.T) {
 
 	// duplicates=add imports without queueing.
 	r = e.importFiles(t, DuplicatesAdd, upload{"third.epub", dune("c")})
-	if len(r.Imported) != 1 || r.Imported[0].ReviewItemID != 0 {
+	if len(r.Imported) != 1 || r.Imported[0].ReviewItemID != 0 || r.Imported[0].DuplicateOf != 0 {
 		t.Fatalf("add mode: %+v", r)
+	}
+	if items, _ := e.st.RQ.ListReviewItems(ctx, 10); len(items) != 2 {
+		t.Fatalf("add mode queued a review item: %+v", items)
 	}
 }
 
+// An ISBN printed inside the book is used when the metadata has none.
 func TestPrintedISBNFallback(t *testing.T) {
 	e := setup(t)
 	data := epubtest.Make(epubtest.Book{
@@ -218,6 +283,7 @@ func TestPrintedISBNFallback(t *testing.T) {
 	}
 }
 
+// A .kepub upload is accepted and stored as the book's EPUB.
 func TestKepubUpload(t *testing.T) {
 	e := setup(t)
 	k := e.importFiles(t, "", upload{"Dune.kepub", dune("kobo")})
@@ -230,6 +296,7 @@ func TestKepubUpload(t *testing.T) {
 	}
 }
 
+// keepBoth, keepOld and replaceOld do what their names say to books, files, covers and items.
 func TestResolveDuplicate(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -247,6 +314,12 @@ func TestResolveDuplicate(t *testing.T) {
 	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err != nil {
 		t.Fatal("keepBoth removed a book")
 	}
+	if _, err := e.st.RQ.GetReviewItem(ctx, n.ReviewItemID); err == nil {
+		t.Fatal("keepBoth left the review item")
+	}
+	if b, _ := e.st.RQ.GetBook(ctx, old); b.Uuid != oldBook.Uuid {
+		t.Fatal("keepBoth changed the old book")
+	}
 
 	// keepOld: the new book and its files go.
 	n = e.importFiles(t, "", upload{"c.epub", dune("c")}).Imported[0]
@@ -261,11 +334,28 @@ func TestResolveDuplicate(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.paths.Books, nb.Uuid)); !os.IsNotExist(err) {
 		t.Fatal("keepOld left the new book's files")
 	}
+	if _, err := os.Stat(filepath.Join(e.paths.Covers, nb.Uuid)); !os.IsNotExist(err) {
+		t.Fatal("keepOld left the new book's covers")
+	}
+	if _, err := e.st.RQ.GetBook(ctx, old); err != nil {
+		t.Fatal("keepOld removed the old book")
+	}
 
 	// replaceOld: the old book gets the new file, the new book goes.
 	n = e.importFiles(t, "", upload{"d.epub", dune("d")}).Imported[0]
+	newBook, _ := e.st.RQ.GetBook(ctx, n.BookID)
 	newFile, _ := e.st.RQ.EpubFileOf(ctx, n.BookID)
 	prevFile, _ := e.st.RQ.EpubFileOf(ctx, old)
+	// The old book has a KEPUB made from its previous file: it goes stale.
+	kepubRel := filepath.Join("books", oldBook.Uuid, "Dune.kepub.epub")
+	if err := os.WriteFile(filepath.Join(e.paths.Root, kepubRel), []byte("old kepub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.W.Exec(`INSERT INTO book_files (book_id, format, path, size, sha256, created_at)
+		VALUES (?, 'kepub', ?, 9, 'x', ?)`, old, kepubRel, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	libBefore := len(e.libraryEvents())
 	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionReplaceOld, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -286,6 +376,31 @@ func TestResolveDuplicate(t *testing.T) {
 	}
 	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err == nil {
 		t.Fatal("replaceOld kept the new book")
+	}
+	for _, dir := range []string{filepath.Join(e.paths.Books, newBook.Uuid), filepath.Join(e.paths.Covers, newBook.Uuid)} {
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Fatalf("replaceOld left %s", dir)
+		}
+	}
+	if _, err := os.Stat(e.paths.CoverPath(oldBook.Uuid, "full")); err != nil {
+		t.Fatalf("replaceOld lost the old book's cover: %v", err)
+	}
+	var kepubs int
+	e.st.R.QueryRow(`SELECT COUNT(*) FROM book_files WHERE book_id = ? AND format = 'kepub'`, old).Scan(&kepubs)
+	if kepubs != 0 {
+		t.Fatal("replaceOld kept the stale KEPUB row")
+	}
+	if _, err := os.Stat(filepath.Join(e.paths.Root, kepubRel)); !os.IsNotExist(err) {
+		t.Fatal("replaceOld kept the stale KEPUB file")
+	}
+	// The library hears that the new book went and the old one changed.
+	var removed, updated bool
+	for _, ev := range e.libraryEvents()[libBefore:] {
+		removed = removed || (ev.action == "removed" && len(ev.ids) == 1 && ev.ids[0] == n.BookID)
+		updated = updated || (ev.action == "updated" && len(ev.ids) == 1 && ev.ids[0] == old)
+	}
+	if !removed || !updated {
+		t.Fatalf("library events after replaceOld: %+v", e.libraryEvents()[libBefore:])
 	}
 	if items, _ := e.st.RQ.ListReviewItems(ctx, 10); len(items) != 0 {
 		t.Fatalf("items left: %+v", items)
@@ -323,8 +438,9 @@ func TestRerunIsIdempotent(t *testing.T) {
 	}
 }
 
+// An upload without "files" parts is refused and leaves nothing in incoming/.
 func TestStageRejectsEmptyUpload(t *testing.T) {
-	e := setup(t)
+	e := newEnv(t)
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	mw.WriteField("other", "x")
@@ -332,21 +448,35 @@ func TestStageRejectsEmptyUpload(t *testing.T) {
 	if _, err := e.im.Stage(context.Background(), multipart.NewReader(&body, mw.Boundary()), ""); err != ErrNoFiles {
 		t.Fatalf("err = %v", err)
 	}
+	if left, _ := os.ReadDir(e.paths.Incoming); len(left) != 0 {
+		t.Fatalf("incoming not empty after a refused upload: %d entries", len(left))
+	}
 }
 
+// Sweep removes old batch folders but keeps fresh ones and those of queued jobs.
 func TestSweep(t *testing.T) {
-	e := setup(t)
+	e := newEnv(t) // no workers: the job below must stay queued
 	old := filepath.Join(e.paths.Incoming, "old")
 	fresh := filepath.Join(e.paths.Incoming, "fresh")
 	queued := filepath.Join(e.paths.Incoming, "queued")
-	for _, d := range []string{old, fresh, queued} {
+	running := filepath.Join(e.paths.Incoming, "running")
+	finished := filepath.Join(e.paths.Incoming, "finished")
+	for _, d := range []string{old, fresh, queued, running, finished} {
 		os.MkdirAll(d, 0o755)
 	}
 	past := time.Now().Add(-48 * time.Hour)
-	os.Chtimes(old, past, past)
-	os.Chtimes(queued, past, past)
+	for _, d := range []string{old, queued, running, finished} {
+		os.Chtimes(d, past, past)
+	}
+	// A running job's batch is kept too; a finished job's is not.
+	for _, j := range []struct{ batch, status string }{{"running", "running"}, {"finished", "done"}} {
+		if _, err := e.st.W.Exec(`INSERT INTO jobs (kind, status, params, created_at) VALUES (?, ?, ?, ?)`,
+			KindImport, j.status, `{"batch":"`+j.batch+`"}`, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// A queued job's batch is kept however old it is. (Written straight to
-	// the table, so no worker picks it up.)
+	// the table; newEnv starts no worker, so it stays queued.)
 	if _, err := e.st.WQ.CreateJob(context.Background(), dbq.CreateJobParams{
 		Kind: KindImport, Params: `{"batch":"queued"}`, CreatedAt: time.Now(),
 	}); err != nil {
@@ -364,8 +494,15 @@ func TestSweep(t *testing.T) {
 	if _, err := os.Stat(queued); err != nil {
 		t.Fatal("batch of a queued job removed")
 	}
+	if _, err := os.Stat(running); err != nil {
+		t.Fatal("batch of a running job removed")
+	}
+	if _, err := os.Stat(finished); !os.IsNotExist(err) {
+		t.Fatal("old batch of a finished job kept")
+	}
 }
 
+// The thumbnails job rebuilds every thumbnail and bumps cover_version.
 func TestThumbnailsJob(t *testing.T) {
 	e := setup(t)
 	r := e.importFiles(t, "", upload{"Dune.epub", dune("a")})
@@ -386,6 +523,7 @@ func TestThumbnailsJob(t *testing.T) {
 	}
 }
 
+// SortTitle moves leading articles per language; AuthorSort gives "Last, First".
 func TestSortNames(t *testing.T) {
 	for in, want := range map[[2]string]string{
 		{"The Hobbit", "en"}: "Hobbit, The", {"A", "en"}: "A", {"Der Process", "de-AT"}: "Process, Der",

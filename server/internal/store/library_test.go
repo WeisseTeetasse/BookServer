@@ -4,21 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"bookserver/internal/store/dbq"
 )
 
 func seedLibrary(t *testing.T) *Store {
 	t.Helper()
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
+	s := openTest(t)
 	now := time.Now().UTC()
-	_, err = s.W.ExecContext(ctx, `
+	_, err := s.W.ExecContext(ctx, `
 		INSERT INTO series (id, name, sort_name) VALUES (1, 'Earthsea', 'Earthsea');
 		INSERT INTO authors (id, name, sort_name) VALUES (1, 'Ursula K. Le Guin', 'Le Guin, Ursula K.'), (2, 'Andy Weir', 'Weir, Andy');
 		INSERT INTO books (id, uuid, title, sort_title, series_id, series_index, cover_version, added_at, updated_at) VALUES
@@ -35,6 +32,7 @@ func seedLibrary(t *testing.T) *Store {
 	return s
 }
 
+// LibraryCounts counts books per status (no row = want) and ignores the status filter.
 func TestLibraryCounts(t *testing.T) {
 	s := seedLibrary(t)
 	ctx := context.Background()
@@ -51,6 +49,7 @@ func TestLibraryCounts(t *testing.T) {
 	}
 }
 
+// Author and series tiles: counts, read counts, covers in series order, search and sorts.
 func TestListAuthorsAndSeries(t *testing.T) {
 	s := seedLibrary(t)
 	ctx := context.Background()
@@ -96,6 +95,7 @@ func TestListAuthorsAndSeries(t *testing.T) {
 	}
 }
 
+// UpdateReadingState: progress starts reading, read sets progress 1 and the finish date, want clears them.
 func TestUpdateReadingState(t *testing.T) {
 	s := seedLibrary(t)
 	ctx := context.Background()
@@ -138,5 +138,64 @@ func TestUpdateReadingState(t *testing.T) {
 
 	if err := s.UpdateReadingState(ctx, 999, ReadingUpdate{Status: str("read")}, now); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing book: %v", err)
+	}
+}
+
+// Author and series tiles restricted to ids (search results): only those,
+// with their covers; an empty id list matches nothing; "books" sorts by
+// book count.
+func TestGroupsByIDs(t *testing.T) {
+	s := seedLibrary(t)
+	ctx := context.Background()
+	as, err := s.ListAuthors(ctx, GroupQuery{IDs: []int64{2, 99}})
+	if err != nil || len(as) != 1 || as[0].ID != 2 || len(as[0].Covers) != 1 || as[0].Covers[0].BookID != 4 {
+		t.Fatalf("authors by ids: %+v %v", as, err)
+	}
+	if as, _ = s.ListAuthors(ctx, GroupQuery{IDs: []int64{}}); len(as) != 0 {
+		t.Fatalf("empty ids: %+v", as)
+	}
+	if as, _ = s.ListAuthors(ctx, GroupQuery{Sort: "books"}); len(as) != 2 || as[0].ID != 1 {
+		t.Fatalf("by book count: %+v", as)
+	}
+	ss, err := s.ListSeries(ctx, GroupQuery{IDs: []int64{1}, Sort: "books"})
+	if err != nil || len(ss) != 1 || len(ss[0].Covers) != 2 || ss[0].Covers[0].BookID != 1 || len(ss[0].Authors) != 1 || ss[0].Authors[0].ID != 1 {
+		t.Fatalf("series by ids: %+v %v", ss, err)
+	}
+	if ss, _ = s.ListSeries(ctx, GroupQuery{IDs: []int64{}}); len(ss) != 0 {
+		t.Fatalf("empty ids: %+v", ss)
+	}
+	if ss, _ = s.ListSeries(ctx, GroupQuery{ID: 1, Sort: "added"}); len(ss) != 1 || ss[0].Name != "Earthsea" {
+		t.Fatalf("series by id: %+v", ss)
+	}
+}
+
+// InTx commits when fn succeeds and rolls everything back when it fails.
+func TestInTx(t *testing.T) {
+	s := seedLibrary(t)
+	ctx := context.Background()
+	count := func() int {
+		var n int
+		s.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM tags`).Scan(&n)
+		return n
+	}
+	err := s.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if _, err := q.UpsertTag(ctx, "kept"); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO tags (name) VALUES ('also kept')`)
+		return err
+	})
+	if err != nil || count() != 2 {
+		t.Fatalf("commit: %v, %d tags", err, count())
+	}
+	boom := errors.New("boom")
+	err = s.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if _, err := q.UpsertTag(ctx, "dropped"); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) || count() != 2 {
+		t.Fatalf("rollback: %v, %d tags", err, count())
 	}
 }

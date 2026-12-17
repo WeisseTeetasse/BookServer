@@ -11,11 +11,11 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"time"
 
 	"bookserver/internal/store"
 )
 
+// A journal line is the sentence, then the code, ids and details in brackets.
 func TestLineIsReadable(t *testing.T) {
 	t.Setenv("JOURNAL_STREAM", "8:123")
 	var buf bytes.Buffer
@@ -37,6 +37,7 @@ func TestLineIsReadable(t *testing.T) {
 	}
 }
 
+// The sink stores entries in the database, filterable by level, area and text.
 func TestSinkStoresEntries(t *testing.T) {
 	var buf bytes.Buffer
 	l := New(&buf, false)
@@ -54,8 +55,8 @@ func TestSinkStoresEntries(t *testing.T) {
 
 	slog.Info("Kobo synced.", "code", "KOB-110", "device", 2)
 	slog.Error("Something broke", "code", "SYS-900", "err", errors.New("boom"))
-	time.Sleep(50 * time.Millisecond)
-	stop()
+	stop() // Run writes what is waiting before it returns
+
 	<-done
 
 	rows, err := st.ListLogs(context.Background(), store.LogQuery{MinLevel: int(slog.LevelWarn)})
@@ -74,6 +75,7 @@ func TestSinkStoresEntries(t *testing.T) {
 	}
 }
 
+// A level set in the app is kept in the settings for the next start.
 func TestLevelSetting(t *testing.T) {
 	var buf bytes.Buffer
 	l := New(&buf, false)
