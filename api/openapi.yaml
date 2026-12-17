@@ -1624,6 +1624,60 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReadingStreak" }
 
+  /home/hardcover-lists:
+    get:
+      tags: [home, hardcover]
+      operationId: listHomeListSources
+      summary: What a "Hardcover list" widget can show, from the cache
+      description: |
+        The Want to read status (key `status:want`) and the user's Hardcover
+        lists (key `list:<id>`, own lists first, then followed ones).
+        `automatic` is the key an empty `source` resolves to: a list called
+        "Up next", else the first own list, else Want to read.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, automatic, connected]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HomeListSource" }
+                  automatic: { type: string }
+                  connected: { type: boolean, description: A Hardcover token is set }
+
+  /home/hardcover-list:
+    get:
+      tags: [home, hardcover]
+      operationId: getHomeList
+      summary: The books of one list or status, for a "Hardcover list" widget, from the cache
+      description: |
+        Books in list order (a status: most recently added first). Books in
+        the library carry `libraryBook`; the others are only listed. The
+        cache is refreshed with every Hardcover sync (a `hardcover` event).
+      parameters:
+        - name: source
+          in: query
+          required: false
+          description: A key from `/home/hardcover-lists`; empty for the automatic choice
+          schema: { type: string, maxLength: 40 }
+        - name: limit
+          in: query
+          required: false
+          description: Most books to return (the widget's "max books")
+          schema: { type: integer, minimum: 1, maximum: 200, default: 60 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HomeList" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /hardcover/goals:
     get:
       tags: [hardcover, home]
@@ -2978,6 +3032,43 @@ components:
         pageCount: { type: integer, description: Pages of the book (library, else the Hardcover edition) }
         pagesLeft: { type: integer }
         minutesLeft: { type: integer, description: Reading time left as the Kobo estimates it }
+
+    HomeListSource:
+      type: object
+      required: [key, kind, name, booksCount, ranked, own]
+      properties:
+        key: { type: string, description: "`status:want` or `list:<id>`" }
+        kind: { type: string, enum: [status, list] }
+        name: { type: string }
+        booksCount: { type: integer }
+        ranked: { type: boolean, description: The order of the books matters (show numbers) }
+        own: { type: boolean, description: false for a list the user follows }
+        listId: { type: integer, format: int64, description: Hardcover list id (kind list) }
+        url: { type: string, description: The list on hardcover.app }
+
+    HomeListBook:
+      type: object
+      required: [position, hardcoverBookId, title, authors]
+      properties:
+        position: { type: integer, description: 1 for the first book }
+        hardcoverBookId: { type: integer, format: int64 }
+        title: { type: string }
+        authors: { type: array, items: { type: string } }
+        imageUrl: { type: string, description: Hardcover cover, for books not in the library }
+        libraryBook:
+          description: The library's copy (first linked book); absent when the book is not owned
+          $ref: "#/components/schemas/BookSummary"
+
+    HomeList:
+      type: object
+      required: [source, total, owned, books]
+      properties:
+        source: { $ref: "#/components/schemas/HomeListSource" }
+        total: { type: integer, description: Books on the list }
+        owned: { type: integer, description: Books on the list that are in the library }
+        books:
+          type: array
+          items: { $ref: "#/components/schemas/HomeListBook" }
 
     FinishedBook:
       type: object

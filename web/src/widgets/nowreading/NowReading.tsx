@@ -38,7 +38,8 @@ function NowReading({ size, arranging }: WidgetProps) {
   const { data, isPending } = useCurrentReads();
   const reads = data ?? [];
   // Cards that fit: about 300 px wide and 2 rows (170 px) tall each.
-  const across = Math.max(1, Math.floor((size.w / size.cols) * 12 / 4));
+  // Small, medium, large on the full board: 1, 2, 3 across; tablets: 1 or 2; phones: 1.
+  const across = size.cols >= 12 ? Math.max(1, Math.floor(size.w / 4)) : size.cols >= 6 && size.w >= 6 ? 2 : 1;
   const down = Math.max(1, Math.floor((size.h + 0.4) / 2.2));
   const room = across * down;
   const shown = reads.slice(0, room);

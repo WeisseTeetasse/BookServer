@@ -11,6 +11,9 @@ export type FinishedBook = components["schemas"]["FinishedBook"];
 export type HardcoverList = components["schemas"]["HardcoverList"];
 export type HardcoverListDetail = components["schemas"]["HardcoverListDetail"];
 export type HardcoverListEntry = components["schemas"]["HardcoverListEntry"];
+export type HomeList = components["schemas"]["HomeList"];
+export type HomeListBook = components["schemas"]["HomeListBook"];
+export type HomeListSource = components["schemas"]["HomeListSource"];
 
 export const homeKeys = {
   reading: ["books", "home", "reading"] as const,
@@ -19,7 +22,33 @@ export const homeKeys = {
   finished: (year?: number) => ["books", "home", "finished", year ?? 0] as const,
   hcLists: ["hardcover", "lists"] as const,
   hcList: (id: number) => ["hardcover", "lists", id] as const,
+  // Under ["books", "home"]: refreshed by library events (ownership) and hardcover events (the lists).
+  listSources: ["books", "home", "hclists"] as const,
+  homeList: (source: string, limit: number) => ["books", "home", "hclist", source, limit] as const,
 };
+
+/** What a "Hardcover list" widget can show: Want to read and the person's lists, plus the automatic choice. */
+export function useHomeListSources() {
+  return useQuery({
+    queryKey: homeKeys.listSources,
+    queryFn: async () => unwrap(await api.GET("/home/hardcover-lists")),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** Books of one list or status ("" = automatic); null when the list is gone. */
+export function useHomeList(source: string, limit: number) {
+  return useQuery({
+    queryKey: homeKeys.homeList(source, limit),
+    queryFn: async () => {
+      const res = await api.GET("/home/hardcover-list", { params: { query: { source: source || undefined, limit } } });
+      if (res.response.status === 404) return null;
+      return unwrap(res);
+    },
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+  });
+}
 
 /** Books being read, most recently read first. */
 export function useCurrentReads() {

@@ -46,11 +46,11 @@ export function BookCover({ book, size = "thumb" }: { book: BookSummary; size?: 
   );
 }
 
-/** A row of covers that fills the widget's height and fades out at the right edge. */
-export function CoverStrip({ books }: { books: BookSummary[] }) {
+/** A row of covers that fills the widget's height; as many as fit whole, at most `max` (0 = no limit). */
+export function CoverStrip({ books, max = 0 }: { books: BookSummary[]; max?: number }) {
   return (
     <div className="strip">
-      {books.map((b) => (
+      {(max > 0 ? books.slice(0, max) : books).map((b) => (
         <Link key={b.id} to={bookHref(b.id)} className="strip-item" title={`${b.title} · ${b.authors.map((a) => a.name).join(", ")}`}>
           <BookCover book={b} />
           <span className="strip-cap">

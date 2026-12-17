@@ -21,29 +21,50 @@ export interface LayoutItem {
 }
 
 export interface HomeLayout {
-  /** 2 since the chosen widget set (Dec 2026); a version 1 layout is replaced by the new default once. */
-  version: 1 | 2;
+  /**
+   * 3 since widget widths (Dec 2026): every grid widget is small, medium or
+   * large (4, 8 or 12 of 12 columns) and one row tall. A version 2 layout is
+   * upgraded in place (sizes snapped, "upnext" becomes "hclist"); a version 1
+   * layout is replaced by the default once.
+   */
+  version: 1 | 2 | 3;
   items: LayoutItem[];
 }
 
-const VERSION = 2;
+const VERSION = 3;
 
 export const COLS = 12;
 const MAX_H = 10;
 
+/** The three widget widths, in columns of 12. */
+export const WIDTHS = [
+  { key: "s", label: "Small", short: "S", w: 4 },
+  { key: "m", label: "Medium", short: "M", w: 8 },
+  { key: "l", label: "Large", short: "L", w: 12 },
+] as const;
+
+/** Every grid widget is this many rows tall: one row of covers with their titles. */
+export const ROW_SPAN = 4;
+
+/** The nearest of the three widths. */
+export const snapW = (w: number) => (w <= 5 ? 4 : w <= 9 ? 8 : 12);
+
+/** One width step wider (+1) or narrower (-1). */
+export const stepW = (w: number, d: number) => WIDTHS[clamp(WIDTHS.findIndex((x) => x.w === snapW(w)) + d, 0, 2)].w;
+
 export const DEFAULT_LAYOUT: Omit<LayoutItem, "id">[] = [
-  { type: "nowreading", w: 8, h: 3 },
-  { type: "goals", w: 4, h: 3 },
-  { type: "upnext", w: 6, h: 4 },
-  { type: "stats", w: 6, h: 4 },
+  { type: "nowreading", w: 8, h: 4 },
+  { type: "goals", w: 4, h: 4 },
+  { type: "hclist", w: 8, h: 4 },
+  { type: "stats", w: 4, h: 4 },
   { type: "recent", w: 8, h: 4 },
-  { type: "review", w: 4, h: 2 },
-  { type: "uploads", w: 4, h: 2 },
-  { type: "streak", w: 6, h: 3 },
-  { type: "rediscover", w: 6, h: 3 },
-  { type: "onthisday", w: 6, h: 4 },
-  { type: "year", w: 6, h: 4 },
-  { type: "highlights", w: 12, h: 3 },
+  { type: "review", w: 4, h: 4 },
+  { type: "uploads", w: 4, h: 4 },
+  { type: "streak", w: 8, h: 4 },
+  { type: "rediscover", w: 4, h: 4 },
+  { type: "onthisday", w: 8, h: 4 },
+  { type: "year", w: 4, h: 4 },
+  { type: "highlights", w: 12, h: 4 },
   { type: "library", w: 12, h: 4 },
 ];
 
@@ -61,10 +82,21 @@ export function limits(type: string) {
   };
 }
 
+/** Grid widgets: one of the three widths, one row tall. Bottom widgets: full width, their own height. */
 export function fitSize(type: string, w: number, h: number) {
-  const l = limits(type);
-  return { w: clamp(Math.round(w), l.minW, l.maxW), h: clamp(Math.round(h), l.minH, l.maxH) };
+  const d = widgetDefs[type];
+  if (d?.place === "bottom") {
+    const l = limits(type);
+    return { w: COLS, h: clamp(Math.round(h), l.minH, l.maxH) };
+  }
+  return { w: snapW(Math.round(w) || 4), h: ROW_SPAN };
 }
+
+/** Types renamed since a layout was stored, and how their options carry over. */
+const RENAMED: Record<string, (opts: WidgetOpts) => { type: string; opts: WidgetOpts }> = {
+  // "Up next" became the Hardcover list widget (Dec 2026); its list stays chosen, automatic stays automatic.
+  upnext: (o) => ({ type: "hclist", opts: { source: Number(o.listId) > 0 ? `list:${Number(o.listId)}` : "" } }),
+};
 
 export function makeItem(type: string, extra?: Partial<LayoutItem>): LayoutItem {
   const d = widgetDefs[type];
@@ -80,7 +112,9 @@ export function normalize(list: unknown): LayoutItem[] {
   const out: LayoutItem[] = [];
   for (const raw of list) {
     if (!raw || typeof raw !== "object") continue;
-    const x = raw as Partial<LayoutItem>;
+    let x = raw as Partial<LayoutItem>;
+    const ren = typeof x.type === "string" && !widgetDefs[x.type] ? RENAMED[x.type] : undefined;
+    if (ren) x = { ...x, ...ren(x.opts ?? {}) };
     const d = typeof x.type === "string" ? widgetDefs[x.type] : undefined;
     if (!d) continue;
     if (!d.multi && seenTypes.has(d.type)) continue;
@@ -88,7 +122,8 @@ export function normalize(list: unknown): LayoutItem[] {
     if (seenIds.has(id)) id = newId();
     seenIds.add(id);
     seenTypes.add(d.type);
-    out.push(makeItem(d.type, { id, w: Number(x.w) || undefined, h: Number(x.h) || undefined, opts: x.opts }));
+    const opts = d.upgrade && x.opts ? d.upgrade(x.opts) : x.opts;
+    out.push(makeItem(d.type, { id, w: Number(x.w) || undefined, h: Number(x.h) || undefined, opts }));
   }
   return out;
 }
@@ -126,7 +161,7 @@ export function useHomeLayout() {
   useEffect(() => {
     if (remote === undefined || dirty.current) return;
     const old = remote !== null && remote.version !== VERSION;
-    const next = remote === null || old ? defaultItems() : normalize(remote.items);
+    const next = remote === null || !(remote.version >= 2) ? defaultItems() : normalize(remote.items);
     if (!latest.current || !same(latest.current, next)) {
       latest.current = next;
       setItems(next);

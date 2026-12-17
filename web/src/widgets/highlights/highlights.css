@@ -46,9 +46,11 @@
 /* latest / reading: rows with a small cover, in columns when wide */
 .hw-list {
   list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: hidden;
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); grid-auto-rows: max-content;
-  gap: 4px 18px; align-content: start;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  /* as many whole rows as fit: rows past the widget's height collapse and are cut off */
+  grid-template-rows: repeat(auto-fill, 78px); grid-auto-rows: 0; gap: 4px 18px; align-content: start;
 }
+.hw-list > li { min-height: 0; overflow: hidden; }
 .hw-row {
   display: flex; gap: 12px; align-items: flex-start; padding: 8px 6px; margin: 0 -6px; border-radius: 10px;
   text-decoration: none; color: inherit;
@@ -83,5 +85,5 @@
 .hw-top small { font-size: 12.5px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-top .hw-top-l { white-space: normal; font-size: 11px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ink-2); }
 .hw-top .hw-top-n { margin-top: 4px; color: var(--home-acc); font-weight: 600; }
-@container (max-width: 420px) { .hw-top { display: none; } }
+@container (max-width: 520px) { .hw-top { display: none; } } /* small width: the figures only */
 @container (max-height: 170px) { .hw-fig:not(.main) { display: none; } }

@@ -1219,6 +1219,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/home/hardcover-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a "Hardcover list" widget can show, from the cache
+         * @description The Want to read status (key `status:want`) and the user's Hardcover
+         *     lists (key `list:<id>`, own lists first, then followed ones).
+         *     `automatic` is the key an empty `source` resolves to: a list called
+         *     "Up next", else the first own list, else Want to read.
+         */
+        get: operations["listHomeListSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/home/hardcover-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The books of one list or status, for a "Hardcover list" widget, from the cache
+         * @description Books in list order (a status: most recently added first). Books in
+         *     the library carry `libraryBook`; the others are only listed. The
+         *     cache is refreshed with every Hardcover sync (a `hardcover` event).
+         */
+        get: operations["getHomeList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hardcover/goals": {
         parameters: {
             query?: never;
@@ -2311,6 +2356,45 @@ export interface components {
             pagesLeft?: number;
             /** @description Reading time left as the Kobo estimates it */
             minutesLeft?: number;
+        };
+        HomeListSource: {
+            /** @description `status:want` or `list:<id>` */
+            key: string;
+            /** @enum {string} */
+            kind: "status" | "list";
+            name: string;
+            booksCount: number;
+            /** @description The order of the books matters (show numbers) */
+            ranked: boolean;
+            /** @description false for a list the user follows */
+            own: boolean;
+            /**
+             * Format: int64
+             * @description Hardcover list id (kind list)
+             */
+            listId?: number;
+            /** @description The list on hardcover.app */
+            url?: string;
+        };
+        HomeListBook: {
+            /** @description 1 for the first book */
+            position: number;
+            /** Format: int64 */
+            hardcoverBookId: number;
+            title: string;
+            authors: string[];
+            /** @description Hardcover cover */
+            imageUrl?: string;
+            /** @description The library's copy (first linked book); absent when the book is not owned */
+            libraryBook?: components["schemas"]["BookSummary"];
+        };
+        HomeList: {
+            source: components["schemas"]["HomeListSource"];
+            /** @description Books on the list */
+            total: number;
+            /** @description Books on the list that are in the library */
+            owned: number;
+            books: components["schemas"]["HomeListBook"][];
         };
         FinishedBook: {
             book: components["schemas"]["BookSummary"];
@@ -4438,6 +4522,57 @@ export interface operations {
                     "application/json": components["schemas"]["ReadingStreak"];
                 };
             };
+        };
+    };
+    listHomeListSources: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HomeListSource"][];
+                        automatic: string;
+                        /** @description A Hardcover token is set */
+                        connected: boolean;
+                    };
+                };
+            };
+        };
+    };
+    getHomeList: {
+        parameters: {
+            query?: {
+                /** @description A key from `/home/hardcover-lists`; empty for the automatic choice */
+                source?: string;
+                /** @description Most books to return (the widget's "max books") */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
         };
     };
     listHardcoverGoals: {

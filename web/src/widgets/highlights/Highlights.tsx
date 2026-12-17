@@ -9,7 +9,7 @@ import {
   type HighlightsWidget,
 } from "../../api/highlights";
 import { Icon } from "../../components/Icon";
-import { defineWidget, type WidgetProps } from "../types";
+import { defineWidget, maxOpt, type WidgetOpts, type WidgetProps } from "../types";
 import { bookHref, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
 import "./highlights.css";
 
@@ -17,7 +17,10 @@ import "./highlights.css";
 // the widget's settings. The server decides what to show (the day's quote,
 // the newest, the current books' ones, the counts); this only draws it.
 
-type Opts = { mode: HighlightWidgetMode; count: string };
+type Opts = { mode: HighlightWidgetMode; max?: number };
+
+/** Quotes asked for when "max quotes" is empty: more than the largest widget shows. */
+const AS_MANY_AS_FIT = 20;
 
 const TITLES: Record<HighlightWidgetMode, string> = {
   quote: "Quote of the day",
@@ -160,8 +163,8 @@ function Stats({ data, arranging }: { data: HighlightsWidget; arranging: boolean
 
 function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   const mode: HighlightWidgetMode = TITLES[opts.mode] ? opts.mode : "quote";
-  const count = Math.min(Math.max(Number(opts.count) || 5, 1), 20);
-  const { data, isPending } = useHighlightsWidget(mode, count);
+  const max = maxOpt(opts);
+  const { data, isPending } = useHighlightsWidget(mode, Math.min(max || AS_MANY_AS_FIT, 20));
   const live = data?.mode === mode ? data : undefined; // placeholder from another mode: wait
 
   if (isPending || !live) {
@@ -206,9 +209,15 @@ export default defineWidget<Opts>({
   name: "Highlights",
   desc: "A quote of the day from your highlights, the newest ones, or your highlight stats",
   icon: "quote",
-  size: { w: 6, h: 4, minW: 3, minH: 3 },
+  size: { w: 8, h: 4 },
   multi: true,
-  defaults: { mode: "quote", count: "5" },
+  max: { label: "Max quotes (latest, reading)" },
+  defaults: { mode: "quote" },
+  // Before widget widths the lists had their own count (3 or 5): it becomes "max quotes".
+  upgrade: (o: WidgetOpts) => {
+    const { count, ...rest } = o;
+    return count !== undefined && rest.max === undefined ? { ...rest, max: Number(count) || undefined } : rest;
+  },
   choices: [
     {
       key: "mode",
@@ -218,14 +227,6 @@ export default defineWidget<Opts>({
         { value: "latest", label: "Latest highlights" },
         { value: "reading", label: "From what you're reading" },
         { value: "stats", label: "Highlight stats" },
-      ],
-    },
-    {
-      key: "count",
-      label: "Quotes in lists",
-      choices: [
-        { value: "3", label: "Three" },
-        { value: "5", label: "Five" },
       ],
     },
   ],
