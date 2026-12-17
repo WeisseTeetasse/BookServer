@@ -42,7 +42,7 @@ describe("isBookFile", () => {
 
 describe("describeFilter (a smart shelf's rule in words)", () => {
   it("reads like its documented example", () => {
-    expect(describeFilter({ status: "read", minRating: 4, addedWithinDays: 30 })).toBe("Finished · rated 4+ · added in the last 30 days");
+    expect(describeFilter({ status: "read", minRating: 4, addedWithinDays: 30 })).toBe("Read · rated 4+ · added in the last 30 days");
   });
 
   it("names the author, series and shelf when they are known, and says one otherwise", () => {

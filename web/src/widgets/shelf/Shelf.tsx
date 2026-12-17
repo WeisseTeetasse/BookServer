@@ -11,7 +11,7 @@ type ShelfOpts = { status: ReadingStatus; shelfId: number; shelfName?: string; m
 const LABELS: Record<ReadingStatus, string> = {
   want: "Want to read",
   reading: "Reading",
-  read: "Finished",
+  read: "Read",
   dnf: "Put aside",
 };
 

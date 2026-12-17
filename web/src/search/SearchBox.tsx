@@ -13,6 +13,7 @@ import { usePref } from "../api/hooks";
 import { useSearch, useTextSearch, type SearchHit, type SearchKind, type TextSearchBook } from "../api/search";
 import { useUploadBooks } from "../api/uploads";
 import { isBookFile } from "../api/library";
+import { STATUS_LABEL as STATUS_NAMES } from "../api/status";
 import { Icon, type IconName } from "../components/Icon";
 import { defaultItems, LAYOUT_KEY, type HomeLayout } from "../home/layout";
 import { widgetList } from "../widgets/registry";
@@ -31,8 +32,8 @@ const KIND_TITLE: Record<SearchKind, string> = {
   status: "Reading status",
   setting: "Settings",
 };
+const STATUS_LABEL: Record<string, string> = STATUS_NAMES;
 const KIND_ORDER: SearchKind[] = ["book", "author", "series", "shelf", "status", "setting"];
-const STATUS_LABEL: Record<string, string> = { want: "Want to read", reading: "Reading", read: "Finished", dnf: "DNF" };
 
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
