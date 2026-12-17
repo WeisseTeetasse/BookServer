@@ -437,6 +437,9 @@ paths:
       tags: [prefs]
       operationId: putPref
       summary: Store a UI preference blob
+      description: |
+        `value` is any JSON but null. A body without `value` (or with null)
+        is refused with 400.
       requestBody:
         required: true
         content:

@@ -307,7 +307,11 @@ export interface paths {
          *     The server never interprets it.
          */
         get: operations["getPref"];
-        /** Store a UI preference blob */
+        /**
+         * Store a UI preference blob
+         * @description `value` is any JSON but null. A body without `value` (or with null)
+         *     is refused with 400.
+         */
         put: operations["putPref"];
         post?: never;
         delete?: never;

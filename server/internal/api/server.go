@@ -283,6 +283,10 @@ func (s *Server) GetPref(ctx context.Context, req GetPrefRequestObject) (GetPref
 }
 
 func (s *Server) PutPref(ctx context.Context, req PutPrefRequestObject) (PutPrefResponseObject, error) {
+	if req.Body == nil || req.Body.Value == nil {
+		// Missing and null decode alike; neither is a value to keep.
+		return PutPref400JSONResponse{BadRequestJSONResponse(errBody("value is required (any JSON but null)"))}, nil
+	}
 	raw, err := json.Marshal(req.Body.Value)
 	if err != nil {
 		return PutPref400JSONResponse{BadRequestJSONResponse(errBody("value is not JSON"))}, nil
