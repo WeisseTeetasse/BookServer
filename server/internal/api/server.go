@@ -347,3 +347,37 @@ func jsonObject(s string) map[string]any {
 	}
 	return m
 }
+
+// ListJobTasks lists every task once (internal/jobs groups the runs).
+func (s *Server) ListJobTasks(ctx context.Context, _ ListJobTasksRequestObject) (ListJobTasksResponseObject, error) {
+	tasks, err := s.Jobs.Tasks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := ListJobTasks200JSONResponse{Items: make([]JobTask, len(tasks))}
+	for i, t := range tasks {
+		jt := JobTask{
+			Key: t.Key, Kind: t.Kind, Title: t.Title, Description: strPtr(t.Description),
+			Recurring: t.Every != "", Every: strPtr(t.Every), Paused: strPtr(t.Paused),
+			NextRunAt: t.NextRunAt, LastSuccessAt: t.LastSuccessAt, Runs: t.Runs, FailedRuns: t.Failed,
+		}
+		if t.Active != nil {
+			j := JobFromDB(*t.Active)
+			jt.Active = &j
+		}
+		if t.LastRun != nil {
+			j := JobFromDB(*t.LastRun)
+			jt.LastRun = &j
+		}
+		jt.Recent = make([]struct {
+			FinishedAt *time.Time `json:"finishedAt,omitempty"`
+			Id         int64      `json:"id"`
+			Status     JobStatus  `json:"status"`
+		}, len(t.Recent))
+		for k, r := range t.Recent {
+			jt.Recent[k].Id, jt.Recent[k].Status, jt.Recent[k].FinishedAt = r.ID, JobStatus(r.Status), r.FinishedAt
+		}
+		out.Items[i] = jt
+	}
+	return out, nil
+}

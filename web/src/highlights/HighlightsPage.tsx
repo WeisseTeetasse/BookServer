@@ -162,7 +162,7 @@ function EmptyState({ view, searching, hasAny }: { view: View; searching: boolea
   return (
     <Empty icon="quote" title="No highlights yet">
       Highlight a line on your Kobo and sync it: it shows up here with its book and page. Highlights you made
-      earlier can be brought in once on the <Link to="/kobo">Kobo page</Link>.
+      earlier can be brought in once on the <Link to="/settings/kobo">Kobo settings</Link>.
     </Empty>
   );
 }

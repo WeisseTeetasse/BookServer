@@ -2,6 +2,8 @@
 export const keys = {
   health: ["health"] as const,
   jobs: ["jobs"] as const,
+  // One row per task (GET /jobs/tasks), patched and refetched on `job` events.
+  jobTasks: ["jobTasks"] as const,
   books: ["books"] as const,
   booksList: (params: object) => ["books", "list", params] as const,
   book: (id: number) => ["books", "detail", id] as const,
@@ -13,6 +15,7 @@ export const keys = {
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
   kobo: ["kobo"] as const,
+  koboActivity: ["kobo", "activity"] as const,
   // Server log: everything under ["logs"] refetches on `log` events.
   logs: ["logs"] as const,
   // Kobo highlights (feat/highlights): everything under ["highlights"] refetches on `highlights` events.

@@ -36,3 +36,8 @@ UPDATE jobs SET status = 'queued', started_at = NULL WHERE status = 'running';
 -- name: PruneFinishedJobs :execrows
 DELETE FROM jobs
 WHERE status IN ('done', 'failed', 'canceled') AND finished_at < ?;
+
+-- name: ListJobOutlines :many
+-- Every kept job, newest first, without its progress, result or error
+-- (GET /jobs/tasks groups them by task).
+SELECT id, kind, params, status, finished_at FROM jobs ORDER BY id DESC;

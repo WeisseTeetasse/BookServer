@@ -79,3 +79,26 @@
 .conflict-review { display: grid; gap: 10px; padding: 8px 4px; }
 .conflict-review h2 a { text-decoration: none; }
 .conflict-review .changes { max-width: 560px; }
+
+/* Settings area: sections on the left, the section on the right. */
+.settings { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: clamp(20px, 2.6vw, 40px); align-items: start; }
+.settings-nav { position: sticky; top: 24px; display: grid; gap: 4px; }
+.settings-nav h1 { font-size: clamp(28px, 2.6vw, 40px); margin: 0 0 14px; }
+.settings-nav a {
+  display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px;
+  text-decoration: none; color: var(--ink-2); transition: background .15s, color .15s;
+}
+.settings-nav a span { display: grid; min-width: 0; }
+.settings-nav a b { font-size: 14.5px; }
+.settings-nav a small { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-nav a:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
+.settings-nav a.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #3c2d1a1a, 0 0 0 1px var(--line); }
+.settings-nav a.active svg { color: var(--accent); }
+/* Section pages keep their own title row, a bit smaller inside the area. */
+.settings-body > * > .toolbar h1 { font-size: clamp(24px, 2vw, 32px); }
+@media (max-width: 860px) {
+  .settings { grid-template-columns: 1fr; }
+  .settings-nav { position: static; grid-auto-flow: column; justify-content: start; overflow-x: auto; }
+  .settings-nav h1 { display: none; }
+  .settings-nav a small { display: none; }
+}

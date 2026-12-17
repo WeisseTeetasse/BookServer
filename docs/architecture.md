@@ -293,3 +293,19 @@ cd server && go run ./cmd/devseed -data $BS_ROOT/tmp/devdata -covers $BS_ROOT/pr
 - Serve a different folder from the same server: `-ui-dir /path/to/ui`.
 - Or host it anywhere and allow its origin: `-cors https://other-ui.example`
   (or `BOOKSERVER_CORS`). The spec is served at `/api/openapi.json`.
+
+## Activity and settings (feat/tidy-nav)
+
+`GET /jobs/tasks` lists every kind of background work once: the jobs
+package groups the kept runs by kind (or by a kind's `Variant`, e.g. the
+quick and full Hardcover refresh) and adds last run, last success, runs and
+failures of the last 7 days and, for scheduled tasks, the next run. A
+feature names its tasks with `jm.DescribeTask(kind, variant, jobs.TaskInfo{Title,
+Description, Every, Next})`; `Next` returns the next run or why it is paused.
+The Activity page shows these rows; every single run stays in the log
+(`/log?job=<id>`).
+
+Settings live under `/settings/*` (`web/src/settings/SettingsLayout.tsx`):
+Kobo (`/settings/kobo`, with `GET /kobo/activity`: books recently sent and the
+latest Kobo log lines) and Hardcover sync (`/settings/hardcover`). `/kobo` and
+`/sync` redirect there.

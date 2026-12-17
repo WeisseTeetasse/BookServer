@@ -10,6 +10,7 @@ export const api = createClient<paths>({ baseUrl: `${API_ORIGIN}/api` });
 
 export type Job = components["schemas"]["Job"];
 export type JobStatus = components["schemas"]["JobStatus"];
+export type JobTask = components["schemas"]["JobTask"];
 export type Book = components["schemas"]["Book"];
 export type BookSummary = components["schemas"]["BookSummary"];
 export type BookPage = components["schemas"]["BookPage"];

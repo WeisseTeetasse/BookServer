@@ -77,11 +77,65 @@ type Service struct {
 // New wires the service and registers its job kinds.
 func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broker) *Service {
 	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker, wakeCh: make(chan struct{}, 1)}
-	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh})
+	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh, Variant: refreshVariant})
 	jm.Register(KindSync, jobs.Kind{Title: "Sync with Hardcover", Run: s.runSync})
 	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch})
 	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply})
+	jm.DescribeTask(KindRefresh, "quick", jobs.TaskInfo{
+		Title:       "Hardcover quick sync",
+		Description: "Fetches your Hardcover lists and the reading statuses that changed since the last sync.",
+		Every:       "every 30 minutes",
+		Next:        func(ctx context.Context) (time.Time, string) { return s.nextRefresh(ctx, false) },
+	})
+	jm.DescribeTask(KindRefresh, "full", jobs.TaskInfo{
+		Title:       "Hardcover full sync",
+		Description: "Fetches every list and reading status again, which also catches books removed on Hardcover.",
+		Every:       "every 6 hours",
+		Next:        func(ctx context.Context) (time.Time, string) { return s.nextRefresh(ctx, true) },
+	})
+	jm.DescribeTask(KindSync, "", jobs.TaskInfo{Title: "Sync with Hardcover", Description: "Compares every linked book with Hardcover and sends what changed (Sync now)."})
+	jm.DescribeTask(KindMatch, "", jobs.TaskInfo{Title: "Match books on Hardcover", Description: "Looks up new library books on Hardcover and links the confident matches."})
+	jm.DescribeTask(KindApply, "", jobs.TaskInfo{Title: "Apply Hardcover details", Description: "Copies title, authors, series and cover from Hardcover onto linked books."})
 	return s
+}
+
+// refreshVariant splits refresh jobs into the quick and the full sync task.
+func refreshVariant(params json.RawMessage) string {
+	var p RefreshParams
+	if json.Unmarshal(params, &p) == nil && p.Full {
+		return "full"
+	}
+	return "quick"
+}
+
+// nextRefresh is when the regular quick or full refresh runs next, or why
+// it does not run.
+func (s *Service) nextRefresh(ctx context.Context, full bool) (time.Time, string) {
+	if !s.Client.HasToken() {
+		return time.Time{}, "No Hardcover token is set."
+	}
+	st := s.state(ctx)
+	if st.TokenRejected {
+		return time.Time{}, "Hardcover rejected the token."
+	}
+	last, every := st.LastRefreshAt, s.RefreshEvery
+	if every <= 0 {
+		every = defaultRefreshEvery
+	}
+	if full {
+		last, every = st.LastFullRefreshAt, fullRefreshEvery
+	}
+	if last == nil {
+		return time.Now(), ""
+	}
+	return maxTime(last.Add(every), time.Now()), ""
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if a.After(b) {
+		return a
+	}
+	return b
 }
 
 // ---- events ----
@@ -353,7 +407,9 @@ func (s *Service) Start(ctx context.Context) {
 		}
 	}
 	check()
-	t := time.NewTicker(min(every/3, 10*time.Minute))
+	// Checked every minute (reading one setting), so the next run shown in
+	// the app is right to the minute.
+	t := time.NewTicker(min(every/3, time.Minute))
 	defer t.Stop()
 	for {
 		select {
@@ -419,7 +475,7 @@ func (s *Service) failState(ctx context.Context, err error) {
 	}
 	t := now()
 	if errors.Is(err, ErrUnauthorized) {
-		slog.Error("Hardcover refused the API token, so syncing has stopped. Enter a new token on the Sync page", "code", "HC-910", "err", err)
+		slog.Error("Hardcover refused the API token, so syncing has stopped. Enter a new token under Settings, Hardcover sync", "code", "HC-910", "err", err)
 	} else {
 		slog.Warn("Talking to Hardcover failed; it is tried again at the next refresh", "code", "HC-230", "err", err)
 	}

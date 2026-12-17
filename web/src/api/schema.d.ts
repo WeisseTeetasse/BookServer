@@ -78,6 +78,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/jobs/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every kind of background work once, with its last and next run
+         * @description A job that runs again and again (the Hardcover syncs, KEPUB
+         *     conversion, imports) is one task here, not one row per run: its
+         *     latest run, whether it worked, when it runs next (for scheduled
+         *     tasks) and the runs still kept (finished jobs are kept 7 days).
+         *     Every single run is also in the log (`GET /logs?jobId=`).
+         *     Recurring tasks come first, then the others by their latest run.
+         *     `job` events tell the UI to refetch.
+         */
+        get: operations["listJobTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/jobs/{jobId}": {
         parameters: {
             query?: never;
@@ -1075,6 +1101,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/kobo/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the Kobos did lately
+         * @description The books most recently sent to a Kobo (newest first, with the
+         *     device and time) and the latest Kobo lines of the server log. Changes
+         *     arrive as `kobo` events (after every device sync) and `log` events.
+         */
+        get: operations["getKoboActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/kobo/kepub/convert": {
         parameters: {
             query?: never;
@@ -1565,6 +1613,68 @@ export interface components {
             startedAt: string;
             /** Format: date-time */
             time: string;
+        };
+        /** @description One kind of background work and how its runs went. */
+        JobTask: {
+            /** @description Stable id, e.g. hardcover.refresh.quick */
+            key: string;
+            /** @description The job kind its runs have */
+            kind: string;
+            /** @example Hardcover quick sync */
+            title: string;
+            /** @description What it does */
+            description?: string;
+            /** @description Runs on a schedule by itself */
+            recurring: boolean;
+            /** @description The schedule in words, e.g. every 30 minutes */
+            every?: string;
+            /**
+             * Format: date-time
+             * @description When it runs next by itself (only recurring tasks that are on)
+             */
+            nextRunAt?: string;
+            /** @description Why a recurring task does not run now (e.g. no Hardcover token) */
+            paused?: string;
+            active?: components["schemas"]["Job"];
+            lastRun?: components["schemas"]["Job"];
+            /** Format: date-time */
+            lastSuccessAt?: string;
+            /** @description Runs kept (the last 7 days) */
+            runs: number;
+            /** @description Of those */
+            failedRuns: number;
+            /** @description The latest finished runs, newest first (at most 12), for a small history */
+            recent: {
+                /** Format: int64 */
+                id: number;
+                status: components["schemas"]["JobStatus"];
+                /** Format: date-time */
+                finishedAt?: string;
+            }[];
+        };
+        KoboActivity: {
+            recentBooks: components["schemas"]["KoboSentBook"][];
+            /** @description Latest Kobo lines of the server log, newest first */
+            log: components["schemas"]["LogEntry"][];
+        };
+        KoboSentBook: {
+            /** Format: int64 */
+            bookId?: number;
+            title: string;
+            /** @description Comma separated */
+            authors?: string;
+            coverUrl?: string;
+            coverColor?: string;
+            /** Format: int64 */
+            deviceId: number;
+            deviceName: string;
+            /**
+             * Format: date-time
+             * @description When it was last sent (new or changed)
+             */
+            syncedAt: string;
+            /** @description Removed on the device; not sent again */
+            removedOnKobo: boolean;
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "done" | "failed" | "canceled";
@@ -2905,6 +3015,28 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    listJobTasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["JobTask"][];
+                    };
+                };
+            };
         };
     };
     getJob: {
@@ -4351,6 +4483,31 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    getKoboActivity: {
+        parameters: {
+            query?: {
+                /** @description How many recently sent books */
+                books?: number;
+                /** @description How many log lines */
+                log?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KoboActivity"];
+                };
+            };
         };
     };
     convertKepubs: {

@@ -35,7 +35,7 @@ export function Shell() {
             <Icon name="home" size={16} stroke={2.1} />
             <span>Home</span>
           </NavLink>
-          <NavLink to="/library">
+          <NavLink to="/library" className={({ isActive }) => (isActive || inLibrary(loc.pathname) ? "active" : "")}>
             <Icon name="books" size={16} stroke={2.1} />
             <span>Library</span>
           </NavLink>
@@ -44,17 +44,13 @@ export function Shell() {
             <span>Highlights</span>
           </NavLink>
           <ReviewNavLink />
-          <NavLink to="/kobo">
-            <Icon name="ereader" size={16} stroke={2.1} />
-            <span>Kobo</span>
-          </NavLink>
           <NavLink to="/jobs" className={({ isActive }) => (isActive || loc.pathname === "/log" ? "active" : "")}>
             <Icon name="bolt" size={16} stroke={2.1} />
             <span>Activity</span>
           </NavLink>
-          <NavLink to="/settings/hardcover">
+          <NavLink to="/settings" title="Settings: Kobo, Hardcover sync">
             <Icon name="gear" size={16} stroke={2.1} />
-            <span>Sync</span>
+            <span>Settings</span>
           </NavLink>
         </nav>
         <SearchBox />
@@ -72,6 +68,11 @@ export function Shell() {
       <ScrollRestoration />
     </div>
   );
+}
+
+/** Pages that belong to the library (a book, an author, a series, a shelf). */
+function inLibrary(path: string) {
+  return /^\/(books|authors|series|shelves)\//.test(path);
 }
 
 function LinkBadge() {

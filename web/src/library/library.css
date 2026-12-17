@@ -139,9 +139,13 @@
 
 /* ---- the book spread ---- */
 .bk {
-  display: grid; grid-template-columns: minmax(300px, 40%) 1fr; min-height: calc(100vh - 160px);
-  margin: calc(-1 * clamp(20px, 3vw, 40px)); /* edge to edge inside the page padding */
+  display: grid; grid-template-columns: minmax(300px, 40%) 1fr; min-height: calc(100vh - var(--topbar-h) - 30px);
+  /* Starts below the top bar like every other page (the landscape band stays
+     visible behind the bar), runs to the bottom edge of the page. */
+  margin: 0 0 calc(-1 * var(--px));
 }
+.bk-left { border-top-left-radius: 22px; }
+.bk-main { border-top-right-radius: 22px; }
 .bk-loading { background: linear-gradient(90deg, var(--l-soft) 40%, transparent 40%); }
 .bk-left {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 34px;
@@ -217,6 +221,8 @@
 
 @media (max-width: 860px) {
   .bk { grid-template-columns: 1fr; }
+  .bk-left { border-top-right-radius: 22px; }
+  .bk-main { border-top-right-radius: 0; }
   .bk-cover { position: static; width: min(56%, 240px); }
   .bk-left::after { display: none; }
   .grp-head { flex-direction: column; align-items: flex-start; }

@@ -130,6 +130,12 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	defer textIndex.Close()
 	srv.Content = &content.Service{Store: st, Paths: paths, Jobs: jm, Events: broker, Index: textIndex}
 	jm.Register(content.KindIndex, srv.Content.Kind())
+	// How one-off work is named on the Activity page (GET /jobs/tasks).
+	jm.DescribeTask(importer.KindImport, "", jobs.TaskInfo{Title: "Import", Description: "Adds uploaded books to the library."})
+	jm.DescribeTask(kepub.KindKepubify, "", jobs.TaskInfo{Title: "KEPUB conversion", Description: "Converts books for the Kobo after they are added or their details change."})
+	jm.DescribeTask(content.KindIndex, "", jobs.TaskInfo{Title: "Text index", Description: "Indexes the text inside books for search."})
+	jm.DescribeTask(importer.KindThumbnails, "", jobs.TaskInfo{Title: "Thumbnails", Description: "Rebuilds every cover thumbnail."})
+	jm.DescribeTask("demo", "", jobs.TaskInfo{Title: "Demo job", Description: "Counts slowly, to test progress."})
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights

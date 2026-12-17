@@ -175,6 +175,49 @@ func (q *Queries) GetJob(ctx context.Context, id int64) (Job, error) {
 	return i, err
 }
 
+const listJobOutlines = `-- name: ListJobOutlines :many
+SELECT id, kind, params, status, finished_at FROM jobs ORDER BY id DESC
+`
+
+type ListJobOutlinesRow struct {
+	ID         int64
+	Kind       string
+	Params     string
+	Status     string
+	FinishedAt sql.NullTime
+}
+
+// Every kept job, newest first, without its progress, result or error
+// (GET /jobs/tasks groups them by task).
+func (q *Queries) ListJobOutlines(ctx context.Context) ([]ListJobOutlinesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listJobOutlines)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListJobOutlinesRow{}
+	for rows.Next() {
+		var i ListJobOutlinesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Params,
+			&i.Status,
+			&i.FinishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listJobs = `-- name: ListJobs :many
 SELECT id, kind, title, status, params, result, error, progress, message, created_at, started_at, finished_at FROM jobs ORDER BY id DESC LIMIT ?
 `
