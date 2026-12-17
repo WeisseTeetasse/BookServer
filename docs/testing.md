@@ -141,3 +141,13 @@ The rule each test checks is in a one-line comment above it. In short:
   client's watchdog is tested with fake timers instead.
 - **Live Hardcover writes.** `scripts/test.sh live` only reads (about ten
   requests of the daily allowance).
+- **Timing that has no injectable clock.** The Kobo handler, the background
+  loops (`Start` in kepub, content, palette and hardcover: fixed delays of
+  0.5 to 3 s, the Hardcover push debounce and quota reset), the jobs
+  progress throttle and the log/trash pruning use the wall clock. Their
+  tests poll with a deadline or check ranges; inject a clock before testing
+  them more closely.
+- **Disk and database write failures** in covers, content and kepub: they
+  cannot be forced without changing production code.
+- **The kobosim terminal UI** (`Console.Run`, drawing, keys) needs a raw
+  terminal; its commands and screen model are tested.
