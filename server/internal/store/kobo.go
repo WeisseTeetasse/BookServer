@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"slices"
@@ -69,6 +70,8 @@ func (s *Store) LoadBookMeta(ctx context.Context, ids []int64) ([]*BookMeta, err
 		out = append(out, part...)
 		ids = ids[n:]
 	}
+	// Each query sorts its own chunk; sort the whole.
+	slices.SortFunc(out, func(a, b *BookMeta) int { return cmp.Compare(a.ID, b.ID) })
 	return out, nil
 }
 
