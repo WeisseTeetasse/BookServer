@@ -116,7 +116,9 @@ func pctStr(f sql.NullFloat64) string {
 	if !f.Valid {
 		return ""
 	}
-	return strconv.Itoa(int(math.Round(f.Float64 * 100)))
+	// Rounded half up on the 6th decimal first: 0.575*100 is 57.4999… in
+	// floating point and would round down.
+	return strconv.Itoa(int(math.Round(math.Round(f.Float64*1e6) / 1e4)))
 }
 
 func ratingStr(f sql.NullFloat64) string {
