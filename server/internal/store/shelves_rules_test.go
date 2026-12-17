@@ -333,7 +333,7 @@ func TestOrderShelvesIgnoresUnknown(t *testing.T) {
 }
 
 // Book ids of shelves: a manual shelf in its order, a smart one newest
-// first, a missing one empty; several shelves give each book once, by id.
+// first, a missing one empty.
 func TestShelfBookIDs(t *testing.T) {
 	s, ctx, now := shelfStore(t)
 	m, _ := s.CreateShelf(ctx, ShelfInput{Name: "M", BookIDs: []int64{4, 1}}, now)
@@ -346,9 +346,6 @@ func TestShelfBookIDs(t *testing.T) {
 	}
 	if ids, err := s.ShelfBookIDs(ctx, 999); err != nil || len(ids) != 0 || ids == nil {
 		t.Fatalf("missing %#v %v", ids, err)
-	}
-	if ids, err := s.BookIDsOnShelves(ctx, []int64{m, sm, 999}); err != nil || !slices.Equal(ids, []int64{1, 3, 4}) {
-		t.Fatalf("union %v %v", ids, err)
 	}
 	if ids, err := s.BookIDs(ctx); err != nil || !slices.Equal(ids, []int64{1, 2, 3, 4}) {
 		t.Fatalf("all books %v %v", ids, err)

@@ -126,7 +126,6 @@ function DeviceCard({ device: d }: { device: KoboDevice }) {
         />
         <span className="muted small">
           {d.lastSyncAt ? `Last sync ${ago(d.lastSyncAt)}` : "Never synced"} · {d.bookCount} books on it
-          {d.onlyShelves ? ` · only ${d.onlyShelves.length} shelves` : ""}
         </span>
       </div>
 

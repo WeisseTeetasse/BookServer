@@ -55,12 +55,8 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 	lock.Lock()
 	defer lock.Unlock()
 
-	var ids []int64
-	if dev.OnlyShelves != nil {
-		ids, err = s.Store.BookIDsOnShelves(ctx, dev.OnlyShelves)
-	} else {
-		ids, err = s.Store.BookIDs(ctx)
-	}
+	// Every book goes to every Kobo (owner's rule: no per-device choice).
+	ids, err := s.Store.BookIDs(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -328,9 +324,6 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device, onDevi
 	now := time.Now().UTC()
 	seen := map[string]bool{}
 	for _, sh := range shelves {
-		if dev.OnlyShelves != nil && !contains(dev.OnlyShelves, sh.id) {
-			continue
-		}
 		id := tagID(sh.id)
 		seen[id] = true
 		data, _ := json.Marshal([]any{sh.name, sh.books})
@@ -360,15 +353,6 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device, onDevi
 		}
 	}
 	return out, nil
-}
-
-func contains(list []int64, v int64) bool {
-	for _, x := range list {
-		if x == v {
-			return true
-		}
-	}
-	return false
 }
 
 // isOurTag reports whether a Kobo tag id belongs to one of our shelves.

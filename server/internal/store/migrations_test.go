@@ -333,3 +333,24 @@ func TestOpenAppliesMissingOlderMigration(t *testing.T) {
 		t.Fatalf("table of the missing migration: %v", err)
 	}
 }
+
+// A Kobo that was limited to some shelves gets every book after 20261217183100
+// (owner's rule, 2026-12-17: every Kobo gets every book).
+func TestMigrationKoboAllBooks(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	if err := goose.UpToContext(ctx, db, "migrations", 20261217183000, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO kobo_devices (id, token, name, only_shelves, created_at) VALUES
+		(1, 'a', 'Libra', '[3,5]', '2026-12-01 10:00:00'), (2, 'b', 'Clara', NULL, '2026-12-01 10:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpContext(ctx, db, "migrations", goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM kobo_devices WHERE only_shelves IS NULL`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("devices with every book: %d %v, want 2", n, err)
+	}
+}
