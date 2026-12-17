@@ -1062,12 +1062,15 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	type item struct {
-		id       int64
-		queuedAt time.Time
+		id int64
+		// queuedAt is the stored text, not a time.Time: the link trigger
+		// writes SQLite's time text, and a value parsed and formatted again
+		// by Go no longer compares equal to it.
+		queuedAt string
 		attempts int
 	}
 	for round := 0; round < 1000; round++ {
-		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, queued_at, attempts FROM hc_sync_queue
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, CAST(queued_at AS TEXT), attempts FROM hc_sync_queue
 			WHERE next_at <= ? AND queued_at <= ? ORDER BY next_at, book_id LIMIT 50`, now(), settledBefore)
 		if err != nil {
 			slog.Warn("Could not read the Hardcover sync queue", "code", "HCS-903", "err", err)
