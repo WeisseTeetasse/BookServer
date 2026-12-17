@@ -16,6 +16,7 @@ import streak from "./streak/Streak";
 import rediscover from "./rediscover/Rediscover";
 import onthisday from "./onthisday/OnThisDay";
 import year from "./year/YearInCovers";
+import highlights from "./highlights/Highlights";
 import library from "./library/LibraryWidget";
 
 /** Order here is the order in the widget tray. */
@@ -31,6 +32,7 @@ export const widgetList: WidgetDef[] = [
   rediscover,
   onthisday,
   year,
+  highlights,
   library,
   shelf,
   activity,

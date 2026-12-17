@@ -66,6 +66,27 @@ func (s *Server) GetHighlightSummary(ctx context.Context, _ GetHighlightSummaryR
 	return GetHighlightSummary200JSONResponse(convert[HighlightSummary](sum)), nil
 }
 
+// GetHighlightsWidget is the home Highlights widget (feat/highlights-widget).
+func (s *Server) GetHighlightsWidget(ctx context.Context, req GetHighlightsWidgetRequestObject) (GetHighlightsWidgetResponseObject, error) {
+	p := req.Params
+	q := highlights.WidgetQuery{}
+	if p.Mode != nil {
+		q.Mode = string(*p.Mode)
+	}
+	if p.Limit != nil {
+		q.Limit = *p.Limit
+	}
+	q.Shuffle = p.Shuffle != nil && *p.Shuffle
+	if p.Exclude != nil {
+		q.Exclude = *p.Exclude
+	}
+	w, err := s.Highlights.Widget(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	return GetHighlightsWidget200JSONResponse(convert[HighlightsWidget](w)), nil
+}
+
 func (s *Server) GetHighlightSettings(ctx context.Context, _ GetHighlightSettingsRequestObject) (GetHighlightSettingsResponseObject, error) {
 	st, err := s.Highlights.Settings(ctx)
 	if err != nil {

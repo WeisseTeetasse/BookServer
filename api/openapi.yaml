@@ -1875,6 +1875,49 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/HighlightSummary" }
 
+  /highlights/widget:
+    get:
+      tags: [highlights, home]
+      operationId: getHighlightsWidget
+      summary: What the home Highlights widget shows, in one of four modes
+      description: |
+        Highlights and notes only (no bookmarks, nothing deleted).
+        - `quote`: one highlight for the day (local date): the same all day
+          on every screen, starred ones four times as likely; very long
+          highlights are left out while shorter ones exist. `shuffle=true`
+          picks a random one instead, not `exclude`.
+        - `latest`: the newest `limit` highlights.
+        - `reading`: the newest `limit` highlights from books with status
+          `reading`.
+        - `stats`: `stats` is filled (this year, all time, starred, the book
+          highlighted most this year); `items` is empty.
+        `pool` is how many highlights the mode chooses from (0 = show an
+        empty state). Changes with `highlights` and `library` events.
+      parameters:
+        - name: mode
+          in: query
+          required: false
+          schema: { type: string, enum: [quote, latest, reading, stats], default: quote }
+        - name: limit
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 20, default: 5 }
+        - name: shuffle
+          in: query
+          required: false
+          schema: { type: boolean, default: false }
+        - name: exclude
+          in: query
+          required: false
+          description: With shuffle, a highlight not to pick (the one shown)
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HighlightsWidget" }
+
   /highlights/settings:
     get:
       tags: [highlights]
@@ -3248,6 +3291,40 @@ components:
           type: string
           enum: [private, followers, public]
           description: Who sees those quotes on Hardcover (default private)
+    HighlightsWidget:
+      type: object
+      required: [mode, day, items, pool, stats]
+      properties:
+        mode: { type: string, enum: [quote, latest, reading, stats] }
+        day: { type: string, format: date, description: The local day the quote belongs to }
+        items: { type: array, items: { $ref: "#/components/schemas/Highlight" } }
+        pool: { type: integer, description: How many highlights the mode chooses from }
+        stats:
+          nullable: true
+          allOf: [{ $ref: "#/components/schemas/HighlightWidgetStats" }]
+    HighlightWidgetStats:
+      type: object
+      required: [year, thisYear, allTime, starred, booksThisYear, topBook]
+      properties:
+        year: { type: integer }
+        thisYear: { type: integer, description: Highlights and notes made this year }
+        allTime: { type: integer }
+        starred: { type: integer }
+        booksThisYear: { type: integer, description: Books highlighted in this year }
+        topBook:
+          nullable: true
+          description: The book highlighted most this year (null when none)
+          allOf: [{ $ref: "#/components/schemas/HighlightTopBook" }]
+    HighlightTopBook:
+      type: object
+      required: [bookId, title, authors, coverVersion, count]
+      properties:
+        bookId: { type: integer, format: int64 }
+        title: { type: string }
+        authors: { type: array, items: { type: string } }
+        coverVersion: { type: integer, format: int64 }
+        coverColor: { type: string }
+        count: { type: integer }
     HighlightImportResult:
       type: object
       required: [imported, books, skipped, unmatchedBooks]

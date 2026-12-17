@@ -43,6 +43,7 @@ export const DEFAULT_LAYOUT: Omit<LayoutItem, "id">[] = [
   { type: "rediscover", w: 6, h: 3 },
   { type: "onthisday", w: 6, h: 4 },
   { type: "year", w: 6, h: 4 },
+  { type: "highlights", w: 12, h: 3 },
   { type: "library", w: 12, h: 4 },
 ];
 
