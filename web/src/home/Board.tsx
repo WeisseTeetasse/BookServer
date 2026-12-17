@@ -1,13 +1,15 @@
 // The widget board: a 12-column grid (6 or 2 on narrow screens) that packs
-// widgets in list order. While arranging, tiles can be dragged to reorder,
-// resized from the corner, dragged onto the tray to remove, and new ones
-// dragged up from the tray. Everything that moves is animated (FLIP).
+// widgets in list order. Every widget is small, medium or large (a third, two
+// thirds or all of a row) and one row tall. While arranging, tiles can be
+// dragged to reorder, set to another width from their toolbar, dragged onto
+// the tray to remove, and new ones dragged up from the tray. Everything that
+// moves is animated (FLIP).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../components/Icon";
 import { widgetDefs, widgetList } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
-import { fitSize, limits, makeItem, type HomeLayoutApi, type LayoutItem } from "./layout";
+import { fitSize, makeItem, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
 import { SettingsPopover } from "./SettingsPopover";
 import { TileTools, WidgetBody, effectiveW, tileStyle } from "./WidgetFrame";
 
@@ -108,12 +110,11 @@ export function Board({
 
   const [dragId, setDragId] = useState<string | null>(null);
   const [overBin, setOverBin] = useState(false);
-  const [resizing, setResizing] = useState<string | null>(null);
   const [popover, setPopover] = useState<{ id: string; anchor: DOMRect } | null>(null);
   const [entering, setEntering] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
 
-  useFlip(boardRef, resizing, cols);
+  useFlip(boardRef, null, cols);
 
   // ---------- simple changes ----------
   // Both keep itemsRef current at once, so handlers that run before the next render see the change.
@@ -135,6 +136,12 @@ export function Board({
   const setOpts = useCallback(
     (id: string, patch: WidgetOpts) =>
       commit(itemsRef.current.map((x) => (x.id === id ? { ...x, opts: { ...x.opts, ...patch } } : x))),
+    [commit],
+  );
+
+  const setWidth = useCallback(
+    (id: string, w: number) =>
+      commit(itemsRef.current.map((x) => (x.id === id ? { ...x, ...fitSize(x.type, w, x.h) } : x))),
     [commit],
   );
 
@@ -311,12 +318,12 @@ export function Board({
 
   const onTilePointerDown = (e: React.PointerEvent, id: string) => {
     const t = e.target as HTMLElement;
-    if (t.closest(".w-resize, [data-wtool], .w-tools button:not(.w-grip)")) return;
+    if (t.closest("[data-wtool], .w-tools button:not(.w-grip)")) return;
     if (!arranging && !t.closest(".w-grip")) return;
     armDrag(e, (m) => beginDrag(id, m.clientX, m.clientY, false));
   };
 
-  // ---------- keyboard: move with arrows, resize with Shift + arrows ----------
+  // ---------- keyboard: move with arrows, Shift + left/right for another width ----------
   const onGripKey = (e: React.KeyboardEvent, id: string) => {
     const list = itemsRef.current;
     const i = list.findIndex((x) => x.id === id);
@@ -330,8 +337,7 @@ export function Board({
     }
     e.preventDefault();
     if (e.shiftKey) {
-      const s = fitSize(it.type, it.w + dx, it.h + dy);
-      commit(list.map((x) => (x.id === id ? { ...x, ...s } : x)));
+      if (dx) commit(list.map((x) => (x.id === id ? { ...x, w: stepW(x.w, dx) } : x)));
     } else {
       const to = Math.max(0, Math.min(list.length - 1, i + (dx || dy)));
       if (to !== i) commit(move(list, i, to));
@@ -339,44 +345,6 @@ export function Board({
     requestAnimationFrame(() =>
       boardRef.current?.querySelector<HTMLElement>(`:scope > [data-wid="${id}"] .w-grip`)?.focus(),
     );
-  };
-
-  // ---------- resize from the corner ----------
-  const [badge, setBadge] = useState<string>("");
-  const beginResize = (e: React.PointerEvent, id: string) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const root = boardRef.current;
-    const el = root?.querySelector<HTMLElement>(`:scope > [data-wid="${id}"]`);
-    if (!root || !el) return;
-    setPopover(null);
-    const m = gridMetrics(root, cols);
-    const it0 = itemsRef.current.find((x) => x.id === id)!;
-    const l = limits(it0.type);
-    setResizing(id);
-    setBadge(`${it0.w} × ${it0.h}`);
-    document.body.classList.add("home-resizing");
-    const mv = (ev: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      const w = Math.max(l.minW, Math.min(l.maxW, Math.round((ev.clientX - r.left + m.gap) / (m.colW + m.gap))));
-      const h = Math.max(l.minH, Math.min(l.maxH, Math.round((ev.clientY - r.top + m.gap) / (m.rowH + m.gap))));
-      const cur = itemsRef.current.find((x) => x.id === id);
-      if (!cur || (cur.w === w && cur.h === h)) return;
-      setBadge(`${w} × ${h}`);
-      live(itemsRef.current.map((x) => (x.id === id ? { ...x, w, h } : x)));
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", mv);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      document.body.classList.remove("home-resizing");
-      setResizing(null);
-      commit(itemsRef.current);
-    };
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
   };
 
   // ---------- tray ----------
@@ -452,7 +420,6 @@ export function Board({
               "w",
               `w-${it.type}`,
               it.id === dragId ? "w-hole" : "",
-              it.id === resizing ? "w-sizing" : "",
               it.id === entering ? "w-in" : "",
               it.id === popover?.id ? "w-popped" : "",
             ].join(" ")}
@@ -468,18 +435,8 @@ export function Board({
                 setPopover((p) => (p?.id === it.id ? null : { id: it.id, anchor }));
               }}
               onRemove={() => remove(it.id)}
+              onWidth={(w) => setWidth(it.id, w)}
             />
-            {cols === 12 && (
-              <button
-                className="w-resize"
-                title="Drag to resize"
-                aria-label="Resize"
-                onPointerDown={(e) => beginResize(e, it.id)}
-              >
-                <Icon name="resize" size={15} stroke={2.2} />
-              </button>
-            )}
-            {it.id === resizing && <span className="w-size">{badge}</span>}
           </section>
         ))}
         {items.length === 0 && (
@@ -536,7 +493,7 @@ export function Board({
             available={widgetList.filter((d) => d.type !== popItem.type && (d.multi || !onBoard.has(d.type)))}
             onClose={() => setPopover(null)}
             onOpts={(patch) => setOpts(popItem.id, patch)}
-            onSize={(w, h) => commit(itemsRef.current.map((x) => (x.id === popItem.id ? { ...x, ...fitSize(x.type, w, h) } : x)))}
+            onWidth={atBottom(popItem) ? undefined : (w) => setWidth(popItem.id, w)}
             onSwap={(type) =>
               commit(itemsRef.current.map((x) => (x.id === popItem.id ? makeItem(type, { id: x.id, w: x.w, h: x.h }) : x)))
             }
@@ -555,8 +512,8 @@ export function Board({
           <div className="at-head">
             <b>Widgets</b>
             <span className="at-hint">
-              Drag a widget onto the page or click to add it. Drag a tile down here to put it away. Pull a corner to
-              resize.
+              Drag a widget onto the page or click to add it. Drag a tile down here to put it away. S, M and L set a
+              widget's width.
             </span>
             <span className="grow" />
             <button className="hbtn ghost" onClick={layout.reset}>

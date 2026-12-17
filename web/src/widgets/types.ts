@@ -7,6 +7,9 @@ import type { IconName } from "../components/Icon";
 /** Free-form per-widget settings, saved with the layout. Keep them small and JSON-safe. */
 export type WidgetOpts = Record<string, string | number | boolean | undefined>;
 
+/** The generic "max items" option (see WidgetDef.max): a positive number, or 0 for as many as fit. */
+export const maxOpt = (opts: WidgetOpts) => Math.max(0, Math.floor(Number(opts.max) || 0));
+
 export interface WidgetProps<O extends WidgetOpts = WidgetOpts> {
   /** Stable id of this widget on the board (several widgets of one type can coexist). */
   id: string;
@@ -34,8 +37,19 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
   /** One line for the widget tray. */
   desc: string;
   icon: IconName;
-  /** Default size and limits in grid cells (12 columns; a row is about 76 px). */
+  /**
+   * Default size in grid cells (12 columns; a row is about 76 px). Grid
+   * widgets snap `w` to small, medium or large (4, 8, 12) and are always
+   * ROW_SPAN rows tall, so they must look right in all three widths; the
+   * limits only apply to `place: "bottom"` widgets.
+   */
   size: { w: number; h: number; minW?: number; maxW?: number; minH?: number; maxH?: number };
+  /**
+   * The widget shows a row of items and honours `opts.max` (a number; absent
+   * or 0 = as many as fit). The settings popover then shows a field for it,
+   * "Max books" unless `label` says otherwise (e.g. "Max quotes").
+   */
+  max?: { label?: string };
   /** May the board hold more than one of this widget? */
   multi?: boolean;
   /**

@@ -2,13 +2,16 @@ import { Component, memo, type CSSProperties, type ErrorInfo, type ReactNode } f
 import { Icon } from "../components/Icon";
 import { widgetDefs } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
-import type { LayoutItem } from "./layout";
+import { WIDTHS, type LayoutItem } from "./layout";
 
-/** Width a widget takes on narrow boards (6 or 2 columns instead of 12). */
+/**
+ * Width a widget takes on narrow boards: on 6 columns small is half a row and
+ * medium or large the whole row; on 2 columns (phones) every widget is a whole row.
+ */
 export function effectiveW(w: number, cols: number) {
   if (cols >= 12) return w;
-  if (cols >= 6) return Math.max(2, Math.min(6, Math.ceil(w / 2)));
-  return w <= 3 ? 1 : 2;
+  if (cols >= 6) return w <= 4 ? 3 : 6;
+  return 2;
 }
 
 class Boundary extends Component<{ children: ReactNode; name: string }, { failed: boolean }> {
@@ -77,12 +80,15 @@ export function TileTools({
   onGripKey,
   onSettings,
   onRemove,
+  onWidth,
 }: {
   item: LayoutItem;
   onGripDown?: (e: React.PointerEvent) => void;
   onGripKey?: (e: React.KeyboardEvent) => void;
   onSettings?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   onRemove?: () => void;
+  /** Grid widgets: pick small, medium or large. */
+  onWidth?: (w: number) => void;
 }) {
   const title = widgetTitle(item);
   return (
@@ -91,12 +97,28 @@ export function TileTools({
         className="w-grip"
         onPointerDown={onGripDown}
         onKeyDown={onGripKey}
-        title="Drag to move. Arrow keys move, Shift + arrows resize."
+        title="Drag to move. Arrow keys move, Shift + left/right change the width."
         aria-label={`Move ${title}`}
       >
         <Icon name="grip" size={16} />
       </button>
       <span className="w-name">{title}</span>
+      {onWidth && (
+        <span className="w-widths" role="group" aria-label={`Width of ${title}`}>
+          {WIDTHS.map((x) => (
+            <button
+              key={x.key}
+              className={item.w === x.w ? "on" : ""}
+              aria-pressed={item.w === x.w}
+              title={x.label}
+              aria-label={`${x.label} width`}
+              onClick={() => onWidth(x.w)}
+            >
+              {x.short}
+            </button>
+          ))}
+        </span>
+      )}
       <button onClick={onSettings} title="Settings" aria-label={`Settings for ${title}`} data-wtool="settings">
         <Icon name="gear" size={15} />
       </button>

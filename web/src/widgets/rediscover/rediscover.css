@@ -20,3 +20,12 @@
 .rd-one .rd-t small { font-size: 13px; white-space: normal; }
 .rd-one .rd-since { margin-top: 6px; font-style: italic; }
 @container (max-height: 200px) { .rd:not(.rd-one) .rd-t { display: none; } .rd:not(.rd-one) .rd-book .bc { height: 100%; } }
+/* small width: the cover with its title below, like the other cover rows */
+@container (max-width: 380px) {
+  .rd-one .rd-book { flex-direction: column; gap: 8px; }
+  .rd-one .rd-book .bc { height: calc(100% - 44px); }
+  .rd-one .rd-t { justify-content: flex-start; gap: 0; padding: 0; }
+  .rd-one .rd-t b { font: 600 13px/1.3 var(--sans); -webkit-line-clamp: 1; }
+  .rd-one .rd-t small { font-size: 12px; white-space: nowrap; }
+  .rd-one .rd-t small:not(:first-of-type) { display: none; }
+}

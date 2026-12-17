@@ -1,12 +1,12 @@
 import type { ReadingStatus } from "../../api/client";
 import { useBooks } from "../../api/hooks";
 import { useShelf, useShelves } from "../../api/shelves";
-import { defineWidget, type WidgetProps } from "../types";
+import { defineWidget, maxOpt, type WidgetProps } from "../types";
 import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
 
 // A row of covers: one reading status, or one of your shelves (feat/shelves).
 // shelfId 0 means "show the status"; shelfName is only kept for the title.
-type ShelfOpts = { status: ReadingStatus; shelfId: number; shelfName?: string };
+type ShelfOpts = { status: ReadingStatus; shelfId: number; shelfName?: string; max?: number };
 
 const LABELS: Record<ReadingStatus, string> = {
   want: "Want to read",
@@ -23,12 +23,13 @@ const EMPTY: Record<ReadingStatus, string> = {
 };
 
 function Shelf(props: WidgetProps<ShelfOpts>) {
-  return props.opts.shelfId ? <UserShelf id={Number(props.opts.shelfId)} /> : <StatusShelf {...props} />;
+  return props.opts.shelfId ? <UserShelf id={Number(props.opts.shelfId)} max={maxOpt(props.opts)} /> : <StatusShelf {...props} />;
 }
 
 function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
   const status = opts.status in LABELS ? opts.status : "want";
-  const { data, isPending } = useBooks({ status, sort: "added", order: "desc", limit: 30 });
+  const max = maxOpt(opts);
+  const { data, isPending } = useBooks({ status, sort: "added", order: "desc", limit: max || 30 });
   return (
     <>
       <WidgetHeader icon="shelf" title={LABELS[status]}>
@@ -37,7 +38,7 @@ function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
       {isPending ? (
         <WidgetLoading />
       ) : data && data.items.length > 0 ? (
-        <CoverStrip books={data.items} />
+        <CoverStrip books={data.items} max={max} />
       ) : (
         <WidgetEmpty title="Nothing here yet">{EMPTY[status]}</WidgetEmpty>
       )}
@@ -45,10 +46,10 @@ function StatusShelf({ opts }: WidgetProps<ShelfOpts>) {
   );
 }
 
-function UserShelf({ id }: { id: number }) {
+function UserShelf({ id, max }: { id: number; max: number }) {
   const shelf = useShelf(id);
   const s = shelf.data;
-  const { data, isPending } = useBooks({ shelfId: id, sort: s?.sort, order: s?.order, limit: 30 });
+  const { data, isPending } = useBooks({ shelfId: id, sort: s?.sort, order: s?.order, limit: max || 30 });
   if (shelf.isError) {
     return (
       <>
@@ -65,7 +66,7 @@ function UserShelf({ id }: { id: number }) {
       {isPending || !s ? (
         <WidgetLoading />
       ) : data && data.items.length > 0 ? (
-        <CoverStrip books={data.items} />
+        <CoverStrip books={data.items} max={max} />
       ) : (
         <WidgetEmpty title="An empty shelf">
           {s.kind === "smart" ? "Books matching this shelf show up here." : "Books you put on this shelf show up here."}
@@ -120,8 +121,9 @@ export default defineWidget<ShelfOpts>({
   name: "Shelf",
   desc: "Covers from a reading status or one of your shelves",
   icon: "shelf",
-  size: { w: 6, h: 3, minW: 3, minH: 3 },
+  size: { w: 8, h: 4 },
   multi: true,
+  max: {},
   defaults: { status: "want", shelfId: 0 },
   Settings,
   title: (o) => (o.shelfId ? (o.shelfName ?? "Shelf") : (LABELS[o.status] ?? "Shelf")),

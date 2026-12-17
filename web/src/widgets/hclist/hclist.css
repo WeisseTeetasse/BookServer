@@ -1,0 +1,18 @@
+/* ---------- Hardcover list ---------- */
+.hl .strip-item { position: relative; }
+.hl-c { position: relative; display: block; height: calc(100% - 44px); flex: none; }
+.hl-c .bc { height: 100%; width: auto; transition: transform .15s; }
+.hl a.strip-item:hover .hl-c .bc { transform: translateY(-3px); }
+.hl-n {
+  position: absolute; left: -6px; top: -6px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
+  display: grid; place-items: center; font: 700 12.5px var(--sans); color: #fff; background: var(--home-acc);
+  box-shadow: 0 2px 6px #0003;
+}
+/* not in the library: only listed, a little quieter */
+.hl .hl-away { cursor: default; }
+.hl .hl-away .bc { filter: saturate(.7); opacity: .92; }
+.hl .hl-away .strip-cap b { color: var(--ink-2); font-weight: 500; }
+.hl-own { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
+@container (max-height: 230px) { .hl-c { height: 100%; } }
+@container (max-width: 420px) { .hl-own { display: none; } }
+.strip.hl-ranked { padding: 8px 2px 0 8px; }

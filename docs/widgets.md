@@ -2,10 +2,26 @@
 
 The home page (`web/src/pages/HomePage.tsx`) is the Vista landscape on top and
 a board of widgets below. The person arranges the board with **Arrange**:
-drag to reorder, pull the corner to resize, the gear for settings, size
-presets, swapping and removing, and the tray at the bottom to add widgets or
-drop them to put them away. Arrow keys on a tile's grip move it, Shift + arrows
-resize it, Esc leaves arranging.
+drag to reorder, S / M / L in a tile's toolbar for its width, the gear for
+settings (list, max books, width), swapping and removing, and the tray at the
+bottom to add widgets or drop them to put them away. Arrow keys on a tile's
+grip move it, Shift + left/right change its width, Esc leaves arranging.
+
+## Widths
+
+Every widget on the grid is **small** (a third of the row), **medium** (two
+thirds) or **large** (the whole row), and **one row tall** (`ROW_SPAN` = 4
+grid rows, about 360 px: one row of covers with titles). A wider widget shows
+more books, never a taller one. Cover rows (`.strip`) show only covers that
+fit whole: the ones that don't wrap onto a hidden second line. On a 6-column
+board (tablets) small is half a row and medium or large a whole row; on
+phones every widget is a whole row. Every widget must look right in all
+three widths; use `@container (max-width: …)` in its CSS.
+
+Widgets that show a row of items set `max: {}` in their definition (or
+`max: { label: "Max quotes" }`) and read `maxOpt(opts)` (`widgets/types.ts`):
+the settings popover then has a "Max books" field, saved as `opts.max`;
+empty = as many as fit. `CoverStrip` takes it as `max`.
 
 ## Files
 
@@ -41,10 +57,10 @@ keeps its own layout under its own key. The value is:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "items": [
-    { "id": "wmxox9qkj3qor", "type": "recent", "w": 8, "h": 4, "opts": {} },
-    { "id": "wmxox9qkjeojl", "type": "shelf", "w": 6, "h": 3, "opts": { "status": "want" } }
+    { "id": "wmxox9qkj3qor", "type": "recent", "w": 8, "h": 4, "opts": { "max": 6 } },
+    { "id": "wmxox9qkjeojl", "type": "hclist", "w": 4, "h": 4, "opts": { "source": "list:648670" } }
   ]
 }
 ```
@@ -52,10 +68,16 @@ keeps its own layout under its own key. The value is:
 - Order is placement order. The board is a 12-column CSS grid with
   `grid-auto-flow: dense`, so there are no x/y coordinates; on narrow screens
   the same list packs into 6 or 2 columns.
-- `w` is columns out of 12, `h` rows of about 76 px.
+- `w` is columns out of 12: 4, 8 or 12 (small, medium, large). `h` is
+  always 4 for grid widgets; only `place: "bottom"` widgets keep their own.
 - `opts` are the widget's own settings.
-- Unknown types are dropped when loading, sizes are clamped to the widget's
-  limits, and a single-use widget appears once.
+- Unknown types are dropped when loading, sizes are snapped to the three
+  widths, and a single-use widget appears once. Renamed types are moved over
+  (`RENAMED` in `layout.ts`: `upnext` became `hclist`).
+- Version 3 since widget widths. A version 2 layout is upgraded in place the
+  first time it loads (widths snapped to the nearest of 4/8/12, heights to one
+  row, Up next widgets become Hardcover list widgets showing the same list);
+  a version 1 layout is replaced by the default.
 - Saves are debounced (300 ms) and optimistic. A `prefs` event from another
   tab replaces the layout unless there are unsaved local changes. A copy in
   localStorage paints the board before the server answers.
@@ -67,8 +89,8 @@ Chosen by the owner on 2026-12-16. `type` is stored in layouts: never rename.
 | type | Name | Data (API) | Settings |
 |------|------|------------|----------|
 | `nowreading` | Now reading | `GET /home/reading` | – |
-| `upnext` | Up next | `GET /hardcover/lists`, `GET /hardcover/lists/{id}` (entries carry `libraryBook` when the book is in the library) | which Hardcover list (automatic: a list called "Up next", else the first own list) |
-| `recent` | Recently added | `GET /books?sort=added` | – |
+| `hclist` | Hardcover list (was `upnext`, Up next) | `GET /home/hardcover-lists` (the choices), `GET /home/hardcover-list?source&limit` (books; `libraryBook` when owned, else only listed with the Hardcover cover) | which list: Want to read or any own/followed Hardcover list (automatic: a list called "Up next", else the first own list, else Want to read); max books. Several allowed. |
+| `recent` | Recently added | `GET /books?sort=added` | max books |
 | `stats` | Stats | `GET /home/stats` | which figures: pages per day, books per month, this year, pace against goal, reading time, average rating |
 | `goals` | Reading goal | `GET /hardcover/goals` | – |
 | `streak` | Reading streak | `GET /home/streak?weeks=53` | – |
@@ -94,13 +116,13 @@ same. The gear opens the settings popover (`web/src/home/SettingsPopover.tsx`):
 
 - `choices` in the definition: simple selects, drawn by the board.
 - `Settings`: a component of the widget's own (e.g. the Hardcover list
-  picker in `upnext/UpNext.tsx`, the figure checkboxes in `stats/Stats.tsx`).
+  picker in `hclist/HardcoverList.tsx`, the figure checkboxes in `stats/Stats.tsx`).
   It gets `opts` and `setOpts`; it may read the API through hooks.
 - A widget can also change its own options (`setOpts` in its props), as the
   library's sort and status chips do.
 
 `multi: true` widgets can be on the board several times with different
-settings (two Up next widgets for two lists, Stats with different figures).
+settings (two Hardcover list widgets for two lists, Stats with different figures).
 
 ## Live refresh
 
@@ -188,7 +210,8 @@ handlers in `internal/api/home.go`.
      name: "My widget",
      desc: "One line for the widget tray",
      icon: "list",              // a name from components/Icon.tsx (add one there if needed)
-     size: { w: 4, h: 3, minW: 3, minH: 2 },
+     size: { w: 4, h: 4 },      // w: 4, 8 or 12 (small, medium, large); h is always 4
+     max: {},                   // optional: a "Max books" setting (opts.max)
      multi: true,               // optional: several on one board
      defaults: { listId: 0 },
      Settings: Pick,            // optional; or `choices` for simple selects

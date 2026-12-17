@@ -1,0 +1,175 @@
+package hardcover
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// What a "Hardcover list" home widget shows (feat/hc-list-widget): one of the
+// user's Hardcover lists or the Want to read status, from the cache that the
+// Hardcover refresh keeps current.
+
+// SourceWant is the key of the Want to read status as a widget source.
+const SourceWant = "status:want"
+
+// ListSource is something a list widget can show.
+type ListSource struct {
+	Key        string // SourceWant or "list:<id>"
+	Kind       string // "status" or "list"
+	Name       string
+	BooksCount int
+	Ranked     bool
+	Own        bool
+	ListID     int64
+	URL        string
+}
+
+// ListSourceBook is one book of a source, in its order.
+type ListSourceBook struct {
+	Position int
+	Book     BookView
+}
+
+var upNextName = regexp.MustCompile(`(?i)up ?next`)
+
+func listKey(id int64) string { return "list:" + strconv.FormatInt(id, 10) }
+
+// ListSources returns Want to read and every cached list (own first, as the
+// cache keeps them), and the key an empty source resolves to.
+func (s *Service) ListSources(ctx context.Context) ([]ListSource, string, error) {
+	var want int
+	if err := s.Store.R.QueryRowContext(ctx, `SELECT COUNT(*) FROM hc_user_books WHERE status = 'want'`).Scan(&want); err != nil {
+		return nil, "", err
+	}
+	out := []ListSource{{Key: SourceWant, Kind: "status", Name: "Want to read", BooksCount: want, Own: true, URL: s.profileURL(ctx, "books/want-to-read")}}
+	lists, err := s.Lists(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	// Own lists first; the cache order is kept within each group.
+	sort.SliceStable(lists, func(i, j int) bool { return lists[i].Own && !lists[j].Own })
+	for _, l := range lists {
+		src := ListSource{
+			Key: listKey(l.ID), Kind: "list", Name: l.Name, BooksCount: l.BooksCount,
+			Ranked: l.Ranked, Own: l.Own, ListID: l.ID,
+		}
+		if l.Own && l.Slug != "" {
+			src.URL = s.profileURL(ctx, "lists/"+l.Slug)
+		}
+		out = append(out, src)
+	}
+	return out, automaticSource(out), nil
+}
+
+// automaticSource is what a widget without a chosen source shows: a list
+// called "Up next", else the first own list, else Want to read. This is what
+// the "Up next" widget showed before it became the list widget.
+func automaticSource(srcs []ListSource) string {
+	for _, s := range srcs {
+		if s.Kind == "list" && upNextName.MatchString(s.Name) {
+			return s.Key
+		}
+	}
+	for _, s := range srcs {
+		if s.Kind == "list" && s.Own {
+			return s.Key
+		}
+	}
+	for _, s := range srcs {
+		if s.Kind == "list" {
+			return s.Key
+		}
+	}
+	return SourceWant
+}
+
+// ErrUnknownSource: the key names no list in the cache (deleted on Hardcover, or malformed).
+var ErrUnknownSource = fmt.Errorf("unknown list source")
+
+// ListSourceBooks returns up to limit books of a source (empty key: the
+// automatic one) and how many it has in all.
+func (s *Service) ListSourceBooks(ctx context.Context, key string, limit int) (ListSource, []ListSourceBook, int, error) {
+	srcs, auto, err := s.ListSources(ctx)
+	if err != nil {
+		return ListSource{}, nil, 0, err
+	}
+	if key == "" || key == "auto" {
+		key = auto
+	}
+	var src ListSource
+	for _, x := range srcs {
+		if x.Key == key {
+			src = x
+		}
+	}
+	if src.Key == "" {
+		return ListSource{}, nil, 0, ErrUnknownSource
+	}
+	var books []ListSourceBook
+	if src.Kind == "status" {
+		books, err = s.wantBooks(ctx)
+	} else {
+		var entries []ListEntryView
+		_, entries, err = s.List(ctx, src.ListID)
+		for i, e := range entries {
+			books = append(books, ListSourceBook{Position: i + 1, Book: e.Book})
+		}
+	}
+	if err != nil {
+		return ListSource{}, nil, 0, err
+	}
+	total := len(books)
+	src.BooksCount = total
+	if limit > 0 && len(books) > limit {
+		books = books[:limit]
+	}
+	return src, books, total, nil
+}
+
+// wantBooks: the Want to read status, most recently added first.
+func (s *Service) wantBooks(ctx context.Context) ([]ListSourceBook, error) {
+	ubs, err := s.UserBooks(ctx, "want")
+	if err != nil {
+		return nil, err
+	}
+	added := func(u UserBookView) time.Time {
+		if u.DateAdded != nil {
+			return *u.DateAdded
+		}
+		if u.UpdatedAt != nil {
+			return *u.UpdatedAt
+		}
+		return time.Time{}
+	}
+	sort.SliceStable(ubs, func(i, j int) bool { return added(ubs[i]).After(added(ubs[j])) })
+	out := make([]ListSourceBook, len(ubs))
+	for i, u := range ubs {
+		out[i] = ListSourceBook{Position: i + 1, Book: u.Book}
+	}
+	return out, nil
+}
+
+// Connected reports whether a Hardcover token is set.
+func (s *Service) Connected(ctx context.Context) bool {
+	tok, err := s.setting(ctx, keyToken)
+	return err == nil && tok != ""
+}
+
+// profileURL links into the user's profile on hardcover.app, when the user is known.
+func (s *Service) profileURL(ctx context.Context, path string) string {
+	v, err := s.setting(ctx, keyUser)
+	if err != nil || v == "" {
+		return ""
+	}
+	var u User
+	if json.Unmarshal([]byte(v), &u) != nil || u.Username == "" {
+		return ""
+	}
+	return "https://hardcover.app/@" + strings.TrimPrefix(u.Username, "@") + "/" + path
+}

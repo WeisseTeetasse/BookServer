@@ -8,7 +8,7 @@ import activity from "./activity/Activity";
 import glance from "./glance/AtAGlance";
 import review from "./review/ReviewQueue";
 import nowreading from "./nowreading/NowReading";
-import upnext from "./upnext/UpNext";
+import hclist from "./hclist/HardcoverList";
 import uploads from "./uploads/Uploads";
 import stats from "./stats/Stats";
 import goals from "./goals/Goals";
@@ -22,7 +22,7 @@ import library from "./library/LibraryWidget";
 /** Order here is the order in the widget tray. */
 export const widgetList: WidgetDef[] = [
   nowreading,
-  upnext,
+  hclist,
   recent,
   stats,
   goals,

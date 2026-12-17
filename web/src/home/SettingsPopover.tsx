@@ -2,19 +2,19 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../components/Icon";
 import { widgetDefs } from "../widgets/registry";
 import type { WidgetDef, WidgetOpts } from "../widgets/types";
-import { COLS, limits, type LayoutItem } from "./layout";
+import { WIDTHS, type LayoutItem } from "./layout";
 import { widgetTitle } from "./WidgetFrame";
 
 const WIDTH = 270;
 
-/** Settings for one widget: its own options, size presets, swap for another widget, remove. */
+/** Settings for one widget: its own options, width, max books, swap for another widget, remove. */
 export function SettingsPopover({
   item,
   anchor,
   available,
   onClose,
   onOpts,
-  onSize,
+  onWidth,
   onSwap,
   onRemove,
 }: {
@@ -23,7 +23,8 @@ export function SettingsPopover({
   available: WidgetDef[];
   onClose: () => void;
   onOpts: (patch: WidgetOpts) => void;
-  onSize: (w: number, h: number) => void;
+  /** Absent for widgets below the grid (always full width). */
+  onWidth?: (w: number) => void;
   onSwap: (type: string) => void;
   onRemove: () => void;
 }) {
@@ -50,16 +51,6 @@ export function SettingsPopover({
     return () => document.removeEventListener("pointerdown", onDown, true);
   }, [onClose]);
 
-  const l = limits(item.type);
-  const sizes = (
-    [
-      ["S", l.minW, l.minH],
-      ["M", def.size.w, def.size.h],
-      ["L", Math.min(COLS, Math.max(def.size.w + 2, 6)), Math.min(l.maxH, def.size.h + 1)],
-      ["Full", COLS, def.size.h],
-    ] as const
-  ).filter(([, w]) => w <= l.maxW);
-
   const Settings = def.Settings;
   return (
     <div className="w-pop" ref={ref} style={{ left: pos.left, top: pos.top, width: WIDTH }} role="dialog" aria-label={`Settings for ${def.name}`}>
@@ -83,16 +74,19 @@ export function SettingsPopover({
         </label>
       ))}
       {Settings && <Settings opts={opts} setOpts={onOpts} />}
-      <label>
-        Size
-        <span className="w-pop-sizes">
-          {sizes.map(([name, w, h]) => (
-            <button key={name} className={item.w === w && item.h === h ? "on" : ""} onClick={() => onSize(w, h)}>
-              {name}
-            </button>
-          ))}
-        </span>
-      </label>
+      {def.max && <MaxField label={def.max.label ?? "Max books"} value={Number(opts.max) || 0} onChange={(max) => onOpts({ max: max || undefined })} />}
+      {onWidth && (
+        <label>
+          Width
+          <span className="w-pop-sizes">
+            {WIDTHS.map((x) => (
+              <button key={x.key} className={item.w === x.w ? "on" : ""} aria-pressed={item.w === x.w} onClick={() => onWidth(x.w)}>
+                {x.label}
+              </button>
+            ))}
+          </span>
+        </label>
+      )}
       {available.length > 0 && (
         <label>
           Swap for
@@ -110,5 +104,32 @@ export function SettingsPopover({
         <Icon name="trash" size={15} /> Remove from home
       </button>
     </div>
+  );
+}
+
+/** "Max books": empty shows as many as fit. Saved as the widget option `max` once the field is left or Enter pressed. */
+function MaxField({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(value ? String(value) : "");
+  useEffect(() => setText(value ? String(value) : ""), [value]);
+  const done = () => {
+    const n = Math.max(0, Math.min(200, Math.floor(Number(text)) || 0));
+    setText(n ? String(n) : "");
+    if (n !== value) onChange(n);
+  };
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={200}
+        placeholder="As many as fit"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={done}
+        onKeyDown={(e) => e.key === "Enter" && done()}
+      />
+    </label>
   );
 }
