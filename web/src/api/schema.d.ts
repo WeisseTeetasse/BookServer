@@ -1392,6 +1392,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/highlights/widget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What the home Highlights widget shows, in one of four modes
+         * @description Highlights and notes only (no bookmarks, nothing deleted).
+         *     - `quote`: one highlight for the day (local date): the same all day
+         *       on every screen, starred ones four times as likely; very long
+         *       highlights are left out while shorter ones exist. `shuffle=true`
+         *       picks a random one instead, not `exclude`.
+         *     - `latest`: the newest `limit` highlights.
+         *     - `reading`: the newest `limit` highlights from books with status
+         *       `reading`.
+         *     - `stats`: `stats` is filled (this year, all time, starred, the book
+         *       highlighted most this year); `items` is empty.
+         *     `pool` is how many highlights the mode chooses from (0 = show an
+         *     empty state). Changes with `highlights` and `library` events.
+         */
+        get: operations["getHighlightsWidget"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/highlights/settings": {
         parameters: {
             query?: never;
@@ -2608,6 +2639,40 @@ export interface components {
              * @enum {string}
              */
             hardcoverPrivacy: "private" | "followers" | "public";
+        };
+        HighlightsWidget: {
+            /** @enum {string} */
+            mode: "quote" | "latest" | "reading" | "stats";
+            /**
+             * Format: date
+             * @description The local day the quote belongs to
+             */
+            day: string;
+            items: components["schemas"]["Highlight"][];
+            /** @description How many highlights the mode chooses from */
+            pool: number;
+            stats: components["schemas"]["HighlightWidgetStats"] | null;
+        };
+        HighlightWidgetStats: {
+            year: number;
+            /** @description Highlights and notes made this year */
+            thisYear: number;
+            allTime: number;
+            starred: number;
+            /** @description Books highlighted in this year */
+            booksThisYear: number;
+            /** @description The book highlighted most this year (null when none) */
+            topBook: components["schemas"]["HighlightTopBook"] | null;
+        };
+        HighlightTopBook: {
+            /** Format: int64 */
+            bookId: number;
+            title: string;
+            authors: string[];
+            /** Format: int64 */
+            coverVersion: number;
+            coverColor?: string;
+            count: number;
         };
         HighlightImportResult: {
             /** @description New or changed highlights */
@@ -4604,6 +4669,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HighlightSummary"];
+                };
+            };
+        };
+    };
+    getHighlightsWidget: {
+        parameters: {
+            query?: {
+                mode?: "quote" | "latest" | "reading" | "stats";
+                limit?: number;
+                shuffle?: boolean;
+                /** @description With shuffle, a highlight not to pick (the one shown) */
+                exclude?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HighlightsWidget"];
                 };
             };
         };

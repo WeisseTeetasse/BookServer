@@ -43,6 +43,10 @@ type Service struct {
 	Changed func(bookIDs []int64)
 	// Quotes sends quotes to Hardcover. May be nil.
 	Quotes QuoteSink
+	// Now and Loc (the widget's local day) default to time.Now and
+	// time.Local; tests set them.
+	Now func() time.Time
+	Loc *time.Location
 
 	mu    sync.Mutex
 	cache map[int64]cachedIndex // book id -> located book file

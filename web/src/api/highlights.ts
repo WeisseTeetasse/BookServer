@@ -1,6 +1,6 @@
 // Highlights, notes and bookmarks from the Kobo (feat/highlights). Lists come
 // from GET /api/highlights; the `highlights` event refetches them.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import type { components } from "./schema";
@@ -9,6 +9,8 @@ export type Highlight = components["schemas"]["Highlight"];
 export type HighlightKind = components["schemas"]["HighlightKind"];
 export type HighlightPage = components["schemas"]["HighlightPage"];
 export type HighlightSettings = components["schemas"]["HighlightSettings"];
+export type HighlightsWidget = components["schemas"]["HighlightsWidget"];
+export type HighlightWidgetMode = HighlightsWidget["mode"];
 export type HighlightImportResult = components["schemas"]["HighlightImportResult"];
 
 export type HighlightFilter = {
@@ -147,4 +149,24 @@ export function whereLabel(h: Highlight): string {
 
 export function coverUrl(h: Highlight): string | undefined {
   return h.coverVersion ? `/api/books/${h.bookId}/cover?v=${h.coverVersion}` : undefined;
+}
+
+// ---- home Highlights widget (feat/highlights-widget) ----
+
+/** What the Highlights widget shows in one mode; the server picks (quote of the day, newest, ...). */
+export function useHighlightsWidget(mode: HighlightWidgetMode, limit: number) {
+  return useQuery({
+    queryKey: [...keys.highlights, "widget", mode, mode === "latest" || mode === "reading" ? limit : 0],
+    queryFn: async () => unwrap(await api.GET("/highlights/widget", { params: { query: { mode, limit } } })),
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/** "Show another" for the quote of the day: a random highlight, not the one shown. Kept until reload. */
+export function useShuffleHighlight() {
+  return useMutation({
+    mutationFn: async (exclude: number | undefined) =>
+      unwrap(await api.GET("/highlights/widget", { params: { query: { mode: "quote", shuffle: true, exclude } } })).items[0] ?? null,
+  });
 }
