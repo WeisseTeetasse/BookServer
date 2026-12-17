@@ -6,7 +6,7 @@
 // Searching inside the books is separate, so common words don't flood the
 // list: the last line offers it, `in:` or "quotes" run it at once, and it
 // runs by itself when nothing is found by name.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { api, absoluteUrl } from "../api/client";
 import { usePref } from "../api/hooks";
@@ -292,6 +292,26 @@ export function SearchBox() {
   );
 
   const show = open;
+
+  // The panel is wider than the field; keep it inside the window on the right
+  // (the top bar's own padding is the margin), shifting it left as needed.
+  useLayoutEffect(() => {
+    const panel = list.current;
+    const box = wrap.current;
+    if (!show || !panel || !box) return;
+    const place = () => {
+      panel.style.left = "";
+      if (getComputedStyle(panel).position === "fixed") return; // narrow windows: full width already
+      const bar = box.closest(".topbar");
+      const margin = bar ? parseFloat(getComputedStyle(bar).paddingRight) || 16 : 16;
+      const over = box.getBoundingClientRect().left + panel.offsetWidth - (document.documentElement.clientWidth - margin);
+      if (over > 0) panel.style.left = `${-over}px`;
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [show]);
+
   return (
     <div className={`sbox ${show ? "is-open" : ""}`} ref={wrap}>
       <label className="sbox-field glass">
