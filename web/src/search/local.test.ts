@@ -48,15 +48,15 @@ describe("scoreEntry", () => {
 });
 
 describe("pages and commands", () => {
-  it("lists every page once, with the settings under /settings (old /kobo and /sync only redirect)", () => {
+  it("lists every page once, with the settings, Activity and Log under /settings (old addresses only redirect)", () => {
     const ids = PAGES.map((p) => p.id);
     expect(new Set(ids).size).toBe(ids.length);
     const to = Object.fromEntries(PAGES.map((p) => [p.label, p.to]));
     expect(to.Kobo).toBe("/settings/kobo");
     expect(to["Hardcover sync"]).toBe("/settings/hardcover");
-    expect(to.Activity).toBe("/jobs");
-    expect(to.Log).toBe("/log");
-    for (const p of PAGES) expect(["/kobo", "/sync"], p.id).not.toContain(p.to);
+    expect(to.Activity).toBe("/settings/activity");
+    expect(to.Log).toBe("/settings/log");
+    for (const p of PAGES) expect(["/kobo", "/sync", "/jobs", "/activity", "/log"], p.id).not.toContain(p.to);
   });
 
   it("finds a page by one of its other words", () => {
@@ -79,7 +79,7 @@ describe("settingHref", () => {
   it("links to the page that shows the setting, with #setting-<key>", () => {
     expect(settingHref(s("kobo", "kobo.storeProxy"))).toBe("/settings/kobo#setting-kobo.storeProxy");
     expect(settingHref(s("hardcoverSync", "hardcoverSync.status"))).toBe("/settings/hardcover#setting-hardcoverSync.status");
-    expect(settingHref(s("logs", "logs.level"))).toBe("/log#setting-logs.level");
+    expect(settingHref(s("logs", "logs.level"))).toBe("/settings/log#setting-logs.level");
     expect(settingHref(s("hardcoverMetadata", "hardcoverMetadata.title"))).toMatch(/#setting-hardcoverMetadata\.title$/);
   });
 });

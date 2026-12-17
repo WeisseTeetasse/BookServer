@@ -1,4 +1,4 @@
-// The app's routes (router.tsx): old /kobo and /sync addresses and /settings redirect to the settings pages; /books/:id is a page of its own.
+// The app's routes (router.tsx): old /kobo, /sync, /jobs, /activity and /log addresses and /settings redirect to the settings pages; /books/:id is a page of its own.
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
@@ -43,6 +43,18 @@ describe("routes", () => {
   ])("%s redirects to the settings page %s", async (from, to) => {
     await go(from);
     await waitFor(() => expect(at()).toBe(to));
+    expect(screen.getByRole("navigation", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["/jobs", "/settings/activity"],
+    ["/activity", "/settings/activity"],
+    ["/log", "/settings/log"],
+  ])("%s moved into Settings at %s, keeping its filters", async (from, to) => {
+    await go(`${from}?level=warn&q=kobo#top`);
+    await waitFor(() => expect(at()).toBe(to));
+    expect(router.state.location.search).toBe("?level=warn&q=kobo");
+    expect(router.state.location.hash).toBe("#top");
     expect(screen.getByRole("navigation", { name: "Settings" })).toBeInTheDocument();
   });
 
