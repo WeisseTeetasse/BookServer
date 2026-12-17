@@ -119,7 +119,8 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	ts := httptest.NewServer(mux)
 
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
+	go func() { defer wg.Done(); logger.Attach(st, srv.NotifyLog).Run(ctx) }()
 	go func() { defer wg.Done(); jm.Run(ctx) }()
 	go func() { defer wg.Done(); srv.Kepub.Start(ctx) }()
 	go func() { defer wg.Done(); srv.Content.Start(ctx) }()

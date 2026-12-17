@@ -142,6 +142,8 @@ func TestAPIContract(t *testing.T) {
 	env := newAPIEnv(t)
 	c := newContract(t, env)
 	ctx := context.Background()
+	firstEvent := env.srv.Events.LastID()
+	defer c.checkEvents(firstEvent, "job", "library", "review", "prefs", "shelves", "hardcover", "kobo", "highlights")
 
 	// ---- seed through the API, the way a UI would ----
 	imp := env.uploadBooks(map[string][]byte{
@@ -400,6 +402,53 @@ func TestAPIContract(t *testing.T) {
 
 	// ---- everything in the spec was exercised ----
 	c.requireAllOperations("streamEvents") // the SSE stream has its own test
+}
+
+// eventSchemas maps the SSE event names to their payload schemas
+// (EventEnvelope in the spec; `ping` has no schema, data {}).
+var eventSchemas = map[string]string{
+	"hello": "HelloEvent", "job": "JobEvent", "library": "LibraryEvent", "prefs": "PrefsEvent",
+	"review": "ReviewEvent", "resync": "ResyncEvent", "hardcover": "HardcoverEvent", "kobo": "KoboEvent",
+	"shelves": "ShelfEvent", "log": "LogEvent", "highlights": "HighlightsEvent",
+}
+
+// checkEvents validates every event published since `since` against its
+// schema, and requires the named events to have been sent at least once:
+// the UI never polls, so a change it is not told about stays stale.
+func (c *contract) checkEvents(since int64, required ...string) {
+	c.t.Helper()
+	replay, resync, _, cancel := c.env.srv.Events.Subscribe(since)
+	cancel()
+	if resync {
+		c.t.Fatal("too many events to check them all (the replay buffer overflowed)")
+	}
+	seen := map[string]int{}
+	for _, ev := range replay {
+		seen[ev.Name]++
+		name, ok := eventSchemas[ev.Name]
+		if !ok {
+			c.t.Errorf("event %q is not one of the events in api/openapi.yaml", ev.Name)
+			continue
+		}
+		sref := c.doc.Components.Schemas[name]
+		if sref == nil {
+			c.t.Fatalf("schema %s missing from the spec", name)
+		}
+		var v any
+		if err := json.Unmarshal(ev.Data, &v); err != nil {
+			c.t.Errorf("event %s: data is not JSON: %s", ev.Name, ev.Data)
+			continue
+		}
+		if err := sref.Value.VisitJSON(v); err != nil {
+			c.t.Errorf("event %s does not match %s: %v\ndata: %s", ev.Name, name, err, clip(ev.Data))
+		}
+	}
+	c.t.Logf("checked %d events: %v", len(replay), seen)
+	for _, name := range required {
+		if seen[name] == 0 {
+			c.t.Errorf("no %q event was published during the contract run", name)
+		}
+	}
 }
 
 // waitIndexed waits until the text index has the book (search inside books).
