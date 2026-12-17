@@ -44,11 +44,7 @@ export function Shell() {
             <span>Highlights</span>
           </NavLink>
           <ReviewNavLink />
-          <NavLink to="/jobs" className={({ isActive }) => (isActive || loc.pathname === "/log" ? "active" : "")}>
-            <Icon name="bolt" size={16} stroke={2.1} />
-            <span>Activity</span>
-          </NavLink>
-          <NavLink to="/settings" title="Settings: Kobo, Hardcover sync">
+          <NavLink to="/settings" title="Settings: Kobo, Hardcover sync, Activity">
             <Icon name="gear" size={16} stroke={2.1} />
             <span>Settings</span>
           </NavLink>

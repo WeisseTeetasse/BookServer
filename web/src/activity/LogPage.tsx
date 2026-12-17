@@ -188,7 +188,7 @@ function LogRow({ e, area }: { e: LogEntry; area: string }) {
                 <dt>Book</dt>
                 <dd>
                   <Link to={`/books/${e.bookId}`}>Open book {e.bookId}</Link> ·{" "}
-                  <Link to={`/log?book=${e.bookId}`}>Everything about this book</Link>
+                  <Link to={`/settings/log?book=${e.bookId}`}>Everything about this book</Link>
                 </dd>
               </>
             )}

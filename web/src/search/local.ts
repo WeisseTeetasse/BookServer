@@ -58,10 +58,10 @@ export const PAGES: Page[] = [
   { id: "series", label: "Series", to: "/library/series", icon: "books", hint: "Library by series" },
   { id: "shelves", label: "Shelves", to: "/library/shelves", icon: "shelf", hint: "Your shelves and collections", keywords: ["collections", "lists"] },
   { id: "review", label: "Review", to: "/review", icon: "check", hint: "Duplicates and Hardcover matches waiting for you", keywords: ["duplicates", "matches", "queue"] },
-  { id: "settings", label: "Settings", to: "/settings", icon: "gear", hint: "Kobo and Hardcover sync", keywords: ["preferences", "options", "setup"] },
+  { id: "settings", label: "Settings", to: "/settings", icon: "gear", hint: "Kobo, Hardcover sync, Activity", keywords: ["preferences", "options", "setup"] },
   { id: "kobo", label: "Kobo", to: "/settings/kobo", icon: "ereader", hint: "Devices, sync link, KEPUB conversion, recent activity", keywords: ["ereader", "device", "kepub", "sync", "settings"] },
-  { id: "activity", label: "Activity", to: "/jobs", icon: "bolt", hint: "Background tasks, last and next runs", keywords: ["jobs", "tasks", "progress", "schedule"] },
-  { id: "log", label: "Log", to: "/log", icon: "list", hint: "What the server did", keywords: ["logs", "logging", "errors", "journal"] },
+  { id: "activity", label: "Activity", to: "/settings/activity", icon: "bolt", hint: "Background tasks, last and next runs", keywords: ["jobs", "tasks", "progress", "schedule"] },
+  { id: "log", label: "Log", to: "/settings/log", icon: "list", hint: "What the server did", keywords: ["logs", "logging", "errors", "journal"] },
   { id: "sync", label: "Hardcover sync", to: "/settings/hardcover", icon: "gear", hint: "Sync rules, preview, conflicts", keywords: ["settings", "hardcover", "sync", "rules", "preferences"] },
 ];
 
@@ -87,7 +87,7 @@ export function settingHref(s: SettingInfo): string {
     case "kobo":
       return `/settings/kobo${anchor}`;
     case "logs":
-      return `/log${anchor}`;
+      return `/settings/log${anchor}`;
   }
 }
 

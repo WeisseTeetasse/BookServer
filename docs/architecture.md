@@ -303,9 +303,12 @@ failures of the last 7 days and, for scheduled tasks, the next run. A
 feature names its tasks with `jm.DescribeTask(kind, variant, jobs.TaskInfo{Title,
 Description, Every, Next})`; `Next` returns the next run or why it is paused.
 The Activity page shows these rows; every single run stays in the log
-(`/log?job=<id>`).
+(`/settings/log?job=<id>`).
 
 Settings live under `/settings/*` (`web/src/settings/SettingsLayout.tsx`):
 Kobo (`/settings/kobo`, with `GET /kobo/activity`: books recently sent and the
-latest Kobo log lines) and Hardcover sync (`/settings/hardcover`). `/kobo` and
-`/sync` redirect there.
+latest Kobo log lines), Hardcover sync (`/settings/hardcover`) and Activity
+(`/settings/activity` for the jobs, `/settings/log` for the log). The top bar
+is Home, Library, Highlights, Review, Settings. Old addresses (`/kobo`,
+`/sync`, `/jobs`, `/activity`, `/log`) redirect, keeping `?query` and
+`#anchor` (`MoveTo`).

@@ -63,7 +63,7 @@ export function KoboActivity() {
 
       <div className="sub kobo-log-head">
         Kobo log
-        <Link to="/log?area=kobo" className="lnk">
+        <Link to="/settings/log?area=kobo" className="lnk">
           Open in the log
         </Link>
       </div>

@@ -61,7 +61,7 @@ service-account*.json
 /web/dist/
 /server/internal/webui/dist/*
 !/server/internal/webui/dist/.gitkeep
-node_modules/
+node_modules
 *.tsbuildinfo
 *.test
 *.out
