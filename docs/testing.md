@@ -1,0 +1,143 @@
+# Testing
+
+BookServer has one test suite, designed once for all code. It is **not**
+run on every change and not in GitHub Actions: run the tests of what you
+touched, and the whole suite only when it is asked for.
+
+## Standing rules
+
+- **New code ships with tests for that code**, in the same commit or
+  branch: a new endpoint gets its contract case, a new rule gets a test that
+  states the rule.
+- **Run only what you touched**: `scripts/test.sh go ./internal/<pkg>/...`,
+  `scripts/test.sh web src/<area>`. The full suite (`scripts/test.sh all`)
+  only on demand.
+- **Don't cheat.** Expected values come from the product rules, the docs,
+  `api/openapi.yaml` and the code's doc comments, never from running the code
+  and pasting its output. No tautological tests, never mock the unit under
+  test, no `t.Skip` / `it.skip` to hide a failure, never weaken an assertion
+  to make it pass, never change production code only to make a test pass.
+- **A failing test is either a test bug or a product bug.** Fix the test, or
+  fix the code in its own commit together with the test that caught it. A
+  bug that needs a product decision keeps its failing test on a branch (not
+  on main) and goes to the owner.
+- **Flaky means broken.** Fix the root cause (inject a clock, wait on the
+  real condition), never add sleeps or retries.
+
+## How to run
+
+Always `source /path/to/BookServer/env.sh` first on the development Mac
+(`scripts/lib.sh` does it for the scripts).
+
+```sh
+scripts/test.sh go [packages...]        # Go tests (default: all)
+scripts/test.sh race [packages...]      # with the race detector
+scripts/test.sh run <pkg> <regexp> [n]  # one test, n times (hunting flakiness)
+scripts/test.sh contract                # every endpoint against api/openapi.yaml
+scripts/test.sh web [files...]          # web tests (Vitest)
+scripts/test.sh cover                   # coverage, Go and web
+scripts/test.sh live                    # real Hardcover API, read only (token needed)
+scripts/test.sh all                     # race + web (not live)
+```
+
+Plain commands work too: `cd server && go test ./internal/kobo/`,
+`cd web && npx vitest run src/search`.
+
+## Layers
+
+| Layer | Where | What it proves |
+|-------|-------|----------------|
+| Unit (Go) | `server/internal/<pkg>/*_test.go` | pure logic: parsing, matching, scoring, rules, time maths |
+| Integration (Go) | same packages, real SQLite in `t.TempDir()` | migrations, queries, triggers, jobs that persist and resume, services end to end inside a package |
+| HTTP / contract | `server/internal/api` | every operation in `api/openapi.yaml` through the real router; every response, error and live event validated against the spec |
+| Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
+| Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour |
+| Live (opt-in) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
+| Manual / device | kobosim on the server, the real Kobo, Safari | see below |
+
+### Conventions
+
+- Go: standard library `testing` only, no test dependencies. Table-driven
+  where it fits. Same-package tests may test unexported functions.
+- Databases: `store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))`; the
+  migrations run on open. `t.TempDir()` lands in `BookServer/tmp` on the Mac
+  because `env.sh` sets `TMPDIR`.
+- Test books and images are made in code: `internal/epub/epubtest` builds
+  small EPUBs (`epubtest.Make`) and JPEGs (`epubtest.JPEG`). The repository
+  is public: no real books, no personal data, no tokens in tests.
+- Time: services that depend on the day take `Now` / `Loc` fields
+  (`home.Service`, `highlights.Service`); tests set them, with
+  `Europe/Vienna` as the owner's zone. Where code calls `time.Now()`
+  directly, tests set stored timestamps explicitly instead of sleeping.
+- Waiting for background work: poll the real condition with a deadline
+  (`apiEnv.waitJob`, `waitFor`), never a fixed sleep.
+- Web: mock the network at `fetch` (`globalThis.fetch = vi.fn(...)`) or with a
+  fake `EventSource`; never mock the module under test. Timers with
+  `vi.useFakeTimers()`. Assert behaviour (what the user sees, which request
+  goes out, what the cache holds), not markup snapshots. `TZ` is fixed to
+  `Europe/Vienna` in `web/vitest.config.ts`.
+- Web tests are type-checked by `npm run typecheck:test`
+  (`web/tsconfig.test.json`) and excluded from the app's `tsc -b`, so a test
+  can never break the production build.
+
+## The API contract test
+
+`server/internal/api/contract_test.go` with the harness in
+`harness_test.go`:
+
+- `newAPIEnv` wires the whole server as `cmd/bookserver/main.go` does (jobs,
+  importer, review queue, Hardcover with a fake GraphQL server, KEPUB, text
+  index, Kobo with a fake store, highlights, logs) behind `httptest`.
+- `TestAPIContract` seeds through the API like a UI would (uploads, a
+  duplicate, a Hardcover token, shelves, a Kobo, a highlight), then calls
+  every operation, success and error cases. Each response is validated with
+  kin-openapi against `api/openapi.yaml`: the status must be documented, the
+  body must match its schema. The spec itself must be a valid OpenAPI
+  document.
+- It fails if an operation has no successful, conforming call: **a new
+  endpoint needs a line in this test.**
+- Every live event published during the run is validated against its
+  `*Event` schema, and the main event kinds must have been sent at least once
+  (the UI never polls).
+- `events_http_test.go`: the SSE stream (hello, increasing ids,
+  Last-Event-ID replay, resync, end on shutdown), JSON 404/400 for unknown or
+  malformed requests, `/api/openapi.json`.
+
+## What each package's tests cover
+
+The rule each test checks is in a one-line comment above it. In short:
+
+| Package | Covers |
+|---------|--------|
+| `api` | contract (above); end to end: upload (`import_test`), Kobo life cycle with a fake store (`kobo_test`), highlights with kobosim (`highlights_test`, `kobosim_test`) |
+| `cmd/bookserver` | CORS for other UIs, request logging keeps status and Flush, data-folder lock, env defaults |
+| `store` | migrations (unique timestamps, up/down), library filters, sorts and counts, shelves (manual order, smart filters, loops), reading-state triggers |
+| `jobs` | persist, run, fail, panic, cancel, resume after restart, progress throttling, task rows |
+| `review` | register kinds, add/remove/resolve, unknown items and actions |
+| `events` | ids, replay, resync, slow subscribers |
+| `logs` | readable lines with unique codes, levels, sink and pruning |
+| `config` | data-folder layout as documented |
+| `importer` | EPUB/KEPUB only, safe names, identical files skipped, duplicates to review, review actions, no subject tags, printed ISBN, sweep |
+| `epub`, `isbnscan`, `htmlclean` | metadata (EPUB 2/3), ISBNs, dates, covers, pages, broken files; ISBN printed in the book; description cleaning |
+| `kepub` | conversion, OPF patch, staleness |
+| `covers`, `palette` | cover/thumbnail files, colours |
+| `content`, `search` | text index and query syntax (incl. FTS escaping); search by name, scores |
+| `kobo` | sync tokens, entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |
+| `kobosim` | screen and command helpers |
+| `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books |
+| `home`, `highlights` | widgets' maths in Europe/Vienna (DST, midnight, year end, Feb 29), streaks, goals; highlights upsert, 30-day trash, quotes off by default |
+
+## Not automated (and why)
+
+- **Safari.** jsdom is not WebKit. The headless WebKit scripts live outside
+  the repository (`tools/webkit` in the BookServer folder) and a real Safari
+  pass is done with the owner watching.
+- **Real Kobo.** The protocol is tested against fakes and kobosim; the first
+  sync on the real Kobo Libra 2 is a manual check.
+- **kobosim end to end on the server.** `internal/api/kobosim_test.go`
+  runs the same simulator in-process; the copy on the server is for
+  watching by hand (`docs/kobosim.md`).
+- **The SSE keep-alive `ping`** every 20 s is a fixed ticker; the web
+  client's watchdog is tested with fake timers instead.
+- **Live Hardcover writes.** `scripts/test.sh live` only reads (about ten
+  requests of the daily allowance).

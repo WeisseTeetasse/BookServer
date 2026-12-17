@@ -73,6 +73,12 @@ The web client invalidates the matching queries; it never polls.
 `code` (see `docs/logging.md`). Lines go to the journal and to the app's
 log page.
 
+**Tests.** New code ships with tests for that code (a new endpoint also
+gets its line in the API contract test). Run only the tests of what you
+touched (`scripts/test.sh go ./internal/<pkg>/...`, `scripts/test.sh web
+src/<area>`); the full suite only on demand. Rules and layout:
+[testing.md](testing.md).
+
 **Schema changes** go in a new file
 `server/internal/store/migrations/<UTC timestamp>_<name>.sql` with
 `-- +goose Up` / `-- +goose Down`. Queries go in `internal/store/queries/*.sql`,
@@ -283,7 +289,7 @@ scripts/gen.sh       # regenerate from api/openapi.yaml and SQL
 scripts/dev.sh       # server on :8200 + Vite on :5173 with hot reload
 scripts/build.sh     # dist/bookserver-linux-arm64 with the UI embedded
 scripts/deploy.sh    # build, copy to bookhost, restart the service
-cd server && go test ./...
+scripts/test.sh go ./internal/<pkg>/...   # tests of what you touched (see testing.md)
 # sample library for UI work (prototype books + 3000 generated ones), in an empty data folder:
 cd server && go run ./cmd/devseed -data $BS_ROOT/tmp/devdata -covers $BS_ROOT/prototypes/r3-fable/covers -extra 3000
 ```
