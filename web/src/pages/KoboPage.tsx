@@ -14,6 +14,8 @@ import {
   type KoboDevice,
 } from "../api/kobo";
 import { useImportKoboDB } from "../api/highlights";
+import { KoboActivity } from "./KoboActivity";
+import { ago } from "./time";
 import "./kobo.css";
 
 export function KoboPage() {
@@ -50,6 +52,7 @@ export function KoboPage() {
             </div>
           )}
           {data?.devices.map((d) => <DeviceCard key={d.id} device={d} />)}
+          <KoboActivity />
         </section>
 
         <aside className="kobo-side">
@@ -219,13 +222,6 @@ function KepubCard({ kepub }: { kepub: { books: number; ready: number; pending: 
   );
 }
 
-function ago(iso: string): string {
-  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.round(s / 60)} min ago`;
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-  return new Date(iso).toLocaleDateString();
-}
 
 /** One-time import of highlights already on the Kobo, from its database file. */
 function KoboImport() {

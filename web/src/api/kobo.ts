@@ -80,3 +80,11 @@ export function useConvertKepubs() {
     onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
   });
 }
+
+/** Books recently sent to a Kobo and the latest Kobo log lines (GET /kobo/activity). */
+export function useKoboActivity() {
+  return useQuery({
+    queryKey: keys.koboActivity,
+    queryFn: async () => unwrap(await api.GET("/kobo/activity", { params: { query: { books: 12, log: 15 } } })),
+  });
+}

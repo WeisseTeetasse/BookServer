@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"bookserver/internal/kobo"
+	"bookserver/internal/store"
 )
 
 // Kobo sync and KEPUBs (feat/kobo). The device protocol itself is served by
@@ -154,3 +155,43 @@ func (s *Server) ConvertKepubs(ctx context.Context, req ConvertKepubsRequestObje
 // NotifyKobo tells UIs that devices changed (also called by internal/kobo
 // after a device synced).
 func (s *Server) NotifyKobo() { s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("devices")}) }
+
+func (s *Server) GetKoboActivity(ctx context.Context, req GetKoboActivityRequestObject) (GetKoboActivityResponseObject, error) {
+	nBooks, nLog := 12, 15
+	if req.Params.Books != nil {
+		nBooks = *req.Params.Books
+	}
+	if req.Params.Log != nil {
+		nLog = *req.Params.Log
+	}
+	out := KoboActivity{RecentBooks: []KoboSentBook{}, Log: []LogEntry{}}
+	if nBooks > 0 {
+		sent, err := s.Kobo.RecentlySent(ctx, nBooks)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range sent {
+			e := KoboSentBook{
+				Title: b.Title, DeviceId: b.DeviceID, DeviceName: b.DeviceName, SyncedAt: b.SyncedAt.UTC(),
+				RemovedOnKobo: b.RemovedOnKobo, Authors: strPtr(b.Authors), CoverColor: strPtr(b.CoverColor),
+			}
+			if b.BookID != 0 {
+				e.BookId = &b.BookID
+				e.CoverUrl = coverURL(b.BookID, b.CoverVersion)
+			}
+			out.RecentBooks = append(out.RecentBooks, e)
+		}
+	}
+	if nLog > 0 {
+		// Info and up: the debug lines (every request a Kobo makes) would
+		// push out what matters.
+		rows, err := s.Store.ListLogs(ctx, store.LogQuery{MinLevel: int(slog.LevelInfo), Areas: []string{"kobo"}, Limit: nLog})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			out.Log = append(out.Log, logEntry(r))
+		}
+	}
+	return GetKoboActivity200JSONResponse(out), nil
+}

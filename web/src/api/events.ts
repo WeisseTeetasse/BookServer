@@ -2,7 +2,7 @@
 // Components never subscribe to events themselves; they read queries, and
 // this module patches or invalidates those queries as events arrive.
 import type { QueryClient } from "@tanstack/react-query";
-import { API_ORIGIN, type HelloEvent, type Job, type JobEvent, type LibraryEvent, type PrefsEvent } from "./client";
+import { API_ORIGIN, type HelloEvent, type Job, type JobEvent, type JobTask, type LibraryEvent, type PrefsEvent } from "./client";
 import { keys } from "./keys";
 import { useConnection } from "../state/connection";
 
@@ -13,6 +13,29 @@ export function upsertJob(qc: QueryClient, job: Job) {
     const items = i >= 0 ? old.items.with(i, job) : [job, ...old.items];
     return { items: items.sort((a, b) => b.id - a.id) };
   });
+}
+
+/**
+ * Keeps the task list (GET /jobs/tasks) live: progress of a run it already
+ * shows is patched in place; anything else (a new run, a finished one) makes
+ * it refetch, at most once a second. Which task a job belongs to is the
+ * server's business, so the cache is never regrouped here.
+ */
+let tasksTimer: number | undefined;
+export function patchJobTasks(qc: QueryClient, job: Job) {
+  const items = qc.getQueryData<JobTask[]>(keys.jobTasks);
+  if (!items) return;
+  const i = items.findIndex((t) => t.active?.id === job.id);
+  if (i >= 0 && (job.status === "running" || job.status === "queued")) {
+    qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: job }));
+    return;
+  }
+  if (tasksTimer === undefined) {
+    tasksTimer = window.setTimeout(() => {
+      tasksTimer = undefined;
+      qc.invalidateQueries({ queryKey: keys.jobTasks });
+    }, 1000);
+  }
 }
 
 export function startEventStream(qc: QueryClient): () => void {
@@ -57,7 +80,11 @@ export function startEventStream(qc: QueryClient): () => void {
       // After an outage, refresh what is on screen (cheap, cached data stays visible).
       if (wasOffline) qc.invalidateQueries();
     });
-    es.addEventListener("job", (e) => upsertJob(qc, parse<JobEvent>(e as MessageEvent).job));
+    es.addEventListener("job", (e) => {
+      const job = parse<JobEvent>(e as MessageEvent).job;
+      upsertJob(qc, job);
+      patchJobTasks(qc, job);
+    });
     es.addEventListener("library", (e) => {
       const ev = parse<LibraryEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.books });
@@ -82,7 +109,10 @@ export function startEventStream(qc: QueryClient): () => void {
     // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
     es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
     // New log lines (at most one event a second): refetch the log if it is on screen.
-    es.addEventListener("log", () => qc.invalidateQueries({ queryKey: [...keys.logs, "list"] }));
+    es.addEventListener("log", () => {
+      qc.invalidateQueries({ queryKey: [...keys.logs, "list"] });
+      qc.invalidateQueries({ queryKey: keys.koboActivity }); // its mini log (only refetched while shown)
+    });
     es.addEventListener("resync", () => qc.invalidateQueries());
     es.onerror = () => {
       conn.set({ link: "offline" });

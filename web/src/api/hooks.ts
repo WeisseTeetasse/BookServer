@@ -16,6 +16,17 @@ export function useJobs() {
   });
 }
 
+/** Every task once with its last and next run (server groups the runs). */
+export function useJobTasks() {
+  return useQuery({
+    queryKey: keys.jobTasks,
+    queryFn: async () => unwrap(await api.GET("/jobs/tasks")).items,
+    staleTime: 30_000,
+    // The next run times move without an event; a slow refresh keeps them right.
+    refetchInterval: 60_000,
+  });
+}
+
 export function useCreateJob() {
   const qc = useQueryClient();
   return useMutation({

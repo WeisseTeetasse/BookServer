@@ -15,6 +15,7 @@ export interface LogFilter {
   areas: string[];
   q: string;
   bookId?: number;
+  jobId?: number;
 }
 
 const PAGE = 300;
@@ -32,6 +33,7 @@ export function useLogs(f: LogFilter) {
               area: f.areas.length ? f.areas.join(",") : undefined,
               q: f.q || undefined,
               bookId: f.bookId,
+              jobId: f.jobId,
               before: pageParam || undefined,
               limit: PAGE,
             },

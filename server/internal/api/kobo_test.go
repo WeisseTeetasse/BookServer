@@ -149,6 +149,14 @@ func TestKoboEndToEnd(t *testing.T) {
 		t.Fatalf("store entry missing: %s", js(entries))
 	}
 
+	// The Kobo page's activity: the book just sent, with its device.
+	var act KoboActivity
+	getJSON(t, ts.URL+"/api/kobo/activity", &act)
+	if len(act.RecentBooks) != 1 || act.RecentBooks[0].Title != "Kindred" || act.RecentBooks[0].DeviceName != "Libra" ||
+		act.RecentBooks[0].BookId == nil || act.RecentBooks[0].RemovedOnKobo {
+		t.Fatalf("activity: %s", js(act))
+	}
+
 	// Download and cover.
 	r, err := http.Get(dl["Url"].(string))
 	if err != nil {

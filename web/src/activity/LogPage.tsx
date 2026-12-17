@@ -27,6 +27,7 @@ export function LogPage() {
   const level = (params.get("level") as LogLevel | null) ?? "info";
   const areas = params.get("area")?.split(",").filter(Boolean) ?? [];
   const bookId = Number(params.get("book")) || undefined;
+  const jobId = Number(params.get("job")) || undefined;
   const [text, setText] = useState(params.get("q") ?? "");
   const q = params.get("q") ?? "";
 
@@ -49,7 +50,7 @@ export function LogPage() {
     return () => window.clearTimeout(t);
   }, [text]);
 
-  const logs = useLogs({ level, areas, q, bookId });
+  const logs = useLogs({ level, areas, q, bookId, jobId });
   const settings = useLogSettings();
   const setLevel = useSetLogLevel();
   const allAreas = logs.data?.pages[0]?.areas ?? [];
@@ -106,13 +107,18 @@ export function LogPage() {
             Book {bookId} <Icon name="x" size={12} />
           </button>
         )}
+        {jobId && (
+          <button className="chip on" onClick={() => set({ job: undefined })} title="Show every job">
+            Job {jobId} <Icon name="x" size={12} />
+          </button>
+        )}
       </div>
 
       <section className="log-list" aria-live="off">
         {logs.isPending && <p className="muted">Loading the log…</p>}
         {logs.isError && <p className="error">Could not load the log: {logs.error.message}</p>}
         {!logs.isPending && items.length === 0 && (
-          <p className="empty">Nothing in the log{q || areas.length || level !== "info" || bookId ? " for these filters" : " yet"}.</p>
+          <p className="empty">Nothing in the log{q || areas.length || level !== "info" || bookId || jobId ? " for these filters" : " yet"}.</p>
         )}
         {days.map(([day, entries]) => (
           <div key={day} className="log-day">

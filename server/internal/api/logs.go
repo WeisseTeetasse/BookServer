@@ -44,18 +44,7 @@ func (s *Server) ListLogs(ctx context.Context, req ListLogsRequestObject) (ListL
 	}
 	out := ListLogs200JSONResponse{Items: make([]LogEntry, len(rows)), Areas: make([]LogArea, len(logs.Areas))}
 	for i, r := range rows {
-		e := LogEntry{
-			Id: r.ID, At: r.At.UTC(), Level: LogLevel(logs.LevelName(slog.Level(r.Level))),
-			Area: r.Area, Code: r.Code, Message: r.Message, Details: map[string]string{},
-		}
-		_ = json.Unmarshal([]byte(r.Details), &e.Details)
-		if r.BookID.Valid {
-			e.BookId = &r.BookID.Int64
-		}
-		if r.JobID.Valid {
-			e.JobId = &r.JobID.Int64
-		}
-		out.Items[i] = e
+		out.Items[i] = logEntry(r)
 	}
 	for i, a := range logs.Areas {
 		out.Areas[i] = LogArea{Id: a.ID, Label: a.Label}
@@ -106,4 +95,20 @@ func (s *Server) NotifyLog(entries []logs.Entry) {
 		ev.Items[i] = le
 	}
 	s.Events.Publish("log", ev)
+}
+
+// logEntry converts a stored log line to its API shape.
+func logEntry(r store.LogRow) LogEntry {
+	e := LogEntry{
+		Id: r.ID, At: r.At.UTC(), Level: LogLevel(logs.LevelName(slog.Level(r.Level))),
+		Area: r.Area, Code: r.Code, Message: r.Message, Details: map[string]string{},
+	}
+	_ = json.Unmarshal([]byte(r.Details), &e.Details)
+	if r.BookID.Valid {
+		e.BookId = &r.BookID.Int64
+	}
+	if r.JobID.Valid {
+		e.JobId = &r.JobID.Int64
+	}
+	return e
 }

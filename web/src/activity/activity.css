@@ -76,3 +76,48 @@
   background: color-mix(in srgb, var(--card) 70%, transparent);
 }
 .log-record p { margin: 2px 0 0; font-size: 13px; }
+
+/* ---- jobs: one row per task ---- */
+.tasks-group { margin-bottom: 26px; }
+.tasks-title { display: flex; align-items: baseline; gap: 10px; margin: 0 0 10px; font: 600 12px var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.tasks-title span { font-weight: 500; letter-spacing: 0; text-transform: none; font-size: 13px; }
+.tasks { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.tasks-loading { height: 240px; }
+.task + .task { border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); }
+.task-main {
+  display: grid; grid-template-columns: 30px minmax(0, 1fr) minmax(170px, auto) 150px 16px; gap: 16px; align-items: center;
+  width: 100%; padding: 14px 20px; text-align: left; font: inherit; color: var(--ink); background: none; border: 0; cursor: pointer;
+}
+.task-main:hover { background: color-mix(in srgb, var(--ink) 3%, transparent); }
+.task-ic { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; background: var(--ink-3); }
+.tone-ok .task-ic { background: var(--ok); }
+.tone-failed .task-ic { background: var(--bad); }
+.tone-never .task-ic { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-3); }
+.tone-running .task-ic { background: color-mix(in srgb, var(--accent-2) 14%, transparent); }
+.task-ic .spin { width: 16px; height: 16px; border-radius: 50%; border: 2.4px solid color-mix(in srgb, var(--accent-2) 30%, transparent); border-top-color: var(--accent-2); animation: spin .8s linear infinite; }
+.task-name { display: grid; min-width: 0; }
+.task-name b { font-size: 15px; }
+.task-name small { font-size: 13px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-when { display: grid; justify-items: end; font-size: 13.5px; white-space: nowrap; }
+.task-last.bad { color: var(--bad); font-weight: 600; }
+.task-next { color: var(--ink-3); font-size: 12.5px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.task-hist { display: flex; justify-content: flex-end; gap: 3px; }
+.task-hist i { width: 8px; height: 18px; border-radius: 3px; background: var(--ok); opacity: .75; }
+.task-hist i.h-failed { background: var(--bad); opacity: 1; }
+.task-hist i.h-canceled { background: var(--ink-3); opacity: .4; }
+.task-chev { color: var(--ink-3); transition: transform .15s; }
+.task.open .task-chev { transform: rotate(90deg); }
+.task-live { padding: 0 20px 14px calc(20px + 30px + 16px); }
+.task-details { display: grid; gap: 10px; justify-items: start; padding: 2px 20px 16px calc(20px + 30px + 16px); }
+.task-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 18px; margin: 0; font-size: 13.5px; }
+.task-details dl > div { display: contents; }
+.task-details dt { color: var(--ink-3); }
+.task-details dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.task-details .lnk { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
+.tasks-foot { margin-top: 4px; }
+@media (max-width: 860px) {
+  .task-main { grid-template-columns: 30px minmax(0, 1fr) 16px; }
+  .task-when { grid-column: 2; justify-items: start; }
+  .task-hist { display: none; }
+  .task-chev { grid-row: 1; grid-column: 3; }
+}

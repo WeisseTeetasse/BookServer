@@ -36,6 +36,9 @@ type Kind struct {
 	Title string // default title for jobs of this kind
 	Run   Handler
 	Quiet bool // per-item jobs: "finished" goes to debug level, failures still warn
+	// Variant splits a kind into tasks by its params (see DescribeTask),
+	// e.g. "quick" and "full" Hardcover syncs. May be nil.
+	Variant func(params json.RawMessage) string
 }
 
 type Notifier func(job dbq.Job)
@@ -58,6 +61,9 @@ type Manager struct {
 	running map[int64]context.CancelFunc
 	wake    chan struct{}
 	stopped bool
+
+	tasks     map[string]describedTask // see DescribeTask
+	taskOrder []string
 }
 
 func NewManager(s *store.Store, workers int, notify Notifier) *Manager {
