@@ -13,7 +13,7 @@ import { ShelfPage } from "./library/ShelvesPage";
 import { Navigate } from "react-router";
 import { HighlightsPage } from "./highlights/HighlightsPage";
 import { LogPage } from "./activity/LogPage";
-import { SettingsLayout } from "./settings/SettingsLayout";
+import { MoveTo, SettingsLayout } from "./settings/SettingsLayout";
 
 export const router = createBrowserRouter([
   {
@@ -29,8 +29,6 @@ export const router = createBrowserRouter([
       { path: "/books/:bookId", element: <BookPage /> },
       { path: "/authors/:authorId", element: <AuthorPage /> },
       { path: "/series/:seriesId", element: <SeriesPage /> },
-      { path: "/jobs", element: <JobsPage /> },
-      { path: "/log", element: <LogPage /> },
       { path: "/review", element: <ReviewPage /> },
       { path: "/highlights", element: <HighlightsPage /> },
       {
@@ -41,11 +39,16 @@ export const router = createBrowserRouter([
           { path: "kobo", element: <KoboPage /> },
           { path: "hardcover", element: <HardcoverSyncPage /> },
           { path: "sync", element: <Navigate to="/settings/hardcover" replace /> },
+          { path: "activity", element: <JobsPage /> },
+          { path: "log", element: <LogPage /> },
         ],
       },
       // Old addresses (bookmarks, links in the log).
       { path: "/kobo", element: <Navigate to="/settings/kobo" replace /> },
       { path: "/sync", element: <Navigate to="/settings/hardcover" replace /> },
+      { path: "/jobs", element: <MoveTo path="/settings/activity" /> },
+      { path: "/activity", element: <MoveTo path="/settings/activity" /> },
+      { path: "/log", element: <MoveTo path="/settings/log" /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

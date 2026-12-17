@@ -19,7 +19,7 @@ export function JobTray() {
         <div className="tray-panel">
           <div className="tray-head">
             <strong>Activity</strong>
-            <Link to="/jobs" onClick={() => setOpen(false)}>Show all</Link>
+            <Link to="/settings/activity" onClick={() => setOpen(false)}>Show all</Link>
           </div>
           {active.length === 0 && <p className="muted small">Nothing running.</p>}
           {active.map((j) => <JobRow key={j.id} job={j} compact />)}

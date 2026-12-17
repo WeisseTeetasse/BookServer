@@ -95,7 +95,7 @@
 .settings-nav a.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #3c2d1a1a, 0 0 0 1px var(--line); }
 .settings-nav a.active svg { color: var(--accent); }
 /* Section pages keep their own title row, a bit smaller inside the area. */
-.settings-body > * > .toolbar h1 { font-size: clamp(24px, 2vw, 32px); }
+.settings-body > * > .toolbar h1, .settings-body .act-head h1 { font-size: clamp(24px, 2vw, 32px); }
 @media (max-width: 860px) {
   .settings { grid-template-columns: 1fr; }
   .settings-nav { position: static; grid-auto-flow: column; justify-content: start; overflow-x: auto; }

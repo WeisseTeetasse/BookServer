@@ -5,11 +5,11 @@ import { Icon } from "../components/Icon";
 export function ActivityTabs() {
   return (
     <nav className="act-tabs" aria-label="Activity views">
-      <NavLink to="/jobs" end>
+      <NavLink to="/settings/activity" end>
         <Icon name="bolt" size={16} />
         Jobs
       </NavLink>
-      <NavLink to="/log">
+      <NavLink to="/settings/log">
         <Icon name="list" size={16} />
         Log
       </NavLink>

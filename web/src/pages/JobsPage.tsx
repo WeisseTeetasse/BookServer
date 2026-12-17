@@ -29,7 +29,7 @@ export function JobsPage() {
       {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} />}
       {!isPending && tasks.length === 0 && <p className="muted">No background work yet.</p>}
       <p className="muted small tasks-foot">
-        Each task is shown once with its latest run. Every single run is in the <Link to="/log?area=jobs">log</Link>.
+        Each task is shown once with its latest run. Every single run is in the <Link to="/settings/log?area=jobs">log</Link>.
       </p>
     </div>
   );
@@ -164,7 +164,7 @@ function TaskDetails({ t }: { t: JobTask }) {
         ))}
       </dl>
       {j && (
-        <Link className="lnk small" to={`/log?job=${j.id}&level=debug`}>
+        <Link className="lnk small" to={`/settings/log?job=${j.id}&level=debug`}>
           This run in the log
         </Link>
       )}
