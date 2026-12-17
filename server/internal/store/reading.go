@@ -73,6 +73,9 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 			setNow(&started)
 		}
 	}
+	if status == "read" { // a read book is at 100 %, whatever progress came with it (owner, 2026-12-17)
+		progress = sql.NullFloat64{Float64: 1, Valid: true}
+	}
 
 	if u.Rating != nil {
 		r := math.Round(math.Min(math.Max(*u.Rating, 0), 5)*2) / 2
