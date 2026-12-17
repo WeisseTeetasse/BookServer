@@ -1,0 +1,118 @@
+// Library filters live in the URL and turn into listBooks / getLibraryCounts query parameters; chips show the counts the API computes.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { LibraryPage } from "./LibraryPage";
+import type { LibraryCounts } from "../api/library";
+import { json, sent, serve, type Req } from "../test/http";
+import { book, page } from "../test/data";
+import { renderAt } from "../test/render";
+
+const counts = (p: Partial<LibraryCounts["status"]> = {}, total?: number): LibraryCounts => {
+  const status = { want: 4, reading: 3, read: 3, dnf: 0, ...p };
+  return { total: total ?? Object.values(status).reduce((a, b) => a + b, 0), status };
+};
+
+function setup(url: string, opts: { books?: (r: Req) => Response; counts?: LibraryCounts } = {}) {
+  serve({
+    "GET /api/books": opts.books ?? ((r) => json(page([book({ id: 1, title: "Salt Road" })], 1, Number(r.query.get("offset") ?? 0)))),
+    "GET /api/library/counts": opts.counts ?? counts(),
+    "GET /api/library/languages": { items: ["de", "en"] },
+    "GET /api/shelves": { items: [], statuses: [] },
+  });
+  const user = userEvent.setup();
+  const view = renderAt(<LibraryPage tab="books" />, { url, path: "/library" });
+  return { ...view, user };
+}
+
+/** The query of the latest book list request for the first page. */
+function lastBooksQuery() {
+  const r = sent("GET", "/api/books").filter((x) => x.query.get("offset") === "0").at(-1);
+  return r ? Object.fromEntries(r.query) : undefined;
+}
+
+describe("library filters", () => {
+  it("asks for the newest books first when no filter is set", async () => {
+    setup("/library");
+    await waitFor(() => expect(lastBooksQuery()).toBeDefined());
+    expect(lastBooksQuery()).toEqual({ sort: "added", order: "desc", offset: "0", limit: "120" });
+  });
+
+  it("turns every filter in the address into the API's parameter names", async () => {
+    setup("/library?status=read&rating=4&lang=de&added=30&sort=title&q=sea");
+    await waitFor(() => expect(lastBooksQuery()).toBeDefined());
+    expect(lastBooksQuery()).toEqual({
+      q: "sea",
+      sort: "title",
+      order: "asc",
+      status: "read",
+      minRating: "4",
+      language: "de",
+      addedWithinDays: "30",
+      offset: "0",
+      limit: "120",
+    });
+    // Counts cover every status (they label the status chips), so no status and no sort.
+    const c = Object.fromEntries(sent("GET", "/api/library/counts").at(-1)!.query);
+    expect(c).toEqual({ q: "sea", minRating: "4", language: "de", addedWithinDays: "30" });
+  });
+
+  it("shows the counts the server computed on the status chips and hides empty statuses", async () => {
+    setup("/library", { counts: counts({ want: 4, reading: 3, read: 5, dnf: 0 }) });
+    const chips = await screen.findByRole("radiogroup", { name: "Reading status" });
+    await waitFor(() => expect(within(chips).getByRole("radio", { name: /All/ })).toHaveTextContent("12"));
+    expect(within(chips).getByRole("radio", { name: /Want to read/ })).toHaveTextContent("4");
+    expect(within(chips).getByRole("radio", { name: /^Reading/ })).toHaveTextContent("3");
+    expect(within(chips).getAllByRole("radio")).toHaveLength(4); // All + three statuses with books
+  });
+
+  it("filters by status from the chips and back to all", async () => {
+    const { user, router } = setup("/library");
+    const chips = await screen.findByRole("radiogroup", { name: "Reading status" });
+    await user.click(await within(chips).findByRole("radio", { name: /^Reading/ }));
+    expect(new URLSearchParams(router.state.location.search).get("status")).toBe("reading");
+    await waitFor(() => expect(lastBooksQuery()?.status).toBe("reading"));
+    expect(within(chips).getByRole("radio", { name: /^Reading/ })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(chips).getByRole("radio", { name: /All/ }));
+    await waitFor(() => expect(lastBooksQuery()?.status).toBeUndefined());
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("sorts with each sort's own direction and reverses on request", async () => {
+    const { user, router } = setup("/library");
+    await waitFor(() => expect(lastBooksQuery()).toBeDefined());
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "author");
+    await waitFor(() => expect(lastBooksQuery()).toMatchObject({ sort: "author", order: "asc" }));
+    await user.click(screen.getByRole("button", { name: "Reverse order" }));
+    await waitFor(() => expect(lastBooksQuery()).toMatchObject({ sort: "author", order: "desc" }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "added");
+    await waitFor(() => expect(lastBooksQuery()).toMatchObject({ sort: "added", order: "desc" }));
+    // Defaults are left out of the address.
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("searches the library as you type, a moment later, and keeps it in the address", async () => {
+    const { user, router } = setup("/library");
+    await waitFor(() => expect(lastBooksQuery()).toBeDefined());
+    await user.type(screen.getByRole("searchbox", { name: "Search the library" }), "harbour");
+    await waitFor(() => expect(lastBooksQuery()?.q).toBe("harbour"));
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("q")).toBe("harbour"));
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Results for “harbour”");
+  });
+
+  it("offers to show everything when a filter matches nothing", async () => {
+    const { user, router } = setup("/library?status=dnf&rating=5", {
+      books: (r) => json(page(r.query.has("status") ? [] : [book({ id: 1 })], r.query.has("status") ? 0 : 1)),
+      counts: counts({ dnf: 0 }),
+    });
+    expect(await screen.findByText("Nothing matches")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show everything" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    await waitFor(() => expect(lastBooksQuery()).toEqual({ sort: "added", order: "desc", offset: "0", limit: "120" }));
+  });
+
+  it("invites to add books when the library is empty", async () => {
+    setup("/library", { books: () => json(page([], 0)), counts: counts({ want: 0, reading: 0, read: 0, dnf: 0 }) });
+    expect(await screen.findByText("No books yet")).toBeInTheDocument();
+  });
+});

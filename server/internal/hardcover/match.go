@@ -213,12 +213,21 @@ func levRatio(a, b string) float64 {
 }
 
 // authorKey turns "Le Guin, Ursula K." and "Ursula K. Le Guin" into the
-// same token list: ["ursula", "k", "le", "guin"].
+// same token list: ["ursula", "k", "le", "guin"]. A trailing suffix stays
+// last: "Vonnegut, Kurt, Jr." is "Kurt Vonnegut Jr.".
 func authorKey(name string) []string {
-	if i := strings.IndexByte(name, ','); i > 0 {
-		rest := strings.TrimSpace(name[i+1:])
-		if rest != "" && !strings.ContainsAny(rest, ",") && !isSuffix(rest) {
-			name = rest + " " + name[:i]
+	parts := strings.Split(name, ",")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	suffix := ""
+	if n := len(parts); n > 1 && isSuffix(parts[n-1]) {
+		suffix, parts = parts[n-1], parts[:n-1]
+	}
+	if len(parts) == 2 && parts[0] != "" && parts[1] != "" {
+		name = parts[1] + " " + parts[0]
+		if suffix != "" {
+			name += " " + suffix
 		}
 	}
 	return strings.Fields(fold(name))
@@ -488,7 +497,9 @@ func Decide(ranked []Candidate) Decision {
 	if top.Score < autoScore {
 		return DecideReview
 	}
-	if len(ranked) == 1 || top.Score-ranked[1].Score >= autoMargin {
+	// The epsilon keeps a lead of exactly autoMargin (0.85 over 0.77) from
+	// coming out as 0.0799… in floating point.
+	if len(ranked) == 1 || top.Score-ranked[1].Score >= autoMargin-1e-9 {
 		return DecideAuto
 	}
 	// The ISBN printed in the book points at the top pick and not at the

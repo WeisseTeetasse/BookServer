@@ -19,6 +19,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -393,7 +394,9 @@ func (l *Limiter) take(prio Priority) time.Duration {
 		l.tokens--
 		return 0
 	}
-	return time.Duration((need - l.tokens) / l.perSec * float64(time.Second))
+	// Rounded up and at least 1 ns: a wait truncated to 0 would let the
+	// caller through without a token.
+	return max(time.Duration(math.Ceil((need-l.tokens)/l.perSec*float64(time.Second))), 1)
 }
 
 // Backoff pauses all requests for d (after a 429) and empties the bucket.

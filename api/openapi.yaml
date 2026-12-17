@@ -633,6 +633,7 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/HardcoverBook" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "409":
           $ref: "#/components/responses/HardcoverNotConfigured"
         "502":
@@ -1880,6 +1881,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SearchResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /search/text:
     get:
@@ -1912,6 +1914,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/TextSearchResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
 
   /books/{bookId}/text-search:
     parameters:
@@ -1936,6 +1939,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/BookTextSearchResult" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
 
   # ---- highlights (feat/highlights) ----
@@ -2190,7 +2194,7 @@ components:
         key: { type: string, description: "Stable id, e.g. hardcover.refresh.quick" }
         kind: { type: string, description: The job kind its runs have }
         title: { type: string, example: Hardcover quick sync }
-        description: { type: string, description: What it does, one sentence }
+        description: { type: string, description: "What it does, one sentence" }
         recurring: { type: boolean, description: Runs on a schedule by itself }
         every: { type: string, description: "The schedule in words, e.g. every 30 minutes" }
         nextRunAt:
@@ -2202,7 +2206,7 @@ components:
         lastRun: { $ref: "#/components/schemas/Job" }
         lastSuccessAt: { type: string, format: date-time }
         runs: { type: integer, description: Runs kept (the last 7 days) }
-        failedRuns: { type: integer, description: Of those, how many failed }
+        failedRuns: { type: integer, description: "Of those, how many failed" }
         recent:
           type: array
           description: The latest finished runs, newest first (at most 12), for a small history
@@ -2965,7 +2969,7 @@ components:
       properties:
         settings: { $ref: "#/components/schemas/HardcoverSyncSettings" }
         queued: { type: integer, description: Books waiting to be compared or pushed }
-        retrying: { type: integer, description: Of those, after a failed push }
+        retrying: { type: integer, description: "Of those, after a failed push" }
         lastError: { type: string, description: The latest push error still being retried }
         conflicts: { type: integer, description: Books with conflicts waiting for a decision }
         linked: { type: integer, description: Library books linked to Hardcover }
@@ -3140,7 +3144,7 @@ components:
           type: string
           format: date-time
           description: When progress last changed (from any source), else when the status did
-        pageCount: { type: integer, description: Pages of the book (library, else the Hardcover edition) }
+        pageCount: { type: integer, description: "Pages of the book (library, else the Hardcover edition)" }
         pagesLeft: { type: integer }
         minutesLeft: { type: integer, description: Reading time left as the Kobo estimates it }
 
@@ -3165,7 +3169,7 @@ components:
         hardcoverBookId: { type: integer, format: int64 }
         title: { type: string }
         authors: { type: array, items: { type: string } }
-        imageUrl: { type: string, description: Hardcover cover, for books not in the library }
+        imageUrl: { type: string, description: "Hardcover cover, for books not in the library" }
         libraryBook:
           description: The library's copy (first linked book); absent when the book is not owned
           $ref: "#/components/schemas/BookSummary"
@@ -3244,7 +3248,7 @@ components:
         yearMinutes: { type: integer, description: Kobo reading minutes logged this year }
         ratingAverage: { type: number, format: double, description: Average rating of the books finished this year }
         ratingCount: { type: integer }
-        koboMinutes: { type: integer, description: All reading time the Kobos report, all books, all time }
+        koboMinutes: { type: integer, description: "All reading time the Kobos report, all books, all time" }
         pace: { $ref: "#/components/schemas/HardcoverGoal" }
 
     ReadingStreak:
@@ -3381,7 +3385,7 @@ components:
       required: [books, indexed, failed, pages, textBytes, sizeBytes]
       properties:
         books: { type: integer, description: Library books with an EPUB }
-        indexed: { type: integer, description: Of those, read into the index (or failed) }
+        indexed: { type: integer, description: "Of those, read into the index (or failed)" }
         failed: { type: integer, description: Books whose text could not be read }
         pages: { type: integer }
         textBytes: { type: integer, format: int64, description: Plain text read from the books }
@@ -3397,7 +3401,7 @@ components:
       required: [page, parts]
       properties:
         page: { type: integer, description: Position in the book's reading order (0-based) }
-        chapter: { type: string, description: The page's first heading, if any }
+        chapter: { type: string, description: "The page's first heading, if any" }
         parts:
           type: array
           items: { $ref: "#/components/schemas/TextSnippetPart" }
@@ -3531,7 +3535,7 @@ components:
       type: object
       required: [imported, books, skipped, unmatchedBooks]
       properties:
-        imported: { type: integer, description: New or changed highlights, notes and bookmarks }
+        imported: { type: integer, description: "New or changed highlights, notes and bookmarks" }
         books: { type: integer, description: Books they belong to }
         skipped: { type: integer, description: Already known or hidden on the Kobo }
         unmatchedBooks: { type: integer, description: Books on the Kobo that are not from BookServer's sync }

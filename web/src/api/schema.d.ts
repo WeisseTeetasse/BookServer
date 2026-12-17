@@ -1622,7 +1622,7 @@ export interface components {
             kind: string;
             /** @example Hardcover quick sync */
             title: string;
-            /** @description What it does */
+            /** @description What it does, one sentence */
             description?: string;
             /** @description Runs on a schedule by itself */
             recurring: boolean;
@@ -1641,7 +1641,7 @@ export interface components {
             lastSuccessAt?: string;
             /** @description Runs kept (the last 7 days) */
             runs: number;
-            /** @description Of those */
+            /** @description Of those, how many failed */
             failedRuns: number;
             /** @description The latest finished runs, newest first (at most 12), for a small history */
             recent: {
@@ -2282,7 +2282,7 @@ export interface components {
             settings: components["schemas"]["HardcoverSyncSettings"];
             /** @description Books waiting to be compared or pushed */
             queued: number;
-            /** @description Of those */
+            /** @description Of those, after a failed push */
             retrying: number;
             /** @description The latest push error still being retried */
             lastError?: string;
@@ -2461,7 +2461,7 @@ export interface components {
              * @description When progress last changed (from any source), else when the status did
              */
             lastReadAt?: string;
-            /** @description Pages of the book (library */
+            /** @description Pages of the book (library, else the Hardcover edition) */
             pageCount?: number;
             pagesLeft?: number;
             /** @description Reading time left as the Kobo estimates it */
@@ -2493,7 +2493,7 @@ export interface components {
             hardcoverBookId: number;
             title: string;
             authors: string[];
-            /** @description Hardcover cover */
+            /** @description Hardcover cover, for books not in the library */
             imageUrl?: string;
             /** @description The library's copy (first linked book); absent when the book is not owned */
             libraryBook?: components["schemas"]["BookSummary"];
@@ -2573,7 +2573,7 @@ export interface components {
              */
             ratingAverage?: number;
             ratingCount: number;
-            /** @description All reading time the Kobos report */
+            /** @description All reading time the Kobos report, all books, all time */
             koboMinutes: number;
             pace?: components["schemas"]["HardcoverGoal"];
         };
@@ -2714,7 +2714,7 @@ export interface components {
         TextIndexStatus: {
             /** @description Library books with an EPUB */
             books: number;
-            /** @description Of those */
+            /** @description Of those, read into the index (or failed) */
             indexed: number;
             /** @description Books whose text could not be read */
             failed: number;
@@ -2738,7 +2738,7 @@ export interface components {
         TextSnippet: {
             /** @description Position in the book's reading order (0-based) */
             page: number;
-            /** @description The page's first heading */
+            /** @description The page's first heading, if any */
             chapter?: string;
             parts: components["schemas"]["TextSnippetPart"][];
         };
@@ -2869,7 +2869,7 @@ export interface components {
             count: number;
         };
         HighlightImportResult: {
-            /** @description New or changed highlights */
+            /** @description New or changed highlights, notes and bookmarks */
             imported: number;
             /** @description Books they belong to */
             books: number;
@@ -3516,6 +3516,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             409: components["responses"]["HardcoverNotConfigured"];
             /** @description Hardcover failed or is rate limiting */
             502: {
@@ -4861,6 +4862,7 @@ export interface operations {
                     "application/json": components["schemas"]["SearchResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     searchText: {
@@ -4885,6 +4887,7 @@ export interface operations {
                     "application/json": components["schemas"]["TextSearchResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     searchBookText: {
@@ -4911,6 +4914,7 @@ export interface operations {
                     "application/json": components["schemas"]["BookTextSearchResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

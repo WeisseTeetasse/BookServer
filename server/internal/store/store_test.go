@@ -9,6 +9,7 @@ import (
 	"bookserver/internal/store/dbq"
 )
 
+// Open migrates a new database and the basic list, search, status filter and job queries work.
 func TestOpenMigrateAndList(t *testing.T) {
 	ctx := context.Background()
 	s, err := Open(ctx, filepath.Join(t.TempDir(), "t.db"))

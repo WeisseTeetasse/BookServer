@@ -104,9 +104,8 @@ Chosen by the owner on 2026-12-16. `type` is stored in layouts: never rename.
 | `shelf`, `activity`, `glance` | Shelf, Activity, At a glance | from Phase 1 | in the tray, not on the default board |
 
 The default board (`DEFAULT_LAYOUT` in `web/src/home/layout.ts`) holds the
-chosen set with the library last. Layouts are `version: 2`; a stored
-`version: 1` layout (from before the set was chosen) is replaced by the new
-default once.
+chosen set with the library last. Layouts are `version: 3` (see above for
+how older versions are upgraded or replaced).
 
 ## Settings per widget
 

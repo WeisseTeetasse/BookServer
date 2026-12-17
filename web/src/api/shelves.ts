@@ -4,6 +4,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api, unwrap, type BookPage, type BookSummary } from "./client";
 import type { components } from "./schema";
+import { STATUS_LABEL } from "./status";
 
 export type Shelf = components["schemas"]["Shelf"];
 export type ShelfList = components["schemas"]["ShelfList"];
@@ -190,15 +191,14 @@ export function useShelfBooks() {
   });
 }
 
-/** Words for a smart shelf's rule, e.g. "Finished · rated 4+ · added in the last 30 days". */
+/** Words for a smart shelf's rule, e.g. "Read · rated 4+ · added in the last 30 days". */
 export function describeFilter(
   f: ShelfFilter | undefined,
   names: { author?: string; series?: string; shelf?: string } = {},
 ): string {
   if (!f) return "";
   const parts: string[] = [];
-  const st = { want: "Want to read", reading: "Reading", read: "Finished", dnf: "DNF" } as const;
-  if (f.status) parts.push(st[f.status]);
+  if (f.status) parts.push(STATUS_LABEL[f.status]);
   if (f.q) parts.push(`“${f.q}”`);
   if (f.authorId) parts.push(names.author ? `by ${names.author}` : "one author");
   if (f.seriesId) parts.push(names.series ? `in ${names.series}` : "one series");

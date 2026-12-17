@@ -10,6 +10,7 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"sort"
 	"strings"
 )
 
@@ -135,6 +136,53 @@ func opf(b Book) string {
   <manifest>` + man.String() + `</manifest>
   <spine><itemref idref="text"/></spine>
 </package>`
+}
+
+// Zip returns a zip archive with the given entries (name -> content): the
+// "mimetype" entry first and uncompressed when present, the rest in name
+// order. For hand-made (or deliberately broken) EPUB layouts.
+func Zip(entries map[string]string) []byte {
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	if m, ok := entries["mimetype"]; ok {
+		w, _ := zw.CreateHeader(&zip.FileHeader{Name: "mimetype", Method: zip.Store})
+		w.Write([]byte(m))
+	}
+	names := make([]string, 0, len(entries))
+	for n := range entries {
+		if n != "mimetype" {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		w, _ := zw.Create(n)
+		w.Write([]byte(entries[n]))
+	}
+	zw.Close()
+	return buf.Bytes()
+}
+
+// Container is a META-INF/container.xml naming the package document at opfPath.
+func Container(opfPath string) string {
+	return `<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="` + opfPath + `" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`
+}
+
+// Package returns an EPUB whose package document is opf, stored at
+// OEBPS/content.opf, plus the other entries given (zip paths -> content).
+func Package(opf string, entries map[string]string) []byte {
+	all := map[string]string{
+		"mimetype":               "application/epub+zip",
+		"META-INF/container.xml": Container("OEBPS/content.opf"),
+		"OEBPS/content.opf":      opf,
+	}
+	for n, c := range entries {
+		all[n] = c
+	}
+	return Zip(all)
 }
 
 // JPEG returns a w x h JPEG filled with c.

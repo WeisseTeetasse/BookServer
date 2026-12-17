@@ -116,7 +116,9 @@ func pctStr(f sql.NullFloat64) string {
 	if !f.Valid {
 		return ""
 	}
-	return strconv.Itoa(int(math.Round(f.Float64 * 100)))
+	// Rounded half up on the 6th decimal first: 0.575*100 is 57.4999… in
+	// floating point and would round down.
+	return strconv.Itoa(int(math.Round(math.Round(f.Float64*1e6) / 1e4)))
 }
 
 func ratingStr(f sql.NullFloat64) string {
@@ -293,6 +295,11 @@ func (p syncPlan) has(dir, outcome string) bool {
 // plan decides, per field, what should happen. It changes nothing.
 func plan(r syncRow, st SyncSettings) syncPlan {
 	p := syncPlan{Agreed: map[string]string{}}
+	// Off the Hardcover shelves after being compared there: taken off now
+	// (the status pull of "" below records that) or earlier (agreed on "").
+	// The library keeps all its values and nothing is pushed, whatever its
+	// status, so the book is not added again.
+	offHardcover := r.Remote["status"] == "" && r.Base["status"] != nil
 	add := func(field, dir, outcome, msg string) {
 		c := SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: field,
 			Direction: dir, Outcome: outcome, Message: msg}
@@ -305,7 +312,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 	}
 	for _, f := range syncFields {
 		dir := st.direction(f)
-		if dir == DirOff {
+		if dir == DirOff || (offHardcover && f != "status") {
 			continue
 		}
 		l, rv := r.Local[f], r.Remote[f]
@@ -325,7 +332,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 				lc = false
 			}
 		}
-		if f == "status" && l == "want" && rv == "" && r.Base[f] != nil && *r.Base[f] == "" {
+		if f == "status" && offHardcover && *r.Base[f] == "" {
 			// Taken off the Hardcover shelves on purpose: do not add it again.
 			p.Agreed[f] = ""
 			continue
@@ -1062,12 +1069,15 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	type item struct {
-		id       int64
-		queuedAt time.Time
+		id int64
+		// queuedAt is the stored text, not a time.Time: the link trigger
+		// writes SQLite's time text, and a value parsed and formatted again
+		// by Go no longer compares equal to it.
+		queuedAt string
 		attempts int
 	}
 	for round := 0; round < 1000; round++ {
-		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, queued_at, attempts FROM hc_sync_queue
+		rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, CAST(queued_at AS TEXT), attempts FROM hc_sync_queue
 			WHERE next_at <= ? AND queued_at <= ? ORDER BY next_at, book_id LIMIT 50`, now(), settledBefore)
 		if err != nil {
 			slog.Warn("Could not read the Hardcover sync queue", "code", "HCS-903", "err", err)

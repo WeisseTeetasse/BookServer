@@ -1,0 +1,542 @@
+package kobo
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"bookserver/internal/store"
+)
+
+func ptrTo[T any](v T) *T { return &v }
+
+// First sync sends every ready book as new (metadata and reading state), a
+// second sends nothing, a changed book is sent as changed and a book deleted
+// from the library is removed from the Kobo; the file is the KEPUB, the EPUB
+// only when conversion failed, and a book whose KEPUB is being made waits
+// (architecture.md "KEPUB and Kobo sync", kobo.go rules).
+func TestLibrarySyncLifecycle(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Kindred", Author: "Ann Writer", Series: "Standalones", SeriesIndex: 2})
+	b := e.addBook(bookSpec{Title: "Broken Book", Kepub: "failed"})
+	c := e.addBook(bookSpec{Title: "Slow Book", Kepub: "pending"})
+	dev := e.device("Libra")
+	base := e.base(dev)
+
+	entries, tok, more := e.sync(dev, "")
+	expect(t, "first sync", entries, "new Kindred", "new Broken Book")
+	if more || !strings.HasPrefix(tok, "BS1.") {
+		t.Fatalf("more=%v token=%q", more, tok)
+	}
+	for _, u := range []string{a.UUID, b.UUID} {
+		ne := entry(entries, "NewEntitlement", u)
+		if get(ne, "BookMetadata", "EntitlementId") != u || get(ne, "BookEntitlement", "IsRemoved") != false ||
+			get(ne, "ReadingState", "EntitlementId") != u || get(ne, "ReadingState", "StatusInfo", "Status") != "ReadyToRead" {
+			t.Fatalf("new entitlement %s: %v", u, ne)
+		}
+	}
+	urls, _ := get(entry(entries, "NewEntitlement", a.UUID), "BookMetadata", "DownloadUrls").([]any)
+	if len(urls) != 1 || get(urls[0], "Format") != "KEPUB" || get(urls[0], "Url") != base+"/download/"+a.UUID+"/kepub" ||
+		get(urls[0], "Size") != float64(len(a.KEPUB)) {
+		t.Fatalf("KEPUB download: %v", urls)
+	}
+	urls, _ = get(entry(entries, "NewEntitlement", b.UUID), "BookMetadata", "DownloadUrls").([]any)
+	var formats []string
+	for _, u := range urls {
+		formats = append(formats, fmt.Sprint(get(u, "Format")))
+		if get(u, "Url") != base+"/download/"+b.UUID+"/epub" || get(u, "Size") != float64(len(b.EPUB)) {
+			t.Fatalf("EPUB download: %v", u)
+		}
+	}
+	if !slices.Equal(formats, []string{"EPUB3", "EPUB"}) {
+		t.Fatalf("EPUB formats: %v", formats)
+	}
+
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "second sync", entries)
+
+	// The pending KEPUB is made: the book goes now.
+	e.makeKepub(c)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "KEPUB ready", entries, "new Slow Book")
+
+	// Changed in the library: sent as changed, without reading state.
+	e.exec("UPDATE books SET title = 'Kindred (Revised)', updated_at = ? WHERE id = ?", time.Now().UTC(), a.ID)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "changed title", entries, "changed Kindred (Revised)")
+	if ce := entry(entries, "ChangedEntitlement", a.UUID); ce["ReadingState"] != nil {
+		t.Fatalf("changed book carries reading state: %v", ce)
+	}
+
+	// The failed book gets its KEPUB after all: the Kobo gets the KEPUB.
+	e.makeKepub(b)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "failed book converted", entries, "changed Broken Book")
+	urls, _ = get(entry(entries, "ChangedEntitlement", b.UUID), "BookMetadata", "DownloadUrls").([]any)
+	if len(urls) != 1 || get(urls[0], "Format") != "KEPUB" {
+		t.Fatalf("after conversion: %v", urls)
+	}
+
+	// Deleted from the library: removed from the Kobo, once.
+	e.exec("DELETE FROM books WHERE id = ?", b.ID)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "deleted book", entries, "removed "+b.UUID)
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "after removal", entries)
+
+	if d := e.reload(dev); d.BookCount != 2 || d.LastSyncAt == nil {
+		t.Fatalf("device after syncs: %+v", d)
+	}
+	e.mu.Lock()
+	changed := e.changed
+	e.mu.Unlock()
+	if changed == 0 {
+		t.Fatal("UIs were never told that the device changed")
+	}
+}
+
+// One sync per device at a time: rounds that arrive together never send a
+// book twice (kobo.go Service.syncMu: "one sync per device at a time").
+func TestConcurrentSyncsOfOneDevice(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	const books = 20
+	for i := 0; i < books; i++ {
+		e.addBook(bookSpec{Title: fmt.Sprintf("Book %02d", i)})
+	}
+	dev := e.device("Libra")
+	results := make([][]map[string]any, 4)
+	errs := make([]error, len(results))
+	var wg sync.WaitGroup
+	for i := range results {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := http.Get(e.base(dev) + "/v1/library/sync")
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			defer res.Body.Close()
+			errs[i] = json.NewDecoder(res.Body).Decode(&results[i])
+		}()
+	}
+	wg.Wait()
+	sent := map[string]int{}
+	for i, entries := range results {
+		if errs[i] != nil {
+			t.Fatal(errs[i])
+		}
+		for _, en := range entries {
+			if ne, ok := en["NewEntitlement"].(map[string]any); ok {
+				sent[fmt.Sprint(get(ne, "BookEntitlement", "Id"))]++
+			}
+		}
+	}
+	if len(sent) != books {
+		t.Fatalf("%d of %d books sent", len(sent), books)
+	}
+	for u, n := range sent {
+		if n != 1 {
+			t.Errorf("%s sent %d times", u, n)
+		}
+	}
+}
+
+// Each Kobo has its own sync state: what one was sent or removed does not
+// change what another gets (kobo.go: "Each Kobo has its own token and sync state").
+func TestDevicesHaveOwnSyncState(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	x := e.addBook(bookSpec{Title: "Shared"})
+	d1, d2 := e.device("One"), e.device("Two")
+
+	entries, tok1, _ := e.sync(d1, "")
+	expect(t, "device 1 first", entries, "new Shared")
+	entries, tok1, _ = e.sync(d1, tok1)
+	expect(t, "device 1 second", entries)
+	entries, tok2, _ := e.sync(d2, "")
+	expect(t, "device 2 first", entries, "new Shared")
+
+	if res, _ := e.do("DELETE", e.base(d1)+"/v1/library/"+x.UUID, ""); res.StatusCode != 204 {
+		t.Fatalf("remove on device 1: %d", res.StatusCode)
+	}
+	e.exec("UPDATE books SET title = 'Shared (2nd ed.)', updated_at = ? WHERE id = ?", time.Now().UTC(), x.ID)
+	entries, _, _ = e.sync(d1, tok1)
+	expect(t, "device 1 after removing it", entries)
+	entries, _, _ = e.sync(d2, tok2)
+	expect(t, "device 2 still has it", entries, "changed Shared (2nd ed.)")
+	if a, b := e.reload(d1).BookCount, e.reload(d2).BookCount; a != 0 || b != 1 {
+		t.Fatalf("book counts %d %d", a, b)
+	}
+}
+
+// A large library goes in rounds: the answer says "continue" until every
+// book was sent, each book once, and a collection only names books the Kobo
+// already has (kobosim.md: paged sync, "collections that name unknown books").
+func TestSyncInRounds(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	const n = syncBatch + 5
+	var books []seeded
+	for i := 0; i < n; i++ {
+		books = append(books, e.addBook(bookSpec{Title: fmt.Sprintf("Book %03d", i)}))
+	}
+	if _, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Ends", BookIDs: []int64{books[0].ID, books[n-1].ID}}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+
+	seen := map[string]int{}
+	tagSeen := false
+	rounds, tok := 0, ""
+	for more := true; more; rounds++ {
+		if rounds == 5 {
+			t.Fatal("sync never ends")
+		}
+		var entries []map[string]any
+		entries, tok, more = e.sync(dev, tok)
+		if more && len(entries) == 0 {
+			t.Fatal("continue with an empty round")
+		}
+		for _, en := range entries {
+			if ne, ok := en["NewEntitlement"].(map[string]any); ok {
+				seen[fmt.Sprint(get(ne, "BookEntitlement", "Id"))]++
+			}
+		}
+		for _, en := range entries {
+			if nt, ok := en["NewTag"].(map[string]any); ok {
+				tagSeen = true
+				for _, u := range tagItems(nt) {
+					if seen[u] == 0 {
+						t.Errorf("collection names a book not sent yet: %s", u)
+					}
+				}
+			}
+		}
+	}
+	if rounds < 2 {
+		t.Fatalf("%d books in %d round(s)", n, rounds)
+	}
+	if len(seen) != n || !tagSeen {
+		t.Fatalf("%d of %d books sent, tag %v", len(seen), n, tagSeen)
+	}
+	for u, c := range seen {
+		if c != 1 {
+			t.Errorf("%s sent %d times", u, c)
+		}
+	}
+	entries, _, more := e.sync(dev, tok)
+	expect(t, "after the rounds", entries)
+	if more {
+		t.Fatal("continue after everything was sent")
+	}
+}
+
+// Every shelf, manual and smart (with its current matches), goes to the
+// Kobo as a collection; changes go once, a deleted shelf is deleted
+// (architecture.md Shelves: "every shelf, smart ones included ... goes to every Kobo as a collection, one way").
+func TestCollections(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha", Status: "read"})
+	b := e.addBook(bookSpec{Title: "Beta", Status: "reading", Progress: 0.5})
+	c := e.addBook(bookSpec{Title: "Gamma"})
+	now := time.Now().UTC()
+	fav, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Favourites", BookIDs: []int64{c.ID, a.ID}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Done", Filter: &store.ShelfFilter{Status: "read"}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+
+	entries, tok, _ := e.sync(dev, "")
+	expect(t, "first sync", entries, "new Alpha", "new Beta", "new Gamma", "newtag Favourites", "newtag Done")
+	ft := entry(entries, "NewTag", "Favourites")
+	if get(ft, "Tag", "Id") != tagID(fav) || get(ft, "Tag", "Type") != "UserTag" || !slices.Equal(tagItems(ft), []string{c.UUID, a.UUID}) {
+		t.Fatalf("manual shelf collection: %v", ft)
+	}
+	if items, _ := get(ft, "Tag", "Items").([]any); len(items) == 0 || get(items[0], "Type") != "ProductRevisionTag" {
+		t.Fatalf("collection items: %v", items)
+	}
+	dt := entry(entries, "NewTag", "Done")
+	if get(dt, "Tag", "Id") != tagID(done) || !slices.Equal(tagItems(dt), []string{a.UUID}) {
+		t.Fatalf("smart shelf collection: %v", dt)
+	}
+
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "nothing changed", entries)
+
+	// A renamed shelf, and a book that now matches the smart shelf.
+	name := "Best of all"
+	if err := e.st.UpdateShelf(e.ctx, fav, store.ShelfPatch{Name: &name}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	e.setReading(b.ID, store.ReadingUpdate{Status: ptrTo("read")})
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "changed shelves", entries, "changedtag Best of all", "changedtag Done", "finished "+b.UUID)
+	items := tagItems(entry(entries, "ChangedTag", "Done"))
+	slices.Sort(items)
+	want := []string{a.UUID, b.UUID}
+	slices.Sort(want)
+	if !slices.Equal(items, want) {
+		t.Fatalf("smart shelf now %v, want %v", items, want)
+	}
+	if get(entry(entries, "ChangedTag", "Best of all"), "Tag", "Id") != tagID(fav) {
+		t.Fatalf("renamed collection has another id: %v", entries)
+	}
+
+	// A deleted shelf is deleted on the Kobo, once.
+	if err := e.st.DeleteShelf(e.ctx, fav); err != nil {
+		t.Fatal(err)
+	}
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "deleted shelf", entries, "deletedtag "+tagID(fav))
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "after deleting", entries)
+}
+
+// Collections are one way: what the Kobo does to the server's collections
+// never changes a shelf; collections made on the Kobo belong to the store
+// (kobo.go: "Shelves go to the Kobo as collections, one way").
+func TestCollectionsOneWay(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	b := e.addBook(bookSpec{Title: "Beta"})
+	fav, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Favourites", BookIDs: []int64{a.ID}}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	base, id := e.base(dev), tagID(fav)
+
+	for _, r := range []struct{ method, path, body string }{
+		{"PUT", "/v1/library/tags/" + id, `{"Name":"Renamed on the Kobo"}`},
+		{"POST", "/v1/library/tags/" + id + "/items", `{"Items":[{"RevisionId":"` + b.UUID + `","Type":"ProductRevisionTag"}]}`},
+		{"POST", "/v1/library/tags/" + id + "/items/delete", `{"Items":[{"RevisionId":"` + a.UUID + `","Type":"ProductRevisionTag"}]}`},
+		{"DELETE", "/v1/library/tags/" + id, ""},
+	} {
+		if res, body := e.do(r.method, base+r.path, r.body); res.StatusCode != 200 {
+			t.Errorf("%s %s: %d %s", r.method, r.path, res.StatusCode, body)
+		}
+	}
+	sh, err := e.st.GetShelf(e.ctx, fav)
+	if err != nil || sh.Name != "Favourites" {
+		t.Fatalf("shelf changed by the Kobo: %+v %v", sh, err)
+	}
+	if ids, _ := e.st.ShelfBookIDs(e.ctx, fav); !slices.Equal(ids, []int64{a.ID}) {
+		t.Fatalf("shelf books changed by the Kobo: %v", ids)
+	}
+
+	// A collection made on the Kobo (proxy off): accepted with an id, no shelf.
+	res, body := e.do("POST", base+"/v1/library/tags", `{"Name":"Made on the Kobo","Items":[]}`)
+	if res.StatusCode != 201 || !strings.HasPrefix(string(body), `"`) || len(strings.Trim(strings.TrimSpace(string(body)), `"`)) == 0 {
+		t.Fatalf("new Kobo collection: %d %s", res.StatusCode, body)
+	}
+	if shelves, _ := e.st.ListShelves(e.ctx); len(shelves) != 1 {
+		t.Fatalf("Kobo collection became a shelf: %+v", shelves)
+	}
+	if n := len(e.kstore.calls()); n != 0 {
+		t.Fatalf("proxy off, yet the store was asked %d times", n)
+	}
+
+	// Proxy on: other collections go to the store, ours never do.
+	e.settings(true, true)
+	e.do("PUT", base+"/v1/library/tags/store-collection", `{"Name":"x"}`)
+	e.do("DELETE", base+"/v1/library/tags/"+id, "")
+	if e.kstore.count("PUT", "/v1/library/tags/store-collection") != 1 || e.kstore.count("DELETE", "/v1/library/tags/"+id) != 0 {
+		t.Fatalf("store calls: %+v", e.kstore.calls())
+	}
+}
+
+// A Kobo limited to shelves gets only their books and collections; given
+// every book again it gets the rest, and limited again it loses them
+// (kobo.go: "Every book goes to every Kobo, unless a device is limited to shelves").
+func TestDeviceLimitedToShelves(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	b := e.addBook(bookSpec{Title: "Beta"})
+	c := e.addBook(bookSpec{Title: "Gamma"})
+	now := time.Now().UTC()
+	s1, _ := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "One", BookIDs: []int64{a.ID}}, now)
+	s2, _ := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Two", BookIDs: []int64{b.ID}}, now)
+	dev := e.device("Libra")
+	limit := func(ids ...int64) {
+		t.Helper()
+		if _, err := e.svc.UpdateDevice(e.ctx, dev.ID, DeviceUpdate{OnlyShelves: &ids}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	limit(s1)
+	entries, tok, _ := e.sync(dev, "")
+	expect(t, "limited", entries, "new Alpha", "newtag One")
+
+	if _, err := e.svc.UpdateDevice(e.ctx, dev.ID, DeviceUpdate{ClearShelves: true}); err != nil {
+		t.Fatal(err)
+	}
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "every book", entries, "new Beta", "new Gamma", "newtag Two")
+
+	limit(s1)
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "limited again", entries, "removed "+b.UUID, "removed "+c.UUID, "deletedtag "+tagID(s2))
+}
+
+// Removing a book on the Kobo never deletes it from the library and it is
+// not sent again; a reset sends every book again (kobo.go rules, ResetDevice doc).
+func TestRemovedOnKobo(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha", Author: "Ann Writer"})
+	e.addBook(bookSpec{Title: "Beta"})
+	dev := e.device("Libra")
+	_, tok, _ := e.sync(dev, "")
+
+	if res, body := e.do("DELETE", e.base(dev)+"/v1/library/"+a.UUID, ""); res.StatusCode != 204 {
+		t.Fatalf("remove: %d %s", res.StatusCode, body)
+	}
+	if n := e.id("SELECT COUNT(*) FROM books WHERE id = ?", a.ID); n != 1 {
+		t.Fatal("removing on the Kobo deleted the book from the library")
+	}
+	e.exec("UPDATE books SET title = 'Alpha Revised', updated_at = ? WHERE id = ?", time.Now().UTC(), a.ID)
+	entries, tok, _ := e.sync(dev, tok)
+	expect(t, "removed on the Kobo", entries)
+	if d := e.reload(dev); d.BookCount != 1 {
+		t.Fatalf("book count %d", d.BookCount)
+	}
+	sent, err := e.svc.RecentlySent(e.ctx, 10)
+	if err != nil || len(sent) != 2 {
+		t.Fatalf("recently sent: %+v %v", sent, err)
+	}
+	for _, s := range sent {
+		if s.DeviceID != dev.ID || s.DeviceName != "Libra" || s.BookID == 0 || s.RemovedOnKobo != (s.BookID == a.ID) {
+			t.Errorf("recently sent: %+v", s)
+		}
+		if s.BookID == a.ID && (s.Authors != "Ann Writer" || s.Title != "Alpha Revised") {
+			t.Errorf("recently sent book: %+v", s)
+		}
+	}
+	if sent, _ := e.svc.RecentlySent(e.ctx, 1); len(sent) != 1 {
+		t.Fatalf("limit: %d", len(sent))
+	}
+
+	// Removing a book that is not the server's (a store book), proxy off.
+	if res, body := e.do("DELETE", e.base(dev)+"/v1/library/"+uuid.NewString(), ""); res.StatusCode != 200 {
+		t.Fatalf("remove store book: %d %s", res.StatusCode, body)
+	}
+
+	if _, err := e.svc.ResetDevice(e.ctx, dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "after reset", entries, "new Alpha Revised", "new Beta")
+
+	// A book deleted from the library shows in the activity without its id.
+	e.exec("DELETE FROM books WHERE id = ?", a.ID)
+	sent, _ = e.svc.RecentlySent(e.ctx, 10)
+	gone := 0
+	for _, s := range sent {
+		if s.BookID == 0 {
+			gone++
+		}
+	}
+	if gone != 1 {
+		t.Fatalf("deleted book in activity: %+v", sent)
+	}
+}
+
+// The server sends reading state with a book's first send (a new Kobo
+// starts where the last one was), afterwards only "Finished" for books read
+// elsewhere, once, and never progress (architecture.md "Reading state rules").
+func TestReadingStateToKobo(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	r := e.addBook(bookSpec{Title: "Reading One", Status: "reading", Progress: 0.25})
+	f := e.addBook(bookSpec{Title: "Finished One", Status: "read"})
+	w := e.addBook(bookSpec{Title: "Wanted One"})
+	dev := e.device("Libra")
+
+	entries, tok, _ := e.sync(dev, "")
+	rs := func(u string) any { return get(entry(entries, "NewEntitlement", u), "ReadingState") }
+	if get(rs(r.UUID), "StatusInfo", "Status") != "Reading" || get(rs(r.UUID), "CurrentBookmark", "ProgressPercent") != 25.0 {
+		t.Fatalf("reading book: %v", rs(r.UUID))
+	}
+	if n, _ := get(rs(r.UUID), "StatusInfo", "TimesStartedReading").(float64); n < 1 {
+		t.Fatalf("a book being read was never started: %v", rs(r.UUID))
+	}
+	if get(rs(f.UUID), "StatusInfo", "Status") != "Finished" || get(rs(f.UUID), "CurrentBookmark", "ProgressPercent") != 100.0 {
+		t.Fatalf("finished book: %v", rs(f.UUID))
+	}
+	if get(rs(w.UUID), "StatusInfo", "Status") != "ReadyToRead" || get(rs(w.UUID), "CurrentBookmark", "ProgressPercent") != nil {
+		t.Fatalf("unread book: %v", rs(w.UUID))
+	}
+
+	// Progress and other statuses changed in the library stay off the Kobo.
+	e.setReading(r.ID, store.ReadingUpdate{Progress: ptrTo(0.6)})
+	e.setReading(f.ID, store.ReadingUpdate{Status: ptrTo("want")})
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "progress in the library", entries)
+
+	// A book read elsewhere: "Finished", once.
+	e.setReading(w.ID, store.ReadingUpdate{Status: ptrTo("read")})
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "read elsewhere", entries, "finished "+w.UUID)
+	if get(entry(entries, "ChangedReadingState", w.UUID), "ReadingState", "CurrentBookmark", "ProgressPercent") != 100.0 {
+		t.Fatalf("finished state: %v", entries)
+	}
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "finished sent twice", entries)
+
+	// Finished on this Kobo itself: nothing to tell it.
+	putState(t, e, dev, r.UUID, `{"ReadingStates":[{"EntitlementId":"`+r.UUID+`","LastModified":"2026-12-15T10:00:00Z",
+		"StatusInfo":{"Status":"Finished","LastModified":"2026-12-15T10:00:00Z"}}]}`)
+	if st, _ := e.libraryReading(r.ID); st != "read" {
+		t.Fatalf("finished on the Kobo: library %q", st)
+	}
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "finished on this Kobo", entries)
+
+	// A second Kobo starts at the exact position the first one reported.
+	p := e.addBook(bookSpec{Title: "Position One"})
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "new book", entries, "new Position One")
+	putState(t, e, dev, p.UUID, `{"ReadingStates":[{"EntitlementId":"`+p.UUID+`","LastModified":"2026-12-15T11:00:00Z",
+		"StatusInfo":{"Status":"Reading","LastModified":"2026-12-15T11:00:00Z","TimesStartedReading":3},
+		"CurrentBookmark":{"ProgressPercent":40,"LastModified":"2026-12-15T11:00:00Z","Location":{"Value":"kobo.7.1","Type":"KoboSpan","Source":"ch2.xhtml"}}}]}`)
+	dev2 := e.device("Clara")
+	entries, _, _ = e.sync(dev2, "")
+	rs2 := get(entry(entries, "NewEntitlement", p.UUID), "ReadingState")
+	if get(rs2, "StatusInfo", "Status") != "Reading" || get(rs2, "CurrentBookmark", "Location", "Value") != "kobo.7.1" ||
+		get(rs2, "CurrentBookmark", "ProgressPercent") != 40.0 || get(rs2, "StatusInfo", "TimesStartedReading") != 3.0 {
+		t.Fatalf("second Kobo's start: %v", rs2)
+	}
+}
+
+// putState sends a Kobo's reading state for a book and checks it was taken.
+func putState(t *testing.T, e *env, dev Device, bookUUID, body string) map[string]any {
+	t.Helper()
+	res, data := e.do("PUT", e.base(dev)+"/v1/library/"+bookUUID+"/state", body, "Content-Type", "application/json")
+	if res.StatusCode != 200 {
+		t.Fatalf("put state: %d %s", res.StatusCode, data)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil || out["RequestResult"] != "Success" {
+		t.Fatalf("put state answer: %v %s", err, data)
+	}
+	return out
+}

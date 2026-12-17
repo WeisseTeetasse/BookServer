@@ -215,7 +215,7 @@ func Importable(name string) bool {
 
 func cleanUploadName(name string) string {
 	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
-	if name == "." || name == "/" || name == "" {
+	if name == "." || name == ".." || name == "/" || name == "" {
 		return "unnamed"
 	}
 	return name

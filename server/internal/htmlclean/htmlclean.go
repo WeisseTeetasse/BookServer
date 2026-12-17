@@ -31,7 +31,9 @@ var dropContent = map[atom.Atom]bool{
 	atom.Iframe: true, atom.Object: true, atom.Noscript: true, atom.Template: true,
 }
 
-var tagLike = regexp.MustCompile(`<\s*/?\s*[a-zA-Z][a-zA-Z0-9]*[^>]*>`)
+// tagLike finds a real tag: no white space after "<", so text such as
+// "x < y … y > z" stays plain text.
+var tagLike = regexp.MustCompile(`</?[a-zA-Z][a-zA-Z0-9]*(\s[^>]*)?/?>`)
 
 // Clean returns sanitised HTML, or "" if nothing readable is left.
 func Clean(s string) string {

@@ -22,10 +22,14 @@ func setup(t *testing.T) (*Manager, *store.Store, func() []dbq.Job, context.Canc
 	var seen []dbq.Job
 	m := NewManager(s, 2, func(j dbq.Job) { mu.Lock(); seen = append(seen, j); mu.Unlock() })
 	m.Register("demo", Demo)
+	// stop cancels Run and waits until it has returned (workers stopped).
 	ctx, cancel := context.WithCancel(context.Background())
-	go m.Run(ctx)
-	t.Cleanup(cancel)
-	return m, s, func() []dbq.Job { mu.Lock(); defer mu.Unlock(); return append([]dbq.Job(nil), seen...) }, cancel
+	done := make(chan struct{})
+	go func() { m.Run(ctx); close(done) }()
+	var once sync.Once
+	stop := func() { once.Do(func() { cancel(); <-done }) }
+	t.Cleanup(stop)
+	return m, s, func() []dbq.Job { mu.Lock(); defer mu.Unlock(); return append([]dbq.Job(nil), seen...) }, stop
 }
 
 func waitStatus(t *testing.T, s *store.Store, id int64, want string) dbq.Job {
@@ -43,6 +47,7 @@ func waitStatus(t *testing.T, s *store.Store, id int64, want string) dbq.Job {
 	return j
 }
 
+// A demo job runs to done with progress 1 and a result, notifying queued, running and done.
 func TestRunToDone(t *testing.T) {
 	m, s, seen, _ := setup(t)
 	j, err := m.Enqueue(context.Background(), "demo", "", map[string]int{"steps": 5, "delayMs": 5})
@@ -58,6 +63,7 @@ func TestRunToDone(t *testing.T) {
 	}
 }
 
+// A failing job ends failed with its error; a running job can be cancelled; unknown kinds are refused.
 func TestFailAndCancel(t *testing.T) {
 	m, s, _, _ := setup(t)
 	ctx := context.Background()
@@ -77,12 +83,12 @@ func TestFailAndCancel(t *testing.T) {
 	}
 }
 
+// A job running at shutdown stays running and a new manager picks it up again.
 func TestShutdownRequeues(t *testing.T) {
 	m, s, _, stop := setup(t)
 	j, _ := m.Enqueue(context.Background(), "demo", "", map[string]int{"steps": 1000, "delayMs": 10})
 	waitStatus(t, s, j.ID, "running")
 	stop()
-	time.Sleep(100 * time.Millisecond)
 	if got, _ := s.RQ.GetJob(context.Background(), j.ID); got.Status != "running" {
 		t.Fatalf("after shutdown: %q", got.Status)
 	}

@@ -3,13 +3,14 @@ import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLA
 import { Link } from "react-router";
 import { absoluteUrl, type BookSummary } from "../api/client";
 import type { CoverRef, ReadingStatus } from "../api/library";
+import { STATUS_LABEL } from "../api/status";
 import { Icon, type IconName } from "./icons";
 
 export const STATUS: { key: ReadingStatus; label: string; icon: IconName }[] = [
-  { key: "want", label: "Want to read", icon: "bookmark" },
-  { key: "reading", label: "Reading", icon: "book" },
-  { key: "read", label: "Finished", icon: "check" },
-  { key: "dnf", label: "DNF", icon: "pause" },
+  { key: "want", label: STATUS_LABEL.want, icon: "bookmark" },
+  { key: "reading", label: STATUS_LABEL.reading, icon: "book" },
+  { key: "read", label: STATUS_LABEL.read, icon: "check" },
+  { key: "dnf", label: STATUS_LABEL.dnf, icon: "pause" },
 ];
 export const statusLabel = (s: ReadingStatus) => STATUS.find((x) => x.key === s)?.label ?? s;
 
@@ -88,7 +89,7 @@ export const BookTile = memo(function BookTile({ book, x }: { book: BookSummary;
         )}
         <Cover url={book.coverUrl} color={book.coverColor} title={book.title} />
         {book.status === "read" && (
-          <span className="flag ok" title="Finished">
+          <span className="flag ok" title={STATUS_LABEL.read}>
             <Icon name="check" size={12} stroke={3} />
           </span>
         )}

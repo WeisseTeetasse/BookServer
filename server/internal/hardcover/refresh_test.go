@@ -1,0 +1,239 @@
+package hardcover
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// The refresh schedule, decoding of shelf entries, and the reading journal
+// and goals copied on every refresh (docs/hardcover.md "How it works",
+// "Reading journal and goals").
+
+// Quick refresh every 30 min, full every 6 h, now when never run or overdue, none without a valid token.
+func TestNextRefresh(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	s := f.svc
+	within := func(name string, got time.Time, from, to time.Time) {
+		t.Helper()
+		if got.Before(from) || got.After(to) {
+			t.Errorf("%s: %v, want between %v and %v", name, got, from, to)
+		}
+	}
+
+	before := time.Now()
+	next, why := s.nextRefresh(ctx, false)
+	within("never refreshed", next, before, time.Now())
+	if why != "" {
+		t.Errorf("never refreshed: %q", why)
+	}
+
+	quick := time.Now().UTC().Add(-10 * time.Minute)
+	full := time.Now().UTC().Add(-time.Hour)
+	s.updateState(ctx, func(st *syncState) { st.LastRefreshAt, st.LastFullRefreshAt = &quick, &full })
+	if next, _ := s.nextRefresh(ctx, false); !next.Equal(quick.Add(30 * time.Minute)) {
+		t.Errorf("quick: %v, want %v", next, quick.Add(30*time.Minute))
+	}
+	if next, _ := s.nextRefresh(ctx, true); !next.Equal(full.Add(6 * time.Hour)) {
+		t.Errorf("full: %v, want %v", next, full.Add(6*time.Hour))
+	}
+	s.RefreshEvery = 15 * time.Minute
+	if next, _ := s.nextRefresh(ctx, false); !next.Equal(quick.Add(15 * time.Minute)) {
+		t.Errorf("custom interval: %v", next)
+	}
+	s.RefreshEvery = 0
+
+	overdue := time.Now().UTC().Add(-2 * time.Hour)
+	s.updateState(ctx, func(st *syncState) { st.LastRefreshAt = &overdue })
+	before = time.Now()
+	next, _ = s.nextRefresh(ctx, false)
+	within("overdue", next, before, time.Now())
+
+	s.updateState(ctx, func(st *syncState) { st.TokenRejected = true })
+	next, rejected := s.nextRefresh(ctx, true)
+	if !next.IsZero() || rejected == "" {
+		t.Errorf("rejected token: %v %q", next, rejected)
+	}
+	s.Client.SetToken("")
+	next, noToken := s.nextRefresh(ctx, false)
+	if !next.IsZero() || noToken == "" || noToken == rejected {
+		t.Errorf("no token: %v %q", next, noToken)
+	}
+}
+
+// Refresh jobs are split into the quick and the full task by their params.
+func TestRefreshVariant(t *testing.T) {
+	for in, want := range map[string]string{`{"full":true}`: "full", `{"full":false}`: "quick", `{}`: "quick", `garbage`: "quick"} {
+		if got := refreshVariant(json.RawMessage(in)); got != want {
+			t.Errorf("%s: %s, want %s", in, got, want)
+		}
+	}
+}
+
+func decodeUB(t *testing.T, raw string) (UserBook, bool) {
+	t.Helper()
+	var r rawUserBook
+	if err := json.Unmarshal([]byte(raw), &r); err != nil {
+		t.Fatal(err)
+	}
+	return r.userBook()
+}
+
+// Shelf entries decode with status ids, string numbers, open read first, percent progress and day dates.
+func TestUserBookDecoding(t *testing.T) {
+	ub, ok := decodeUB(t, `{"id":"5","book_id":42,"status_id":4,"rating":"4.5","updated_at":"2026-12-15T16:32:51.331274+00:00",
+		"edition":{"pages":300},
+		"user_book_reads":[
+			{"id":9,"started_at":"2025-01-01","finished_at":"2025-02-01","progress":100,"progress_pages":300},
+			{"id":8,"started_at":"2026-12-01","finished_at":null,"progress":40.5,"progress_pages":"81","edition":{"pages":200}}]}`)
+	if !ok || ub.ID != 5 || ub.BookID != 42 || ub.Status != "paused" || ub.Rating == nil || *ub.Rating != 4.5 {
+		t.Fatalf("entry: %v %+v", ok, ub)
+	}
+	if ub.ReadID != 8 || ub.FinishedAt != nil || ub.StartedAt == nil || !ub.StartedAt.Equal(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("open read: %+v", ub)
+	}
+	if ub.Progress == nil || *ub.Progress != 0.405 || ub.ProgressPages == nil || *ub.ProgressPages != 81 || ub.EditionPages == nil || *ub.EditionPages != 200 {
+		t.Errorf("progress of the open read: %v %v %v", ub.Progress, ub.ProgressPages, ub.EditionPages)
+	}
+	if ub.UpdatedAt == nil || ub.UpdatedAt.Format(time.RFC3339) != "2026-12-15T16:32:51Z" {
+		t.Errorf("updated at %v", ub.UpdatedAt)
+	}
+
+	ub, _ = decodeUB(t, `{"id":6,"book_id":43,"status_id":3,"rating":0,"user_book_reads":[{"id":1,"finished_at":"2026-12-14","progress":100}]}`)
+	if ub.Status != "read" || ub.Rating != nil || *ub.Progress != 1 || ub.FinishedAt.Format(time.DateOnly) != "2026-12-14" {
+		t.Errorf("read, no rating: %+v", ub)
+	}
+	if _, ok := decodeUB(t, `{"id":7,"book_id":44,"status_id":42}`); ok {
+		t.Error("unknown status kept")
+	}
+}
+
+// user_book_reads.progress is a percentage: 1 means 1 %, 0.5 means 0.5 %.
+func TestUserBookProgressIsPercent(t *testing.T) {
+	for raw, want := range map[string]float64{"0.5": 0.005, "1": 0.01, "1.5": 0.015, "100": 1} {
+		ub, _ := decodeUB(t, `{"id":1,"book_id":2,"status_id":2,"user_book_reads":[{"id":3,"progress":`+raw+`}]}`)
+		if ub.Progress == nil {
+			t.Errorf("progress %s: none, want %v", raw, want)
+		} else if *ub.Progress != want {
+			t.Errorf("progress %s: %v, want %v", raw, *ub.Progress, want)
+		}
+	}
+}
+
+// Journal pages come from page positions, completions count on the finish date; goals replaced; other account dropped.
+func TestJournalAndGoals(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	events := []string{
+		`{"id":11,"event":"progress_updated","book_id":700,"action_at":"2026-12-10T08:00:00+00:00","journal_date":"2026-12-10T00:00:00","metadata":{"progress_pages":120,"progress_pages_was":100,"pages_delta":40,"user_book_read_id":9}}`,
+		`{"id":12,"event":"progress_updated","book_id":700,"action_at":"2026-12-16T19:00:00+00:00","journal_date":"2026-12-16","metadata":{"source":"completion","progress_pages":200,"progress_pages_was":120,"pages_delta":160,"user_book_read_id":9}}`,
+		`{"id":13,"event":"user_book_read_finished","book_id":700,"action_at":"2026-12-16T19:00:00+00:00","journal_date":"2026-12-16","metadata":{"user_book_read_id":9,"finished_at":"2026-12-12"}}`,
+		`{"id":14,"event":"progress_updated","book_id":701,"journal_date":"2026-12-11","metadata":{"progress_pages":30}}`,
+	}
+	var mu sync.Mutex
+	var afters []int64
+	goal := 50
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			OperationName string         `json:"operationName"`
+			Variables     map[string]any `json:"variables"`
+		}
+		_ = json.Unmarshal(body, &req)
+		mu.Lock()
+		defer mu.Unlock()
+		switch req.OperationName {
+		case "BookServerGoals":
+			fmt.Fprintf(w, `{"data":{"me":[{"goals":[{"id":1,"metric":"book","goal":%d,"progress":12,"start_date":"2026-01-01","end_date":"2026-12-31","state":"active","archived":false,"description":"","completed_at":null}]}]}}`, goal)
+		case "BookServerJournal":
+			after := int64(req.Variables["after"].(float64))
+			afters = append(afters, after)
+			var out []string
+			for i, e := range events {
+				if int64(11+i) > after {
+					out = append(out, e)
+				}
+			}
+			fmt.Fprintf(w, `{"data":{"reading_journals":[%s]}}`, strings.Join(out, ","))
+		default:
+			http.Error(w, "unexpected "+req.OperationName, 400)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	f.svc.Client.Endpoint = srv.URL
+
+	logRows := func() string {
+		rows, err := f.st.R.Query(`SELECT hc_journal_id, day, hc_book_id, pages FROM reading_log WHERE source = 'hardcover' ORDER BY hc_journal_id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var id, book, pages int64
+			var day string
+			if err := rows.Scan(&id, &day, &book, &pages); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, fmt.Sprintf("%d %s %d %d", id, day, book, pages))
+		}
+		return strings.Join(out, "; ")
+	}
+	goals := func() string {
+		var n, g int
+		_ = f.st.R.QueryRow(`SELECT count(*), coalesce(max(goal), 0) FROM hc_goals`).Scan(&n, &g)
+		return fmt.Sprintf("%d goal(s), %d", n, g)
+	}
+
+	if err := f.svc.refreshJournalAndGoals(ctx, 42); err != nil {
+		t.Fatal(err)
+	}
+	want := "11 2026-12-10 700 20; 12 2026-12-12 700 80; 14 2026-12-11 701 30"
+	if got := logRows(); got != want {
+		t.Errorf("journal:\n got  %s\n want %s", got, want)
+	}
+	if got := goals(); got != "1 goal(s), 50" {
+		t.Errorf("goals: %s", got)
+	}
+
+	mu.Lock()
+	goal = 55
+	mu.Unlock()
+	if err := f.svc.refreshJournalAndGoals(ctx, 42); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if len(afters) != 2 || afters[0] != 0 || afters[1] != 14 {
+		t.Errorf("asked for events after %v, want [0 14]", afters)
+	}
+	mu.Unlock()
+	if got := logRows(); got != want {
+		t.Errorf("journal after the second refresh: %s", got)
+	}
+	if got := goals(); got != "1 goal(s), 55" {
+		t.Errorf("goals after the second refresh: %s", got)
+	}
+
+	// Another Hardcover account: its journal and goals are not ours.
+	f.linked(t, 1, 100, 200)
+	execSQL(t, f.st, `INSERT INTO reading_log (source, at, book_id, progress_was, progress) VALUES ('library', ?, 1, 0, 0.1)`, t0)
+	if err := f.svc.switchUser(ctx, User{ID: 42, Username: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.switchUser(ctx, User{ID: 43, Username: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	var hc, lib int
+	_ = f.st.R.QueryRow(`SELECT (SELECT count(*) FROM reading_log WHERE source = 'hardcover'), (SELECT count(*) FROM reading_log WHERE source = 'library')`).Scan(&hc, &lib)
+	if hc != 0 || lib != 1 || goals() != "0 goal(s), 0" {
+		t.Errorf("after switching accounts: %d Hardcover rows, %d library rows, %s", hc, lib, goals())
+	}
+}

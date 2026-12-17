@@ -373,6 +373,7 @@ func contentIDList(body []byte) []string {
 		ContentID string `json:"ContentId"`
 	}
 	_ = json.Unmarshal(body, &objs)
+	ids = nil // a failed decode above can leave empty strings behind
 	for _, o := range objs {
 		ids = append(ids, o.ContentID)
 	}

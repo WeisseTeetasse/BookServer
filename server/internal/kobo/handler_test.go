@@ -1,0 +1,448 @@
+package kobo
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+)
+
+// An unknown or deleted sync link is refused and never reaches the Kobo
+// store (architecture.md: one token per device; brief: unknown token refused).
+func TestUnknownTokenRefused(t *testing.T) {
+	e := newEnv(t)
+	dev := e.device("Libra")
+	for _, p := range []string{"nope/v1/initialization", "nope/v1/library/sync", "", "nope"} {
+		if res, _ := e.do("GET", e.srv.URL+Prefix+p, ""); res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%q: %d", p, res.StatusCode)
+		}
+	}
+	if err := e.svc.DeleteDevice(e.ctx, dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := e.do("GET", e.base(dev)+"/v1/library/sync", ""); res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("deleted device: %d", res.StatusCode)
+	}
+	if c := e.kstore.calls(); len(c) != 0 {
+		t.Fatalf("refused calls reached the store: %+v", c)
+	}
+}
+
+func initResources(t *testing.T, e *env, dev Device, hdr ...string) (*http.Response, map[string]any) {
+	t.Helper()
+	res, body := e.do("GET", e.base(dev)+"/v1/initialization", "", hdr...)
+	var doc struct{ Resources map[string]any }
+	if res.StatusCode != 200 || json.Unmarshal(body, &doc) != nil || doc.Resources == nil {
+		t.Fatalf("initialization: %d %s", res.StatusCode, body)
+	}
+	return res, doc.Resources
+}
+
+// Start-up: the store's addresses go through the sync link, library sync,
+// covers and (with highlights on) reading services are the server's; the
+// store's last answer is used when it is down, and without any store the
+// Kobo still gets a working answer (kobo.go package doc, architecture.md Highlights).
+func TestInitialization(t *testing.T) {
+	const rsURL = "https://reading.example"
+	storeInit := func(e *env) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"Resources":{"user_profile":%q,"library_sync":%q,"help":"https://help.example/kobo","reading_services_host":%q,"image_host":"https://images.example"}}`,
+				e.kstore.URL+"/v1/user/profile", e.kstore.URL+"/v1/library/sync", rsURL)
+		}
+	}
+	ours := func(t *testing.T, base string, res map[string]any) {
+		t.Helper()
+		for k, want := range map[string]string{
+			"library_sync":               base + "/v1/library/sync",
+			"image_host":                 base,
+			"image_url_template":         base + "/{ImageId}/{width}/{height}/false/image.jpg",
+			"image_url_quality_template": base + "/{ImageId}/{width}/{height}/{Quality}/{IsGreyscale}/image.jpg",
+		} {
+			if res[k] != want {
+				t.Errorf("%s = %v, want %s", k, res[k], want)
+			}
+		}
+	}
+
+	t.Run("store proxy on", func(t *testing.T) {
+		e := newEnv(t)
+		e.kstore.setHandler(storeInit(e))
+		dev := e.device("Libra")
+		base := e.base(dev)
+		res, rs := initResources(t, e, dev, "Authorization", "Bearer device")
+		ours(t, base, rs)
+		if rs["user_profile"] != base+"/v1/user/profile" || rs["help"] != "https://help.example/kobo" || rs["reading_services_host"] != base {
+			t.Fatalf("resources: %v", rs)
+		}
+		if res.Header.Get("x-kobo-apitoken") == "" {
+			t.Error("no x-kobo-apitoken")
+		}
+		// Kobo's own reading services are kept for cloud mode.
+		if got := e.svc.readingServicesURL(e.ctx); got != rsURL {
+			t.Fatalf("reading services = %q", got)
+		}
+	})
+
+	t.Run("highlights off", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(true, false)
+		e.kstore.setHandler(storeInit(e))
+		dev := e.device("Libra")
+		_, rs := initResources(t, e, dev)
+		ours(t, e.base(dev), rs)
+		if rs["reading_services_host"] != rsURL {
+			t.Fatalf("highlights off, reading services = %v", rs["reading_services_host"])
+		}
+	})
+
+	t.Run("store down: last answer", func(t *testing.T) {
+		e := newEnv(t)
+		e.kstore.setHandler(storeInit(e))
+		dev := e.device("Libra")
+		initResources(t, e, dev)
+		e.kstore.setHandler(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", http.StatusServiceUnavailable) })
+		_, rs := initResources(t, e, dev)
+		ours(t, e.base(dev), rs)
+		if rs["user_profile"] != e.base(dev)+"/v1/user/profile" || rs["help"] != "https://help.example/kobo" {
+			t.Fatalf("saved answer not used: %v", rs)
+		}
+		e.svc.StoreURL = deadURL(t)
+		if _, rs = initResources(t, e, dev); rs["help"] != "https://help.example/kobo" {
+			t.Fatalf("unreachable store, saved answer not used: %v", rs)
+		}
+	})
+
+	t.Run("no store at all, proxy off", func(t *testing.T) {
+		e := newEnv(t)
+		e.settings(false, true)
+		e.svc.StoreURL = deadURL(t)
+		dev := e.device("Libra")
+		_, rs := initResources(t, e, dev)
+		ours(t, e.base(dev), rs)
+		if rs["reading_services_host"] != e.base(dev) {
+			t.Fatalf("reading services: %v", rs)
+		}
+	})
+}
+
+// The store proxy: calls the server does not answer go to the Kobo store
+// with their headers (hop-by-hop ones dropped), the answer comes back, store
+// redirects stay with the server; with the proxy off they get an empty
+// success and the store hears nothing (kobo.go package doc).
+func TestStoreProxy(t *testing.T) {
+	e := newEnv(t)
+	dev := e.device("Libra")
+	base := e.base(dev)
+	e.kstore.setHandler(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/user/profile":
+			w.Header().Set("X-Store", "yes")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTeapot)
+			io.WriteString(w, `{"profile":"store"}`)
+		case "/v1/user/move":
+			http.Redirect(w, r, e.kstore.URL+"/v1/user/moved", http.StatusFound)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+
+	res, body := e.do("GET", base+"/v1/user/profile?lang=en", "", "Authorization", "Bearer device",
+		"X-Kobo-Custom", "1", "X-Forwarded-For", "192.0.2.7", "Proxy-Authorization", "secret")
+	if res.StatusCode != http.StatusTeapot || string(body) != `{"profile":"store"}` || res.Header.Get("X-Store") != "yes" {
+		t.Fatalf("relayed answer: %d %s %v", res.StatusCode, body, res.Header)
+	}
+	got := e.kstore.last()
+	if got.Method != "GET" || got.Path != "/v1/user/profile" || got.Query != "lang=en" ||
+		got.Header.Get("Authorization") != "Bearer device" || got.Header.Get("X-Kobo-Custom") != "1" {
+		t.Fatalf("store got %+v", got)
+	}
+	if got.Header.Get("X-Forwarded-For") != "" || got.Header.Get("Proxy-Authorization") != "" {
+		t.Fatalf("hop-by-hop headers passed on: %v", got.Header)
+	}
+
+	// A body goes on too.
+	e.do("POST", base+"/v1/analytics/event", `{"Events":[1]}`, "Content-Type", "application/json")
+	if got := e.kstore.last(); got.Method != "POST" || got.Body != `{"Events":[1]}` {
+		t.Fatalf("store got %+v", got)
+	}
+
+	res, _ = e.do("GET", base+"/v1/user/move", "")
+	if res.StatusCode != http.StatusFound || res.Header.Get("Location") != base+"/v1/user/moved" {
+		t.Fatalf("redirect: %d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+
+	e.svc.StoreURL = deadURL(t)
+	if res, _ = e.do("GET", base+"/v1/user/profile", ""); res.StatusCode != http.StatusBadGateway {
+		t.Fatalf("store unreachable: %d", res.StatusCode)
+	}
+	e.svc.StoreURL = e.kstore.URL
+
+	e.settings(false, true)
+	n := len(e.kstore.calls())
+	res, body = e.do("GET", base+"/v1/user/profile", "", "Authorization", "Bearer device")
+	if res.StatusCode != 200 || strings.TrimSpace(string(body)) != "{}" {
+		t.Fatalf("proxy off: %d %s", res.StatusCode, body)
+	}
+	// The book metadata of a book that is not the server's: also empty.
+	if res, body = e.do("GET", base+"/v1/library/"+uuid.NewString()+"/metadata", ""); res.StatusCode != 200 || strings.TrimSpace(string(body)) != "{}" {
+		t.Fatalf("proxy off, store book metadata: %d %s", res.StatusCode, body)
+	}
+	if len(e.kstore.calls()) != n {
+		t.Fatalf("proxy off, yet the store was asked: %+v", e.kstore.calls()[n:])
+	}
+}
+
+// Library sync with the store proxy: the store's entries come after the
+// server's, its "continue" and its own token are kept (the store never sees
+// the server's token), an expired store sign-in is passed to the Kobo with
+// nothing recorded as sent, and a store that is down still lets the
+// server's books through (kobo.go package doc, architecture.md "Kobo protocol").
+func TestSyncWithStore(t *testing.T) {
+	e := newEnv(t)
+	e.addBook(bookSpec{Title: "Alpha"})
+	dev := e.device("Libra")
+	e.kstore.setHandler(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/library/sync" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") == "Bearer expired" {
+			http.Error(w, "expired", http.StatusUnauthorized)
+			return
+		}
+		switch r.Header.Get("X-Kobo-SyncToken") {
+		case "":
+			w.Header().Set("X-Kobo-SyncToken", "store-1")
+			w.Header().Set("X-Kobo-Sync", "continue")
+			io.WriteString(w, `[{"NewEntitlement":{"BookEntitlement":{"Id":"store-book-1"}}}]`)
+		case "store-1":
+			w.Header().Set("X-Kobo-SyncToken", "store-2")
+			io.WriteString(w, `[{"NewEntitlement":{"BookEntitlement":{"Id":"store-book-2"}}}]`)
+		default:
+			w.Header().Set("X-Kobo-SyncToken", "store-2")
+			io.WriteString(w, `[]`)
+		}
+	})
+
+	res, _ := e.do("GET", e.base(dev)+"/v1/library/sync", "", "Authorization", "Bearer expired")
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expired sign-in: %d", res.StatusCode)
+	}
+	if d := e.reload(dev); d.BookCount != 0 {
+		t.Fatalf("books recorded as sent on a failed sync: %d", d.BookCount)
+	}
+
+	auth := []string{"Authorization", "Bearer fine"}
+	entries, tok, more := e.sync(dev, "", auth...)
+	expect(t, "round 1", entries, "new Alpha", "store store-book-1")
+	if get(entries[len(entries)-1], "NewEntitlement", "BookEntitlement", "Id") != "store-book-1" || !more {
+		t.Fatalf("store entries last and continue: more=%v %v", more, what(entries))
+	}
+	entries, tok, more = e.sync(dev, tok, auth...)
+	expect(t, "round 2", entries, "store store-book-2")
+	if more {
+		t.Fatal("continue after the store finished")
+	}
+	entries, _, _ = e.sync(dev, tok, auth...)
+	expect(t, "round 3", entries)
+
+	var tokens []string
+	for _, c := range e.kstore.calls() {
+		if c.Path == "/v1/library/sync" && c.Header.Get("Authorization") == "Bearer fine" {
+			tokens = append(tokens, c.Header.Get("X-Kobo-SyncToken"))
+		}
+	}
+	if strings.Join(tokens, ",") != ",store-1,store-2" {
+		t.Fatalf("tokens the store got: %q", tokens)
+	}
+
+	e.addBook(bookSpec{Title: "Beta"})
+	e.svc.StoreURL = deadURL(t)
+	entries, _, _ = e.sync(dev, tok, auth...)
+	expect(t, "store down", entries, "new Beta")
+}
+
+// Sign-in: passed to the store with the proxy on; answered by the server
+// itself when the store fails or the proxy is off (kobo.go package doc).
+func TestAuth(t *testing.T) {
+	e := newEnv(t)
+	dev := e.device("Libra")
+	url := e.base(dev) + "/v1/auth/device"
+	body := `{"UserKey":"user-1","DeviceId":"dev-1"}`
+	e.kstore.setHandler(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"AccessToken":"from-store","TokenType":"Bearer"}`)
+	})
+	res, data := e.do("POST", url, body)
+	if res.StatusCode != 200 || !strings.Contains(string(data), "from-store") || e.kstore.last().Body != body {
+		t.Fatalf("proxied sign-in: %d %s", res.StatusCode, data)
+	}
+
+	own := func(label string) string {
+		t.Helper()
+		res, data := e.do("POST", url, body)
+		var out map[string]any
+		if res.StatusCode != 200 || json.Unmarshal(data, &out) != nil || out["UserKey"] != "user-1" || out["TokenType"] != "Bearer" ||
+			out["AccessToken"] == "" || out["AccessToken"] == "from-store" || out["RefreshToken"] == "" {
+			t.Fatalf("%s: %d %s", label, res.StatusCode, data)
+		}
+		return fmt.Sprint(out["AccessToken"])
+	}
+	e.kstore.setHandler(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "down", 500) })
+	own("store failing")
+	e.settings(false, true)
+	n := len(e.kstore.calls())
+	if own("proxy off") == own("proxy off again") {
+		t.Fatal("two sign-ins got the same token")
+	}
+	if len(e.kstore.calls()) != n {
+		t.Fatal("proxy off, yet the store was asked")
+	}
+}
+
+// Downloads serve the book's own files; covers come as the thumbnail for
+// small sizes and the original otherwise; a book without a cover has none,
+// and covers of store books come from Kobo's image server when the proxy is
+// on (architecture.md data folder, kobo.go package doc).
+func TestDownloadsAndCovers(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha", Cover: true})
+	f := e.addBook(bookSpec{Title: "Failed", Kepub: "failed"})
+	dev := e.device("Libra")
+	base := e.base(dev)
+
+	for _, c := range []struct {
+		path string
+		want []byte
+	}{
+		{"/download/" + a.UUID + "/kepub", a.KEPUB},
+		{"/download/" + a.UUID + "/epub", a.EPUB},
+		{"/download/" + f.UUID + "/epub", f.EPUB},
+		{"/" + a.UUID + "/355/530/false/image.jpg", a.ThumbJPG},
+		{"/" + a.UUID + "/355/530/85/false/image.jpg", a.ThumbJPG},
+		{"/" + a.UUID + "/1072/1448/false/image.jpg", a.FullJPEG},
+	} {
+		res, body := e.do("GET", base+c.path, "")
+		if res.StatusCode != 200 || !bytes.Equal(body, c.want) {
+			t.Errorf("%s: %d, %d bytes (want %d)", c.path, res.StatusCode, len(body), len(c.want))
+		}
+		ct := res.Header.Get("Content-Type")
+		if strings.Contains(c.path, "download") && ct != "application/epub+zip" || strings.HasSuffix(c.path, ".jpg") && ct != "image/jpeg" {
+			t.Errorf("%s: content type %q", c.path, ct)
+		}
+	}
+	unknown := uuid.NewString()
+	for _, p := range []string{
+		"/download/" + f.UUID + "/kepub", "/download/" + unknown + "/kepub",
+		"/" + f.UUID + "/355/530/false/image.jpg", "/" + unknown + "/355/530/false/image.jpg",
+	} {
+		if res, _ := e.do("GET", base+p, ""); res.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: %d", p, res.StatusCode)
+		}
+	}
+
+	// The metadata of one book.
+	res, body := e.do("GET", base+"/v1/library/"+a.UUID+"/metadata", "")
+	var md []map[string]any
+	if res.StatusCode != 200 || json.Unmarshal(body, &md) != nil || len(md) != 1 || md[0]["Title"] != "Alpha" || md[0]["EntitlementId"] != a.UUID {
+		t.Fatalf("metadata: %d %s", res.StatusCode, body)
+	}
+
+	e.settings(true, true)
+	res, _ = e.do("GET", base+"/"+unknown+"/355/530/false/image.jpg", "")
+	if res.StatusCode != http.StatusTemporaryRedirect || res.Header.Get("Location") != "https://cdn.kobo.com/book-images/"+unknown+"/355/530/false/image.jpg" {
+		t.Fatalf("store book cover: %d %q", res.StatusCode, res.Header.Get("Location"))
+	}
+	if res, _ = e.do("GET", base+"/"+f.UUID+"/355/530/false/image.jpg", ""); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("own book without cover, proxy on: %d", res.StatusCode)
+	}
+}
+
+// Reading state from the Kobo updates the library (Finished -> read,
+// Reading -> reading with its progress, unread -> want) and goes on
+// (ReadingChanged); an older report is ignored, a repeat changes nothing,
+// and the Kobo gets its exact position back (architecture.md "Reading state rules").
+func TestReadingStateFromKobo(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	other := e.addBook(bookSpec{Title: "Other"})
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	put := func(status string, pct float64, lm string) map[string]any {
+		t.Helper()
+		return putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+lm+`",
+			"StatusInfo":{"Status":"`+status+`","LastModified":"`+lm+`","TimesStartedReading":1},
+			"Statistics":{"SpentReadingMinutes":12,"RemainingTimeMinutes":200,"LastModified":"`+lm+`"},
+			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+lm+`",
+				"Location":{"Value":"kobo.3.`+fmt.Sprint(pct)+`","Type":"KoboSpan","Source":"ch2.xhtml"}}}]}`)
+	}
+	check := func(label, status string, progress float64, pushes int) {
+		t.Helper()
+		st, p := e.libraryReading(a.ID)
+		if st != status || (progress >= 0 && (!p.Valid || p.Float64 != progress)) {
+			t.Fatalf("%s: library %q %v, want %q %v", label, st, p, status, progress)
+		}
+		if calls := e.readingCalls(); len(calls) != pushes {
+			t.Fatalf("%s: ReadingChanged %v, want %d calls", label, calls, pushes)
+		}
+	}
+
+	out := put("Reading", 42, "2026-12-15T10:00:00Z")
+	results, _ := out["UpdateResults"].([]any)
+	if len(results) != 1 || get(results[0], "EntitlementId") != a.UUID || get(results[0], "StatusInfoResult", "Result") != "Success" {
+		t.Fatalf("update results: %v", out)
+	}
+	check("reading", "reading", 0.42, 1)
+	if calls := e.readingCalls(); len(calls[0]) != 1 || calls[0][0] != a.ID {
+		t.Fatalf("ReadingChanged ids: %v", calls)
+	}
+	if lib := e.libraryCalls(); len(lib) != 1 || lib[0] != fmt.Sprint("updated ", []int64{a.ID}) {
+		t.Fatalf("library events: %v", lib)
+	}
+
+	put("Reading", 60, "2026-12-15T11:00:00Z")
+	check("more progress", "reading", 0.6, 2)
+	put("Reading", 60, "2026-12-15T11:00:00Z")
+	check("same again", "reading", 0.6, 2)
+	put("ReadyToRead", 0, "2026-12-14T10:00:00Z")
+	check("older report", "reading", 0.6, 2)
+	put("Finished", 100, "2026-12-15T12:00:00Z")
+	check("finished", "read", -1, 3)
+	put("ReadyToRead", 0, "2026-12-15T13:00:00Z")
+	check("marked unread", "want", -1, 4)
+	put("Reading", 30, "2026-12-15T14:00:00Z")
+	check("reading again", "reading", 0.3, 5)
+
+	res, body := e.do("GET", e.base(dev)+"/v1/library/"+a.UUID+"/state", "")
+	var states []map[string]any
+	if res.StatusCode != 200 || json.Unmarshal(body, &states) != nil || len(states) != 1 {
+		t.Fatalf("get state: %d %s", res.StatusCode, body)
+	}
+	s := states[0]
+	if s["EntitlementId"] != a.UUID || get(s, "StatusInfo", "Status") != "Reading" || get(s, "CurrentBookmark", "ProgressPercent") != 30.0 ||
+		get(s, "CurrentBookmark", "Location", "Value") != "kobo.3.30" || get(s, "Statistics", "SpentReadingMinutes") != 12.0 {
+		t.Fatalf("state for the Kobo: %v", s)
+	}
+
+	// A report for another book in the body is not applied to this one.
+	out = putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+other.UUID+`","StatusInfo":{"Status":"Finished"}}]}`)
+	if results, _ := out["UpdateResults"].([]any); len(results) != 0 {
+		t.Fatalf("foreign entry applied: %v", out)
+	}
+	if st, _ := e.libraryReading(other.ID); st != "want" {
+		t.Fatalf("other book changed: %q", st)
+	}
+	if res, _ := e.do("PUT", e.base(dev)+"/v1/library/"+a.UUID+"/state", "not json"); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("bad body: %d", res.StatusCode)
+	}
+	if res, body := e.do("PUT", e.base(dev)+"/v1/library/"+uuid.NewString()+"/state", `{"ReadingStates":[]}`); res.StatusCode != 200 || strings.TrimSpace(string(body)) != "{}" {
+		t.Fatalf("store book, proxy off: %d %s", res.StatusCode, body)
+	}
+}
