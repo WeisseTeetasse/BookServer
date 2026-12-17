@@ -488,7 +488,9 @@ func Decide(ranked []Candidate) Decision {
 	if top.Score < autoScore {
 		return DecideReview
 	}
-	if len(ranked) == 1 || top.Score-ranked[1].Score >= autoMargin {
+	// The epsilon keeps a lead of exactly autoMargin (0.85 over 0.77) from
+	// coming out as 0.0799… in floating point.
+	if len(ranked) == 1 || top.Score-ranked[1].Score >= autoMargin-1e-9 {
 		return DecideAuto
 	}
 	// The ISBN printed in the book points at the top pick and not at the
