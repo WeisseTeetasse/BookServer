@@ -379,7 +379,7 @@ func (f *syncFixture) book(t *testing.T, id, hcID int64) {
 func (f *syncFixture) drain(t *testing.T) {
 	t.Helper()
 	st, _ := f.svc.SyncSettings(context.Background())
-	f.svc.drain(context.Background(), st, time.Now().Add(time.Hour), nil)
+	f.svc.drain(context.Background(), st, now().Add(time.Hour), nil) // UTC, as the sync loop passes it
 }
 
 func (f *syncFixture) local(t *testing.T, id int64) (status string, progress sql.NullFloat64, rating sql.NullFloat64, fin sql.NullTime) {
