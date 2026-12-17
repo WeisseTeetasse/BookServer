@@ -82,6 +82,7 @@ type syncRow struct {
 	RemoteAt  time.Time
 
 	Base      map[string]*string // nil: never agreed
+	RemovedAt time.Time          // when it was taken off Hardcover (base status "")
 	ChangedAt map[string]time.Time
 	Conflicts map[string]bool
 }
@@ -164,7 +165,7 @@ SELECT b.id, b.title, b.hardcover_id,
        rs.status, rs.progress, rs.rating, rs.started_at, rs.finished_at,
        ub.user_book_id, ub.status, ub.rating, ub.progress, ub.started_at, ub.finished_at,
        ub.read_id, ub.edition_pages, ub.remote_updated_at, hb.pages,
-       sb.hc_book_id, sb.status, sb.progress, sb.rating, sb.started_on, sb.finished_on
+       sb.hc_book_id, sb.status, sb.progress, sb.rating, sb.started_on, sb.finished_on, sb.removed_at
 FROM books b
 LEFT JOIN reading_states rs ON rs.book_id = b.id
 LEFT JOIN hc_user_books ub ON ub.hc_book_id = b.hardcover_id
@@ -186,11 +187,12 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 		rStart, rFinish, rAt            sql.NullTime
 		bHC                             sql.NullInt64
 		bStatus, bProg, bRating, bS, bF sql.NullString
+		bRemoved                        sql.NullTime
 	)
 	err := s.Store.R.QueryRowContext(ctx, qSyncRow, bookID).Scan(&r.BookID, &r.Title, &hcID,
 		&lStatus, &lProg, &lRating, &lStart, &lFinish,
 		&ubID, &rStatus, &rRating, &rProg, &rStart, &rFinish, &readID, &edPages, &rAt, &bp,
-		&bHC, &bStatus, &bProg, &bRating, &bS, &bF)
+		&bHC, &bStatus, &bProg, &bRating, &bS, &bF, &bRemoved)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hcID.Valid) {
 		return r, false, nil
 	}
@@ -240,6 +242,9 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 			if v.Valid {
 				r.Base[f] = &v.String
 			}
+		}
+		if bRemoved.Valid {
+			r.RemovedAt = bRemoved.Time
 		}
 	}
 
@@ -297,9 +302,14 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 	p := syncPlan{Agreed: map[string]string{}}
 	// Off the Hardcover shelves after being compared there: taken off now
 	// (the status pull of "" below records that) or earlier (agreed on "").
-	// The library keeps all its values and nothing is pushed, whatever its
-	// status, so the book is not added again.
+	// The library keeps all its values and nothing is pushed, so the book
+	// is not added again, unless its status changed here after it was
+	// taken off: the newer change wins and the book goes back to Hardcover
+	// as on its first comparison (owner, 2026-12-17).
 	offHardcover := r.Remote["status"] == "" && r.Base["status"] != nil
+	if offHardcover && *r.Base["status"] == "" && r.ChangedAt["status"].After(r.RemovedAt) {
+		r.Base, offHardcover = map[string]*string{}, false
+	}
 	add := func(field, dir, outcome, msg string) {
 		c := SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: field,
 			Direction: dir, Outcome: outcome, Message: msg}
@@ -783,13 +793,22 @@ func (s *Service) saveBase(ctx context.Context, r syncRow, agreed map[string]str
 			col[f] = sql.NullString{String: *b, Valid: true}
 		}
 	}
+	// removed_at: when the agreement became "not on Hardcover"; kept while
+	// it stays so, cleared once the book is on Hardcover again.
+	var removedAt sql.NullTime
+	if st := col["status"]; st.Valid && st.String == "" {
+		removedAt = sql.NullTime{Time: now(), Valid: true}
+		if b := r.Base["status"]; b != nil && *b == "" && !r.RemovedAt.IsZero() {
+			removedAt.Time = r.RemovedAt
+		}
+	}
 	_, err := s.Store.W.ExecContext(ctx, `INSERT INTO hc_sync_base
-			(book_id, hc_book_id, status, progress, rating, started_on, finished_on, synced_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			(book_id, hc_book_id, status, progress, rating, started_on, finished_on, synced_at, removed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (book_id) DO UPDATE SET hc_book_id = excluded.hc_book_id, status = excluded.status,
 			progress = excluded.progress, rating = excluded.rating, started_on = excluded.started_on,
-			finished_on = excluded.finished_on, synced_at = excluded.synced_at`,
-		r.BookID, r.HCBookID, col["status"], col["progress"], col["rating"], col["started"], col["finished"], now())
+			finished_on = excluded.finished_on, synced_at = excluded.synced_at, removed_at = excluded.removed_at`,
+		r.BookID, r.HCBookID, col["status"], col["progress"], col["rating"], col["started"], col["finished"], now(), removedAt)
 	return err
 }
 

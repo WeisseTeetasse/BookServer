@@ -468,6 +468,7 @@ func TestSyncAskLeavesBothSidesUntilResolved(t *testing.T) {
 
 // A book taken off the Hardcover shelves is not added again, whatever its status here,
 // and the library keeps its values (code comment in apply: "the library keeps its status").
+// A newer status change here puts it back (newest change wins, owner 2026-12-17).
 func TestSyncRemovedOnHardcoverStaysRemoved(t *testing.T) {
 	f := newSyncFixture(t)
 	f.linked(t, 1, 100, 200) // reading on both sides
@@ -502,6 +503,22 @@ func TestSyncRemovedOnHardcoverStaysRemoved(t *testing.T) {
 	}
 	if !r.started.Valid || !r.started.Time.Equal(*noon(1)) {
 		t.Errorf("library start of book 1: %+v, want %v (kept)", r.started, *noon(1))
+	}
+
+	// Book 1 is then finished here: the newer change puts it back on Hardcover, as read.
+	f.setLocal(t, 1, libState{status: "read", progress: ptr(1.0), started: noon(1), finished: noon(5)}, now().Add(time.Minute))
+	for round := 1; round <= 2; round++ {
+		f.syncNow(t, 1)
+		f.syncNow(t, 2)
+		if ub := f.remote(100); ub == nil || ub.Status != 3 {
+			t.Fatalf("round %d: book 1 on Hardcover after finishing it here: %+v, want status 3 (read)", round, ub)
+		}
+		if ub := f.remote(200); ub != nil {
+			t.Fatalf("round %d: book 2 added again without a change here: %+v", round, ub)
+		}
+	}
+	if r := f.lib(t, 1); r.status != "read" {
+		t.Errorf("library status of book 1: %s, want read", r.status)
 	}
 }
 

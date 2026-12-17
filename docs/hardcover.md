@@ -139,6 +139,14 @@ percent (one percent tolerance, Hardcover keeps pages), dates as
 YYYY-MM-DD. "Unread" and "want to read" are one status. Hardcover "paused"
 counts as reading, "ignored" as not on a shelf.
 
+**Taken off Hardcover.** A compared book that is no longer on any
+Hardcover shelf was taken off there: the agreed status becomes "none"
+(`hc_sync_base.status = ''`, `removed_at` set) and the library keeps all
+its values. It is not added again, unless its status changes in the
+library after `removed_at`: the newer change wins and it goes back as on
+its first comparison (owner, 2026-12-17). Other changes (progress, rating)
+leave it off.
+
 **Noticing changes.** Triggers on `reading_states` record when each field
 changed (`reading_changes`, for "newest wins") and queue the book in
 `hc_sync_queue`, so every writer (API, Kobo sync, ...) is covered without

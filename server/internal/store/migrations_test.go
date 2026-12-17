@@ -354,3 +354,41 @@ func TestMigrationKoboAllBooks(t *testing.T) {
 		t.Fatalf("devices with every book: %d %v, want 2", n, err)
 	}
 }
+
+// Books already taken off Hardcover before 20261217184500 count as removed
+// at their last comparison; others have no removal time.
+func TestMigrationHCSyncRemovedAt(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	if err := goose.UpToContext(ctx, db, "migrations", 20261217184400, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES
+		(1, 'u1', 'A', 'A', '2026-12-01 10:00:00', '2026-12-01 10:00:00'), (2, 'u2', 'B', 'B', '2026-12-01 10:00:00', '2026-12-01 10:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO hc_sync_base (book_id, hc_book_id, status, synced_at) VALUES
+		(1, 100, '', '2026-12-10 09:00:00'), (2, 200, 'reading', '2026-12-11 09:00:00')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := goose.UpContext(ctx, db, "migrations", goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]string{}
+	rows, err := db.Query(`SELECT book_id, COALESCE(CAST(removed_at AS TEXT), 'NULL') FROM hc_sync_base`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var v string
+		if err := rows.Scan(&id, &v); err != nil {
+			t.Fatal(err)
+		}
+		got[id] = v
+	}
+	if got[1] != "2026-12-10 09:00:00" || got[2] != "NULL" {
+		t.Fatalf("removed_at: %v", got)
+	}
+}

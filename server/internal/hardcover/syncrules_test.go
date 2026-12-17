@@ -201,6 +201,29 @@ func TestPlanAddingAndRemoval(t *testing.T) {
 	})
 }
 
+// A book taken off Hardcover goes back when its status changes here after
+// the removal (newest change wins, owner 2026-12-17), with its values as on
+// a first comparison; other changes, or older ones, leave it off.
+func TestPlanReAddAfterRemoval(t *testing.T) {
+	removed := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	off := func(statusAt, progressAt time.Time) syncRow {
+		r := row(kv{"status": "read", "progress": "100", "started": "2026-12-01", "finished": "2026-12-12"}, nil,
+			kv{"status": "", "progress": "40", "started": "2026-12-01", "finished": ""})
+		r.RemovedAt = removed
+		r.ChangedAt["status"], r.ChangedAt["progress"] = statusAt, progressAt
+		return r
+	}
+	runPlanCases(t, []planCase{
+		{"status changed here after the removal: added back with its values",
+			off(removed.Add(time.Hour), removed.Add(time.Hour)), nil,
+			"status toHardcover ->read planned; progress toHardcover ->100 planned; started toHardcover ->2026-12-01 planned; finished toHardcover ->2026-12-12 planned"},
+		{"status changed before the removal: stays off", off(removed.Add(-time.Hour), removed.Add(-time.Hour)), nil, ""},
+		{"only progress changed since: stays off", off(removed.Add(-time.Hour), removed.Add(time.Hour)), nil, ""},
+		{"added back, but adding is off: listed as skipped", off(removed.Add(time.Hour), removed), func(s *SyncSettings) { s.AddToHardcover = false },
+			"status toHardcover ->read skipped; progress toHardcover ->100 skipped; started toHardcover ->2026-12-01 skipped; finished toHardcover ->2026-12-12 skipped"},
+	})
+}
+
 // Hardcover status ids 1-6 in library terms: paused counts as reading, ignored as not on a shelf.
 func TestHardcoverStatusMapping(t *testing.T) {
 	for in, want := range map[string]string{"paused": "reading", "ignored": "", "want": "want", "reading": "reading", "read": "read", "dnf": "dnf"} {
