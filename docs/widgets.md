@@ -99,7 +99,7 @@ Chosen by the owner on 2026-12-16. `type` is stored in layouts: never rename.
 | `rediscover` | Rediscover | `GET /home/rediscover?count&offset` | one, three or five books |
 | `onthisday` | This day last year | `GET /home/on-this-day?yearsAgo` | 1, 2, 3, 5 or 10 years back |
 | `year` | Year in covers | `GET /home/finished?year` | this year or last year |
-| `highlights` | Highlights | `GET /highlights/widget?mode=` (server picks; key under `["highlights"]`, refreshed by `highlights` and `library` events) | mode: quote of the day (default; same all day, starred 4x as likely, "Another" = random pick until reload), latest highlights, from what you're reading, highlight stats; 3 or 5 quotes in lists |
+| `highlights` | Highlights | `GET /highlights/widget?mode=` (server picks; key under `["highlights"]`, refreshed by `highlights` and `library` events) | mode: quote of the day (default; same all day, starred 4x as likely, "Another" = random pick until reload), latest highlights, from what you're reading, highlight stats; max quotes for the two lists (was a 3 or 5 count, moved over by `upgrade`) |
 | `library` | Library | `GET /books` (the `/library` cover grid) | sort and status, set from its own bar |
 | `shelf`, `activity`, `glance` | Shelf, Activity, At a glance | from Phase 1 | in the tray, not on the default board |
 

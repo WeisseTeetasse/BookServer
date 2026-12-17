@@ -122,7 +122,8 @@ export function normalize(list: unknown): LayoutItem[] {
     if (seenIds.has(id)) id = newId();
     seenIds.add(id);
     seenTypes.add(d.type);
-    out.push(makeItem(d.type, { id, w: Number(x.w) || undefined, h: Number(x.h) || undefined, opts: x.opts }));
+    const opts = d.upgrade && x.opts ? d.upgrade(x.opts) : x.opts;
+    out.push(makeItem(d.type, { id, w: Number(x.w) || undefined, h: Number(x.h) || undefined, opts }));
   }
   return out;
 }

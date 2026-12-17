@@ -59,6 +59,8 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
    */
   place?: "bottom";
   defaults?: O;
+  /** Moves options saved by an older version of the widget to the current ones (runs when a layout loads). */
+  upgrade?: (opts: WidgetOpts) => WidgetOpts;
   /** Simple settings, rendered by the board. */
   choices?: WidgetChoice[];
   /** Custom settings UI (e.g. a picker that loads its choices from the API). */
