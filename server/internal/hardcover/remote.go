@@ -708,10 +708,7 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 		ub.ReadID = int64(rd.ID)
 		ub.StartedAt, ub.FinishedAt = rd.StartedAt.ptr(), rd.FinishedAt.ptr()
 		if p := rd.Progress.ptr(); p != nil {
-			v := *p
-			if v > 1 { // Hardcover reports percent
-				v /= 100
-			}
+			v := *p / 100 // Hardcover reports percent (0..100)
 			v = min(max(v, 0), 1)
 			ub.Progress = &v
 		}
