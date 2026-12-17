@@ -293,6 +293,11 @@ func (p syncPlan) has(dir, outcome string) bool {
 // plan decides, per field, what should happen. It changes nothing.
 func plan(r syncRow, st SyncSettings) syncPlan {
 	p := syncPlan{Agreed: map[string]string{}}
+	// Off the Hardcover shelves after being compared there: taken off now
+	// (the status pull of "" below records that) or earlier (agreed on "").
+	// The library keeps all its values and nothing is pushed, whatever its
+	// status, so the book is not added again.
+	offHardcover := r.Remote["status"] == "" && r.Base["status"] != nil
 	add := func(field, dir, outcome, msg string) {
 		c := SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: field,
 			Direction: dir, Outcome: outcome, Message: msg}
@@ -305,7 +310,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 	}
 	for _, f := range syncFields {
 		dir := st.direction(f)
-		if dir == DirOff {
+		if dir == DirOff || (offHardcover && f != "status") {
 			continue
 		}
 		l, rv := r.Local[f], r.Remote[f]
@@ -325,7 +330,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 				lc = false
 			}
 		}
-		if f == "status" && l == "want" && rv == "" && r.Base[f] != nil && *r.Base[f] == "" {
+		if f == "status" && offHardcover && *r.Base[f] == "" {
 			// Taken off the Hardcover shelves on purpose: do not add it again.
 			p.Agreed[f] = ""
 			continue
