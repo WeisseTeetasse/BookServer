@@ -22,7 +22,8 @@ export function duration(fromIso?: string, toIso?: string): string | undefined {
   if (!fromIso || !toIso) return undefined;
   const s = (new Date(toIso).getTime() - new Date(fromIso).getTime()) / 1000;
   if (s < 10) return `${s.toFixed(1)} s`;
-  if (s < 60) return `${Math.round(s)} s`;
-  const m = Math.floor(s / 60);
-  return `${m} min ${Math.round(s - m * 60)} s`;
+  const r = Math.round(s); // round once, so 119.6 s is "2 min 0 s", never "1 min 60 s"
+  if (r < 60) return `${r} s`;
+  const m = Math.floor(r / 60);
+  return `${m} min ${r - m * 60} s`;
 }
