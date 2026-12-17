@@ -122,6 +122,6 @@ export default defineWidget({
   name: "Uploads",
   desc: "Add books and follow uploads, imports and Kobo conversions",
   icon: "upload",
-  size: { w: 4, h: 3, minW: 3, minH: 2 },
+  size: { w: 4, h: 4 },
   Component: Uploads,
 });

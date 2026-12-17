@@ -1,10 +1,11 @@
 import { useBooks } from "../../api/hooks";
 import { defineWidget, maxOpt, type WidgetProps } from "../types";
-import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 
 function RecentlyAdded({ opts }: WidgetProps) {
   const max = maxOpt(opts);
-  const { data, isPending } = useBooks({ sort: "added", order: "desc", limit: max || 30 });
+  const q = useBooks({ sort: "added", order: "desc", limit: max || 30 });
+  const { data, isPending } = q;
   return (
     <>
       <WidgetHeader icon="sparkle" title="Recently added">
@@ -12,6 +13,8 @@ function RecentlyAdded({ opts }: WidgetProps) {
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : data && data.items.length > 0 ? (
         <CoverStrip books={data.items} max={max} />
       ) : (

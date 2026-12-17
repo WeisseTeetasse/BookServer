@@ -230,6 +230,10 @@ Rules:
 - Fill the space you get. `.w-body` is a CSS size container, so use
   `@container (max-height: …)` / `(max-width: …)` to adapt; `size` in props
   gives the cell count when layout logic needs it (e.g. how many items fit).
+- Loading, empty and failed are three different things: `WidgetLoading`
+  while the first fetch runs, `WidgetError` (with its Try again button) when
+  `failed(query)` says the server answered with an error and nothing is
+  cached, and `WidgetEmpty` only when the answer really is empty.
 - Don't handle clicks while `arranging` is true (the board already blocks
   pointer events on widget bodies then); take links out of the tab order.
 - Styles go in a CSS file in the widget's folder, with class names of the

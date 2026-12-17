@@ -362,39 +362,21 @@ func TestCollectionsOneWay(t *testing.T) {
 	}
 }
 
-// A Kobo limited to shelves gets only their books and collections; given
-// every book again it gets the rest, and limited again it loses them
-// (kobo.go: "Every book goes to every Kobo, unless a device is limited to shelves").
-func TestDeviceLimitedToShelves(t *testing.T) {
+// Every Kobo gets every book and every shelf as a collection; there is no
+// per-device choice (owner's rule, 2026-12-17; kobo.go rules).
+func TestEveryKoboGetsEveryBook(t *testing.T) {
 	e := newEnv(t)
 	e.settings(false, true)
 	a := e.addBook(bookSpec{Title: "Alpha"})
 	b := e.addBook(bookSpec{Title: "Beta"})
-	c := e.addBook(bookSpec{Title: "Gamma"})
+	e.addBook(bookSpec{Title: "Gamma"})
 	now := time.Now().UTC()
-	s1, _ := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "One", BookIDs: []int64{a.ID}}, now)
-	s2, _ := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Two", BookIDs: []int64{b.ID}}, now)
-	dev := e.device("Libra")
-	limit := func(ids ...int64) {
-		t.Helper()
-		if _, err := e.svc.UpdateDevice(e.ctx, dev.ID, DeviceUpdate{OnlyShelves: &ids}); err != nil {
-			t.Fatal(err)
-		}
+	e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "One", BookIDs: []int64{a.ID}}, now)
+	e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Two", BookIDs: []int64{b.ID}}, now)
+	for _, name := range []string{"Libra", "Clara"} {
+		entries, _, _ := e.sync(e.device(name), "")
+		expect(t, name, entries, "new Alpha", "new Beta", "new Gamma", "newtag One", "newtag Two")
 	}
-
-	limit(s1)
-	entries, tok, _ := e.sync(dev, "")
-	expect(t, "limited", entries, "new Alpha", "newtag One")
-
-	if _, err := e.svc.UpdateDevice(e.ctx, dev.ID, DeviceUpdate{ClearShelves: true}); err != nil {
-		t.Fatal(err)
-	}
-	entries, tok, _ = e.sync(dev, tok)
-	expect(t, "every book", entries, "new Beta", "new Gamma", "newtag Two")
-
-	limit(s1)
-	entries, _, _ = e.sync(dev, tok)
-	expect(t, "limited again", entries, "removed "+b.UUID, "removed "+c.UUID, "deletedtag "+tagID(s2))
 }
 
 // Removing a book on the Kobo never deletes it from the library and it is

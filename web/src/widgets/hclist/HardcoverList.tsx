@@ -2,7 +2,7 @@ import { Link } from "react-router";
 import { useHomeList, useHomeListSources, type HomeListBook } from "../../api/home";
 import { Icon } from "../../components/Icon";
 import { defineWidget, maxOpt, type WidgetProps } from "../types";
-import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { BookCover, bookHref, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import "./hclist.css";
 
 // The books of one Hardcover list, or of the Want to read status, in list
@@ -62,6 +62,7 @@ function HardcoverList({ opts, arranging }: WidgetProps<Opts>) {
 
   let body;
   if (list.isPending) body = <WidgetLoading />;
+  else if (failed(list)) body = <WidgetError onRetry={list.refetch} />;
   else if (data === null)
     body = (
       <WidgetEmpty icon="list" title="This list is gone">

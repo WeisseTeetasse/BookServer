@@ -1,6 +1,6 @@
 import { useHardcoverGoals, type HardcoverGoal } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
-import { WidgetEmpty, WidgetHeader, WidgetLoading } from "../shared";
+import { WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
 import { shortDay } from "../shared-time";
 import "./goals.css";
 
@@ -70,7 +70,8 @@ function GoalView({ g }: { g: HardcoverGoal }) {
 }
 
 function Goals(_: WidgetProps) {
-  const { data, isPending, isError } = useHardcoverGoals();
+  const q = useHardcoverGoals();
+  const { data, isPending } = q;
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   const current = (data ?? []).filter((g) => !g.archived && g.startDate <= today && g.endDate >= today);
@@ -79,8 +80,8 @@ function Goals(_: WidgetProps) {
       <WidgetHeader icon="target" title="Reading goal" />
       {isPending ? (
         <WidgetLoading />
-      ) : isError ? (
-        <WidgetEmpty title="Goals are not available">Connect Hardcover in Settings.</WidgetEmpty>
+      ) : failed(q) ? (
+        <WidgetError onRetry={q.refetch} />
       ) : current.length === 0 ? (
         <WidgetEmpty icon="target" title="No goal right now">
           Set a reading goal on Hardcover and it shows up here after the next sync.
@@ -101,6 +102,6 @@ export default defineWidget({
   name: "Reading goal",
   desc: "Your Hardcover reading goal and whether you are on pace",
   icon: "target",
-  size: { w: 4, h: 3, minW: 3, minH: 2 },
+  size: { w: 4, h: 4 },
   Component: Goals,
 });

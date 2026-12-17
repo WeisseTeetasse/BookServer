@@ -18,10 +18,6 @@ func (s *Server) koboDevice(d kobo.Device) KoboDevice {
 		Id: d.ID, Name: d.Name, ApiEndpoints: s.Kobo.Endpoints(d.Token), BookCount: d.BookCount,
 		CreatedAt: d.CreatedAt, LastSyncAt: d.LastSyncAt, UserAgent: strPtr(d.UserAgent),
 	}
-	if d.OnlyShelves != nil {
-		shelves := d.OnlyShelves
-		out.OnlyShelves = &shelves
-	}
 	return out
 }
 
@@ -103,8 +99,6 @@ func (s *Server) UpdateKoboDevice(ctx context.Context, req UpdateKoboDeviceReque
 	var u kobo.DeviceUpdate
 	if b := req.Body; b != nil {
 		u.Name = b.Name
-		u.OnlyShelves = b.OnlyShelves
-		u.ClearShelves = b.AllBooks != nil && *b.AllBooks
 	}
 	d, err := s.Kobo.UpdateDevice(ctx, req.DeviceId, u)
 	if errors.Is(err, kobo.ErrNotFound) {

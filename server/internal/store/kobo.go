@@ -166,27 +166,6 @@ func (s *Store) BookIDs(ctx context.Context) ([]int64, error) {
 	return s.ids(ctx, "SELECT id FROM books ORDER BY id")
 }
 
-// BookIDsOnShelves returns the books on any of the given shelves (manual
-// shelves' books and smart shelves' matches), by id.
-func (s *Store) BookIDsOnShelves(ctx context.Context, shelfIDs []int64) ([]int64, error) {
-	seen := map[int64]bool{}
-	out := []int64{}
-	for _, sid := range shelfIDs {
-		ids, err := s.ShelfBookIDs(ctx, sid)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			if !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-	}
-	slices.Sort(out)
-	return out, nil
-}
-
 func (s *Store) ids(ctx context.Context, q string, args ...any) ([]int64, error) {
 	rows, err := s.R.QueryContext(ctx, q, args...)
 	if err != nil {

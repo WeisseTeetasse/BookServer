@@ -12,7 +12,7 @@
 // is an independent implementation, no code is copied.
 //
 // Rules (decided by the user, 2026-12-15):
-//   - Every book goes to every Kobo, unless a device is limited to shelves.
+//   - Every book goes to every Kobo, and every shelf as a collection.
 //   - Books are sent as KEPUB (internal/kepub makes them right after import);
 //     a book whose conversion failed is sent as EPUB.
 //   - Reading progress comes only from the Kobo. The server sends a Kobo a
@@ -30,7 +30,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"sync"
@@ -148,35 +147,27 @@ func (s *Service) putSetting(ctx context.Context, key, value string) error {
 // ---- devices ----
 
 type Device struct {
-	ID          int64      `json:"id"`
-	Token       string     `json:"token"`
-	Name        string     `json:"name"`
-	OnlyShelves []int64    `json:"onlyShelves"` // nil = every book
-	UserAgent   string     `json:"userAgent"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	LastSyncAt  *time.Time `json:"lastSyncAt"`
-	BookCount   int        `json:"bookCount"` // books on the device (sent, not removed)
+	ID         int64      `json:"id"`
+	Token      string     `json:"token"`
+	Name       string     `json:"name"`
+	UserAgent  string     `json:"userAgent"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	LastSyncAt *time.Time `json:"lastSyncAt"`
+	BookCount  int        `json:"bookCount"` // books on the device (sent, not removed)
 	// KoboDeviceID is the Kobo's own id (x-kobo-deviceid header).
 	KoboDeviceID string `json:"-"`
 }
 
 var ErrNotFound = errors.New("not found")
 
-const deviceCols = `d.id, d.token, d.name, d.only_shelves, COALESCE(d.user_agent, ''), d.created_at, d.last_sync_at,
+const deviceCols = `d.id, d.token, d.name, COALESCE(d.user_agent, ''), d.created_at, d.last_sync_at,
 	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0), COALESCE(d.kobo_device_id, '')`
 
 func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	var d Device
-	var shelves sql.NullString
 	var last sql.NullTime
-	if err := sc.Scan(&d.ID, &d.Token, &d.Name, &shelves, &d.UserAgent, &d.CreatedAt, &last, &d.BookCount, &d.KoboDeviceID); err != nil {
+	if err := sc.Scan(&d.ID, &d.Token, &d.Name, &d.UserAgent, &d.CreatedAt, &last, &d.BookCount, &d.KoboDeviceID); err != nil {
 		return d, err
-	}
-	if shelves.Valid {
-		_ = json.Unmarshal([]byte(shelves.String), &d.OnlyShelves)
-		if d.OnlyShelves == nil {
-			d.OnlyShelves = []int64{}
-		}
 	}
 	if last.Valid {
 		d.LastSyncAt = &last.Time
@@ -235,12 +226,10 @@ func (s *Service) CreateDevice(ctx context.Context, name string) (Device, error)
 	return s.Device(ctx, id)
 }
 
-// DeviceUpdate changes a device; nil fields stay. OnlyShelves limits the
-// device to those shelves; ClearShelves gives it every book again.
+// DeviceUpdate changes a device; nil fields stay. Every Kobo gets every
+// book, so the name is all there is to change.
 type DeviceUpdate struct {
-	Name         *string
-	OnlyShelves  *[]int64
-	ClearShelves bool
+	Name *string
 }
 
 func (s *Service) UpdateDevice(ctx context.Context, id int64, u DeviceUpdate) (Device, error) {
@@ -249,16 +238,6 @@ func (s *Service) UpdateDevice(ctx context.Context, id int64, u DeviceUpdate) (D
 	}
 	if u.Name != nil && *u.Name != "" {
 		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET name = ? WHERE id = ?", *u.Name, id); err != nil {
-			return Device{}, err
-		}
-	}
-	if u.ClearShelves {
-		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET only_shelves = NULL WHERE id = ?", id); err != nil {
-			return Device{}, err
-		}
-	} else if u.OnlyShelves != nil {
-		data, _ := json.Marshal(*u.OnlyShelves)
-		if _, err := s.Store.W.ExecContext(ctx, "UPDATE kobo_devices SET only_shelves = ? WHERE id = ?", string(data), id); err != nil {
 			return Device{}, err
 		}
 	}

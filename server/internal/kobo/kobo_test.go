@@ -504,14 +504,14 @@ func TestSettingsDefaults(t *testing.T) {
 }
 
 // Each Kobo is a device with its own secret sync link; devices can be
-// renamed, limited to shelves, reset and deleted (kobo.go devices, architecture.md).
+// renamed, reset and deleted (kobo.go devices, architecture.md).
 func TestDeviceManagement(t *testing.T) {
 	e := newEnv(t)
 	d1, err := e.svc.CreateDevice(e.ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d1.Name != "Kobo" || len(d1.Token) != 32 || d1.LastSyncAt != nil || d1.BookCount != 0 || d1.OnlyShelves != nil || d1.CreatedAt.IsZero() {
+	if d1.Name != "Kobo" || len(d1.Token) != 32 || d1.LastSyncAt != nil || d1.BookCount != 0 || d1.CreatedAt.IsZero() {
 		t.Fatalf("new device: %+v", d1)
 	}
 	if _, err := hex.DecodeString(d1.Token); err != nil {
@@ -529,15 +529,12 @@ func TestDeviceManagement(t *testing.T) {
 	}
 
 	name, empty := "Libra", ""
-	d, err := e.svc.UpdateDevice(e.ctx, d1.ID, DeviceUpdate{Name: &name, OnlyShelves: &[]int64{3, 5}})
-	if err != nil || d.Name != "Libra" || !slices.Equal(d.OnlyShelves, []int64{3, 5}) {
+	d, err := e.svc.UpdateDevice(e.ctx, d1.ID, DeviceUpdate{Name: &name})
+	if err != nil || d.Name != "Libra" {
 		t.Fatalf("update: %+v %v", d, err)
 	}
 	if d, _ = e.svc.UpdateDevice(e.ctx, d1.ID, DeviceUpdate{Name: &empty}); d.Name != "Libra" {
 		t.Fatalf("empty name applied: %+v", d)
-	}
-	if d, _ = e.svc.UpdateDevice(e.ctx, d1.ID, DeviceUpdate{ClearShelves: true}); d.OnlyShelves != nil {
-		t.Fatalf("clear shelves: %+v", d)
 	}
 	if _, err := e.svc.UpdateDevice(e.ctx, 999, DeviceUpdate{Name: &name}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("update unknown: %v", err)

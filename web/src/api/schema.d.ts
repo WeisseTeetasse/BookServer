@@ -307,7 +307,11 @@ export interface paths {
          *     The server never interprets it.
          */
         get: operations["getPref"];
-        /** Store a UI preference blob */
+        /**
+         * Store a UI preference blob
+         * @description `value` is any JSON but null. A body without `value` (or with null)
+         *     is refused with 400.
+         */
         put: operations["putPref"];
         post?: never;
         delete?: never;
@@ -1070,10 +1074,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename a Kobo or choose which books it gets
-         * @description `onlyShelves`: the Kobo gets only the books on these shelves (their
-         *     collections too); `allBooks: true` = every book again. Books that no
-         *     longer qualify are removed from the Kobo on its next sync.
+         * Rename a Kobo
+         * @description Every Kobo gets every book and every shelf as a collection.
          */
         patch: operations["updateKoboDevice"];
         trace?: never;
@@ -2217,8 +2219,6 @@ export interface components {
              *     can read the library.
              */
             apiEndpoints: string[];
-            /** @description Only books on these shelves; null = every book */
-            onlyShelves?: number[] | null;
             /** @description As the Kobo last identified itself */
             userAgent?: string;
             /** @description Library books on the Kobo */
@@ -2231,10 +2231,6 @@ export interface components {
         /** @description Only the fields sent change. */
         KoboDeviceUpdate: {
             name?: string;
-            /** @description true: the Kobo gets every book (clears onlyShelves) */
-            allBooks?: boolean;
-            /** @description The Kobo gets only the books on these shelves */
-            onlyShelves?: number[];
         };
         /** @description both | toHardcover | fromHardcover | off (no enum: shared values like off would rename other enums' generated constants) */
         HardcoverSyncDirection: string;

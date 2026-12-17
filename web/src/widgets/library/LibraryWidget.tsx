@@ -85,7 +85,7 @@ export default defineWidget<Opts>({
   name: "Library",
   desc: "Your whole library at the bottom of home, as you scroll",
   icon: "books",
-  size: { w: 12, h: 4, minW: 12, minH: 3 },
+  size: { w: 12, h: 4, minH: 3 },
   place: "bottom",
   defaults: { sort: "added", status: "" },
   Component: LibraryWidget,

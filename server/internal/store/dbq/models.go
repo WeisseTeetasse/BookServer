@@ -202,6 +202,7 @@ type HcSyncBase struct {
 	StartedOn  sql.NullString
 	FinishedOn sql.NullString
 	SyncedAt   time.Time
+	RemovedAt  sql.NullTime
 }
 
 type HcSyncConflict struct {
