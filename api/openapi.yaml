@@ -268,6 +268,49 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /books/{bookId}/stats:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [library]
+      operationId: getBookStats
+      summary: Reading figures of one book, for its page
+      description: |
+        Everything the book page shows about reading this book, worked out on
+        the server: pages read and left, pace, time spent and left, finish
+        forecast, and for a Read book the owner's Hardcover review. Fields are
+        absent when they do not apply to the book's status or cannot be known
+        (no page count, no Kobo data). Dates are the server's local days.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookStats" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /books/{bookId}/related:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [library]
+      operationId: getBookRelated
+      summary: The book's series and more by its author
+      description: |
+        The library's books of the same series in series order, with the one
+        to read next marked, and the first author's other books grouped by
+        series (this book's series left out; a book outside any series is a
+        group of its own).
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookRelated" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /books/{bookId}/cover:
     parameters:
       - $ref: "#/components/parameters/BookId"
@@ -2415,6 +2458,98 @@ components:
             startedAt: { type: string, format: date-time }
             finishedAt: { type: string, format: date-time }
             updatedAt: { type: string, format: date-time }
+
+    # ---- book page (feat/bookpage) ----
+    BookStats:
+      type: object
+      required: [status, highlights]
+      properties:
+        status: { $ref: "#/components/schemas/ReadingStatus" }
+        progress: { type: number, format: double, minimum: 0, maximum: 1, description: From the Kobo; 1 for a Read book }
+        pageCount: { type: integer, description: The book's page count (Hardcover's edition when the file has none) }
+        page: { type: integer, description: "Page reached (reading, dnf)" }
+        pagesLeft: { type: integer, description: Pages still to read (reading) }
+        startedAt: { type: string, format: date }
+        finishedAt: { type: string, format: date }
+        days:
+          type: integer
+          description: |
+            reading: day of the read, counting the start day as 1. read: days
+            from start to finish, both counted. dnf: days from start to the
+            last progress.
+        pagesPerDay: { type: number, format: double, description: "This read's pace (reading, read, dnf): pages / days" }
+        minutesSpent: { type: integer, description: Reading time the Kobo reported for this book }
+        minutesLeft:
+          type: integer
+          description: |
+            reading: the Kobo's estimate, else pages left at the usual minutes
+            per page. want: the whole book at the usual minutes per page.
+        daysAtPace: { type: integer, description: "want: days the book takes at the recent pace" }
+        finishForecast:
+          type: string
+          format: date
+          description: |
+            reading: when the book is done at this read's pace (the recent
+            pace while this read has none yet). want: when it would be done
+            if started today.
+        highlights: { type: integer, description: Highlights and notes (not bookmarks) }
+        hardcoverUrl: { type: string, description: "The book on hardcover.app, when linked" }
+        review: { $ref: "#/components/schemas/BookReview" }
+
+    BookReview:
+      description: The owner's own review on Hardcover (Read books only).
+      type: object
+      required: [text, spoilers]
+      properties:
+        text: { type: string, description: "Plain text; paragraphs separated by blank lines" }
+        reviewedAt: { type: string, format: date }
+        spoilers: { type: boolean }
+        url: { type: string, description: The book on hardcover.app }
+
+    BookRelated:
+      type: object
+      properties:
+        series: { $ref: "#/components/schemas/RelatedSeries" }
+        author: { $ref: "#/components/schemas/RelatedAuthor" }
+
+    RelatedSeries:
+      type: object
+      required: [id, name, books]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        books:
+          type: array
+          description: Every library book of the series, in series order (this book included)
+          items: { $ref: "#/components/schemas/BookSummary" }
+        upNextId:
+          type: integer
+          format: int64
+          description: The first unread book after the furthest one read or being read
+        position: { type: integer, description: "This book's place among `books`, from 1" }
+
+    RelatedAuthor:
+      type: object
+      required: [id, name, bookCount, groups]
+      properties:
+        id: { type: integer, format: int64 }
+        name: { type: string }
+        bookCount: { type: integer, description: "All of the author's books in the library, this one included" }
+        groups:
+          type: array
+          description: Series with the most books first, then single books, newest first; at most 8
+          items: { $ref: "#/components/schemas/RelatedGroup" }
+
+    RelatedGroup:
+      type: object
+      required: [name, books]
+      properties:
+        seriesId: { type: integer, format: int64, description: Absent for a book outside any series }
+        name: { type: string, description: "The series name, or the book's title" }
+        books:
+          type: array
+          description: In series order
+          items: { $ref: "#/components/schemas/BookSummary" }
 
     BookFile:
       type: object

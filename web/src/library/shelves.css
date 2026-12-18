@@ -134,9 +134,7 @@ a:hover > .spread .cv, .spread-lg:hover .cv { rotate: calc(var(--o) * 12deg); tr
 .selbar b { font: 600 16px var(--serif); white-space: nowrap; }
 .selbar small { font-size: 12.5px; color: var(--s-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---- book page ---- */
-.bk-shelves { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -12px 0 28px; }
-.bk-shelves .lbl { font-size: 13px; color: var(--s-ink2); margin-right: 4px; }
+/* ---- chips ---- */
 .chip {
   display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--s-line);
   background: var(--s-card); color: var(--s-ink); font: 600 13px var(--sans, inherit); text-decoration: none; cursor: pointer; white-space: nowrap;

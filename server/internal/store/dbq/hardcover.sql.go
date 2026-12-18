@@ -570,7 +570,7 @@ func (q *Queries) ListHCMatchesByState(ctx context.Context, arg ListHCMatchesByS
 }
 
 const listHCUserBooks = `-- name: ListHCUserBooks :many
-SELECT ub.hc_book_id, ub.user_book_id, ub.status, ub.rating, ub.progress, ub.progress_pages, ub.started_at, ub.finished_at, ub.date_added, ub.remote_updated_at, ub.fetched_at, ub.read_id, ub.edition_pages, b.title, b.authors, b.image_url, b.slug
+SELECT ub.hc_book_id, ub.user_book_id, ub.status, ub.rating, ub.progress, ub.progress_pages, ub.started_at, ub.finished_at, ub.date_added, ub.remote_updated_at, ub.fetched_at, ub.read_id, ub.edition_pages, ub.review, ub.reviewed_at, ub.review_spoilers, b.title, b.authors, b.image_url, b.slug
 FROM hc_user_books ub LEFT JOIN hc_books b ON b.id = ub.hc_book_id
 ORDER BY ub.remote_updated_at DESC, ub.hc_book_id
 `
@@ -589,6 +589,9 @@ type ListHCUserBooksRow struct {
 	FetchedAt       time.Time
 	ReadID          sql.NullInt64
 	EditionPages    sql.NullInt64
+	Review          sql.NullString
+	ReviewedAt      sql.NullTime
+	ReviewSpoilers  int64
 	Title           sql.NullString
 	Authors         sql.NullString
 	ImageUrl        sql.NullString
@@ -618,6 +621,9 @@ func (q *Queries) ListHCUserBooks(ctx context.Context) ([]ListHCUserBooksRow, er
 			&i.FetchedAt,
 			&i.ReadID,
 			&i.EditionPages,
+			&i.Review,
+			&i.ReviewedAt,
+			&i.ReviewSpoilers,
 			&i.Title,
 			&i.Authors,
 			&i.ImageUrl,
@@ -825,14 +831,15 @@ func (q *Queries) UpsertHCMatch(ctx context.Context, arg UpsertHCMatchParams) er
 const upsertHCUserBook = `-- name: UpsertHCUserBook :exec
 INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, progress, progress_pages,
                            started_at, finished_at, date_added, remote_updated_at, fetched_at,
-                           read_id, edition_pages)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           read_id, edition_pages, review, reviewed_at, review_spoilers)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (hc_book_id) DO UPDATE SET
   user_book_id = excluded.user_book_id, status = excluded.status, rating = excluded.rating,
   progress = excluded.progress, progress_pages = excluded.progress_pages,
   started_at = excluded.started_at, finished_at = excluded.finished_at,
   date_added = excluded.date_added, remote_updated_at = excluded.remote_updated_at,
-  fetched_at = excluded.fetched_at, read_id = excluded.read_id, edition_pages = excluded.edition_pages
+  fetched_at = excluded.fetched_at, read_id = excluded.read_id, edition_pages = excluded.edition_pages,
+  review = excluded.review, reviewed_at = excluded.reviewed_at, review_spoilers = excluded.review_spoilers
 `
 
 type UpsertHCUserBookParams struct {
@@ -849,6 +856,9 @@ type UpsertHCUserBookParams struct {
 	FetchedAt       time.Time
 	ReadID          sql.NullInt64
 	EditionPages    sql.NullInt64
+	Review          sql.NullString
+	ReviewedAt      sql.NullTime
+	ReviewSpoilers  int64
 }
 
 func (q *Queries) UpsertHCUserBook(ctx context.Context, arg UpsertHCUserBookParams) error {
@@ -866,6 +876,9 @@ func (q *Queries) UpsertHCUserBook(ctx context.Context, arg UpsertHCUserBookPara
 		arg.FetchedAt,
 		arg.ReadID,
 		arg.EditionPages,
+		arg.Review,
+		arg.ReviewedAt,
+		arg.ReviewSpoilers,
 	)
 	return err
 }

@@ -62,14 +62,3 @@
 .hl-group h2 a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .hl-group h2 small { font: 13px var(--sans, inherit); color: var(--l-ink3); }
 
-/* Book page */
-.bk-hl { margin: 30px 0 8px; }
-.bk-hl h4 { display: flex; align-items: baseline; gap: 10px; margin: 0 0 14px; font: 600 13px var(--sans, inherit); letter-spacing: .08em; text-transform: uppercase; color: var(--l-ink3); }
-.bk-hl h4 .lnk { margin-left: 6px; font-size: 13px; letter-spacing: 0; text-transform: none; }
-.bk-hl .hl-quote { font-size: 17.5px; }
-.bk-hl-more { margin-top: 12px; font-size: 14px; }
-.bk-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
-.bk-mark {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
-  background: var(--l-soft); color: var(--l-ink2); font-size: 13px; font-variant-numeric: tabular-nums;
-}

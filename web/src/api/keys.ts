@@ -7,6 +7,9 @@ export const keys = {
   books: ["books"] as const,
   booksList: (params: object) => ["books", "list", params] as const,
   book: (id: number) => ["books", "detail", id] as const,
+  // The book page's own data (feat/bookpage); under "books" so library events refresh it.
+  bookStats: (id: number) => ["books", "bookpage", "stats", id] as const,
+  bookRelated: (id: number) => ["books", "bookpage", "related", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,
   // Hardcover (feat/review): everything under ["hardcover"] refetches on `hardcover` events.

@@ -730,7 +730,10 @@ func userBookParams(u UserBook, t time.Time) dbq.UpsertHCUserBookParams {
 		Rating: nullFloat(u.Rating), Progress: nullFloat(u.Progress),
 		StartedAt: nullTime(u.StartedAt), FinishedAt: nullTime(u.FinishedAt),
 		DateAdded: nullTime(u.DateAdded), RemoteUpdatedAt: nullTime(u.UpdatedAt), FetchedAt: t,
-		ReadID: sql.NullInt64{Int64: u.ReadID, Valid: u.ReadID != 0},
+		ReadID:         sql.NullInt64{Int64: u.ReadID, Valid: u.ReadID != 0},
+		Review:         sql.NullString{String: u.Review, Valid: u.Review != ""},
+		ReviewedAt:     nullTime(u.ReviewedAt),
+		ReviewSpoilers: boolInt(u.ReviewSpoiler),
 	}
 	if u.ProgressPages != nil {
 		p.ProgressPages = sql.NullInt64{Int64: int64(*u.ProgressPages), Valid: true}

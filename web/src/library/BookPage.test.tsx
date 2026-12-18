@@ -1,27 +1,46 @@
-// The book page: four reading statuses changed in place (optimistic, rolled back on failure), rating with half stars, progress shown read-only (it comes from the Kobo).
+// The book page ("Quote" design): figures come from the server and are only
+// formatted here; status and rating change in place (optimistic, rolled back
+// on failure); progress is shown read-only (it comes from the Kobo); the
+// series row marks "This book"; the owner's Hardcover review shows only for a
+// Read book; highlights only when there are any.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { BookPage } from "./BookPage";
-import type { Book } from "../api/client";
+import { BookPage, tintOf } from "./BookPage";
+import type { Book, BookSummary } from "../api/client";
+import { fmtDay, fmtMinutes, fmtPace, type BookRelated, type BookStats } from "../api/bookpage";
 import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
-import { fullBook, page } from "../test/data";
+import { book, fullBook, page } from "../test/data";
 import { renderAt } from "../test/render";
 
-function setup(b: Partial<Book> | null, opts: { patch?: (r: Req) => Response | Promise<Response>; url?: string } = {}) {
+type Opts = {
+  stats?: Partial<BookStats>;
+  related?: BookRelated;
+  highlights?: object[];
+  patch?: (r: Req) => Response | Promise<Response>;
+  url?: string;
+};
+
+function setup(b: Partial<Book> | null, opts: Opts = {}) {
   const server = b && fullBook({ id: 7, title: "Quiet Harbour", authors: [{ id: 2, name: "Ada Example" }], ...b });
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/books/7":
         return server ? json(server) : apiError(404, "book not found");
+      case "GET /api/books/7/stats":
+        return server ? json({ status: server.status, highlights: 0, ...opts.stats }) : apiError(404, "book not found");
+      case "GET /api/books/7/related":
+        return server ? json(opts.related ?? {}) : apiError(404, "book not found");
       case "PATCH /api/books/7/reading":
         return opts.patch ? opts.patch(r) : json({ ...server, ...(r.body as object) });
       case "GET /api/books":
         return json(page([]));
       case "GET /api/books/7/shelves":
         return json({ items: [] });
+      case "GET /api/shelves":
+        return json({ items: [] });
       case "GET /api/highlights":
-        return json({ items: [], total: 0 });
+        return json({ items: opts.highlights ?? [], total: opts.highlights?.length ?? 0 });
       case "GET /api/books/7/text-search":
         return json({ query: r.query.get("q"), indexed: true, matches: 0, items: [] });
     }
@@ -32,24 +51,39 @@ function setup(b: Partial<Book> | null, opts: { patch?: (r: Req) => Response | P
   return { ...view, user };
 }
 
-const statusGroup = () => screen.getByRole("radiogroup", { name: "Reading status" });
+const thisYear = new Date().getFullYear();
+const day = (m: number, d: number) => `${thisYear}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+const banner = () => document.querySelector(".bp-ban") as HTMLElement;
+
+async function openStatusMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(within(banner()).getByRole("button", { expanded: false, name: /Want to read|Reading|Read|DNF/ }));
+  return screen.getByRole("radiogroup", { name: "Reading status" });
+}
+
+const saga = (statuses: Partial<Record<number, Partial<BookSummary>>>, upNextId?: number): BookRelated => ({
+  series: {
+    id: 3,
+    name: "Harbour Saga",
+    position: 2,
+    upNextId,
+    books: [6, 7, 8, 9].map((id, i) => book({ id, title: `Saga ${i + 1}`, series: { id: 3, name: "Harbour Saga", index: i + 1 }, status: "want", ...statuses[id] })),
+  },
+});
 
 describe("book page", () => {
-  it("shows the book with links to its author", async () => {
-    setup({ status: "want" });
+  it("shows the book, its series place and a link to its author", async () => {
+    setup({ status: "want", series: { id: 3, name: "Harbour Saga", index: 2 } }, { related: saga({}) });
     expect(await screen.findByRole("heading", { level: 1, name: "Quiet Harbour" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Ada Example" })).toHaveAttribute("href", "/authors/2");
+    expect(within(banner()).getByRole("link", { name: "Ada Example" })).toHaveAttribute("href", "/authors/2");
+    expect(within(banner()).getByRole("link", { name: "Harbour Saga" })).toHaveAttribute("href", "/series/3");
+    expect(await within(banner()).findByText(/Book 2 of 4/)).toBeInTheDocument();
   });
 
   it("offers exactly the four reading statuses, want to read first", async () => {
-    setup({ status: "want" });
+    const { user } = setup({ status: "want" });
     await screen.findByRole("heading", { level: 1 });
-    const radios = within(statusGroup()).getAllByRole("radio");
-    expect(radios).toHaveLength(4);
-    expect(radios[0]).toHaveTextContent("Want to read");
-    expect(radios[1]).toHaveTextContent("Reading");
-    // dnf is shown as "DNF" (decided with the four statuses, commit 0bac81b).
-    expect(radios[3]).toHaveTextContent("DNF");
+    const radios = within(await openStatusMenu(user)).getAllByRole("radio");
+    expect(radios.map((r) => r.textContent)).toEqual(["Want to read", "Reading", "Read", "DNF"]);
     expect(radios[0]).toHaveAttribute("aria-checked", "true");
   });
 
@@ -57,51 +91,169 @@ describe("book page", () => {
     const answer = deferred<Response>();
     const { user } = setup({ status: "want" }, { patch: () => answer.promise });
     await screen.findByRole("heading", { level: 1 });
-    await user.click(within(statusGroup()).getByRole("radio", { name: /^Reading/ }));
-    expect(within(statusGroup()).getByRole("radio", { name: /^Reading/ })).toHaveAttribute("aria-checked", "true");
+    await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
+    expect(within(banner()).getByRole("button", { name: /^Reading/ })).toBeInTheDocument();
     await waitFor(() => expect(sent("PATCH", "/api/books/7/reading")[0]?.body).toEqual({ status: "reading" }));
     answer.resolve(json(fullBook({ id: 7, title: "Quiet Harbour", status: "reading", progress: 0 })));
+    // The figures are fetched again for the new status.
+    await waitFor(() => expect(sent("GET", "/api/books/7/stats").length).toBeGreaterThan(1));
   });
 
   it("goes back to the old status and says so when the server fails", async () => {
     const { user } = setup({ status: "want" }, { patch: () => apiError(500, "database is locked") });
     await screen.findByRole("heading", { level: 1 });
-    await user.click(within(statusGroup()).getByRole("radio", { name: /^Reading/ }));
+    await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
     expect(await screen.findByText(/Could not save: .*database is locked/)).toBeInTheDocument();
-    await waitFor(() =>
-      expect(within(statusGroup()).getByRole("radio", { name: /Want to read/ })).toHaveAttribute("aria-checked", "true"),
-    );
+    await waitFor(() => expect(within(banner()).getByRole("button", { name: /Want to read/ })).toBeInTheDocument());
   });
 
-  it("does not send anything when the current status is clicked again", async () => {
+  it("does not send anything when the current status is picked again", async () => {
     const { user } = setup({ status: "reading", progress: 0.3 });
     await screen.findByRole("heading", { level: 1 });
-    await user.click(within(statusGroup()).getByRole("radio", { name: /^Reading/ }));
+    await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
     expect(sent("PATCH", "/api/books/7/reading")).toHaveLength(0);
   });
 
-  it("shows progress from the Kobo but offers no way to edit it", async () => {
-    setup({ status: "reading", progress: 0.42, pageCount: 300 });
-    const bar = await screen.findByRole("progressbar", { name: "Progress" });
-    expect(bar).toHaveAttribute("aria-valuenow", "42");
-    expect(screen.getByText("42 %")).toBeInTheDocument();
-    expect(screen.getByText(/Page 126 of 300/)).toBeInTheDocument();
-    expect(screen.getByText(/from your Kobo/)).toBeInTheDocument();
+  it("shows a read in progress with the server's figures and no way to edit progress", async () => {
+    setup(
+      { status: "reading", progress: 0.58, pageCount: 466 },
+      { stats: { progress: 0.58, pageCount: 466, page: 270, pagesLeft: 196, minutesLeft: 250, pagesPerDay: 24.6, days: 11, startedAt: day(12, 8), finishForecast: day(12, 26) } },
+    );
+    await screen.findByRole("heading", { level: 1 });
+    expect(await within(banner()).findByText("Page 270 of 466")).toBeInTheDocument();
+    const ban = within(banner());
+    expect(ban.getByText("58")).toBeInTheDocument();
+    expect(ban.getByText("196").closest(".bp-sc")).toHaveTextContent("196pagesLeft");
+    expect(ban.getByText("4 h 10").closest(".bp-sc")).toHaveTextContent("Time left");
+    expect(ban.getByText("25").closest(".bp-sc")).toHaveTextContent("p/dayPace");
+    expect(ban.getByText("11").closest(".bp-sc")).toHaveTextContent("Day");
+    expect(ban.getByText("8 Dec").closest(".bp-sc")).toHaveTextContent("Started");
+    expect(ban.getByText("26 Dec").closest(".bp-sc")).toHaveTextContent("Finish forecast");
+    expect(ban.getByRole("progressbar", { name: "Progress" })).toHaveAttribute("aria-valuenow", "58");
+    // Never "~" or "≈", and no "last read" (owner, rounds 4 and 5).
+    expect(banner().textContent).not.toMatch(/[~≈]|last read/i);
     expect(screen.queryByRole("slider")).toBeNull();
-    expect(screen.queryByRole("spinbutton")).toBeNull();
     expect(document.querySelector('input[type="range"], input[type="number"]')).toBeNull();
   });
 
-  it("rates in half stars, and clicking the current rating clears it", async () => {
-    const { user } = setup({ status: "read", rating: 4 });
+  it("says 'Finish by' for a book not started, and shows no date it was added", async () => {
+    setup(
+      { status: "want", pageCount: 444, series: { id: 3, name: "Harbour Saga", index: 2 }, addedAt: "2026-12-15T10:00:00Z" },
+      {
+        stats: { pageCount: 444, minutesLeft: 540, daysAtPace: 18, finishForecast: day(1, 5) },
+        related: saga({ 6: { status: "reading", progress: 0.37 } }),
+      },
+    );
     await screen.findByRole("heading", { level: 1 });
-    expect(screen.getByText("4 of 5")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "3.5 stars" }));
+    const fin = (await within(banner()).findByText("Finish by")).closest(".bp-sc")!;
+    expect(fin).toHaveTextContent("5 Jan");
+    const ban = within(banner());
+    expect(ban.getByText("444").closest(".bp-sc")).toHaveTextContent("Pages");
+    expect(ban.getByText("9 h").closest(".bp-sc")).toHaveTextContent("Reading time");
+    expect(ban.getByText("18").closest(".bp-sc")).toHaveTextContent("daysAt your pace");
+    expect(await ban.findByText("Book 1, reading now")).toBeInTheDocument();
+    expect(ban.getByText("In the series").closest(".bp-sc")).toHaveTextContent("2of 4");
+    expect(document.body.textContent).not.toMatch(/start today|added/i);
+  });
+
+  it("rates a read book in half stars with big stars, and clicking the current rating clears it", async () => {
+    const { user } = setup({ status: "read", rating: 4 }, { stats: { startedAt: day(11, 14), finishedAt: day(11, 27), days: 14 } });
+    expect(await screen.findByText("Your rating · 4")).toBeInTheDocument();
+    expect(within(banner()).getByText("27 Nov").closest(".bp-sc")).toHaveTextContent("Finished");
+    await user.click(within(banner()).getByRole("button", { name: "3.5 stars" }));
     await waitFor(() => expect(sent("PATCH", "/api/books/7/reading")[0]?.body).toEqual({ rating: 3.5 }));
-    await screen.findByText("3.5 of 5");
-    await user.click(screen.getByRole("button", { name: "3.5 stars" }));
+    await screen.findByText("Your rating · 3.5");
+    await user.click(within(banner()).getByRole("button", { name: "3.5 stars" }));
     await waitFor(() => expect(sent("PATCH", "/api/books/7/reading")[1]?.body).toEqual({ rating: 0 }));
-    await waitFor(() => expect(screen.queryByText(/of 5$/)).toBeNull());
+    expect(await screen.findByText("Rate it")).toBeInTheDocument();
+  });
+
+  it("marks this book in the series, the one up next, and links the others", async () => {
+    setup({ status: "read", series: { id: 3, name: "Harbour Saga", index: 2 } }, { related: saga({ 6: { status: "read", rating: 4.5 }, 8: {} }, 8) });
+    const shelf = (await screen.findByText("This book")).closest(".bp-shelf") as HTMLElement;
+    expect(within(shelf).getByText("This book").closest(".bp-sb")).toHaveAttribute("aria-current", "page");
+    expect(within(shelf).getByText("Up next").closest("a")).toHaveAttribute("href", "/books/8");
+    expect(within(shelf).getByText("Read · ★ 4.5")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/you are here/i);
+  });
+
+  it("shows the owner's Hardcover review beside the series for a Read book, spoilers hidden until asked", async () => {
+    const { user } = setup(
+      { status: "read", rating: 4.5, series: { id: 3, name: "Harbour Saga", index: 2 } },
+      {
+        stats: { hardcoverUrl: "https://hardcover.app/books/quiet-harbour", review: { text: "Loved it.\n\nThe ending turns.", spoilers: true, reviewedAt: day(11, 29), url: "https://hardcover.app/books/quiet-harbour" } },
+        related: { ...saga({}), author: { id: 2, name: "Ada Example", bookCount: 6, groups: [{ name: "Lone Book", books: [book({ id: 20, title: "Lone Book", status: "read" })] }] } },
+      },
+    );
+    const rv = (await screen.findByText("Your review")).closest(".bp-rv") as HTMLElement;
+    expect(rv.closest(".bp-rowx")?.querySelector(".bp-series")).not.toBeNull(); // next to the series
+    expect(within(rv).getByText("Loved it.")).toBeInTheDocument();
+    expect(rv.querySelector(".bp-rv-text")).toHaveClass("hidden");
+    expect(within(rv).getByText("Written 29 Nov")).toBeInTheDocument();
+    expect(within(rv).getByRole("link", { name: /On Hardcover/ })).toHaveAttribute("href", "https://hardcover.app/books/quiet-harbour");
+    await user.click(within(rv).getByRole("button", { name: /Contains spoilers/ }));
+    expect(rv.querySelector(".bp-rv-text")).not.toHaveClass("hidden");
+    // The author's other books move below the row.
+    expect(screen.getByText("More by Ada Example").closest(".bp-rowx")).toBeNull();
+    expect(screen.getByText("Standalone · Read")).toBeInTheDocument();
+  });
+
+  it("never shows a review for a book that is not Read", async () => {
+    setup({ status: "reading", progress: 0.2 }, { stats: { review: { text: "Early thoughts", spoilers: false } } });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(sent("GET", "/api/books/7/stats").length).toBe(1));
+    expect(screen.queryByText("Your review")).toBeNull();
+    expect(screen.queryByText("Early thoughts")).toBeNull();
+  });
+
+  it("groups more by the author into piles with what is read", async () => {
+    setup(
+      { status: "want" },
+      {
+        related: {
+          author: {
+            id: 2,
+            name: "Ada Example",
+            bookCount: 9,
+            groups: [
+              { seriesId: 5, name: "Tide Cycle", books: [book({ id: 30, status: "read" }), book({ id: 31 }), book({ id: 32 })] },
+              { seriesId: 6, name: "Shore Duo", books: [book({ id: 33 }), book({ id: 34 })] },
+            ],
+          },
+        },
+      },
+    );
+    expect(await screen.findByText("3 books · 1 read")).toBeInTheDocument();
+    expect(screen.getByText("2 books · Want to read")).toBeInTheDocument();
+    expect(screen.getByText("Tide Cycle").closest("a")).toHaveAttribute("href", "/series/5");
+    expect(screen.getByRole("link", { name: "All 9" })).toHaveAttribute("href", "/authors/2");
+  });
+
+  it("shows highlights only when there are any", async () => {
+    setup({ status: "want" });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(sent("GET", "/api/highlights")).toHaveLength(1));
+    expect(screen.queryByText("Highlights")).toBeNull();
+  });
+
+  it("shows the first highlights with where they are", async () => {
+    const hl = (id: number, text: string) => ({ id, bookId: 7, kind: "highlight", text, chapterTitle: `Chapter ${id}`, createdAt: "2026-12-01T10:00:00Z" });
+    setup({ status: "reading", progress: 0.3 }, { highlights: [hl(1, "First words"), hl(2, "Second words")] });
+    expect(await screen.findByText("First words")).toBeInTheDocument();
+    expect(screen.getByText(/Chapter 2 · from your Kobo/)).toBeInTheDocument();
+  });
+
+  it("links to Hardcover only when the book is linked", async () => {
+    setup({ status: "want" }, { stats: { hardcoverUrl: "https://hardcover.app/books/quiet-harbour" } });
+    await screen.findByRole("heading", { level: 1 });
+    expect(await within(banner()).findByRole("link", { name: /Hardcover/ })).toHaveAttribute("href", "https://hardcover.app/books/quiet-harbour");
+  });
+
+  it("has no Hardcover link for an unlinked book", async () => {
+    setup({ status: "want" });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(sent("GET", "/api/books/7/stats")).toHaveLength(1));
+    expect(within(banner()).queryByRole("link", { name: /Hardcover/ })).toBeNull();
   });
 
   it("says when the book is not in the library", async () => {
@@ -110,9 +262,41 @@ describe("book page", () => {
     expect(screen.getByRole("link", { name: "Back to the library" })).toHaveAttribute("href", "/library");
   });
 
-  it("opens its search inside the book with ?find=", async () => {
+  it("opens its search inside the book only when sent with ?find=", async () => {
     setup({ status: "want" }, { url: "/books/7?find=grey%20sea" });
     expect(await screen.findByRole("searchbox", { name: "Search inside this book" })).toHaveValue("grey sea");
     await waitFor(() => expect(sent("GET", "/api/books/7/text-search")[0]?.query.get("q")).toBe("grey sea"));
+  });
+
+  it("has no search inside the book otherwise", async () => {
+    setup({ status: "want" });
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("searchbox", { name: "Search inside this book" })).toBeNull();
+  });
+});
+
+describe("book page formatting", () => {
+  it("writes times as hours and minutes", () => {
+    expect(fmtMinutes(250)).toBe("4 h 10");
+    expect(fmtMinutes(540)).toBe("9 h");
+    expect(fmtMinutes(45)).toBe("45 min");
+    expect(fmtMinutes(0.2)).toBe("1 min");
+  });
+
+  it("writes days short, with the year only when it is another year", () => {
+    const now = new Date(2026, 11, 18);
+    expect(fmtDay("2026-12-08", now)).toBe("8 Dec");
+    expect(fmtDay("2027-01-05", now)).toBe("5 Jan 2027");
+  });
+
+  it("writes pace in whole pages, with one decimal below ten", () => {
+    expect(fmtPace(24.6)).toBe("25");
+    expect(fmtPace(7.25)).toBe("7.3");
+  });
+
+  it("tints the page with the most colourful cover colour, never near white or black", () => {
+    expect(tintOf({ coverPalette: ["#ffffff", "#0a0a0a", "#a8741a", "#7d7468"] })).toContain("#a8741a");
+    expect(tintOf({ coverPalette: ["#fefefe", "#020202"] })).toBe("#5d594f");
+    expect(tintOf({ coverColor: "#b8382f" })).toContain("#b8382f");
   });
 });

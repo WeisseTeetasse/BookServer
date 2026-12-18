@@ -249,6 +249,9 @@ type HcUserBook struct {
 	FetchedAt       time.Time
 	ReadID          sql.NullInt64
 	EditionPages    sql.NullInt64
+	Review          sql.NullString
+	ReviewedAt      sql.NullTime
+	ReviewSpoilers  int64
 }
 
 type Job struct {

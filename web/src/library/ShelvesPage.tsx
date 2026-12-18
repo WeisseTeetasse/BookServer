@@ -6,7 +6,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
 import {
   describeFilter,
-  useBookShelves,
   useDeleteShelf,
   useOrderShelves,
   useShelf,
@@ -447,33 +446,6 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
 }
 
 /** On the book page: the shelves the book is on, and Add to shelf. */
-export function BookShelves({ bookId }: { bookId: number }) {
-  const { data } = useBookShelves(bookId);
-  const btn = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const manual = (data ?? []).filter((s) => s.kind === "manual");
-  return (
-    <div className="bk-shelves">
-      <span className="lbl">Shelves</span>
-      {(data ?? []).map((s) => (
-        <Link key={s.id} to={`/shelves/${s.id}`} className={`chip ${s.kind}`} title={s.kind === "smart" ? "Smart shelf: the book matches its rule" : undefined}>
-          {s.kind === "smart" && <Icon name="sparkle" size={12} />}
-          {s.name}
-        </Link>
-      ))}
-      <button ref={btn} type="button" className="chip add" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name="plus" size={13} stroke={2.6} />
-        {data && data.length === 0 ? "Add to shelf" : "Shelf"}
-      </button>
-      {open && (
-        <Popover anchor={btn.current} onClose={() => setOpen(false)} width={300}>
-          <ShelfPicker bookIds={[bookId]} on={manual} />
-        </Popover>
-      )}
-    </div>
-  );
-}
-
 /** "Filters" on the library: rating, language and when added (kept in the URL). */
 export function FiltersButton({
   f,

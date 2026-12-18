@@ -111,6 +111,11 @@ func TestUserBookDecoding(t *testing.T) {
 	if ub.Status != "read" || ub.Rating != nil || *ub.Progress != 1 || ub.FinishedAt.Format(time.DateOnly) != "2026-12-14" {
 		t.Errorf("read, no rating: %+v", ub)
 	}
+	// An empty review is no review, and its date and spoiler flag go with it.
+	ub, _ = decodeUB(t, `{"id":8,"book_id":45,"status_id":3,"review_raw":"  ","reviewed_at":"2026-12-10T00:00:00","review_has_spoilers":true}`)
+	if ub.Review != "" || ub.ReviewedAt != nil || ub.ReviewSpoiler {
+		t.Errorf("blank review kept: %+v", ub)
+	}
 	if _, ok := decodeUB(t, `{"id":7,"book_id":44,"status_id":42}`); ok {
 		t.Error("unknown status kept")
 	}

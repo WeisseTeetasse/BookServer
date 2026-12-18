@@ -176,6 +176,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/books/{bookId}/stats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Reading figures of one book, for its page
+         * @description Everything the book page shows about reading this book, worked out on
+         *     the server: pages read and left, pace, time spent and left, finish
+         *     forecast, and for a Read book the owner's Hardcover review. Fields are
+         *     absent when they do not apply to the book's status or cannot be known
+         *     (no page count, no Kobo data). Dates are the server's local days.
+         */
+        get: operations["getBookStats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/related": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The book's series and more by its author
+         * @description The library's books of the same series in series order, with the one
+         *     to read next marked, and the first author's other books grouped by
+         *     series (this book's series left out; a book outside any series is a
+         *     group of its own).
+         */
+        get: operations["getBookRelated"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/books/{bookId}/cover": {
         parameters: {
             query?: never;
@@ -1840,6 +1891,104 @@ export interface components {
             /** Format: date-time */
             updatedAt?: string;
         };
+        BookStats: {
+            status: components["schemas"]["ReadingStatus"];
+            /**
+             * Format: double
+             * @description From the Kobo; 1 for a Read book
+             */
+            progress?: number;
+            /** @description The book's page count (Hardcover's edition when the file has none) */
+            pageCount?: number;
+            /** @description Page reached (reading, dnf) */
+            page?: number;
+            /** @description Pages still to read (reading) */
+            pagesLeft?: number;
+            /** Format: date */
+            startedAt?: string;
+            /** Format: date */
+            finishedAt?: string;
+            /**
+             * @description reading: day of the read, counting the start day as 1. read: days
+             *     from start to finish, both counted. dnf: days from start to the
+             *     last progress.
+             */
+            days?: number;
+            /**
+             * Format: double
+             * @description This read's pace (reading, read, dnf): pages / days
+             */
+            pagesPerDay?: number;
+            /** @description Reading time the Kobo reported for this book */
+            minutesSpent?: number;
+            /**
+             * @description reading: the Kobo's estimate, else pages left at the usual minutes
+             *     per page. want: the whole book at the usual minutes per page.
+             */
+            minutesLeft?: number;
+            /** @description want: days the book takes at the recent pace */
+            daysAtPace?: number;
+            /**
+             * Format: date
+             * @description reading: when the book is done at this read's pace (the recent
+             *     pace while this read has none yet). want: when it would be done
+             *     if started today.
+             */
+            finishForecast?: string;
+            /** @description Highlights and notes (not bookmarks) */
+            highlights: number;
+            /** @description The book on hardcover.app, when linked */
+            hardcoverUrl?: string;
+            review?: components["schemas"]["BookReview"];
+        };
+        /** @description The owner's own review on Hardcover (Read books only). */
+        BookReview: {
+            /** @description Plain text; paragraphs separated by blank lines */
+            text: string;
+            /** Format: date */
+            reviewedAt?: string;
+            spoilers: boolean;
+            /** @description The book on hardcover.app */
+            url?: string;
+        };
+        BookRelated: {
+            series?: components["schemas"]["RelatedSeries"];
+            author?: components["schemas"]["RelatedAuthor"];
+        };
+        RelatedSeries: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description Every library book of the series, in series order (this book included) */
+            books: components["schemas"]["BookSummary"][];
+            /**
+             * Format: int64
+             * @description The first unread book after the furthest one read or being read
+             */
+            upNextId?: number;
+            /** @description This book's place among `books`, from 1 */
+            position?: number;
+        };
+        RelatedAuthor: {
+            /** Format: int64 */
+            id: number;
+            name: string;
+            /** @description All of the author's books in the library, this one included */
+            bookCount: number;
+            /** @description Series with the most books first, then single books, newest first; at most 8 */
+            groups: components["schemas"]["RelatedGroup"][];
+        };
+        RelatedGroup: {
+            /**
+             * Format: int64
+             * @description Absent for a book outside any series
+             */
+            seriesId?: number;
+            /** @description The series name, or the book's title */
+            name: string;
+            /** @description In series order */
+            books: components["schemas"]["BookSummary"][];
+        };
         BookFile: {
             /** Format: int64 */
             id: number;
@@ -3195,6 +3344,52 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Book"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getBookStats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookStats"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getBookRelated: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookRelated"];
                 };
             };
             404: components["responses"]["NotFound"];

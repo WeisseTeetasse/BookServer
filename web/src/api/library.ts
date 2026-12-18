@@ -206,7 +206,12 @@ export function useUpdateReading(id: number) {
       if (ctx?.prev) qc.setQueryData(keys.book(id), ctx.prev);
       qc.invalidateQueries({ queryKey: keys.books });
     },
-    onSuccess: (book) => qc.setQueryData(keys.book(id), book),
+    onSuccess: (book) => {
+      qc.setQueryData(keys.book(id), book);
+      // Figures and the series row depend on the status (the library event
+      // refreshes them too; this covers a stream that is down).
+      qc.invalidateQueries({ queryKey: ["books", "bookpage"] });
+    },
   });
 }
 
