@@ -5,7 +5,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { HardcoverDuplicates } from "./HardcoverDuplicates";
-import { JobsPage } from "../pages/JobsPage";
+import { LogPage } from "./LogPage";
 import type { Job } from "../api/client";
 import type { HardcoverDuplicate } from "../api/hcsync";
 import { upsertJob } from "../api/events";
@@ -99,10 +99,9 @@ describe("Hardcover duplicates in Activity", () => {
   it("is part of the Activity page", async () => {
     serve((r) => {
       if (r.path === "/api/hardcover/duplicates") return json({ items: [DUPE] });
-      if (r.path === "/api/jobs/tasks") return json({ items: [] });
       return apiError(404);
     });
-    renderAt(<JobsPage />);
+    renderAt(<LogPage />);
     expect(await screen.findByRole("heading", { name: /Hardcover duplicates/ })).toBeInTheDocument();
   });
 });

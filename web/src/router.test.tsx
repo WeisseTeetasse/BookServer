@@ -1,5 +1,5 @@
-// The app's routes (router.tsx): old /kobo, /sync, /jobs, /activity and /log addresses and /settings redirect to the settings pages; /books/:id is a page of its own.
-import { act, render, screen, waitFor } from "@testing-library/react";
+// The app's routes (router.tsx): old /kobo, /sync, /jobs, /activity, /log and /settings/log addresses and /settings redirect to the settings pages; /books/:id is a page of its own.
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -47,15 +47,37 @@ describe("routes", () => {
   });
 
   it.each([
-    ["/jobs", "/settings/activity"],
+    ["/jobs", "/settings/jobs"],
     ["/activity", "/settings/activity"],
-    ["/log", "/settings/log"],
+    ["/log", "/settings/activity"],
+    ["/settings/log", "/settings/activity"],
   ])("%s moved into Settings at %s, keeping its filters", async (from, to) => {
     await go(`${from}?level=warn&q=kobo#top`);
     await waitFor(() => expect(at()).toBe(to));
     expect(router.state.location.search).toBe("?level=warn&q=kobo");
     expect(router.state.location.hash).toBe("#top");
     expect(screen.getByRole("navigation", { name: "Settings" })).toBeInTheDocument();
+  });
+
+  it("Settings lists Jobs and Activity as sections of their own", async () => {
+    await go("/settings/jobs");
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    const links = within(nav).getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")]);
+    expect(links).toEqual([
+      [expect.stringMatching(/^Kobo/), "/settings/kobo"],
+      [expect.stringMatching(/^Hardcover sync/), "/settings/hardcover"],
+      [expect.stringMatching(/^Jobs/), "/settings/jobs"],
+      [expect.stringMatching(/^Activity/), "/settings/activity"],
+    ]);
+    expect(await screen.findByRole("heading", { level: 1, name: "Jobs" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /^Jobs/ })).toHaveClass("active");
+    expect(within(nav).getByRole("link", { name: /^Activity/ })).not.toHaveClass("active");
+    expect(screen.queryByRole("navigation", { name: "Activity views" })).toBeNull();
+
+    await act(() => router.navigate("/settings/activity"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Activity" })).toBeInTheDocument();
+    expect(within(nav).getByRole("link", { name: /^Activity/ })).toHaveClass("active");
+    expect(within(nav).getByRole("link", { name: /^Jobs/ })).not.toHaveClass("active");
   });
 
   it("/shelves redirects to the Shelves tab of the library", async () => {

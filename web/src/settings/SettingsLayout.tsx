@@ -1,5 +1,5 @@
 // /settings/*: one place for everything that is set up once and then left
-// alone (the Kobo, the Hardcover sync). A list of sections on the left, the
+// alone (the Kobo, the Hardcover sync), plus the background jobs and the activity log. A list of sections on the left, the
 // section's page on the right. Full width.
 import { Navigate, NavLink, Outlet, useLocation } from "react-router";
 import { Icon, type IconName } from "../components/Icon";
@@ -8,7 +8,8 @@ import "./settings.css";
 const SECTIONS: { to: string; label: string; hint: string; icon: IconName; also?: string[] }[] = [
   { to: "/settings/kobo", label: "Kobo", hint: "Devices, sync, KEPUB", icon: "ereader" },
   { to: "/settings/hardcover", label: "Hardcover sync", hint: "Rules, preview, conflicts", icon: "shuffle" },
-  { to: "/settings/activity", label: "Activity", hint: "Background jobs and the log", icon: "bolt", also: ["/settings/log"] },
+  { to: "/settings/jobs", label: "Jobs", hint: "Background tasks, last and next runs", icon: "bolt" },
+  { to: "/settings/activity", label: "Activity", hint: "What the server did", icon: "list" },
 ];
 
 export function SettingsLayout() {
@@ -35,7 +36,7 @@ export function SettingsLayout() {
 }
 
 /** Redirects an old address to its new place, keeping the query and the
- * #anchor (e.g. /log?area=kobo -> /settings/log?area=kobo). */
+ * #anchor (e.g. /log?area=kobo -> /settings/activity?area=kobo). */
 export function MoveTo({ path }: { path: string }) {
   const { search, hash } = useLocation();
   return <Navigate to={`${path}${search}${hash}`} replace />;

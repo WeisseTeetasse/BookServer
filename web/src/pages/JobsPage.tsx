@@ -1,4 +1,4 @@
-// Activity > Jobs: every kind of background work once (GET /jobs/tasks; the
+// Settings > Jobs: every kind of background work once (GET /jobs/tasks; the
 // server groups the runs). Scheduled tasks show their last and next run and
 // how the last one went; a click opens the details of the last run. Every
 // single run stays in the log.
@@ -6,8 +6,6 @@ import { useState } from "react";
 import { Link } from "react-router";
 import type { Job, JobTask } from "../api/client";
 import { useCancelJob, useJobTasks } from "../api/hooks";
-import { ActivityTabs } from "../activity/ActivityTabs";
-import { HardcoverDuplicates } from "../activity/HardcoverDuplicates";
 import { Icon } from "../components/Icon";
 import { ProgressBar } from "../components/Progress";
 import { ago, duration, until } from "./time";
@@ -21,17 +19,15 @@ export function JobsPage() {
   return (
     <div className="act jobs-page">
       <header className="act-head">
-        <h1>Activity</h1>
-        <ActivityTabs />
+        <h1>Jobs</h1>
       </header>
       {isError && <p className="error">Could not load the jobs: {error.message}</p>}
-      <HardcoverDuplicates />
       {isPending && <div className="tasks tasks-loading" />}
       {scheduled.length > 0 && <TaskGroup title="Scheduled" hint="Run by themselves" tasks={scheduled} />}
       {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} />}
       {!isPending && tasks.length === 0 && <p className="muted">No background work yet.</p>}
       <p className="muted small tasks-foot">
-        Each task is shown once with its latest run. Every single run is in the <Link to="/settings/log?area=jobs">log</Link>.
+        Each task is shown once with its latest run. Every single run is in the <Link to="/settings/activity?area=jobs">log</Link>.
       </p>
     </div>
   );
@@ -166,7 +162,7 @@ function TaskDetails({ t }: { t: JobTask }) {
         ))}
       </dl>
       {j && (
-        <Link className="lnk small" to={`/settings/log?job=${j.id}&level=debug`}>
+        <Link className="lnk small" to={`/settings/activity?job=${j.id}&level=debug`}>
           This run in the log
         </Link>
       )}
