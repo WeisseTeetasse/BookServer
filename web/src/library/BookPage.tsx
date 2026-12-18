@@ -51,7 +51,7 @@ export function BookPage() {
   const style = {
     "--tint": tintOf(b),
     "--img": b.coverUrl ? `url("${absoluteUrl(b.coverUrl)}")` : "none",
-    "--wo": b.status === "want" ? 0.34 : 0.55,
+    "--wo": b.status === "want" ? 0.5 : 0.7,
   } as CSSProperties;
   const series = related?.series;
   const review = b.status === "read" ? stats?.review : undefined;

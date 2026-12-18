@@ -27,7 +27,7 @@
   filter: blur(80px) saturate(1.5); -webkit-filter: blur(80px) saturate(1.5); opacity: var(--wo, .5);
   transform: translateZ(0); /* its own layer: Safari blurs once, not on every scroll frame */
 }
-.bp-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #fffdf9b0, #fffdf955); }
+.bp-bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #fffdf999, #fffdf940); }
 .bp-ban > :not(.bp-bg) { position: relative; z-index: 1; }
 
 .bp-top { display: flex; align-items: flex-end; gap: 30px; height: var(--ban-top); padding: 0 clamp(24px, 3.5vw, 56px) 26px var(--tx); }
