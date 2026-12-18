@@ -14,17 +14,18 @@ import { renderAt } from "../test/render";
 const task = (p: Partial<JobTask>): JobTask => ({ key: "x", kind: "x", title: "X", recurring: false, runs: 0, failedRuns: 0, recent: [], running: 0, waiting: 0, ...p });
 
 function setup(running: Job[], tasks: JobTask[]) {
+  const server = { running, tasks };
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/jobs":
         expect(r.url.searchParams.get("status")).toBe("running");
-        return json({ items: running });
+        return json({ items: server.running });
       case "GET /api/jobs/tasks":
-        return json({ items: tasks });
+        return json({ items: server.tasks });
     }
     return json({ error: "unexpected" }, 599);
   });
-  return renderAt(<JobsPage />);
+  return { ...renderAt(<JobsPage />), server };
 }
 
 const m1 = job({ id: 11, kind: "hardcover.match", title: "Match 34 books on Hardcover", progress: 0.65, message: "23 of 34: Livesuit" });
@@ -65,5 +66,26 @@ describe("Jobs page", () => {
     patchJobTasks(qc, { ...m2, progress: 0.2, message: "6 of 30: Emma" });
     expect(qc.getQueryData<Job[]>(keys.runningJobs)?.find((j) => j.id === 12)?.message).toBe("6 of 30: Emma");
     expect(await screen.findByText("6 of 30: Emma")).toBeInTheDocument();
+  });
+
+  it("updates the waiting count and the running rows live as runs finish and start", async () => {
+    const { qc, server } = setup([m1, m2], tasks);
+    const now = await screen.findByRole("region", { name: "Running now" });
+    expect(within(now).getByText(/2 workers busy · 5 waiting/)).toBeInTheDocument();
+    expect(screen.getByText("2 running · 3 waiting")).toBeInTheDocument();
+
+    // m1 finishes and a waiting match run starts: the server has the new state,
+    // the `job` events arrive, and the page refetches (at most once a second).
+    const m3 = job({ id: 14, kind: "hardcover.match", title: "Match 28 books on Hardcover", progress: 0, message: "1 of 28: Emma" });
+    server.running = [m2, m3];
+    server.tasks = [{ ...tasks[0], waiting: 2, active: m2 }, { ...tasks[1], waiting: 1 }];
+    patchJobTasks(qc, { ...m1, status: "done", progress: 1 });
+    patchJobTasks(qc, m3);
+
+    expect(await within(now).findByText(/2 workers busy · 3 waiting/, {}, { timeout: 2500 })).toBeInTheDocument();
+    expect(screen.getByText("2 running · 2 waiting")).toBeInTheDocument();
+    expect(screen.getByText("1 waiting for a free worker")).toBeInTheDocument();
+    expect(within(now).getByText("1 of 28: Emma")).toBeInTheDocument();
+    expect(within(now).queryByText("23 of 34: Livesuit")).toBeNull();
   });
 });
