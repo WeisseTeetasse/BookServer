@@ -232,6 +232,11 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 			r.RemoteAt = rAt.Time
 		}
 	}
+	if r.HasRemote && st == "read" && r.Remote["status"] == "read" {
+		// Read on both sides: progress means nothing more. Hardcover may
+		// have no read entry at all; pushing "100 %" would make one up.
+		r.Local["progress"] = r.Remote["progress"]
+	}
 	if !r.HasRemote {
 		// Not on the shelves: the same book may be there under another
 		// Hardcover record (duplicates.go). Then it is not added again.
@@ -570,16 +575,17 @@ func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange)
 			switch v {
 			case "unread", "want":
 				progress, started, fin = sql.NullFloat64{}, sql.NullTime{}, sql.NullTime{}
+			// Dates come from Hardcover as it has them, never "today": a
+			// made-up date would be pushed back to Hardcover as a change
+			// (books read there without a finish date got today's date).
 			case "reading":
-				if !started.Valid {
-					started = sql.NullTime{Time: t, Valid: true}
+				if d := day(r.Remote["started"]); d.Valid {
+					started = d
 				}
 				fin = sql.NullTime{}
 			case "read":
 				progress = sql.NullFloat64{Float64: 1, Valid: true}
-				if !fin.Valid {
-					fin = sql.NullTime{Time: t, Valid: true}
-				}
+				started, fin = day(r.Remote["started"]), day(r.Remote["finished"])
 			}
 		}
 		if v, ok := vals["progress"]; ok {

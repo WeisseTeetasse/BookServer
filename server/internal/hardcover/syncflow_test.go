@@ -929,3 +929,23 @@ func TestSyncDatesInOwnersTimeZone(t *testing.T) {
 		t.Errorf("finished here: %v", r.finished)
 	}
 }
+
+// Read on Hardcover without a finish date (2026-12-18, real shelf): the
+// library takes "read" without making up a date, and nothing goes back to
+// Hardcover. Before, the book got today's date, which was then pushed.
+func TestSyncReadWithoutDatesStaysWithoutDates(t *testing.T) {
+	f := newSyncFixture(t)
+	f.linked(t, 1, 100, 200)
+	f.shelve(t, 100, hcEntry{status: 3, at: t0.Add(time.Hour)})
+	f.setLocal(t, 1, libState{status: "want"}, t0)
+
+	f.syncNow(t, 1)
+	f.syncNow(t, 1)
+	r := f.lib(t, 1)
+	if r.status != "read" || r.finished.Valid || r.started.Valid {
+		t.Fatalf("library: %s finished %s started %s", r.status, localDay(r.finished), localDay(r.started))
+	}
+	if n := f.mutations(); n != 0 {
+		t.Errorf("%d writes to Hardcover", n)
+	}
+}
