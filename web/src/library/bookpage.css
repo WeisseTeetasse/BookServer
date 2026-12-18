@@ -115,8 +115,8 @@
 .bp-desc.all p, .bp-desc.all div { display: block; margin: 0 0 .8em; }
 .bp-fine { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 8px; font-size: 13px; color: var(--l-ink3); }
 .bp-fine .md-note { margin: 0; font-size: 13px; }
-.bp-dl { display: inline-flex; gap: 12px; align-items: center; }
-.bp-dl .bp-lnk { display: inline-flex; align-items: center; gap: 4px; text-decoration: none; }
+.bp-fine a.bp-dl { text-decoration: none; }
+.bp-fine a.bp-dl:hover { text-decoration: underline; text-underline-offset: 3px; }
 .bp-fine .md-note .lnk, .bp-shelves a { color: var(--l-acc); font-weight: 600; text-decoration: none; }
 .bp-fine .md-note .lnk:hover, .bp-shelves a:hover { text-decoration: underline; }
 

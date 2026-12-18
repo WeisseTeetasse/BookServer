@@ -256,16 +256,16 @@ describe("book page", () => {
     expect(within(banner()).queryByRole("link", { name: /Hardcover/ })).toBeNull();
   });
 
-  it("downloads the uploaded EPUB, with the Kobo version beside it", async () => {
+  it("downloads the uploaded EPUB only", async () => {
     setup({ status: "want", files: [{ id: 1, format: "epub", size: 1000 }, { id: 2, format: "kepub", size: 1100 }] });
     const dl = await screen.findByRole("link", { name: "Download" });
     expect(dl).toHaveAttribute("href", "/api/books/7/files/epub");
     expect(dl).toHaveAttribute("download");
-    expect(screen.getByRole("link", { name: "KEPUB" })).toHaveAttribute("href", "/api/books/7/files/kepub");
+    expect(screen.queryByRole("link", { name: "KEPUB" })).toBeNull();
   });
 
-  it("offers no download for a book without files", async () => {
-    setup({ status: "want", files: [] });
+  it("offers no download for a book without an EPUB", async () => {
+    setup({ status: "want", files: [{ id: 2, format: "kepub", size: 1100 }] });
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("link", { name: /Download|KEPUB/ })).toBeNull();
   });
