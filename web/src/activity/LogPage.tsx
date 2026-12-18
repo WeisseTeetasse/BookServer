@@ -3,8 +3,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useLogSettings, useLogs, useSetLogLevel, type LogEntry, type LogLevel } from "../api/logs";
+import { HardcoverDuplicates } from "./HardcoverDuplicates";
 import { Icon } from "../components/Icon";
-import { ActivityTabs } from "./ActivityTabs";
 import "../settings/settings.css"; // .seg, .btn-quiet
 import "./activity.css";
 
@@ -67,7 +67,6 @@ export function LogPage() {
     <div className="act log-page">
       <header className="act-head">
         <h1>Activity</h1>
-        <ActivityTabs />
         <span className="grow" />
         <label className="act-search">
           <Icon name="search" size={17} />
@@ -81,6 +80,7 @@ export function LogPage() {
           />
         </label>
       </header>
+      <HardcoverDuplicates />
 
       <div className="log-filters">
         <div className="seg" role="group" aria-label="Show">
@@ -188,7 +188,7 @@ function LogRow({ e, area }: { e: LogEntry; area: string }) {
                 <dt>Book</dt>
                 <dd>
                   <Link to={`/books/${e.bookId}`}>Open book {e.bookId}</Link> ·{" "}
-                  <Link to={`/settings/log?book=${e.bookId}`}>Everything about this book</Link>
+                  <Link to={`/settings/activity?book=${e.bookId}`}>Everything about this book</Link>
                 </dd>
               </>
             )}

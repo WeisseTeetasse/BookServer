@@ -14,8 +14,8 @@ const PAGES = [
   "/review",
   "/settings/kobo",
   "/settings/hardcover",
+  "/settings/jobs",
   "/settings/activity",
-  "/settings/log",
   "/book", // not a page: the not-found page
 ];
 

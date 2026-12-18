@@ -1,13 +1,6 @@
 /* Activity pages (Jobs, Log). Full width; colours from the theme in styles.css. */
 .act-head { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 18px; margin-bottom: 18px; }
 .act-head h1 { font-size: clamp(28px, 2.6vw, 40px); }
-.act-tabs { display: flex; gap: 2px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.act-tabs a {
-  display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 14px; border-radius: 10px;
-  text-decoration: none; font-weight: 600; font-size: 14px; color: var(--ink-2); transition: background .15s, color .15s;
-}
-.act-tabs a:hover { background: var(--card); color: var(--ink); }
-.act-tabs a.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px #3c2d1a1a; }
 .act-search {
   display: flex; align-items: center; gap: 8px; height: 42px; flex: 0 1 380px; min-width: 220px;
   padding: 0 8px 0 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); color: var(--ink-3);

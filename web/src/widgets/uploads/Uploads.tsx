@@ -86,7 +86,7 @@ function Uploads({ size, arranging }: WidgetProps) {
   return (
     <>
       <WidgetHeader icon="upload" title="Uploads">
-        {busy ? <span className="wh-live">Working</span> : jobs.length > 0 && <MoreLink to="/settings/activity">History</MoreLink>}
+        {busy ? <span className="wh-live">Working</span> : jobs.length > 0 && <MoreLink to="/settings/jobs">History</MoreLink>}
       </WidgetHeader>
       <button
         type="button"
