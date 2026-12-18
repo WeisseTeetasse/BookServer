@@ -1391,9 +1391,10 @@ export interface paths {
         };
         /**
          * Reading figures for a stats view
-         * @description Pages come only from a Kobo's own progress steps (not from books
-         *     marked read, values taken over from Hardcover, or Hardcover's
-         *     journal, which counts those as pages read). Books finished are
+         * @description Pages per day come from a Kobo's progress steps and the Hardcover
+         *     reading journal; a book's reading on one day counts once even when
+         *     both have it. Books marked read and catch-up entries are not pages
+         *     read that day. Books finished are
          *     counted by finish date as Hardcover has them (as its reading goal
          *     does), plus library reads of books not on the Hardcover shelves;
          *     read books without a finish date are not counted. The year's pages

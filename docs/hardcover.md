@@ -250,17 +250,20 @@ Every refresh (quick and full) also copies, for the home widgets:
   `GET /hardcover/goals`, with the pace worked out.
 - **The reading journal** (`reading_journals` of the user, events
   `progress_updated` and `user_book_read_finished`, only ids above the last
-  one copied) into `reading_log` as `source = 'hardcover'`. A
+  one seen, setting `hardcover.journal`) into `reading_log` as
+  `source = 'hardcover'`. Hardcover returns at most 100 rows per request
+  whatever the limit, so only an empty page is the end. A
   `progress_updated` event knows the pages before and after the step
   (`progress_pages_was`, `progress_pages`); that difference is stored, since
-  `pages_delta` is sometimes doubled on completion. A completion step entered
-  later than the read's finish date (back-dated reads) is counted on the
-  finish date. `reading_journals_aggregate` is not open to API tokens.
+  `pages_delta` is sometimes wrong. Steps over 25 % of a book that finish it
+  or are over 150 pages are left out: they are books marked read or
+  catch-ups, not a day's reading. A completion step entered later than the
+  read's finish date is counted on the finish date.
+  `reading_journals_aggregate` is not open to API tokens.
 
-The journal is copied but not counted in the stats (owner, 2026-12-18): it
-logs books marked read and progress pushed in bulk as pages read that day.
-Pages read come only from a Kobo's own steps (see [widgets.md](widgets.md),
-"Reading history"). Books finished per year and month come from Hardcover's
+The journal gives pages per day and the streak from before BookServer (see
+[widgets.md](widgets.md), "Reading history"). Switching to another Hardcover
+account drops both. Books finished per year and month come from Hardcover's
 finish dates, the same way its reading goal counts them.
 
 ## Testing

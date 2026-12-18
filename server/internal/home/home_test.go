@@ -43,9 +43,9 @@ func koboReport(t *testing.T, st *store.Store, book int64, percent float64, at t
 	}
 }
 
-// Pages read come only from a Kobo's own progress steps: not from its first
-// report, not from books marked read, not from Hardcover's journal.
-func TestDaysCountOnlyKoboSteps(t *testing.T) {
+// Pages read come from a Kobo's progress steps and Hardcover's journal, each
+// book and day once; not from a Kobo's first report or books marked read.
+func TestDaysCountEachBookAndDayOnce(t *testing.T) {
 	ctx := context.Background()
 	s, st, now := setup(t)
 	today := now.Format(time.DateOnly)
@@ -68,10 +68,10 @@ func TestDaysCountOnlyKoboSteps(t *testing.T) {
 	if err := st.UpdateReadingState(ctx, 4, store.ReadingUpdate{Status: ptr("read")}, at); err != nil {
 		t.Fatal(err)
 	}
-	// Hardcover's journal: left out.
+	// Hardcover's journal: the same step of book 1, and a book only there.
 	if _, err := st.W.ExecContext(ctx, `INSERT INTO reading_log (source, at, day, hc_book_id, pages, hc_journal_id) VALUES
 		('hardcover', ?, ?, 501, 100, 1),
-		('hardcover', ?, ?, 777, 4000, 2)`, at, today, at, yesterday); err != nil {
+		('hardcover', ?, ?, 777, 40, 2)`, at, today, at, yesterday); err != nil {
 		t.Fatal(err)
 	}
 
@@ -82,15 +82,15 @@ func TestDaysCountOnlyKoboSteps(t *testing.T) {
 	if d := m[today]; d == nil || d.Pages != 120 || d.Books != 3 {
 		t.Fatalf("today = %+v, want 120 pages from 3 books", d)
 	}
-	if d := m[yesterday]; d != nil {
-		t.Fatalf("yesterday = %+v, want nothing (a first report and a journal row)", d)
+	if d := m[yesterday]; d == nil || d.Pages != 40 || d.Books != 1 {
+		t.Fatalf("yesterday = %+v, want 40 pages of the Hardcover-only book", d)
 	}
 
 	sk, err := s.Streak(ctx, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sk.Current != 1 || sk.Longest != 1 || len(sk.Days) != 1 {
+	if sk.Current != 2 || sk.Longest != 2 || len(sk.Days) != 2 {
 		t.Fatalf("streak = %+v", sk)
 	}
 }

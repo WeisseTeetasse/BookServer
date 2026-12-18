@@ -31,6 +31,8 @@ const (
 	keyToken = "hardcover.token"
 	keyUser  = "hardcover.user"
 	keyState = "hardcover.state"
+	// keyJournal is the id of the last reading journal event seen.
+	keyJournal = "hardcover.journal"
 )
 
 const (

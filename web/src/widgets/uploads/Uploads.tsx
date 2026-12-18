@@ -46,9 +46,13 @@ function importSummary(j: Job) {
   if (j.status === "failed") return j.error || "Failed";
   if (j.status === "canceled") return "Cancelled";
   if (!r) return `Done ${daysAgo(j.finishedAt)}`;
+  // `duplicates` are identical files: skipped, nothing to decide. Look-alikes
+  // are imported and carry a review item.
+  const review = r.imported.filter((i) => i.reviewItemId).length;
   const parts = [
     `${r.imported.length} added`,
-    r.duplicates.length > 0 && `${r.duplicates.length} to review`,
+    review > 0 && `${review} to review`,
+    r.duplicates.length > 0 && `${r.duplicates.length} already in the library`,
     r.failed.length > 0 && `${r.failed.length} failed`,
   ].filter(Boolean);
   return `${parts.join(" · ")} · ${daysAgo(j.finishedAt)}`;

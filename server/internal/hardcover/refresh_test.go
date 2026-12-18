@@ -133,7 +133,16 @@ func TestUserBookProgressIsPercent(t *testing.T) {
 	}
 }
 
-// Journal pages come from page positions, completions count on the finish date; goals replaced; other account dropped.
+func journalAt(t *testing.T, f *syncFixture) string {
+	t.Helper()
+	v, err := f.svc.setting(context.Background(), keyJournal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// Every event is read though pages are capped; jumps are left out. Journal pages come from page positions, completions count on the finish date; goals replaced; other account dropped.
 func TestJournalAndGoals(t *testing.T) {
 	f := newSyncFixture(t)
 	ctx := context.Background()
@@ -142,6 +151,14 @@ func TestJournalAndGoals(t *testing.T) {
 		`{"id":12,"event":"progress_updated","book_id":700,"action_at":"2026-12-16T19:00:00+00:00","journal_date":"2026-12-16","metadata":{"source":"completion","progress_pages":200,"progress_pages_was":120,"pages_delta":160,"user_book_read_id":9}}`,
 		`{"id":13,"event":"user_book_read_finished","book_id":700,"action_at":"2026-12-16T19:00:00+00:00","journal_date":"2026-12-16","metadata":{"user_book_read_id":9,"finished_at":"2026-12-12"}}`,
 		`{"id":14,"event":"progress_updated","book_id":701,"journal_date":"2026-12-11","metadata":{"progress_pages":30}}`,
+		// No journal date: the local day of the action. 90 -> 100 % is reading.
+		`{"id":15,"event":"progress_updated","book_id":702,"action_at":"2026-12-13T12:00:00+00:00","journal_date":null,"metadata":{"progress_pages":300,"progress_pages_was":270,"progress":100,"progress_was":90}}`,
+		// A third of a short book in one evening is reading, too.
+		`{"id":16,"event":"progress_updated","book_id":703,"journal_date":"2026-12-13","metadata":{"progress_pages":60,"progress_pages_was":20,"progress":50,"progress_was":17}}`,
+		// Not a day's reading: marked read from nothing, marked read at 18 %, a catch-up.
+		`{"id":17,"event":"progress_updated","book_id":704,"journal_date":"2026-12-14","metadata":{"progress_pages":528,"progress":100,"progress_was":0}}`,
+		`{"id":18,"event":"progress_updated","book_id":705,"journal_date":"2026-12-14","metadata":{"progress_pages":117,"progress_pages_was":38,"progress":100,"progress_was":18}}`,
+		`{"id":19,"event":"progress_updated","book_id":706,"journal_date":"2026-12-14","metadata":{"progress_pages":585,"progress":63,"progress_was":0}}`,
 	}
 	var mu sync.Mutex
 	var afters []int64
@@ -163,7 +180,8 @@ func TestJournalAndGoals(t *testing.T) {
 			afters = append(afters, after)
 			var out []string
 			for i, e := range events {
-				if int64(11+i) > after {
+				// Hardcover caps a page below the limit asked for.
+				if int64(11+i) > after && len(out) < 2 {
 					out = append(out, e)
 				}
 			}
@@ -201,7 +219,7 @@ func TestJournalAndGoals(t *testing.T) {
 	if err := f.svc.refreshJournalAndGoals(ctx, 42); err != nil {
 		t.Fatal(err)
 	}
-	want := "11 2026-12-10 700 20; 12 2026-12-12 700 80; 14 2026-12-11 701 30"
+	want := "11 2026-12-10 700 20; 12 2026-12-12 700 80; 14 2026-12-11 701 30; 15 2026-12-13 702 30; 16 2026-12-13 703 40"
 	if got := logRows(); got != want {
 		t.Errorf("journal:\n got  %s\n want %s", got, want)
 	}
@@ -210,14 +228,15 @@ func TestJournalAndGoals(t *testing.T) {
 	}
 
 	mu.Lock()
+	afters = nil
 	goal = 55
 	mu.Unlock()
 	if err := f.svc.refreshJournalAndGoals(ctx, 42); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
-	if len(afters) != 2 || afters[0] != 0 || afters[1] != 14 {
-		t.Errorf("asked for events after %v, want [0 14]", afters)
+	if len(afters) != 1 || afters[0] != 19 { // also past events that were left out
+		t.Errorf("asked for events after %v, want [19]", afters)
 	}
 	mu.Unlock()
 	if got := logRows(); got != want {
@@ -238,7 +257,7 @@ func TestJournalAndGoals(t *testing.T) {
 	}
 	var hc, lib int
 	_ = f.st.R.QueryRow(`SELECT (SELECT count(*) FROM reading_log WHERE source = 'hardcover'), (SELECT count(*) FROM reading_log WHERE source = 'library')`).Scan(&hc, &lib)
-	if hc != 0 || lib != 1 || goals() != "0 goal(s), 0" {
+	if hc != 0 || lib != 1 || goals() != "0 goal(s), 0" || journalAt(t, f) != "" {
 		t.Errorf("after switching accounts: %d Hardcover rows, %d library rows, %s", hc, lib, goals())
 	}
 }

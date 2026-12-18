@@ -5,7 +5,8 @@ package hardcover
 // Hardcover keeps a reading journal per user. Its progress_updated events
 // carry the pages read in each step and the day, reaching back before
 // BookServer existed; they are copied into reading_log (source hardcover)
-// on every refresh, only the events newer than the last one copied.
+// on every refresh, only the events newer than the last one seen. Steps
+// that are no day's reading (a book marked read, a catch-up) are left out.
 // Goals are copied whole into hc_goals; they are read only in BookServer.
 
 import (
@@ -13,6 +14,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"time"
 
 	"bookserver/internal/store/dbq"
@@ -36,9 +38,19 @@ type JournalEntry struct {
 	At       time.Time
 	Day      string // YYYY-MM-DD
 	ReadID   int64
-	Pages    int    // pages read in this step (progress_updated)
-	Source   string // "completion" when the step marked the book finished
-	Finished string // YYYY-MM-DD (user_book_read_finished)
+	Pages    int     // pages read in this step (progress_updated)
+	Source   string  // "completion" when the step marked the book finished
+	Finished string  // YYYY-MM-DD (user_book_read_finished)
+	From, To float64 // progress in percent before and after the step
+}
+
+// isJump reports whether a step is bookkeeping rather than a day's reading:
+// a book marked read from far off its end, or a catch-up entry ("I'm at
+// 60 %" for a book not logged before). Both cover more than a quarter of
+// the book; a long evening with a short book does too, so a step that does
+// not finish the book must also be long.
+func (e JournalEntry) isJump() bool {
+	return e.To-e.From > 25 && (e.To >= 100 || e.Pages > 150)
 }
 
 type rawJournal struct {
@@ -51,6 +63,8 @@ type rawJournal struct {
 		Source           string   `json:"source"`
 		ProgressPages    *flexInt `json:"progress_pages"`
 		ProgressPagesWas *flexInt `json:"progress_pages_was"`
+		Progress         flexNum  `json:"progress"`
+		ProgressWas      flexNum  `json:"progress_was"`
 		ReadID           flexInt  `json:"user_book_read_id"`
 		FinishedAt       string   `json:"finished_at"`
 	} `json:"metadata"`
@@ -58,9 +72,9 @@ type rawJournal struct {
 
 // Journal returns the user's journal events with an id above after, oldest first.
 func (c *Client) Journal(ctx context.Context, userID, after int64) ([]JournalEntry, error) {
-	const limit = 500
+	const limit = 100 // Hardcover returns at most 100 rows, whatever is asked for
 	var all []JournalEntry
-	for range 400 { // at most 200k events in one go
+	for range 2000 { // at most 200k events in one go
 		var out struct {
 			Journals []rawJournal `json:"reading_journals"`
 		}
@@ -70,7 +84,8 @@ func (c *Client) Journal(ctx context.Context, userID, after int64) ([]JournalEnt
 		}
 		for _, r := range out.Journals {
 			e := JournalEntry{ID: int64(r.ID), Event: r.Event, BookID: int64(r.BookID), Day: r.JournalDate,
-				ReadID: int64(r.Metadata.ReadID), Source: r.Metadata.Source, Finished: r.Metadata.FinishedAt}
+				ReadID: int64(r.Metadata.ReadID), Source: r.Metadata.Source, Finished: r.Metadata.FinishedAt,
+				From: float64(r.Metadata.ProgressWas), To: float64(r.Metadata.Progress)}
 			if r.ActionAt != nil {
 				e.At = r.ActionAt.Time
 			}
@@ -78,7 +93,7 @@ func (c *Client) Journal(ctx context.Context, userID, after int64) ([]JournalEnt
 				e.Day = e.Day[:10]
 			}
 			if e.Day == "" && !e.At.IsZero() {
-				e.Day = e.At.Format(time.DateOnly)
+				e.Day = e.At.In(time.Local).Format(time.DateOnly) // an evening here may be the next day in UTC, or the other way round
 			}
 			// pages_delta is sometimes doubled on completion; the page
 			// positions before and after are reliable.
@@ -92,7 +107,8 @@ func (c *Client) Journal(ctx context.Context, userID, after int64) ([]JournalEnt
 			all = append(all, e)
 			after = e.ID
 		}
-		if len(out.Journals) < limit {
+		// Only an empty page is the end: a shorter one may be a lower cap.
+		if len(out.Journals) == 0 {
 			break
 		}
 	}
@@ -154,16 +170,17 @@ func (s *Service) refreshJournalAndGoals(ctx context.Context, userID int64) erro
 	if err != nil {
 		return fmt.Errorf("goals: %w", err)
 	}
+	// The last event seen, also when it was not one to keep.
 	var after int64
-	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(MAX(hc_journal_id), 0) FROM reading_log`).Scan(&after); err != nil {
-		return err
+	if v, _ := s.setting(ctx, keyJournal); v != "" {
+		after, _ = strconv.ParseInt(v, 10, 64)
 	}
 	entries, err := s.Client.Journal(ctx, userID, after)
 	if err != nil {
 		return fmt.Errorf("journal: %w", err)
 	}
 	t := now()
-	err = s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM hc_goals`); err != nil {
 			return err
 		}
@@ -184,7 +201,7 @@ func (s *Service) refreshJournalAndGoals(ctx context.Context, userID int64) erro
 			}
 		}
 		for _, e := range entries {
-			if e.Event != "progress_updated" || e.Pages == 0 {
+			if e.Event != "progress_updated" || e.Pages == 0 || e.isJump() {
 				continue
 			}
 			day := e.Day
@@ -203,6 +220,10 @@ func (s *Service) refreshJournalAndGoals(ctx context.Context, userID int64) erro
 				return err
 			}
 		}
+		if len(entries) > 0 {
+			return q.UpsertSetting(ctx, dbq.UpsertSettingParams{Key: keyJournal,
+				Value: strconv.FormatInt(entries[len(entries)-1].ID, 10), UpdatedAt: t})
+		}
 		return nil
 	})
 	if err != nil {
@@ -217,6 +238,9 @@ func (s *Service) refreshJournalAndGoals(ctx context.Context, userID int64) erro
 // DropJournal forgets the copied journal and goals (another account).
 func (s *Service) dropJournal(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM reading_log WHERE source = 'hardcover'`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, keyJournal); err != nil {
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM hc_goals`)

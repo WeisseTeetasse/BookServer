@@ -152,8 +152,12 @@ Stats and the streak need to know what was read on which day. The
   2026-12-18: marking 40 books read showed as 3,000 pages a day). Pages =
   progress step × the book's page count (the library's, else the Hardcover
   edition's); without a page count the day still counts as read.
-- **hardcover** rows copied from the Hardcover reading journal; kept, but
-  not counted (it logs books marked read as pages read).
+- **hardcover** rows copied from the Hardcover reading journal, which
+  reaches back before BookServer, without books marked read and catch-ups
+  (see [hardcover.md](hardcover.md)).
+
+A Kobo step pushed to Hardcover is journaled there too, so `internal/home`
+counts each book and day once, taking the larger side.
 
 Books finished per year and month are counted by finish date as Hardcover
 has them (as its reading goal counts), plus library reads of books not on

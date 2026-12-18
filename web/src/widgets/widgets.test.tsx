@@ -209,7 +209,7 @@ describe("Uploads", () => {
             status: "done",
             progress: 1,
             finishedAt: "2026-12-17T08:00:00Z",
-            result: { imported: [{}, {}], duplicates: [{}], failed: [] },
+            result: { imported: [{}, { reviewItemId: 5 }], duplicates: [{}, {}, {}], failed: [] },
           }),
         ],
       },
@@ -220,7 +220,7 @@ describe("Uploads", () => {
     expect(await screen.findByText("Importing 4 books")).toBeInTheDocument();
     expect(screen.getByText("1 of 4")).toBeInTheDocument();
     expect(screen.getByText("Converting 2 books for the Kobo")).toBeInTheDocument();
-    expect(screen.getByText("2 added · 1 to review · today")).toBeInTheDocument();
+    expect(screen.getByText("2 added · 1 to review · 3 already in the library · today")).toBeInTheDocument();
     expect(screen.getByText("Working")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Add books/ })).toBeInTheDocument();
   });

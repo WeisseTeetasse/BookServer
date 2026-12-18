@@ -19,11 +19,12 @@ type Day struct {
 }
 
 // days adds up reading_log per day from `from` (a local midnight) to today.
-// Only a Kobo's own progress steps and reading minutes count (owner,
-// 2026-12-18): Hardcover's journal also records books marked read or
-// progress pushed in bulk as pages read that day, so its rows are left out.
-// A step counts pages only when the book's page count is known; it still
-// marks the day as read.
+// The same reading can be logged by the library (a Kobo step) and by
+// Hardcover (the step pushed there and journaled), so for each book and day
+// the larger of the two sides counts, not their sum. Books marked read are
+// on neither side: the library logs only Kobo steps, and the journal copy
+// leaves such jumps out. A library step counts pages only when the book's
+// page count is known; it still marks the day as read.
 func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, error) {
 	loc := from.Location()
 	// Page counts and Hardcover links of library books.
@@ -111,10 +112,11 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		default:
 			continue
 		}
+		sd := get(key{book, d})
 		if source == "hardcover" {
+			sd.hc += float64(pages.Int64)
 			continue
 		}
-		sd := get(key{book, d})
 		sd.minutes += int(minutes.Int64)
 		if progress.Valid && bookID.Valid {
 			n := pagesOf[bookID.Int64]
