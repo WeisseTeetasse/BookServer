@@ -240,3 +240,19 @@ export function setDragDepth(fn: (d: number) => number) {
   dragDepth = Math.max(0, fn(dragDepth));
   dragListeners.forEach((l) => l());
 }
+
+/**
+ * Deletes books for good (files, reading history, highlights). The server
+ * publishes a library event; the review queue loses the books' items too.
+ */
+export function useDeleteBooks() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (bookIds: number[]) => unwrap(await api.POST("/books/delete", { body: { bookIds } })).deleted,
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.books });
+      qc.invalidateQueries({ queryKey: keys.review });
+      qc.invalidateQueries({ queryKey: keys.highlights });
+    },
+  });
+}

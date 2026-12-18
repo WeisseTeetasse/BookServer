@@ -100,6 +100,21 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	return Result{Size: cw.n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
+// Check reports whether the EPUB src can be made into a KEPUB, by running
+// the conversion without keeping its output. The import uses it to refuse
+// a book that could never reach a Kobo.
+func Check(ctx context.Context, src string) error {
+	zr, err := zip.OpenReader(src)
+	if err != nil {
+		return fmt.Errorf("not a readable EPUB: %w", err)
+	}
+	defer zr.Close()
+	if err := kepub.NewConverter().Convert(ctx, io.Discard, &zr.Reader); err != nil {
+		return err
+	}
+	return nil
+}
+
 // findOPF reads META-INF/container.xml for the package document's path.
 func findOPF(fsys fs.FS) (string, error) {
 	data, err := fs.ReadFile(fsys, "META-INF/container.xml")

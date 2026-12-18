@@ -3,7 +3,7 @@
 // shelves on its page.
 import { useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
+import { useDeleteBooks, useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
 import {
   describeFilter,
   useDeleteShelf,
@@ -396,6 +396,7 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
   const btn = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState(false);
   const change = useShelfBooks();
+  const del = useDeleteBooks();
   if (!sel.active) return null;
   const ids = [...sel.ids];
   const n = ids.length;
@@ -422,6 +423,20 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
           Take off this shelf
         </button>
       )}
+      <button
+        type="button"
+        className="btn-soft btn-del"
+        disabled={n === 0 || del.isPending}
+        onClick={() => {
+          const what = n === 1 ? "this book" : `these ${n} books`;
+          if (!confirm(`Delete ${what} from the library? Their files, reading history and highlights are removed and can't be brought back. Your Kobo drops them on its next sync; Hardcover is not changed.`)) return;
+          del.mutate(ids, { onSuccess: () => sel.stop() });
+        }}
+      >
+        <Icon name="trash" size={16} />
+        Delete
+      </button>
+      {del.isError && <small className="error">{String(del.error)}</small>}
       {n > 0 && (
         <button type="button" className="btn-ghost" onClick={sel.clear}>
           Clear

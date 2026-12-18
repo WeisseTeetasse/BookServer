@@ -29,6 +29,7 @@ import (
 	"bookserver/internal/htmlclean"
 	"bookserver/internal/isbnscan"
 	"bookserver/internal/jobs"
+	"bookserver/internal/kepub"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -314,6 +315,14 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		return fail(readableEPUBError(err))
 	}
 	defer book.Close()
+	// Every book goes to the Kobo, so one that kepubify cannot convert is
+	// refused (owner, 2026-12-18).
+	if err := kepub.Check(ctx, src); err != nil {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		return fail("broken EPUB, it can't be converted for the Kobo: " + strings.TrimPrefix(err.Error(), "read source EPUB: "))
+	}
 	md := cleanMetadata(book.Metadata, f.Name)
 	if md.ISBN == "" {
 		// No ISBN in the metadata: take the one printed on the copyright

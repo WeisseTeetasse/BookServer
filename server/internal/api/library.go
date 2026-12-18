@@ -167,3 +167,53 @@ func seriesFromStore(it store.SeriesItem) SeriesSummary {
 	}
 	return out
 }
+
+// DeleteBook removes a book and everything that belongs to it (see the
+// importer's DeleteBook). Hardcover is left alone.
+func (s *Server) DeleteBook(ctx context.Context, req DeleteBookRequestObject) (DeleteBookResponseObject, error) {
+	title, err := s.deleteBook(ctx, req.BookId)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeleteBook404JSONResponse{NotFoundJSONResponse(errBody("book %d not found", req.BookId))}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	slog.Info(fmt.Sprintf("You deleted the book %q (%d).", title, req.BookId), "code", "LIB-002", "book", req.BookId)
+	return DeleteBook204Response{}, nil
+}
+
+func (s *Server) DeleteBooks(ctx context.Context, req DeleteBooksRequestObject) (DeleteBooksResponseObject, error) {
+	if req.Body == nil || len(req.Body.BookIds) == 0 {
+		return DeleteBooks400JSONResponse{BadRequestJSONResponse(errBody("bookIds is empty"))}, nil
+	}
+	deleted := []int64{}
+	seen := map[int64]bool{}
+	for _, id := range req.Body.BookIds {
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		if _, err := s.deleteBook(ctx, id); errors.Is(err, sql.ErrNoRows) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		deleted = append(deleted, id)
+	}
+	if len(deleted) > 0 {
+		slog.Info(fmt.Sprintf("You deleted %d book(s).", len(deleted)), "code", "LIB-003", "books", deleted)
+	}
+	return DeleteBooks200JSONResponse{Deleted: deleted}, nil
+}
+
+// deleteBook returns the deleted book's title, or sql.ErrNoRows.
+func (s *Server) deleteBook(ctx context.Context, id int64) (string, error) {
+	b, err := s.Store.RQ.GetBook(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	if err := s.Importer.DeleteBook(ctx, id); err != nil {
+		return "", err
+	}
+	return b.Title, nil
+}

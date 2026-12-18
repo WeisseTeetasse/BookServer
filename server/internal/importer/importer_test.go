@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"mime/multipart"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -541,5 +543,35 @@ func TestSortNames(t *testing.T) {
 		if got := AuthorSort(in); got != want {
 			t.Errorf("AuthorSort(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// An EPUB whose package document kepubify cannot read (here: no OPF name
+// space, never closed) is refused, since it could never reach the Kobo; a
+// good book in the same upload is still imported.
+func TestRefusesEPUBThatCannotBeConverted(t *testing.T) {
+	e := setup(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name, body string) {
+		w, _ := zw.Create(name)
+		w.Write([]byte(body))
+	}
+	add("mimetype", "application/epub+zip")
+	add("META-INF/container.xml", `<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>`)
+	add("c.opf", `<package><metadata><dc:title>x`)
+	zw.Close()
+
+	r := e.importFiles(t, "", upload{"broken.epub", buf.Bytes()}, upload{"Dune.epub", dune("")})
+	if len(r.Imported) != 1 || r.Imported[0].File != "Dune.epub" {
+		t.Fatalf("imported: %+v", r.Imported)
+	}
+	if len(r.Failed) != 1 || r.Failed[0].File != "broken.epub" || !strings.Contains(r.Failed[0].Error, "can't be converted for the Kobo") {
+		t.Fatalf("failed: %+v", r.Failed)
+	}
+	var n int
+	e.st.R.QueryRow("SELECT count(*) FROM books").Scan(&n)
+	if n != 1 {
+		t.Fatalf("%d books in the library", n)
 	}
 }

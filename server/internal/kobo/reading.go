@@ -101,6 +101,10 @@ type readingUpdate struct {
 	} `json:"StatusInfo"`
 }
 
+// clockSlack is how far ahead of the server a Kobo's clock may be before
+// its times are not believed.
+const clockSlack = 10 * time.Minute
+
 // applyReading stores what a Kobo reported for a book and carries it into
 // the library's reading status. It returns whether the library changed.
 func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMeta, u readingUpdate) (bool, error) {
@@ -117,9 +121,17 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if t, ok := parseTS(u.LastModified); ok {
 		lm = t
 	}
+	// A Kobo whose clock runs ahead would otherwise lock the book: every
+	// later report looks older than the one it sent. Times in the future
+	// count as now, and a stored one in the future no longer blocks.
+	if lm.After(now.Add(clockSlack)) {
+		slog.Warn(fmt.Sprintf("Kobo %q reported reading %q at %s, which is in the future; its clock may be wrong. Using the server's time.",
+			dev.Name, b.Title, lm.Format(time.RFC3339)), "code", "KOB-232", "device", dev.ID, "book", b.ID)
+		lm = now.Truncate(time.Second) // Kobo times have whole seconds; the next report must not look older
+	}
 	// An older report (say from a second Kobo that was offline) does not
 	// overwrite a newer one.
-	if prev != nil && lm.Before(prev.LastModified) {
+	if prev != nil && lm.Before(prev.LastModified) && !prev.LastModified.After(now.Add(clockSlack)) {
 		return false, nil
 	}
 	r.LastModified = lm

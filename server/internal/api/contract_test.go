@@ -492,6 +492,10 @@ func TestAPIContract(t *testing.T) {
 	c.call(404, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
 	c.call(200, "DELETE", "/hardcover/token", nil)
 	c.call(409, "POST", "/hardcover/refresh", nil) // the token is gone
+	c.call(204, "DELETE", fmt.Sprintf("/books/%d", harbour), nil)
+	c.call(404, "DELETE", fmt.Sprintf("/books/%d", harbour), nil)
+	c.call(200, "POST", "/books/delete", map[string]any{"bookIds": []int64{lighthouse, 999999}})
+	c.call(400, "POST", "/books/delete", map[string]any{"bookIds": []int64{}})
 
 	// ---- everything in the spec was exercised ----
 	c.requireAllOperations("streamEvents") // the SSE stream has its own test
