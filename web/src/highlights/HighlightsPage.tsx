@@ -160,7 +160,7 @@ function EmptyState({ view, searching, hasAny }: { view: View; searching: boolea
   if (view === "trash") return <Empty icon="trash" title="The trash is empty" />;
   if (hasAny) return null;
   return (
-    <Empty icon="quote" title="No highlights yet">
+    <Empty icon="highlighter" title="No highlights yet">
       Highlight a line on your Kobo and sync it: it shows up here with its book and page. Highlights you made
       earlier can be brought in once on the <Link to="/settings/kobo">Kobo settings</Link>.
     </Empty>

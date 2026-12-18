@@ -40,7 +40,7 @@ export function Shell() {
             <span>Library</span>
           </NavLink>
           <NavLink to="/highlights">
-            <Icon name="quote" size={16} stroke={2.1} />
+            <Icon name="highlighter" size={16} stroke={2.1} />
             <span>Highlights</span>
           </NavLink>
           <ReviewNavLink />

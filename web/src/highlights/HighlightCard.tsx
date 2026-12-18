@@ -29,7 +29,7 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
       <blockquote className={`hl-quote ${QUOTED.test(h.text) ? "own" : ""} ${CLOSED.test(h.text) ? "own-end" : ""}`}>{h.text}</blockquote>
       {h.note && (
         <p className="hl-note">
-          <Icon name="quote" size={13} stroke={2} />
+          <Icon name="highlighter" size={13} stroke={2} />
           {h.note}
         </p>
       )}
