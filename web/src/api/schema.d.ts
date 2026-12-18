@@ -92,7 +92,9 @@ export interface paths {
          *     latest run, whether it worked, when it runs next (for scheduled
          *     tasks) and the runs still kept (finished jobs are kept 7 days).
          *     Every single run is also in the log (`GET /logs?jobId=`).
-         *     Recurring tasks come first, then the others by their latest run.
+         *     The order is fixed and never depends on which task ran last:
+         *     recurring tasks first, then the other known tasks, then any others
+         *     by title.
          *     `job` events tell the UI to refetch.
          */
         get: operations["listJobTasks"];
@@ -1790,7 +1792,12 @@ export interface components {
             nextRunAt?: string;
             /** @description Why a recurring task does not run now (e.g. no Hardcover token) */
             paused?: string;
+            /** @description A run going now, else the waiting run that starts next */
             active?: components["schemas"]["Job"];
+            /** @description Runs going now */
+            running: number;
+            /** @description Runs waiting for a free worker */
+            waiting: number;
             lastRun?: components["schemas"]["Job"];
             /** Format: date-time */
             lastSuccessAt?: string;

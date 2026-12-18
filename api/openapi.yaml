@@ -137,7 +137,9 @@ paths:
         latest run, whether it worked, when it runs next (for scheduled
         tasks) and the runs still kept (finished jobs are kept 7 days).
         Every single run is also in the log (`GET /logs?jobId=`).
-        Recurring tasks come first, then the others by their latest run.
+        The order is fixed and never depends on which task ran last:
+        recurring tasks first, then the other known tasks, then any others
+        by title.
         `job` events tell the UI to refetch.
       responses:
         "200":
@@ -2356,7 +2358,7 @@ components:
     JobTask:
       type: object
       description: One kind of background work and how its runs went.
-      required: [key, kind, title, recurring, runs, failedRuns, recent]
+      required: [key, kind, title, recurring, runs, failedRuns, recent, running, waiting]
       properties:
         key: { type: string, description: "Stable id, e.g. hardcover.refresh.quick" }
         kind: { type: string, description: The job kind its runs have }
@@ -2369,7 +2371,11 @@ components:
           format: date-time
           description: When it runs next by itself (only recurring tasks that are on)
         paused: { type: string, description: Why a recurring task does not run now (e.g. no Hardcover token) }
-        active: { $ref: "#/components/schemas/Job" }
+        active:
+          allOf: [{ $ref: "#/components/schemas/Job" }]
+          description: "A run going now, else the waiting run that starts next"
+        running: { type: integer, description: Runs going now }
+        waiting: { type: integer, description: Runs waiting for a free worker }
         lastRun: { $ref: "#/components/schemas/Job" }
         lastSuccessAt: { type: string, format: date-time }
         runs: { type: integer, description: Runs kept (the last 7 days) }

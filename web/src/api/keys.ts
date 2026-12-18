@@ -4,6 +4,8 @@ export const keys = {
   jobs: ["jobs"] as const,
   // One row per task (GET /jobs/tasks), patched and refetched on `job` events.
   jobTasks: ["jobTasks"] as const,
+  // The runs going now (GET /jobs?status=running), for Settings > Jobs.
+  runningJobs: ["jobTasks", "running"] as const,
   books: ["books"] as const,
   booksList: (params: object) => ["books", "list", params] as const,
   book: (id: number) => ["books", "detail", id] as const,

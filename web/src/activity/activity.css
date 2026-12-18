@@ -128,3 +128,8 @@
 .hc-dupe-rec small { font-size: 12.5px; color: var(--ink-3); }
 .hc-dupe-rec a, .hc-dupe-rec span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hc-dupe-rec .lnk { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
+
+/* Settings > Jobs, Running now: one row per busy worker */
+.worker .task-main { grid-template-columns: 30px minmax(0, 1fr) minmax(170px, auto) auto; cursor: default; }
+.worker .task-main:hover { background: none; }
+.worker .task-name small { white-space: normal; }

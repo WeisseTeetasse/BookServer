@@ -859,7 +859,12 @@ func (s *Service) runMatch(ctx context.Context, r *jobs.Run) (any, error) {
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		r.Progress(float64(i)/float64(max(len(ids), 1)), fmt.Sprintf("Matching book %d of %d", i+1, len(ids)))
+		msg := fmt.Sprintf("%d of %d", i+1, len(ids))
+		var title string
+		if s.Store.R.QueryRowContext(ctx, `SELECT title FROM books WHERE id = ?`, id).Scan(&title) == nil {
+			msg += ": " + title
+		}
+		r.Progress(float64(i)/float64(max(len(ids), 1)), msg)
 		d, linked, err := s.matchOne(ctx, id, p.Force)
 		if err != nil {
 			if errors.Is(err, sql.ErrNoRows) { // book deleted meanwhile

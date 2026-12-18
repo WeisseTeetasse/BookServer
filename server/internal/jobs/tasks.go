@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"sort"
+	"strings"
 	"time"
 
 	"bookserver/internal/store/dbq"
@@ -30,13 +31,14 @@ type Task struct {
 	TaskInfo
 	NextRunAt     *time.Time
 	Paused        string
-	Active        *dbq.Job // queued or running now
+	Active        *dbq.Job // running now, else the next waiting run
+	Running       int      // runs going now
+	Waiting       int      // runs waiting for a free worker
 	LastRun       *dbq.Job // latest finished run
 	LastSuccessAt *time.Time
 	Runs, Failed  int
 	Recent        []RunOutline // latest finished runs, newest first
 	order         int
-	latest        int64
 }
 
 type RunOutline struct {
@@ -82,8 +84,9 @@ func (m *Manager) taskKey(kind, params string) string {
 	return kind
 }
 
-// Tasks lists every task once: recurring ones first (in the order they were
-// described), then the others, most recently active first.
+// Tasks lists every task once, in a fixed order: recurring ones first, then
+// the other described tasks (both in the order they were described), then
+// the rest by title. The order never depends on which job ran last.
 func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 	rows, err := m.store.RQ.ListJobOutlines(ctx)
 	if err != nil {
@@ -125,23 +128,25 @@ func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 		}
 		return t
 	}
-	var activeIDs, lastIDs = map[string]int64{}, map[string]int64{}
+	var runningIDs, queuedIDs, lastIDs = map[string]int64{}, map[string]int64{}, map[string]int64{}
 	for _, r := range rows {
 		key := m.taskKey(r.Kind, r.Params)
 		t := get(key, r.Kind)
-		if t.latest == 0 {
-			t.latest = r.ID
-		}
 		var fin *time.Time
 		if r.FinishedAt.Valid {
 			ft := r.FinishedAt.Time
 			fin = &ft
 		}
 		switch r.Status {
-		case "queued", "running":
-			if _, ok := activeIDs[key]; !ok {
-				activeIDs[key] = r.ID
+		case "running":
+			t.Running++
+			if _, ok := runningIDs[key]; !ok {
+				runningIDs[key] = r.ID
 			}
+			continue
+		case "queued":
+			t.Waiting++
+			queuedIDs[key] = r.ID // rows are newest first: ends on the oldest, which runs next
 			continue
 		case "failed":
 			t.Failed++
@@ -173,7 +178,9 @@ func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 	}
 	out := make([]Task, 0, len(byKey))
 	for key, t := range byKey {
-		if id, ok := activeIDs[key]; ok {
+		if id, ok := runningIDs[key]; ok {
+			t.Active = load(id)
+		} else if id, ok := queuedIDs[key]; ok {
 			t.Active = load(id)
 		}
 		if id, ok := lastIDs[key]; ok {
@@ -189,16 +196,22 @@ func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 		}
 		out = append(out, *t)
 	}
+	// A fixed order, so rows stay in place while jobs run: recurring tasks,
+	// then the other described tasks (both in the order they were described),
+	// then any others by title.
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		ra, rb := a.Every != "", b.Every != ""
 		if ra != rb {
 			return ra
 		}
-		if ra && a.order != b.order {
+		if a.order != b.order {
 			return a.order < b.order
 		}
-		return a.latest > b.latest
+		if ta, tb := strings.ToLower(a.Title), strings.ToLower(b.Title); ta != tb {
+			return ta < tb
+		}
+		return a.Key < b.Key
 	})
 	return out, nil
 }

@@ -55,7 +55,8 @@ func TestTasksGroupRuns(t *testing.T) {
 // the 12 newest finished runs; LastRun and LastSuccessAt are the newest
 // finished and newest successful runs; described titles win, then the
 // kind's title, then the kind's name; recurring tasks come first in the
-// order they were described, the rest most recently active first; a
+// order they were described, then the other described tasks in that order,
+// then the rest by title (never by which ran last); a
 // described task that is not recurring shows only once it ran.
 func TestTasksDetails(t *testing.T) {
 	s := openStore(t)
@@ -118,8 +119,22 @@ func TestTasksDetails(t *testing.T) {
 		keys = append(keys, tk.Key)
 		byKey[tk.Key] = tk
 	}
-	if want := []string{"sync.quick", "sync.full", "thumbs", "legacy", "import"}; !slices.Equal(keys, want) {
+	if want := []string{"sync.quick", "sync.full", "import", "legacy", "thumbs"}; !slices.Equal(keys, want) {
 		t.Fatalf("tasks %v, want %v", keys, want)
+	}
+	// A new run does not move a row.
+	add("legacy", `{}`, "running")
+	add("import", `{"batch":"d"}`, "done")
+	again, err := m.Tasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys2 []string
+	for _, tk := range again {
+		keys2 = append(keys2, tk.Key)
+	}
+	if !slices.Equal(keys2, keys) {
+		t.Fatalf("after new runs: %v, want unchanged %v", keys2, keys)
 	}
 	q := byKey["sync.quick"]
 	if q.Title != "Quick sync" || q.Kind != "sync" || q.Runs != 15 || q.Failed != 1 || q.Active == nil || q.Active.ID != quickRunning {
@@ -149,5 +164,54 @@ func TestTasksDetails(t *testing.T) {
 	}
 	if th := byKey["thumbs"]; th.Title != "Rebuild thumbnails" || th.Runs != 1 || th.Failed != 0 || th.LastRun.ID != thumbs || th.LastSuccessAt != nil {
 		t.Fatalf("thumbs (kind title, canceled run): %+v", th)
+	}
+}
+
+// A task whose newest runs are waiting still shows the run that is going
+// (the case behind "every row says Waiting for a free worker"), and counts
+// running and waiting runs. Without a running one, Active is the waiting run
+// that starts next (the oldest).
+func TestTasksActivePrefersRunning(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	m := NewManager(s, 1, nil)
+	noop := func(context.Context, *Run) (any, error) { return nil, nil }
+	m.Register("match", Kind{Title: "Match", Run: noop})
+	m.Register("kepub", Kind{Title: "KEPUB", Run: noop})
+	add := func(kind, status string) int64 {
+		t.Helper()
+		res, err := s.W.ExecContext(ctx, `INSERT INTO jobs (kind, title, status, params, created_at) VALUES (?, 'x', ?, '{}', ?)`, kind, status, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := res.LastInsertId()
+		return id
+	}
+	run1 := add("match", "running")
+	add("match", "running")
+	add("match", "queued")
+	add("match", "queued")
+	add("match", "queued")
+	nextKepub := add("kepub", "queued")
+	add("kepub", "queued")
+
+	tasks, err := m.Tasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Task{}
+	for _, tk := range tasks {
+		by[tk.Key] = tk
+	}
+	mt := by["match"]
+	if mt.Running != 2 || mt.Waiting != 3 || mt.Active == nil || mt.Active.Status != "running" || mt.Runs != 0 {
+		t.Fatalf("match: running %d waiting %d active %+v", mt.Running, mt.Waiting, mt.Active)
+	}
+	if mt.Active.ID < run1 {
+		t.Fatalf("active %d is not one of the running runs", mt.Active.ID)
+	}
+	kp := by["kepub"]
+	if kp.Running != 0 || kp.Waiting != 2 || kp.Active == nil || kp.Active.ID != nextKepub {
+		t.Fatalf("kepub: running %d waiting %d active %+v (want next %d)", kp.Running, kp.Waiting, kp.Active, nextKepub)
 	}
 }

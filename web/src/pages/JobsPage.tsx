@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Job, JobTask } from "../api/client";
-import { useCancelJob, useJobTasks } from "../api/hooks";
+import { useCancelJob, useJobTasks, useRunningJobs } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { ProgressBar } from "../components/Progress";
 import { ago, duration, until } from "./time";
@@ -23,6 +23,7 @@ export function JobsPage() {
       </header>
       {isError && <p className="error">Could not load the jobs: {error.message}</p>}
       {isPending && <div className="tasks tasks-loading" />}
+      {!isPending && <RunningNow tasks={tasks} />}
       {scheduled.length > 0 && <TaskGroup title="Scheduled" hint="Run by themselves" tasks={scheduled} />}
       {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} />}
       {!isPending && tasks.length === 0 && <p className="muted">No background work yet.</p>}
@@ -30,6 +31,53 @@ export function JobsPage() {
         Each task is shown once with its latest run. Every single run is in the <Link to="/settings/activity?area=jobs">log</Link>.
       </p>
     </div>
+  );
+}
+
+/** What the workers are doing now: one row per running run, with the
+ *  book it is on (the run's message) and its progress. */
+function RunningNow({ tasks }: { tasks: JobTask[] }) {
+  const { data: running } = useRunningJobs();
+  const cancel = useCancelJob();
+  const waiting = tasks.reduce((n, t) => n + t.waiting, 0);
+  if (!running) return null;
+  return (
+    <section className="tasks-group running-now" aria-label="Running now">
+      <h2 className="tasks-title">
+        Running now{" "}
+        <span>
+          {running.length === 0 ? "Nothing is running" : `${running.length} ${running.length === 1 ? "worker" : "workers"} busy`}
+          {waiting > 0 && ` · ${waiting} waiting`}
+        </span>
+      </h2>
+      {running.length > 0 && (
+        <div className="tasks">
+          {running.map((j) => (
+            <div className="task tone-running worker" key={j.id}>
+              <div className="task-main">
+                <span className="task-ic" aria-hidden="true">
+                  <span className="spin" />
+                </span>
+                <span className="task-name">
+                  <b>{j.title || j.kind}</b>
+                  <small>{j.message || "Starting"}</small>
+                </span>
+                <span className="task-when">
+                  <span className="task-last">{Math.round(j.progress * 100)} %</span>
+                  {j.startedAt && <span className="task-next">Started {ago(j.startedAt)}</span>}
+                </span>
+                <button className="link-btn" onClick={() => cancel.mutate(j.id)}>
+                  Cancel
+                </button>
+              </div>
+              <div className="task-live">
+                <ProgressBar value={j.progress} />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -66,8 +114,8 @@ function TaskRow({ t }: { t: JobTask }) {
     : "Not run yet";
   const nextText = t.active
     ? t.active.status === "queued"
-      ? "Waiting for a free worker"
-      : "Running now"
+      ? `${t.waiting} waiting for a free worker`
+      : `${t.running > 1 ? `${t.running} running` : "Running now"}${t.waiting ? ` · ${t.waiting} waiting` : ""}`
     : t.paused
       ? `Paused: ${t.paused}`
       : t.nextRunAt
@@ -100,7 +148,8 @@ function TaskRow({ t }: { t: JobTask }) {
         <div className="task-live">
           <ProgressBar value={t.active.progress} />
           <div className="job-msg">
-            <span>{t.active.title && t.active.title !== t.title ? `${t.active.title}: ` : ""}{t.active.message || (t.active.status === "queued" ? "Waiting for a free worker" : "Working")}</span>
+            <span>{t.active.title && t.active.title !== t.title ? `${t.active.title}: ` : ""}{t.active.message || (t.active.status === "queued" ? "Waiting for a free worker" : "Working")}
+              {t.running > 1 && ` (and ${t.running - 1} more)`}</span>
             <span>
               {Math.round(t.active.progress * 100)} %{" "}
               <button className="link-btn" onClick={() => cancel.mutate(t.active!.id)}>

@@ -364,6 +364,7 @@ func (s *Server) ListJobTasks(ctx context.Context, _ ListJobTasksRequestObject) 
 			Key: t.Key, Kind: t.Kind, Title: t.Title, Description: strPtr(t.Description),
 			Recurring: t.Every != "", Every: strPtr(t.Every), Paused: strPtr(t.Paused),
 			NextRunAt: t.NextRunAt, LastSuccessAt: t.LastSuccessAt, Runs: t.Runs, FailedRuns: t.Failed,
+			Running: t.Running, Waiting: t.Waiting,
 		}
 		if t.Active != nil {
 			j := JobFromDB(*t.Active)

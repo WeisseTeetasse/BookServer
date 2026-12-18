@@ -16,24 +16,29 @@ export function upsertJob(qc: QueryClient, job: Job) {
 }
 
 /**
- * Keeps the task list (GET /jobs/tasks) live: progress of a run it already
- * shows is patched in place; anything else (a new run, a finished one) makes
+ * Keeps the task list (GET /jobs/tasks) and the running runs live: progress
+ * of a run they already show is patched in place; anything else (a new run, a finished one) makes
  * it refetch, at most once a second. Which task a job belongs to is the
  * server's business, so the cache is never regrouped here.
  */
 let tasksTimer: number | undefined;
 export function patchJobTasks(qc: QueryClient, job: Job) {
+  const running = qc.getQueryData<Job[]>(keys.runningJobs);
+  const r = running?.findIndex((j) => j.id === job.id) ?? -1;
   const items = qc.getQueryData<JobTask[]>(keys.jobTasks);
-  if (!items) return;
-  const i = items.findIndex((t) => t.active?.id === job.id);
-  if (i >= 0 && (job.status === "running" || job.status === "queued")) {
-    qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: job }));
-    return;
+  const i = items?.findIndex((t) => t.active?.id === job.id) ?? -1;
+  // Progress of a run already on screen: patch it in place. A run the
+  // running list does not have yet (it just started) makes it refetch.
+  if (job.status === "running" && (r >= 0 || i >= 0)) {
+    if (running && r >= 0) qc.setQueryData<Job[]>(keys.runningJobs, running.with(r, job));
+    if (items && i >= 0) qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: job }));
+    if (r >= 0 || !running) return;
   }
+  if (!items && !running) return;
   if (tasksTimer === undefined) {
     tasksTimer = window.setTimeout(() => {
       tasksTimer = undefined;
-      qc.invalidateQueries({ queryKey: keys.jobTasks });
+      qc.invalidateQueries({ queryKey: keys.jobTasks }); // also the running runs
     }, 1000);
   }
 }

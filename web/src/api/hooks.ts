@@ -16,6 +16,15 @@ export function useJobs() {
   });
 }
 
+/** The runs going now, oldest first (one per busy worker). */
+export function useRunningJobs() {
+  return useQuery({
+    queryKey: keys.runningJobs,
+    queryFn: async () => unwrap(await api.GET("/jobs", { params: { query: { status: "running", limit: 50 } } })).items.toSorted((a, b) => a.id - b.id),
+    staleTime: 30_000,
+  });
+}
+
 /** Every task once with its last and next run (server groups the runs). */
 export function useJobTasks() {
   return useQuery({
