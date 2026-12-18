@@ -76,13 +76,22 @@ const FIELD_LABEL: Record<string, string> = {
 
 export function HardcoverSyncPage() {
   const { data: conn } = useHardcoverConnection();
-  const { data: status, isPending } = useSyncStatus();
+  const { data: status, isPending, isError, error, refetch, isFetching } = useSyncStatus();
   const save = useSaveSyncSettings();
   const run = useRunSync();
   const refresh = useRefreshHardcover();
   const s = status?.settings;
   const set = (patch: Partial<SyncSettings>) => s && save.mutate({ ...s, ...patch });
 
+  if (isError && !status) {
+    return (
+      <div className="sync-page">
+        <h1>Hardcover sync</h1>
+        <p className="error">Could not load the sync settings: {error.message}</p>
+        <button className="btn" disabled={isFetching} onClick={() => refetch()}>Try again</button>
+      </div>
+    );
+  }
   if (isPending || !s || !status) return <div className="sync-page"><p className="muted">Loading…</p></div>;
 
   return (
