@@ -309,8 +309,12 @@ describe("book page formatting", () => {
   });
 
   it("tints the page with the most colourful cover colour, never near white or black", () => {
-    expect(tintOf({ coverPalette: ["#ffffff", "#0a0a0a", "#a8741a", "#7d7468"] })).toContain("#a8741a");
+    // The most colourful swatch, not the dullest mid-tone (Golden Son: gold, not brown).
+    expect(tintOf({ coverPalette: ["#000000", "#050303", "#dead4c", "#2e1e13", "#684e2c"] })).toBe("hsl(40 69% 42%)");
+    // Already dark enough: kept as it is.
+    expect(tintOf({ coverColor: "#b8382f" })).toBe("hsl(4 59% 42%)");
+    // Only white, black or grey: a neutral ink.
     expect(tintOf({ coverPalette: ["#fefefe", "#020202"] })).toBe("#5d594f");
-    expect(tintOf({ coverColor: "#b8382f" })).toContain("#b8382f");
+    expect(tintOf({ coverPalette: ["#808080", "#7a7a7a"] })).toBe("#5d594f");
   });
 });
