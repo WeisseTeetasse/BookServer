@@ -300,6 +300,7 @@ func TestAPIContract(t *testing.T) {
 	// ---- Hardcover ----
 	c.call(200, "GET", "/hardcover", nil)
 	c.call(409, "POST", "/hardcover/refresh", nil) // no token yet
+	c.call(409, "POST", fmt.Sprintf("/hardcover/duplicates/%d/check", lighthouse), nil)
 	c.call(400, "PUT", "/hardcover/token", map[string]any{"token": ""})
 	tokenJob := decode[Job](t, c.call(202, "PUT", "/hardcover/token", map[string]any{"token": "Bearer good-token"}))
 	if j := env.waitJob(tokenJob.Id); j.Status != Done {
@@ -358,6 +359,9 @@ func TestAPIContract(t *testing.T) {
 	c.waitDone(syncJob.Id, "Hardcover sync run")
 	c.call(200, "GET", "/hardcover/sync/log?limit=20", nil)
 	c.call(200, "GET", "/hardcover/sync/conflicts", nil)
+	c.call(200, "GET", "/hardcover/duplicates", nil)
+	c.waitDone(decode[Job](t, c.call(202, "POST", fmt.Sprintf("/hardcover/duplicates/%d/check", lighthouse), nil)).Id, "duplicate check")
+	c.call(404, "POST", "/hardcover/duplicates/999999/check", nil)
 	c.call(200, "GET", "/hardcover/sync/one-sided?limit=10", nil)
 	c.call(200, "GET", "/hardcover/goals", nil)
 

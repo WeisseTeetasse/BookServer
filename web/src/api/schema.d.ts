@@ -383,6 +383,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hardcover/duplicates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Library books whose Hardcover book has a twin on your shelves
+         * @description A library book linked to a Hardcover book that is not on your
+         *     shelves, while the same book (same title and author) is, under
+         *     another Hardcover record. Hardcover has two records for one book;
+         *     the sync does not add a second shelf entry for it. Merge the records
+         *     on Hardcover, then check again. Editions are never changed.
+         */
+        get: operations["listHardcoverDuplicates"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hardcover/duplicates/{bookId}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a duplicate again
+         * @description Fetches your Hardcover shelves and matches the book again (an earlier
+         *     decision on its match is redone). The job's result says whether it
+         *     is still a duplicate; the list follows by a `hardcover` event.
+         */
+        post: operations["checkHardcoverDuplicate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hardcover/lists": {
         parameters: {
             query?: never;
@@ -2159,6 +2205,17 @@ export interface components {
         };
         /** @description event: resync. Missed events cannot be replayed; refetch everything shown. */
         ResyncEvent: Record<string, never>;
+        /** @description One library book linked to a Hardcover record that is not on your shelves while its twin is */
+        HardcoverDuplicate: {
+            /**
+             * Format: int64
+             * @description Library book
+             */
+            bookId: number;
+            title: string;
+            linked: components["schemas"]["HardcoverBook"];
+            shelved: components["schemas"]["HardcoverBook"];
+        };
         /** @description event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it. */
         HardcoverEvent: {
             /** @enum {string} */
@@ -3394,6 +3451,52 @@ export interface operations {
                     "application/json": components["schemas"]["Job"];
                 };
             };
+            409: components["responses"]["HardcoverNotConfigured"];
+        };
+    };
+    listHardcoverDuplicates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["HardcoverDuplicate"][];
+                    };
+                };
+            };
+        };
+    };
+    checkHardcoverDuplicate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: components["responses"]["NotFound"];
             409: components["responses"]["HardcoverNotConfigured"];
         };
     };

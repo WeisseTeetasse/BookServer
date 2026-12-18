@@ -205,6 +205,29 @@ cache has no entry (2 requests for a new book).
 | `update_user_book_read` | `id: Int!, object: DatesReadInput!` | `{ id error }` |
 | `insert_list` / `insert_list_book` / `delete_list_book` | `object: ListInput!` / `{list_id, book_id, position}` / `id` | `{ id }` |
 
+## Duplicate records and editions (feat/hc-duplicates)
+
+Matching links a library book to a Hardcover **book**, never to an
+edition, and the sync never changes editions on Hardcover (the owner often
+owns both the print and the ebook edition). A different ISBN of the same
+book therefore lands on the same shelf entry.
+
+The one case that goes wrong is Hardcover having the same book twice as two
+book records: the library book is linked to record A while the owner's
+shelf has record B. Code: `server/internal/hardcover/duplicates.go`.
+
+- **Detection.** A linked book with no shelf entry whose title (similarity
+  >= 0.95) and author (>= 0.85) match a book on the shelves (any status but
+  ignored) under another id. Computed when needed, nothing is stored.
+- **Sync.** Such a book gets no second shelf entry: every field is logged as
+  `skipped` with the reason "possible duplicate on Hardcover".
+- **Settings > Activity** lists them (`GET /hardcover/duplicates`) with links
+  to both records. The owner is a Hardcover librarian and merges the records
+  there; "Check again" (`POST /hardcover/duplicates/{bookId}/check`, job
+  `hardcover.recheck`) fetches the shelves, matches the book anew and says
+  whether it is still a duplicate. After the merge the book links to the
+  shelved record and syncs with that entry.
+
 ## Reading journal and goals (feat/widget-home)
 
 Every refresh (quick and full) also copies, for the home widgets:

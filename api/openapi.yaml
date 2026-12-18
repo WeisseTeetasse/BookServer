@@ -527,6 +527,52 @@ paths:
         "409":
           $ref: "#/components/responses/HardcoverNotConfigured"
 
+  /hardcover/duplicates:
+    get:
+      tags: [hardcover]
+      operationId: listHardcoverDuplicates
+      summary: Library books whose Hardcover book has a twin on your shelves
+      description: |
+        A library book linked to a Hardcover book that is not on your
+        shelves, while the same book (same title and author) is, under
+        another Hardcover record. Hardcover has two records for one book;
+        the sync does not add a second shelf entry for it. Merge the records
+        on Hardcover, then check again. Editions are never changed.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/HardcoverDuplicate" }
+
+  /hardcover/duplicates/{bookId}/check:
+    post:
+      tags: [hardcover]
+      operationId: checkHardcoverDuplicate
+      summary: Check a duplicate again
+      description: |
+        Fetches your Hardcover shelves and matches the book again (an earlier
+        decision on its match is redone). The job's result says whether it
+        is still a duplicate; the list follows by a `hardcover` event.
+      parameters:
+        - { name: bookId, in: path, required: true, schema: { type: integer, format: int64 } }
+      responses:
+        "202":
+          description: Queued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/HardcoverNotConfigured"
+
   /hardcover/lists:
     get:
       tags: [hardcover]
@@ -2816,6 +2862,16 @@ components:
       description: "event: resync. Missed events cannot be replayed; refetch everything shown."
       type: object
       properties: {}
+    HardcoverDuplicate:
+      description: One library book linked to a Hardcover record that is not on your shelves while its twin is
+      type: object
+      required: [bookId, title, linked, shelved]
+      properties:
+        bookId: { type: integer, format: int64, description: Library book }
+        title: { type: string }
+        linked: { $ref: "#/components/schemas/HardcoverBook" }
+        shelved: { $ref: "#/components/schemas/HardcoverBook" }
+
     HardcoverEvent:
       description: "event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it."
       type: object
