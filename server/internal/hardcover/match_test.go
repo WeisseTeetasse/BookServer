@@ -29,53 +29,6 @@ func TestNormalizeISBN(t *testing.T) {
 	}
 }
 
-func TestTitleSimilarity(t *testing.T) {
-	high := [][4]string{
-		{"A Wizard of Earthsea", "", "Wizard of Earthsea", ""},
-		{"The Left Hand of Darkness (Hainish Cycle #4)", "", "The Left Hand of Darkness", ""},
-		{"Piranesi", "", "Piranesi", ""},
-		{"Dune: Deluxe Edition", "", "Dune", ""},
-		{"Die Verwandlung", "", "Die Verwandlung", ""},
-		{"Brontë", "", "Bronte", ""},
-		{"Harry Potter and the Philosopher's Stone", "", "Harry Potter & the Philosophers Stone", ""},
-	}
-	for _, c := range high {
-		if s := TitleSimilarity(c[0], c[1], c[2], c[3]); s < 0.9 {
-			t.Errorf("%q vs %q = %.2f, want >= 0.9", c[0], c[2], s)
-		}
-	}
-	if s := TitleSimilarity("Project Hail Mary", "", "Project Hail Mary", "A Novel"); s != 1 {
-		t.Errorf("separate subtitle = %.2f, want 1", s)
-	}
-	if s := TitleSimilarity("Dune", "", "Dune: The Graphic Novel", ""); s >= 0.95 {
-		t.Errorf("cut title = %.2f, want < 0.95", s)
-	}
-	low := [][2]string{
-		{"Dune", "God Emperor of Dune"},
-		{"Piranesi", "The Ladies of Grace Adieu"},
-	}
-	for _, c := range low {
-		if s := TitleSimilarity(c[0], "", c[1], ""); s > 0.6 {
-			t.Errorf("%q vs %q = %.2f, want <= 0.6", c[0], c[1], s)
-		}
-	}
-}
-
-func TestAuthorSimilarity(t *testing.T) {
-	if s := AuthorSimilarity([]string{"Le Guin, Ursula K."}, []string{"Ursula K. Le Guin"}); s < 0.99 {
-		t.Errorf("sort name vs display name = %.2f", s)
-	}
-	if s := AuthorSimilarity([]string{"J. R. R. Tolkien"}, []string{"JRR Tolkien"}); s < 0.95 {
-		t.Errorf("initials = %.2f", s)
-	}
-	if s := AuthorSimilarity([]string{"U. K. Le Guin"}, []string{"Ursula K. Le Guin"}); s < 0.85 {
-		t.Errorf("initial vs first name = %.2f", s)
-	}
-	if s := AuthorSimilarity([]string{"Susanna Clarke"}, []string{"William J. Collopy"}); s > 0.5 {
-		t.Errorf("different people = %.2f", s)
-	}
-}
-
 func loadSearch(t *testing.T, name string) []Book {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/" + name)

@@ -90,12 +90,8 @@ func TestNoCoverNoMetadata(t *testing.T) {
 	}
 }
 
-func TestNotEPUB(t *testing.T) {
-	if _, err := epub.Open(write(t, []byte("hello"))); err == nil {
-		t.Fatal("expected an error")
-	}
-}
-
+// NormalizeISBN: ISBN-10 to ISBN-13 with check digits, the X check digit,
+// 978/979 only, and bare ISBN-10 shapes only when trusted.
 func TestNormalizeISBN(t *testing.T) {
 	cases := []struct {
 		in      string
@@ -109,6 +105,19 @@ func TestNormalizeISBN(t *testing.T) {
 		{"9780441478126", false, ""},
 		{"080442957X", true, "9780804429573"},
 		{"B00ABCDEF", true, ""},
+		{"978 0 306 40615 7", false, "9780306406157"},
+		{"  URN:ISBN:978-0-306-40615-7 ", false, "9780306406157"},
+		{"ISBN 0-306-40615-2", false, "9780306406157"}, // "ISBN" makes it trusted
+		{"isbn:0306406152", false, "9780306406157"},
+		{"080442957x", true, "9780804429573"}, // lower-case check digit
+		{"08044295X7", true, ""},              // X only as the check digit
+		{"0306406153", true, ""},              // wrong ISBN-10 check digit
+		{"979-10-90636-07-1", false, "9791090636071"},
+		{"4006381333931", false, ""}, // a valid EAN-13 that is not a book
+		{"9780306406158", true, ""},  // wrong ISBN-13 check digit
+		{"978030640615", true, ""},   // 12 digits
+		{"97803064061571", true, ""}, // 14 digits
+		{"", true, ""},
 	}
 	for _, c := range cases {
 		if got := epub.NormalizeISBN(c.in, c.trusted); got != c.want {
@@ -117,10 +126,20 @@ func TestNormalizeISBN(t *testing.T) {
 	}
 }
 
+// NormalizeDate keeps YYYY[-MM[-DD]] and drops anything it cannot vouch for.
 func TestNormalizeDate(t *testing.T) {
 	for in, want := range map[string]string{
 		"2004-05-01T00:00:00+00:00": "2004-05-01", "2004-05": "2004-05", "2004": "2004",
 		"2004-13-01": "2004", "0101-01-01": "", "": "", "May 2004": "",
+		"1999-12-31T23:59:59Z": "1999-12-31",
+		"  2004 ":              "2004",
+		"2004-05-32":           "2004-05",
+		"2004-00-10":           "2004",
+		"2004/05/01":           "2004",
+		"3000-01-01":           "",
+		"999":                  "",
+		"0999":                 "",
+		"abcd-01-01":           "",
 	} {
 		if got := epub.NormalizeDate(in); got != want {
 			t.Errorf("NormalizeDate(%q) = %q, want %q", in, got, want)

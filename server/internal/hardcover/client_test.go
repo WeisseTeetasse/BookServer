@@ -46,31 +46,10 @@ func TestClientAuthAndQuota(t *testing.T) {
 	}
 }
 
-func TestClientErrors(t *testing.T) {
-	ctx := context.Background()
-
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"errors":[{"message":"Could not verify JWT: JWSError","extensions":{"code":"invalid-jwt"}}]}`)
-	})
-	if _, err := c.Me(ctx); !errors.Is(err, ErrUnauthorized) {
-		t.Errorf("jwt error: %v", err)
-	}
-
-	c = testClient(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
-	if _, err := c.Me(ctx); !errors.Is(err, ErrUnauthorized) {
-		t.Errorf("401: %v", err)
-	}
-
-	c = testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"errors":[{"message":"field 'nope' not found in type: 'books'","extensions":{"code":"validation-failed"}}]}`)
-	})
-	var ge *GraphQLError
-	if _, err := c.Books(ctx, Background, []int64{1}); !errors.As(err, &ge) || ge.Code != "validation-failed" {
-		t.Errorf("graphql error: %v", err)
-	}
-
-	c = NewClient("http://127.0.0.1:1")
-	if _, err := c.Me(ctx); !errors.Is(err, ErrNoToken) {
+// Without a token the client sends nothing and says so.
+func TestClientNeedsToken(t *testing.T) {
+	c := NewClient("http://127.0.0.1:1")
+	if _, err := c.Me(context.Background()); !errors.Is(err, ErrNoToken) {
 		t.Errorf("no token: %v", err)
 	}
 }

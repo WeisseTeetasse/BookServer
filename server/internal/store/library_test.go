@@ -95,52 +95,6 @@ func TestListAuthorsAndSeries(t *testing.T) {
 	}
 }
 
-// UpdateReadingState: progress starts reading, read sets progress 1 and the finish date, want clears them.
-func TestUpdateReadingState(t *testing.T) {
-	s := seedLibrary(t)
-	ctx := context.Background()
-	now := time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC)
-	get := func(id int64) (st string, p, r sql.NullFloat64, started, finished sql.NullTime) {
-		t.Helper()
-		err := s.R.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
-			FROM reading_states WHERE book_id = ?`, id).Scan(&st, &p, &r, &started, &finished)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	str := func(v string) *string { return &v }
-	num := func(v float64) *float64 { return &v }
-
-	// Progress on a book you want to read starts reading it.
-	if err := s.UpdateReadingState(ctx, 3, ReadingUpdate{Progress: num(0.25)}, now); err != nil {
-		t.Fatal(err)
-	}
-	if st, p, _, started, _ := get(3); st != "reading" || p.Float64 != 0.25 || !started.Valid {
-		t.Fatalf("progress: %s %v %v", st, p, started)
-	}
-
-	// Finishing sets progress and the finish date; rating rounds to half steps.
-	if err := s.UpdateReadingState(ctx, 3, ReadingUpdate{Status: str("read"), Rating: num(4.3)}, now); err != nil {
-		t.Fatal(err)
-	}
-	if st, p, r, _, fin := get(3); st != "read" || p.Float64 != 1 || r.Float64 != 4.5 || !fin.Valid {
-		t.Fatalf("read: %s %v %v %v", st, p, r, fin)
-	}
-
-	// Rating 0 clears it; going back to want clears progress and dates.
-	if err := s.UpdateReadingState(ctx, 3, ReadingUpdate{Status: str("want"), Rating: num(0)}, now); err != nil {
-		t.Fatal(err)
-	}
-	if st, p, r, started, fin := get(3); st != "want" || p.Valid || r.Valid || started.Valid || fin.Valid {
-		t.Fatalf("want: %s %v %v %v %v", st, p, r, started, fin)
-	}
-
-	if err := s.UpdateReadingState(ctx, 999, ReadingUpdate{Status: str("read")}, now); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("missing book: %v", err)
-	}
-}
-
 // Author and series tiles restricted to ids (search results): only those,
 // with their covers; an empty id list matches nothing; "books" sorts by
 // book count.

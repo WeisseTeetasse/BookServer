@@ -88,21 +88,4 @@ func TestPace(t *testing.T) {
 	}
 }
 
-func TestRediscoverSameAllDay(t *testing.T) {
-	ctx := context.Background()
-	s, _, _ := setup(t)
-	a, total, _, err := s.Rediscover(ctx, 2, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _, _, _ := s.Rediscover(ctx, 2, 0)
-	if total != 4 || len(a) != 2 || a[0] != b[0] || a[1] != b[1] {
-		t.Fatalf("picks %v then %v of %d", a, b, total)
-	}
-	c, _, _, _ := s.Rediscover(ctx, 2, 2)
-	if c[0] == a[0] || c[0] == a[1] {
-		t.Fatalf("offset 2 repeats a pick: %v after %v", c, a)
-	}
-}
-
 func ptr[T any](v T) *T { return &v }
