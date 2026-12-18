@@ -47,7 +47,7 @@ export function AuthorPage() {
           {a && (
             <p className="by">
               {a.bookCount} {a.bookCount === 1 ? "book" : "books"} in your library
-              {a.readCount > 0 && `, ${a.readCount} finished`}
+              {a.readCount > 0 && `, ${a.readCount} read`}
             </p>
           )}
         </div>

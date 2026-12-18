@@ -12,7 +12,7 @@ import "./onthisday.css";
 type Opts = { yearsAgo: string };
 
 const LABEL: Record<"finished" | "started" | "reading", string> = {
-  finished: "Finished",
+  finished: "Read",
   started: "Started",
   reading: "Reading",
 };
@@ -36,7 +36,7 @@ function OnThisDay({ opts, arranging }: WidgetProps<Opts>) {
         <WidgetError onRetry={q.refetch} />
       ) : groups.length === 0 ? (
         <WidgetEmpty icon="calendar" title="A quiet week">
-          Nothing was started or finished around this day {years === 1 ? "last year" : `${years} years ago`}.
+          Nothing was started or read around this day {years === 1 ? "last year" : `${years} years ago`}.
         </WidgetEmpty>
       ) : (
         <div className="strip otd">

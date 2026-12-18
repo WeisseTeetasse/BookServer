@@ -23,7 +23,7 @@ const CASES: { type: string; opts?: WidgetOpts; empty?: string }[] = [
   { type: "review", empty: "All caught up" },
   { type: "activity", empty: "All quiet" },
   { type: "onthisday", empty: "A quiet week" },
-  { type: "year", empty: "No finished books yet" },
+  { type: "year", empty: "No books read yet" },
   { type: "rediscover", empty: "Nothing waiting" },
   { type: "goals", empty: "No goal right now" },
   { type: "hclist", empty: "Nothing here yet" },

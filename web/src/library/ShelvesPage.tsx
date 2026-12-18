@@ -131,7 +131,7 @@ export function ShelvesTab() {
               </b>
               <small>
                 {s.bookCount} {s.bookCount === 1 ? "book" : "books"}
-                {s.readCount > 0 && ` · ${s.readCount} finished`}
+                {s.readCount > 0 && ` · ${s.readCount} read`}
               </small>
               {(s.description || s.kind === "smart") && <i>{s.description || describeFilter(s.filter)}</i>}
             </span>
@@ -283,7 +283,7 @@ export function ShelfPage() {
           {s && (
             <p className="by">
               {s.bookCount} {s.bookCount === 1 ? "book" : "books"}
-              {s.readCount > 0 && `, ${s.readCount} finished`}
+              {s.readCount > 0 && `, ${s.readCount} read`}
             </p>
           )}
           {s?.kind === "smart" && (
