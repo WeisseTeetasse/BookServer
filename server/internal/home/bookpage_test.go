@@ -219,9 +219,11 @@ func TestBookStatsDNF(t *testing.T) {
 	now := time.Date(2026, 6, 15, 20, 0, 0, 0, loc)
 	s, _ := newService(t, now)
 	addBook(t, s, 5, 200, nil)
-	// Read to 30 % by 5 June (the trigger logs that step), set aside on the 15th.
+	// Read to 30 % by 5 June (the Kobo's last step), set aside on the 15th.
 	mustExec(t, s.Store, `INSERT INTO reading_states (book_id, status, progress, started_at, updated_at) VALUES (5, 'reading', 0.3, ?, ?)`,
 		time.Date(2026, 6, 1, 9, 0, 0, 0, loc).UTC(), time.Date(2026, 6, 5, 21, 0, 0, 0, loc).UTC())
+	mustExec(t, s.Store, `INSERT INTO reading_log (source, at, book_id, progress_was, progress) VALUES ('library', ?, 5, 0.1, 0.3)`,
+		time.Date(2026, 6, 5, 21, 0, 0, 0, loc).UTC())
 	mustExec(t, s.Store, `UPDATE reading_states SET status = 'dnf', updated_at = ? WHERE book_id = 5`, now.UTC())
 
 	st, err := s.BookStats(ctx, 5)

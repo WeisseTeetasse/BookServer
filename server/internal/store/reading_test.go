@@ -247,17 +247,24 @@ func TestLinkingQueuesBook(t *testing.T) {
 	}
 }
 
-// Reading history: progress going forward writes a reading_log row with the
-// step (from and to) at the change's time; going back writes none.
+// Reading history: a Kobo report with a higher progress than the one before
+// writes a reading_log row with the step (from and to) at the report's
+// time. The first report, going back, and progress changed in the library
+// (marking a book read) write none.
 func TestReadingLogTrigger(t *testing.T) {
 	s := readingStore(t)
 	ctx := context.Background()
 	t1 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	num := func(v float64) *float64 { return &v }
-	for i, p := range []float64{0.2, 0.5, 0.3, 0.6} {
-		if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Progress: num(p)}, t1.Add(time.Duration(i)*time.Hour)); err != nil {
+	for i, p := range []float64{10, 20, 50, 30, 60} {
+		if _, err := s.W.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, status, progress_percent, last_modified) VALUES (1, 'Reading', ?, ?)
+			ON CONFLICT (book_id) DO UPDATE SET progress_percent = excluded.progress_percent, last_modified = excluded.last_modified`,
+			p, t1.Add(time.Duration(i)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
+	}
+	read := "read"
+	if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &read}, t1.Add(9*time.Hour)); err != nil {
+		t.Fatal(err)
 	}
 	rows, err := s.R.QueryContext(ctx, `SELECT source, at, book_id, progress_was, progress FROM reading_log ORDER BY id`)
 	if err != nil {
@@ -281,7 +288,7 @@ func TestReadingLogTrigger(t *testing.T) {
 		}
 		got = append(got, st)
 	}
-	want := []step{{t1, 0, 0.2}, {t1.Add(time.Hour), 0.2, 0.5}, {t1.Add(3 * time.Hour), 0.3, 0.6}}
+	want := []step{{t1.Add(time.Hour), 0.1, 0.2}, {t1.Add(2 * time.Hour), 0.2, 0.5}, {t1.Add(4 * time.Hour), 0.3, 0.6}}
 	if len(got) != len(want) {
 		t.Fatalf("log %+v, want %+v", got, want)
 	}

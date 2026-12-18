@@ -126,6 +126,15 @@ func (m *Manager) Cancel(ctx context.Context, id int64) (dbq.Job, error) {
 	m.mu.Unlock()
 	if cancel != nil {
 		cancel()
+		// The run stops at its next check; wait a moment for that, so the
+		// answer says "canceled" rather than still "running".
+		for i := 0; i < 40; i++ {
+			j, err := m.store.RQ.GetJob(ctx, id)
+			if err != nil || j.Status != "running" || ctx.Err() != nil {
+				return j, err
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
 		return m.store.RQ.GetJob(ctx, id)
 	}
 	j, err := m.store.WQ.CancelQueuedJob(ctx, dbq.CancelQueuedJobParams{

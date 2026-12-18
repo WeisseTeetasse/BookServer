@@ -33,30 +33,45 @@ func setup(t *testing.T) (*Service, *store.Store, time.Time) {
 	return &Service{Store: st, Now: func() time.Time { return now }, Loc: loc}, st, now
 }
 
-func TestDaysCountEachBookAndDayOnce(t *testing.T) {
+// koboReport stores what a Kobo reported for a book, as the Kobo sync does.
+func koboReport(t *testing.T, st *store.Store, book int64, percent float64, at time.Time) {
+	t.Helper()
+	if _, err := st.W.Exec(`INSERT INTO kobo_reading (book_id, status, progress_percent, last_modified) VALUES (?, 'Reading', ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET progress_percent = excluded.progress_percent, last_modified = excluded.last_modified`,
+		book, percent, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Pages read come only from a Kobo's own progress steps: not from its first
+// report, not from books marked read, not from Hardcover's journal.
+func TestDaysCountOnlyKoboSteps(t *testing.T) {
 	ctx := context.Background()
 	s, st, now := setup(t)
 	today := now.Format(time.DateOnly)
 	yesterday := now.AddDate(0, 0, -1).Format(time.DateOnly)
 	at := now.Add(-time.Hour).UTC()
 
-	// Book 1: read from 0 to 50 % today on the Kobo (100 pages); Hardcover
-	// journaled the same step as 100 pages. Counts 100, not 200.
-	if err := st.UpdateReadingState(ctx, 1, store.ReadingUpdate{Progress: ptr(0.5)}, at); err != nil {
-		t.Fatal(err)
-	}
-	// Book 2: 20 % today (20 pages), only in the library.
-	if err := st.UpdateReadingState(ctx, 2, store.ReadingUpdate{Progress: ptr(0.2)}, at); err != nil {
-		t.Fatal(err)
-	}
+	// Book 1: first report at 10 % yesterday (read before: no step), then
+	// 60 % today: 100 of its 200 pages.
+	koboReport(t, st, 1, 10, now.AddDate(0, 0, -1).UTC())
+	koboReport(t, st, 1, 60, at)
+	// Book 2: 20 % today on the Kobo (20 pages); going back writes nothing.
+	koboReport(t, st, 2, 0, at.Add(-time.Minute))
+	koboReport(t, st, 2, 20, at)
+	koboReport(t, st, 2, 5, at.Add(time.Minute))
 	// Book 3: no page count; the day still counts as read.
-	if err := st.UpdateReadingState(ctx, 3, store.ReadingUpdate{Progress: ptr(0.3)}, at); err != nil {
+	koboReport(t, st, 3, 0, at.Add(-time.Minute))
+	koboReport(t, st, 3, 30, at)
+	// Book 4 (300 pages): marked read here, and set to 100 % from Hardcover:
+	// no reading done.
+	if err := st.UpdateReadingState(ctx, 4, store.ReadingUpdate{Status: ptr("read")}, at); err != nil {
 		t.Fatal(err)
 	}
-	_, err := st.W.ExecContext(ctx, `INSERT INTO reading_log (source, at, day, hc_book_id, pages, hc_journal_id) VALUES
+	// Hardcover's journal: left out.
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO reading_log (source, at, day, hc_book_id, pages, hc_journal_id) VALUES
 		('hardcover', ?, ?, 501, 100, 1),
-		('hardcover', ?, ?, 777, 40, 2)`, at, today, at, yesterday)
-	if err != nil {
+		('hardcover', ?, ?, 777, 4000, 2)`, at, today, at, yesterday); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,15 +82,15 @@ func TestDaysCountEachBookAndDayOnce(t *testing.T) {
 	if d := m[today]; d == nil || d.Pages != 120 || d.Books != 3 {
 		t.Fatalf("today = %+v, want 120 pages from 3 books", d)
 	}
-	if d := m[yesterday]; d == nil || d.Pages != 40 {
-		t.Fatalf("yesterday = %+v, want 40 pages (a Hardcover-only book)", d)
+	if d := m[yesterday]; d != nil {
+		t.Fatalf("yesterday = %+v, want nothing (a first report and a journal row)", d)
 	}
 
 	sk, err := s.Streak(ctx, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sk.Current != 2 || sk.Longest != 2 || len(sk.Days) != 2 {
+	if sk.Current != 1 || sk.Longest != 1 || len(sk.Days) != 1 {
 		t.Fatalf("streak = %+v", sk)
 	}
 }

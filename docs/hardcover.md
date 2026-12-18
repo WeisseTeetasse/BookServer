@@ -257,9 +257,11 @@ Every refresh (quick and full) also copies, for the home widgets:
   later than the read's finish date (back-dated reads) is counted on the
   finish date. `reading_journals_aggregate` is not open to API tokens.
 
-The journal gives pages read per day from before BookServer existed; from
-now on the library logs its own steps too (see [widgets.md](widgets.md),
-"Reading history"). Switching to another Hardcover account drops both.
+The journal is copied but not counted in the stats (owner, 2026-12-18): it
+logs books marked read and progress pushed in bulk as pages read that day.
+Pages read come only from a Kobo's own steps (see [widgets.md](widgets.md),
+"Reading history"). Books finished per year and month come from Hardcover's
+finish dates, the same way its reading goal counts them.
 
 ## Testing
 

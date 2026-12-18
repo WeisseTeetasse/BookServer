@@ -19,11 +19,11 @@ type Day struct {
 }
 
 // days adds up reading_log per day from `from` (a local midnight) to today.
-// The same reading can be logged by the library (a Kobo step) and by
-// Hardcover (the step pushed there and journaled), so for each book and day
-// the larger of the two sides counts, not their sum. A library step counts
-// pages only when the book's page count is known; it still marks the day as
-// read.
+// Only a Kobo's own progress steps and reading minutes count (owner,
+// 2026-12-18): Hardcover's journal also records books marked read or
+// progress pushed in bulk as pages read that day, so its rows are left out.
+// A step counts pages only when the book's page count is known; it still
+// marks the day as read.
 func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, error) {
 	loc := from.Location()
 	// Page counts and Hardcover links of library books.
@@ -111,11 +111,10 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		default:
 			continue
 		}
-		sd := get(key{book, d})
 		if source == "hardcover" {
-			sd.hc += float64(pages.Int64)
 			continue
 		}
+		sd := get(key{book, d})
 		sd.minutes += int(minutes.Int64)
 		if progress.Valid && bookID.Valid {
 			n := pagesOf[bookID.Int64]
@@ -256,17 +255,19 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		}
 	}
 
-	// Books finished per month: the library's reads, plus books finished on
-	// Hardcover that are not in the library.
+	// Books finished per month, by finish date, as Hardcover counts them
+	// (its reading goal counts the same way), plus the library's read books
+	// that are not on the Hardcover shelves. Read books without a finish
+	// date belong to no month and are not counted (owner, 2026-12-18).
 	monthStart := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, loc)
 	counts := map[string]int{}
 	var ratingSum float64
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT finished_at, rating FROM reading_states
-		WHERE status = 'read' AND finished_at IS NOT NULL
-		UNION ALL
-		SELECT hu.finished_at, hu.rating FROM hc_user_books hu
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.finished_at, hu.rating FROM hc_user_books hu
 		WHERE hu.status = 'read' AND hu.finished_at IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = hu.hc_book_id)`)
+		UNION ALL
+		SELECT rs.finished_at, rs.rating FROM reading_states rs JOIN books b ON b.id = rs.book_id
+		WHERE rs.status = 'read' AND rs.finished_at IS NOT NULL
+		  AND NOT EXISTS (SELECT 1 FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id)`)
 	if err != nil {
 		return st, err
 	}

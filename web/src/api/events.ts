@@ -34,6 +34,10 @@ export function patchJobTasks(qc: QueryClient, job: Job) {
     if (items && i >= 0) qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: job }));
     if (r >= 0 || !running) return;
   }
+  // A run that ended leaves the running list at once.
+  if (r >= 0 && job.status !== "running" && running) {
+    qc.setQueryData<Job[]>(keys.runningJobs, running.filter((j) => j.id !== job.id));
+  }
   if (!items && !running) return;
   if (tasksTimer === undefined) {
     tasksTimer = window.setTimeout(() => {

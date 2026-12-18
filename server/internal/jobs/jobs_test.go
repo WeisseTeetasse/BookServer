@@ -70,8 +70,9 @@ func TestRunToDone(t *testing.T) {
 	}
 	c, _ := m.Enqueue(context.Background(), "demo", "", map[string]int{"steps": 1000, "delayMs": 10})
 	waitStatus(t, s, c.ID, "running")
-	if _, err := m.Cancel(context.Background(), c.ID); err != nil {
-		t.Fatal(err)
+	// The answer already says "canceled": the run stops within a step, and
+	// Cancel waits for that rather than answering "running".
+	if got, err := m.Cancel(context.Background(), c.ID); err != nil || got.Status != "canceled" {
+		t.Fatalf("cancel answered %q, %v", got.Status, err)
 	}
-	waitStatus(t, s, c.ID, "canceled")
 }

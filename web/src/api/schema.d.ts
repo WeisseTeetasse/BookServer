@@ -1391,12 +1391,12 @@ export interface paths {
         };
         /**
          * Reading figures for a stats view
-         * @description Pages come from the reading history: progress steps logged by the
-         *     library (Kobo, web UI) and the Hardcover reading journal, which
-         *     reaches back before BookServer. A book's reading on one day counts
-         *     once even when both sides logged it. Books finished count the
-         *     library's reads plus books finished on Hardcover that are not in the
-         *     library.
+         * @description Pages come only from a Kobo's own progress steps (not from books
+         *     marked read, values taken over from Hardcover, or Hardcover's
+         *     journal, which counts those as pages read). Books finished are
+         *     counted by finish date as Hardcover has them (as its reading goal
+         *     does), plus library reads of books not on the Hardcover shelves;
+         *     read books without a finish date are not counted.
          */
         get: operations["getReadingStats"];
         put?: never;

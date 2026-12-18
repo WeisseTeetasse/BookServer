@@ -1,7 +1,8 @@
 // Settings > Jobs: what the workers are doing now (one row per running run,
 // with the book it is on), and task rows that show the running run even when
 // newer runs of the same task are waiting.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { JobsPage } from "./JobsPage";
 import type { Job, JobTask } from "../api/client";
@@ -14,7 +15,7 @@ import { renderAt } from "../test/render";
 const task = (p: Partial<JobTask>): JobTask => ({ key: "x", kind: "x", title: "X", recurring: false, runs: 0, failedRuns: 0, recent: [], running: 0, waiting: 0, ...p });
 
 function setup(running: Job[], tasks: JobTask[]) {
-  const server = { running, tasks };
+  const server: { running: Job[]; tasks: JobTask[]; cancelAnswer?: Job } = { running, tasks };
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
       case "GET /api/jobs":
@@ -22,6 +23,8 @@ function setup(running: Job[], tasks: JobTask[]) {
         return json({ items: server.running });
       case "GET /api/jobs/tasks":
         return json({ items: server.tasks });
+      case "POST /api/jobs/12/cancel":
+        return json(server.cancelAnswer ?? { ...m2, status: "canceled" });
     }
     return json({ error: "unexpected" }, 599);
   });
@@ -87,5 +90,22 @@ describe("Jobs page", () => {
     expect(screen.getByText("1 waiting for a free worker")).toBeInTheDocument();
     expect(within(now).getByText("1 of 28: Emma")).toBeInTheDocument();
     expect(within(now).queryByText("23 of 34: Livesuit")).toBeNull();
+  });
+
+  it("cancelling says so in place, never flips back to running, and the row goes when it stopped", async () => {
+    const { qc, server } = setup([m1, m2], tasks);
+    const now = await screen.findByRole("region", { name: "Running now" });
+    await within(now).findByText("3 of 30: Dune");
+    server.cancelAnswer = m2; // still stopping when the server answers
+    const row = within(now).getByText("Match 30 books on Hardcover").closest(".worker") as HTMLElement;
+    await userEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+    expect(await within(now).findByText("Cancelling…")).toBeInTheDocument();
+    expect(within(now).queryByText("3 of 30: Dune")).toBeNull();
+
+    // A late progress event from the stopping run, then its end.
+    server.running = [m1];
+    patchJobTasks(qc, { ...m2, status: "canceled" });
+    expect(qc.getQueryData<Job[]>(keys.runningJobs)?.map((j) => j.id)).toEqual([11]);
+    await waitFor(() => expect(within(now).queryByText("Match 30 books on Hardcover")).toBeNull());
   });
 });

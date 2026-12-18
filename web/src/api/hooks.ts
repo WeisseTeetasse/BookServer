@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type Job, type Pref, type ReadingStatus } from "./client";
+import { api, unwrap, type Job, type JobTask, type Pref, type ReadingStatus } from "./client";
 import { keys } from "./keys";
-import { upsertJob } from "./events";
+import { patchJobTasks, upsertJob } from "./events";
 
 export function useHealth() {
   return useQuery({ queryKey: keys.health, queryFn: async () => unwrap(await api.GET("/health")) });
@@ -55,8 +55,20 @@ export function useCancelJob() {
       if (job && (job.status === "queued" || job.status === "running")) {
         upsertJob(qc, { ...job, status: "canceled", message: "Cancelling…" });
       }
+      // The Jobs page: the run says so in place until it has stopped.
+      qc.setQueryData<Job[]>(keys.runningJobs, (old) => old?.map((j) => (j.id === id ? { ...j, message: "Cancelling…" } : j)));
+      qc.setQueryData<JobTask[]>(keys.jobTasks, (old) =>
+        old?.map((t) => (t.active?.id === id ? { ...t, active: { ...t.active, message: "Cancelling…" } } : t)),
+      );
     },
-    onSuccess: (job) => upsertJob(qc, job),
+    onSuccess: (job) => {
+      // A run still stopping is reported as running: keep "Cancelling…"
+      // rather than flip back; its end arrives on the event stream.
+      if (job.status !== "running") {
+        upsertJob(qc, job);
+        patchJobTasks(qc, job);
+      }
+    },
     onError: () => qc.invalidateQueries({ queryKey: keys.jobs }),
   });
 }

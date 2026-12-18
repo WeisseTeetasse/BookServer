@@ -144,20 +144,21 @@ event of its own.
 Stats and the streak need to know what was read on which day. The
 `reading_log` table (migration `20261216180000_reading_log.sql`) gets:
 
-- **library** rows from triggers: whenever a book's progress goes forward
-  (web UI, Kobo, or a value taken over from Hardcover), and when a Kobo
-  reports more reading minutes. Pages = progress step × the book's page
-  count (the library's, else the Hardcover edition's); without a page count
-  the day still counts as read.
-- **hardcover** rows copied from the Hardcover reading journal on every
-  refresh (see [hardcover.md](hardcover.md)), which reaches back before
-  BookServer.
+- **library** rows from triggers on `kobo_reading` (migration
+  `20261218190500_reading_log_kobo.sql`): a Kobo report with a higher
+  progress than the one before, and more reading minutes. The first report
+  of a book carries what was read before and is not a step. Marking a book
+  read or taking a value over from Hardcover writes nothing (owner,
+  2026-12-18: marking 40 books read showed as 3,000 pages a day). Pages =
+  progress step × the book's page count (the library's, else the Hardcover
+  edition's); without a page count the day still counts as read.
+- **hardcover** rows copied from the Hardcover reading journal; kept, but
+  not counted (it logs books marked read as pages read).
 
-A Kobo step pushed to Hardcover is journaled there too, so
-`internal/home` counts each book and day once, taking the larger side.
-Books finished per month count the library's reads plus books finished on
-Hardcover that are not in the library. Pace compares the current Hardcover
-goal with an even pace from its start to its end date.
+Books finished per year and month are counted by finish date as Hardcover
+has them (as its reading goal counts), plus library reads of books not on
+the Hardcover shelves. Read books without a finish date count nowhere. Pace
+compares the current Hardcover goal with an even pace from its start to its end date.
 
 Server code: `internal/home` (what the widgets show, read only) and its
 handlers in `internal/api/home.go`.

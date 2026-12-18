@@ -150,7 +150,7 @@ func TestStreakRuns(t *testing.T) {
 	}
 }
 
-// Stats: every one of the last N days, pages per day, this year's pages, minutes and books (library plus Hardcover-only), 12 months, rating average, Kobo minutes and pace against the current goal.
+// Stats: every one of the last N days, pages per day, this year's pages, minutes and books (Hardcover's reads by finish date, plus library reads not on its shelves), 12 months, rating average, Kobo minutes and pace against the current goal.
 func TestStats(t *testing.T) {
 	ctx := context.Background()
 	loc := vienna(t)
@@ -182,9 +182,11 @@ func TestStats(t *testing.T) {
 	setState(t, st, 5, "read", nil, tp(at(2025, 12, 31, 23, 30)), 1.0) // 2025 here
 	setState(t, st, 6, "read", nil, tp(at(2026, 5, 5, 12, 0)), nil)
 	setState(t, st, 7, "read", nil, tp(at(2025, 5, 1, 12, 0)), 5.0) // before the 12 months
+	// Book 2 is read on Hardcover in April; here it has another date: Hardcover's counts, once.
+	setState(t, st, 2, "read", nil, tp(at(2026, 6, 15, 9, 0)), nil)
 	mustExec(t, st, `INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, finished_at, fetched_at) VALUES
-		(800, 1, 'read', 5, ?, ?), (700, 2, 'read', 2, ?, ?)`,
-		at(2026, 3, 5, 12, 0).UTC(), old, at(2026, 4, 1, 12, 0).UTC(), old)
+		(800, 1, 'read', 5, ?, ?), (700, 2, 'read', 2, ?, ?), (900, 3, 'read', 4, NULL, ?)`,
+		at(2026, 3, 5, 12, 0).UTC(), old, at(2026, 4, 1, 12, 0).UTC(), old, old) // 900: read, no finish date: no year, no month
 	mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, spent_minutes, last_modified) VALUES (1, 'Reading', 120, ?1), (2, 'Reading', 30, ?1)`, old)
 	mustExec(t, st, `INSERT INTO hc_goals (id, metric, goal, progress, start_date, end_date, state, archived, fetched_at) VALUES
 		(1, 'book', 24, 10, '2026-01-01', '2026-12-31', 'active', 0, ?1),
@@ -208,13 +210,13 @@ func TestStats(t *testing.T) {
 	if math.Abs(got.PagesPerDay-30.0/7) > 1e-9 {
 		t.Errorf("pages per day = %v, want 30/7", got.PagesPerDay)
 	}
-	if got.YearPages != 170 || got.YearMinutes != 30 {
-		t.Errorf("year pages %d minutes %d, want 170 and 30", got.YearPages, got.YearMinutes)
+	if got.YearPages != 130 || got.YearMinutes != 30 {
+		t.Errorf("year pages %d minutes %d, want 130 and 30 (the Hardcover journal is left out)", got.YearPages, got.YearMinutes)
 	}
-	if got.YearBooks != 4 || got.RatingCount != 3 || got.RatingAverage == nil || *got.RatingAverage != 4 {
-		t.Errorf("year books %d, ratings %d avg %v; want 4 books, 3 ratings averaging 4", got.YearBooks, got.RatingCount, got.RatingAverage)
+	if got.YearBooks != 5 || got.RatingCount != 4 || got.RatingAverage == nil || *got.RatingAverage != 3.5 {
+		t.Errorf("year books %d, ratings %d avg %v; want 5 books, 4 ratings averaging 3.5", got.YearBooks, got.RatingCount, got.RatingAverage)
 	}
-	wantMonths := map[string]int{"2025-12": 1, "2026-01": 1, "2026-02": 1, "2026-03": 1, "2026-05": 1}
+	wantMonths := map[string]int{"2025-12": 1, "2026-01": 1, "2026-02": 1, "2026-03": 1, "2026-04": 1, "2026-05": 1}
 	if len(got.Months) != 12 || got.Months[0].Month != "2025-07" || got.Months[11].Month != "2026-06" {
 		t.Fatalf("months = %+v", got.Months)
 	}

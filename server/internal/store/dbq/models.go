@@ -360,13 +360,15 @@ type ReadingLog struct {
 }
 
 type ReadingState struct {
-	BookID     int64
-	Status     string
-	Progress   sql.NullFloat64
-	Rating     sql.NullFloat64
-	StartedAt  sql.NullTime
-	FinishedAt sql.NullTime
-	UpdatedAt  time.Time
+	BookID           int64
+	Status           string
+	Progress         sql.NullFloat64
+	Rating           sql.NullFloat64
+	StartedAt        sql.NullTime
+	FinishedAt       sql.NullTime
+	UpdatedAt        time.Time
+	ProgressSeed     sql.NullFloat64
+	ProgressSeededAt sql.NullTime
 }
 
 type ReviewItem struct {
