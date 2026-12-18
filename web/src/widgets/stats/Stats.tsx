@@ -137,7 +137,7 @@ function tile(k: StatKey, d: ReadingStats) {
             {d.ratingAverage != null ? `${fmt(d.ratingAverage)} ★` : "–"}
           </b>
           <span className="st-sub">
-            {d.ratingCount} rated book{d.ratingCount === 1 ? "" : "s"} finished in {d.year}
+            {d.ratingCount} rated book{d.ratingCount === 1 ? "" : "s"} read in {d.year}
           </span>
         </Tile>
       );

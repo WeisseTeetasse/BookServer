@@ -43,7 +43,7 @@ function AtAGlance(_: WidgetProps) {
 export default defineWidget({
   type: "glance",
   name: "At a glance",
-  desc: "How many books you have, are reading and have finished",
+  desc: "How many books you have, are reading and have read",
   icon: "chart",
   size: { w: 4, h: 4 },
   Component: AtAGlance,

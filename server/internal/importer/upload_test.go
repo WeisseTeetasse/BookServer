@@ -330,3 +330,18 @@ func TestConcurrentUploadsOfSameFile(t *testing.T) {
 		t.Fatalf("%d books", books)
 	}
 }
+
+// Browsers send a double quote in a file name as %22 (and line breaks as
+// %0D/%0A); the name shown and used as fallback title has the quote back.
+func TestCleanUploadNameUndoesBrowserEscapes(t *testing.T) {
+	for in, want := range map[string]string{
+		`The %22Best%22 Book.epub`: `The "Best" Book.epub`,
+		`two%0D%0Alines.epub`:      `twolines.epub`,
+		`100%25 real.epub`:         `100%25 real.epub`, // other sequences are not escapes
+		`%22../x%22.epub`:          `x".epub`,
+	} {
+		if got := cleanUploadName(in); got != want {
+			t.Errorf("cleanUploadName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

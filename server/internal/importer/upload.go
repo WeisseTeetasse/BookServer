@@ -213,7 +213,13 @@ func Importable(name string) bool {
 	return ext == ".epub" || ext == ".kepub"
 }
 
+// uploadNameEscapes undoes what browsers (and curl) do to a file name in a
+// multipart header: a double quote and line breaks are sent percent-encoded,
+// nothing else is.
+var uploadNameEscapes = strings.NewReplacer("%22", `"`, "%0D", "", "%0A", "", "%0d", "", "%0a", "")
+
 func cleanUploadName(name string) string {
+	name = uploadNameEscapes.Replace(name)
 	name = filepath.Base(strings.ReplaceAll(name, "\\", "/"))
 	if name == "." || name == ".." || name == "/" || name == "" {
 		return "unnamed"

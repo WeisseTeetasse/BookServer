@@ -269,7 +269,7 @@ function AuthorsTab({ q }: { q: string }) {
             <b>{a.name}</b>
             <small>
               {a.bookCount} {a.bookCount === 1 ? "book" : "books"}
-              {a.readCount > 0 && ` · ${a.readCount} finished`}
+              {a.readCount > 0 && ` · ${a.readCount} read`}
             </small>
           </Link>
         ))}
@@ -309,7 +309,7 @@ function SeriesTab({ q }: { q: string }) {
 
 export function SeriesMeter({ read, total }: { read: number; total: number }) {
   return (
-    <span className="smeter" title={`${read} of ${total} finished`}>
+    <span className="smeter" title={`${read} of ${total} read`}>
       <span className="smeter-bar">
         <i style={{ transform: `scaleX(${total ? read / total : 0})` }} />
       </span>

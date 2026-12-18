@@ -52,7 +52,7 @@ function YearInCovers({ opts, arranging }: WidgetProps<Opts>) {
       ) : failed(q) ? (
         <WidgetError onRetry={q.refetch} />
       ) : items.length === 0 ? (
-        <WidgetEmpty icon="grid" title="No finished books yet">
+        <WidgetEmpty icon="grid" title="No books read yet">
           Books you finish in {year} gather here.
         </WidgetEmpty>
       ) : (
@@ -63,7 +63,7 @@ function YearInCovers({ opts, arranging }: WidgetProps<Opts>) {
               to={bookHref(f.book.id)}
               className="yc-b"
               tabIndex={arranging ? -1 : 0}
-              title={`${f.book.title} · finished ${new Date(f.finishedAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`}
+              title={`${f.book.title} · read ${new Date(f.finishedAt).toLocaleDateString(undefined, { day: "numeric", month: "long" })}`}
             >
               <BookCover book={f.book} />
             </Link>
@@ -77,7 +77,7 @@ function YearInCovers({ opts, arranging }: WidgetProps<Opts>) {
 export default defineWidget<Opts>({
   type: "year",
   name: "Year in covers",
-  desc: "Every book you finished this year, as a wall of covers",
+  desc: "Every book you read this year, as a wall of covers",
   icon: "grid",
   size: { w: 8, h: 4 },
   multi: true,
