@@ -1,7 +1,7 @@
 // The top-bar search (docs/architecture.md "Search"): ⌘K and / focus it; by-name results mixed with the UI's own pages ranked best first; `in:` / "quotes" / no name match search inside the books.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SearchBox } from "./SearchBox";
 import type { SearchGroup, SearchResult, TextSearchResult } from "../api/search";
 import { apiError, json, sent, serve, type Req } from "../test/http";
@@ -197,5 +197,60 @@ describe("search inside the books", () => {
     await user.click(await screen.findByText("Paper Moons"));
     await waitFor(() => expect(router.state.location.pathname).toBe("/books/3"));
     expect(new URLSearchParams(router.state.location.search).get("find")).toBe("grey sea");
+  });
+});
+
+// The results panel is wider than the field. Near the right edge it shifts
+// left so it ends at the top bar's padding (commit a194c40: it ran past the
+// window in Safari at 1440 px). jsdom has no layout, so the sizes are given.
+describe("results panel placement", () => {
+  function layout({ fieldLeft, panelWidth, windowWidth }: { fieldLeft: number; panelWidth: number; windowWidth: number }) {
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => windowWidth);
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("sbox") ? DOMRect.fromRect({ x: fieldLeft, y: 10, width: 320, height: 40 }) : rect.call(this);
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("sbox-panel") ? panelWidth : 0;
+    });
+  }
+
+  function open() {
+    serve({ "GET /api/prefs/web.home.layout": () => apiError(404, "not found") });
+    const user = userEvent.setup();
+    renderAt(
+      <div className="topbar" style={{ paddingRight: "24px" }}>
+        <SearchBox />
+      </div>,
+      { url: "/" },
+    );
+    return { user, field: () => screen.getByRole("combobox", { name: "Search everything" }) };
+  }
+
+  it("shifts left just enough to end at the top bar's padding", async () => {
+    layout({ fieldLeft: 1100, panelWidth: 560, windowWidth: 1440 });
+    const { user, field } = open();
+    await user.click(field());
+    // 1100 + 560 = 1660 must end at 1440 - 24 = 1416: 244 px to the left.
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "-244px" });
+  });
+
+  it("stays put where it fits", async () => {
+    layout({ fieldLeft: 400, panelWidth: 560, windowWidth: 1440 });
+    const { user, field } = open();
+    await user.click(field());
+    expect(screen.getByRole("listbox").style.left).toBe("");
+  });
+
+  it("is placed again when the window is resized", async () => {
+    let width = 1440;
+    layout({ fieldLeft: 1100, panelWidth: 560, windowWidth: 0 });
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockImplementation(() => width);
+    const { user, field } = open();
+    await user.click(field());
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "-244px" });
+    width = 1800;
+    window.dispatchEvent(new Event("resize"));
+    expect(screen.getByRole("listbox").style.left).toBe("");
   });
 });

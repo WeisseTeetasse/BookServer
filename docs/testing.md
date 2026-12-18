@@ -35,7 +35,7 @@ scripts/test.sh race [packages...]      # with the race detector
 scripts/test.sh run <pkg> <regexp> [n]  # one test, n times (hunting flakiness)
 scripts/test.sh contract                # every endpoint against api/openapi.yaml
 scripts/test.sh web [files...]          # web tests (Vitest)
-scripts/test.sh cover                   # coverage, Go and web
+scripts/test.sh cover                   # coverage, Go and web (fails if a test fails)
 scripts/test.sh live                    # real Hardcover API, read only (token needed)
 scripts/test.sh all                     # race + web (not live)
 ```
@@ -51,7 +51,7 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
 | Integration (Go) | same packages, real SQLite in `t.TempDir()` | migrations, queries, triggers, jobs that persist and resume, services end to end inside a package |
 | HTTP / contract | `server/internal/api` | every operation in `api/openapi.yaml` through the real router; every response, error and live event validated against the spec |
 | Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
-| Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour |
+| Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour (incl. Review, Hardcover match review, Highlights, Hardcover sync) |
 | Live (opt-in) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
 | Manual / device | kobosim on the server, the real Kobo, Safari | see below |
 
@@ -70,7 +70,11 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
   `Europe/Vienna` as the owner's zone. Where code calls `time.Now()`
   directly, tests set stored timestamps explicitly instead of sleeping.
 - Waiting for background work: poll the real condition with a deadline
-  (`apiEnv.waitJob`, `waitFor`), never a fixed sleep.
+  (`apiEnv.waitJob`, `waitFor`), never a fixed sleep. To wait until a
+  background watcher listens for events, poll `events.Broker.Subscribers()`.
+- Tests that run on optional real files (`BOOKSERVER_SAMPLE_EPUBS`) skip
+  when the variable is unset, and fail when it names a folder with no books
+  (a test that checks nothing must not pass).
 - Web: mock the network at `fetch` (`globalThis.fetch = vi.fn(...)`) or with a
   fake `EventSource`; never mock the module under test. Timers with
   `vi.useFakeTimers()`. Assert behaviour (what the user sees, which request
@@ -96,6 +100,10 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
   document.
 - It fails if an operation has no successful, conforming call: **a new
   endpoint needs a line in this test.**
+- A matching schema is not enough: every call that changes something is
+  followed by a read that checks the change was stored (and refused calls
+  are checked to have changed nothing). Jobs the run starts must end
+  `done` (`c.waitDone`), not merely end.
 - Every live event published during the run is validated against its
   `*Event` schema, and the main event kinds must have been sent at least once
   (the UI never polls).

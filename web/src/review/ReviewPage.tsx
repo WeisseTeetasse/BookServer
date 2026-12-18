@@ -33,12 +33,14 @@ const FILTERS = [
   { key: KIND_CONFLICT, label: "Sync conflicts" },
 ] as const;
 
+const SHOWN: string[] = [KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
+
 export function ReviewPage() {
   const [params, setParams] = useSearchParams();
   const kind = params.get("kind") ?? "";
   const { data, isPending, isError } = useReviewQueue();
   const items = useMemo(
-    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH || i.kind === KIND_CONFLICT)),
+    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : SHOWN.includes(i.kind))),
     [data, kind],
   );
   const [pos, setPos] = useState(0);
@@ -67,7 +69,9 @@ export function ReviewPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const count = (k: string) => (k ? (data?.byKind[k] ?? 0) : (data?.byKind[KIND_DUPLICATE] ?? 0) + (data?.byKind[KIND_MATCH] ?? 0));
+  // "All" is every kind this page shows (the same three the list holds).
+  const count = (k: string) =>
+    k ? (data?.byKind[k] ?? 0) : SHOWN.reduce((n, kk) => n + (data?.byKind[kk] ?? 0), 0);
   return (
     <div className="lib rv">
       <header className="lib-head rv-head">

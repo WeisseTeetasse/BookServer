@@ -46,12 +46,20 @@ cover)
   out="${TMPDIR:-/tmp}/bookserver-cover"
   mkdir -p "$out"
   cd "$REPO/server"
-  go test -count=1 -coverprofile="$out/go.out" ./... | grep -v 'no test files' || true
-  go tool cover -func="$out/go.out" | tail -1
-  echo "HTML report: go tool cover -html=$out/go.out"
+  # A failing test fails the run: coverage of a broken suite means nothing.
+  # Both halves still run, so one report is there even if the other failed.
+  rc=0
+  go test -count=1 -coverprofile="$out/go.out" ./... > "$out/go.log" 2>&1 || rc=1
+  grep -v 'no test files' "$out/go.log" || true   # grep finding nothing is fine
+  if [ -s "$out/go.out" ]; then
+    go tool cover -func="$out/go.out" | tail -1
+    echo "HTML report: go tool cover -html=$out/go.out"
+  fi
   cd "$REPO/web"
   [ -d node_modules ] || npm ci
-  npx vitest run --coverage --coverage.reportsDirectory="$out/web" || true
+  npx vitest run --coverage --coverage.reportsDirectory="$out/web" || rc=1
+  [ "$rc" -eq 0 ] || echo "cover: some tests FAILED (see above)" >&2
+  exit "$rc"
   ;;
 live)
   # Read-only, about ten requests of the daily allowance. The token comes

@@ -271,3 +271,25 @@ func TestSlowSubscriberDoesNotBlockOthers(t *testing.T) {
 	// Cancelling a dropped subscriber is harmless.
 	cancelSlow()
 }
+
+// Subscribers counts the listeners currently registered: up on Subscribe,
+// down on cancel.
+func TestSubscribersCount(t *testing.T) {
+	b := NewBroker()
+	if n := b.Subscribers(); n != 0 {
+		t.Fatalf("new broker: %d subscribers", n)
+	}
+	_, _, _, c1 := b.Subscribe(0)
+	_, _, _, c2 := b.Subscribe(0)
+	if n := b.Subscribers(); n != 2 {
+		t.Fatalf("after two Subscribe: %d", n)
+	}
+	c1()
+	if n := b.Subscribers(); n != 1 {
+		t.Fatalf("after one cancel: %d", n)
+	}
+	c2()
+	if n := b.Subscribers(); n != 0 {
+		t.Fatalf("after both cancels: %d", n)
+	}
+}
