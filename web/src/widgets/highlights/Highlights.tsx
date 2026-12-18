@@ -53,7 +53,7 @@ function QuoteOfTheDay({ data, arranging }: { data: HighlightsWidget; arranging:
   const where = whereLabel(h);
   return (
     <>
-      <WidgetHeader icon="quote" title={shuffle.data ? "A highlight" : TITLES.quote}>
+      <WidgetHeader icon="highlighter" title={shuffle.data ? "A highlight" : TITLES.quote}>
         {data.pool > 1 && (
           <button
             type="button"
@@ -72,7 +72,7 @@ function QuoteOfTheDay({ data, arranging }: { data: HighlightsWidget; arranging:
           <Quote text={h.text} className="hw-big" />
           {h.note && (
             <p className="hw-note">
-              <Icon name="quote" size={12} stroke={2} />
+              <Icon name="highlighter" size={12} stroke={2} />
               {h.note}
             </p>
           )}
@@ -171,7 +171,7 @@ function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   if (q.isError && !live) {
     return (
       <>
-        <WidgetHeader icon="quote" title={TITLES[mode]} />
+        <WidgetHeader icon="highlighter" title={TITLES[mode]} />
         <WidgetError onRetry={q.refetch} />
       </>
     );
@@ -179,7 +179,7 @@ function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   if (isPending || !live) {
     return (
       <>
-        <WidgetHeader icon="quote" title={TITLES[mode]} />
+        <WidgetHeader icon="highlighter" title={TITLES[mode]} />
         <WidgetLoading />
       </>
     );
@@ -187,15 +187,15 @@ function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   if (live.pool === 0) {
     return (
       <>
-        <WidgetHeader icon="quote" title={TITLES[mode]}>
+        <WidgetHeader icon="highlighter" title={TITLES[mode]}>
           <MoreLink to="/highlights">All</MoreLink>
         </WidgetHeader>
         {mode === "reading" ? (
-          <WidgetEmpty icon="quote" title="Nothing highlighted yet">
+          <WidgetEmpty icon="highlighter" title="Nothing highlighted yet">
             Highlights you make in the book you're reading show up here.
           </WidgetEmpty>
         ) : (
-          <WidgetEmpty icon="quote" title="No highlights yet">
+          <WidgetEmpty icon="highlighter" title="No highlights yet">
             Highlight passages on your Kobo and they appear here after the next sync.
           </WidgetEmpty>
         )}
@@ -205,7 +205,7 @@ function HighlightsWidgetView({ opts, arranging }: WidgetProps<Opts>) {
   if (mode === "quote") return <QuoteOfTheDay data={live} arranging={arranging} />;
   return (
     <>
-      <WidgetHeader icon="quote" title={mode === "stats" ? `${TITLES.stats} in ${live.stats?.year ?? ""}` : TITLES[mode]}>
+      <WidgetHeader icon="highlighter" title={mode === "stats" ? `${TITLES.stats} in ${live.stats?.year ?? ""}` : TITLES[mode]}>
         <MoreLink to="/highlights">All</MoreLink>
       </WidgetHeader>
       {mode === "stats" ? <Stats data={live} arranging={arranging} /> : <List items={live.items} arranging={arranging} />}
@@ -217,7 +217,7 @@ export default defineWidget<Opts>({
   type: "highlights", // stored in layouts: never rename
   name: "Highlights",
   desc: "A quote of the day from your highlights, the newest ones, or your highlight stats",
-  icon: "quote",
+  icon: "highlighter",
   size: { w: 8, h: 4 },
   multi: true,
   max: { label: "Max quotes (latest, reading)" },

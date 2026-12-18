@@ -8,12 +8,14 @@ import { isBookFile, setDragDepth, useWindowFileDrag } from "../api/library";
 import { Icon } from "./icons";
 import "./library.css";
 
+type Notice = { title: string; text: string };
+
 const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
 export function UploadDropZone() {
   const upload = useUploadBooks();
   const dragging = useWindowFileDrag();
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
 
   useEffect(() => {
     const enter = (e: DragEvent) => hasFiles(e) && setDragDepth((d) => d + 1);
@@ -27,9 +29,20 @@ export function UploadDropZone() {
       if (!hasFiles(e) || !e.dataTransfer) return;
       e.preventDefault();
       setDragDepth(() => 0);
-      const files = (await filesFromDrop(e.dataTransfer)).filter(isBookFile);
-      if (files.length) upload.mutate({ files });
-      else setNotice("Only EPUB files can be added.");
+      // Never fail silently: a drop either sends books or says why not.
+      try {
+        const dropped = await filesFromDrop(e.dataTransfer);
+        const files = dropped.files.filter(isBookFile);
+        if (files.length) upload.mutate({ files });
+        if (dropped.unreadable > 0) {
+          setNotice({
+            title: files.length ? "Some files were left out" : "Nothing to add",
+            text: `The browser would not hand over ${dropped.unreadable === 1 ? "1 file" : `${dropped.unreadable} files`}. Try Add books instead.`,
+          });
+        } else if (!files.length) setNotice({ title: "Nothing to add", text: "Only EPUB files can be added." });
+      } catch {
+        setNotice({ title: "Nothing to add", text: "The dropped files could not be read. Try Add books instead." });
+      }
     };
     window.addEventListener("dragenter", enter);
     window.addEventListener("dragleave", leave);
@@ -66,7 +79,7 @@ export function UploadDropZone() {
 }
 
 /** Uploads still sending, plus ones that failed. Sent ones leave after a moment. */
-function UploadCards({ notice, onDismissNotice }: { notice: string | null; onDismissNotice: () => void }) {
+function UploadCards({ notice, onDismissNotice }: { notice: Notice | null; onDismissNotice: () => void }) {
   const uploads = useUploads((s) => s.uploads);
   const remove = useUploads((s) => s.remove);
 
@@ -84,8 +97,8 @@ function UploadCards({ notice, onDismissNotice }: { notice: string | null; onDis
         <div className="upcard failed" role="status">
           <Icon name="alert" size={18} />
           <div className="upcard-t">
-            <b>Nothing to add</b>
-            <small>{notice}</small>
+            <b>{notice.title}</b>
+            <small>{notice.text}</small>
           </div>
           <button type="button" onClick={onDismissNotice} aria-label="Dismiss">
             <Icon name="x" size={14} stroke={2.3} />

@@ -32,6 +32,11 @@ var books = []struct {
 	// Uploaded through the API while the library is open (live updates).
 	{"live.epub", epubtest.Book{Title: "Live Arrival", Authors: []string{"Dee Mockup"}, Language: "en", Date: "2024",
 		Extra: "arrived while you watched", Cover: epubtest.JPEG(300, 450, color.RGBA{150, 40, 90, 255})}},
+	// Dropped onto the window together (several files in one drop).
+	{"drop-north.epub", epubtest.Book{Title: "North Window", Authors: []string{"Eve Fixture"}, Language: "en", Date: "2010",
+		Extra: "frost on the glass", Cover: epubtest.JPEG(300, 450, color.RGBA{70, 90, 140, 255})}},
+	{"drop-south.epub", epubtest.Book{Title: "South Window", Authors: []string{"Eve Fixture"}, Language: "en", Date: "2012",
+		Extra: "sun on the sill", Cover: epubtest.JPEG(300, 450, color.RGBA{160, 120, 40, 255})}},
 }
 
 func main() {
