@@ -69,6 +69,49 @@ func (q *Queries) ClaimNextJob(ctx context.Context, startedAt sql.NullTime) (Job
 	return i, err
 }
 
+const claimNextJobExcept = `-- name: ClaimNextJobExcept :one
+UPDATE jobs SET status = 'running', started_at = ?
+WHERE id = (SELECT q.id FROM jobs q WHERE q.status = 'queued' AND q.kind NOT IN (/*SLICE:blocked*/?) ORDER BY q.id LIMIT 1)
+RETURNING id, kind, title, status, params, result, error, progress, message, created_at, started_at, finished_at
+`
+
+type ClaimNextJobExceptParams struct {
+	StartedAt sql.NullTime
+	Blocked   []string
+}
+
+// The oldest queued job whose kind is not blocked (its lane is busy).
+func (q *Queries) ClaimNextJobExcept(ctx context.Context, arg ClaimNextJobExceptParams) (Job, error) {
+	query := claimNextJobExcept
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.StartedAt)
+	if len(arg.Blocked) > 0 {
+		for _, v := range arg.Blocked {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:blocked*/?", strings.Repeat(",?", len(arg.Blocked))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:blocked*/?", "NULL", 1)
+	}
+	row := q.db.QueryRowContext(ctx, query, queryParams...)
+	var i Job
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Title,
+		&i.Status,
+		&i.Params,
+		&i.Result,
+		&i.Error,
+		&i.Progress,
+		&i.Message,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const createJob = `-- name: CreateJob :one
 INSERT INTO jobs (kind, title, params, created_at)
 VALUES (?, ?, ?, ?)

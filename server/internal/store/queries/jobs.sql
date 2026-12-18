@@ -41,3 +41,9 @@ WHERE status IN ('done', 'failed', 'canceled') AND finished_at < ?;
 -- Every kept job, newest first, without its progress, result or error
 -- (GET /jobs/tasks groups them by task).
 SELECT id, kind, params, status, finished_at FROM jobs ORDER BY id DESC;
+
+-- name: ClaimNextJobExcept :one
+-- The oldest queued job whose kind is not blocked (its lane is busy).
+UPDATE jobs SET status = 'running', started_at = ?
+WHERE id = (SELECT q.id FROM jobs q WHERE q.status = 'queued' AND q.kind NOT IN (sqlc.slice('blocked')) ORDER BY q.id LIMIT 1)
+RETURNING *;

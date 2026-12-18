@@ -39,6 +39,10 @@ type Kind struct {
 	// Variant splits a kind into tasks by its params (see DescribeTask),
 	// e.g. "quick" and "full" Hardcover syncs. May be nil.
 	Variant func(params json.RawMessage) string
+	// Lane: jobs of kinds with the same lane run one at a time, e.g. all
+	// Hardcover work, which shares one request allowance; two at once
+	// would only split it and keep a worker from other work. "" = none.
+	Lane string
 }
 
 type Notifier func(job dbq.Job)
@@ -59,6 +63,8 @@ type Manager struct {
 	mu      sync.Mutex
 	kinds   map[string]Kind
 	running map[int64]context.CancelFunc
+	lanes   map[int64]string // lane of each running job that has one
+	claimMu sync.Mutex       // one claim at a time, so a lane is never taken twice
 	wake    chan struct{}
 	stopped bool
 
@@ -79,6 +85,7 @@ func NewManager(s *store.Store, workers int, notify Notifier) *Manager {
 		workers: workers,
 		kinds:   map[string]Kind{},
 		running: map[int64]context.CancelFunc{},
+		lanes:   map[int64]string{},
 		wake:    make(chan struct{}, 1),
 	}
 }
@@ -186,7 +193,7 @@ func (m *Manager) poke() {
 
 func (m *Manager) worker(ctx context.Context) {
 	for {
-		j, err := m.store.WQ.ClaimNextJob(ctx, sql.NullTime{Time: now(), Valid: true})
+		j, err := m.claim(ctx)
 		switch {
 		case err == nil:
 			m.poke() // there may be more; let another idle worker look
@@ -207,6 +214,41 @@ func (m *Manager) worker(ctx context.Context) {
 	}
 }
 
+// claim takes the oldest queued job that may start now: kinds whose lane
+// has a running job wait.
+func (m *Manager) claim(ctx context.Context) (dbq.Job, error) {
+	m.claimMu.Lock()
+	defer m.claimMu.Unlock()
+	m.mu.Lock()
+	busy := map[string]bool{}
+	for _, l := range m.lanes {
+		busy[l] = true
+	}
+	var blocked []string
+	for name, k := range m.kinds {
+		if k.Lane != "" && busy[k.Lane] {
+			blocked = append(blocked, name)
+		}
+	}
+	m.mu.Unlock()
+	at := sql.NullTime{Time: now(), Valid: true}
+	var j dbq.Job
+	var err error
+	if len(blocked) == 0 {
+		j, err = m.store.WQ.ClaimNextJob(ctx, at)
+	} else {
+		j, err = m.store.WQ.ClaimNextJobExcept(ctx, dbq.ClaimNextJobExceptParams{StartedAt: at, Blocked: blocked})
+	}
+	if err == nil {
+		m.mu.Lock()
+		if l := m.kinds[j.Kind].Lane; l != "" {
+			m.lanes[j.ID] = l
+		}
+		m.mu.Unlock()
+	}
+	return j, err
+}
+
 func (m *Manager) execute(parent context.Context, j dbq.Job) {
 	m.mu.Lock()
 	k, ok := m.kinds[j.Kind]
@@ -216,8 +258,13 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 	defer func() {
 		m.mu.Lock()
 		delete(m.running, j.ID)
+		_, laned := m.lanes[j.ID]
+		delete(m.lanes, j.ID)
 		m.mu.Unlock()
 		cancel()
+		if laned {
+			m.poke() // the next job of that lane may start
+		}
 	}()
 
 	m.notify(j)
