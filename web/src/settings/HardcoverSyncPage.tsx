@@ -1,6 +1,7 @@
 // Hardcover two-way sync: the rules (every one a setting), what a sync
 // would do under them, conflicts, and what the sync did. All logic is on
 // the server; this page only shows and edits.
+import { HardcoverAccount } from "./HardcoverAccount";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -98,12 +99,6 @@ export function HardcoverSyncPage() {
     <div className="sync-page">
       <div className="toolbar">
         <h1>Hardcover sync</h1>
-        <span className="muted small">
-          {conn?.configured
-            ? conn.tokenRejected ? <span className="error">Hardcover refused the token</span>
-              : <>Connected as <b>{conn.user?.username ?? "…"}</b></>
-            : "No Hardcover token set"}
-        </span>
         <button className="btn btn-quiet" disabled={!conn?.configured || refresh.isPending} onClick={() => refresh.mutate()}>
           Fetch from Hardcover
         </button>
@@ -114,6 +109,8 @@ export function HardcoverSyncPage() {
       {(run.error || refresh.error || save.error) && (
         <p className="error">{String((run.error ?? refresh.error ?? save.error)?.message)}</p>
       )}
+
+      <HardcoverAccount />
 
       <div className="sync-grid">
         <section className="panel">

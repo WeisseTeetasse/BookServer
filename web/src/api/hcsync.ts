@@ -107,3 +107,27 @@ export function useCheckDuplicate() {
 }
 
 export const duplicatesKey = k.duplicates;
+
+/** Stores the Hardcover token; the server checks it in a job and the
+ *  status (account name or tokenRejected) follows via `hardcover` events. */
+export function useSetHardcoverToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (token: string) => unwrap(await api.PUT("/hardcover/token", { body: { token } })),
+    onSuccess: (j) => {
+      upsertJob(qc, j);
+      qc.invalidateQueries({ queryKey: keys.hardcover });
+    },
+  });
+}
+
+export function useRemoveHardcoverToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => unwrap(await api.DELETE("/hardcover/token")),
+    onSuccess: (st) => {
+      qc.setQueryData(k.connection, st);
+      qc.invalidateQueries({ queryKey: keys.hardcover });
+    },
+  });
+}
