@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -99,5 +100,54 @@ func TestScan(t *testing.T) {
 
 	if _, err := Scan(filepath.Join(t.TempDir(), "missing.epub")); err == nil {
 		t.Fatal("missing file: no error")
+	}
+}
+
+// Copyright pages and back matter as publishers print them (made-up books,
+// real layouts). The book's own ebook ISBN comes first; print sources after
+// it; ISBNs of other books (series ads, "also by", excerpts) are left out.
+func TestFromTextRealLayouts(t *testing.T) {
+	pg := func(lines ...string) string { return strings.Join(lines, "\n") }
+	cases := []struct {
+		name  string
+		pages []string
+		want  []string
+	}{
+		{"HarperCollins: source ISBN and ebook edition on one line",
+			[]string{pg("Copyright © Author 1999",
+				"Source ISBN: 9780006498858 Ebook Edition © MARCH 2010 ISBN: 9780007370474 Version: 2015-08-05")},
+			[]string{"9780007370474", "9780006498858"}},
+		{"Penguin Random House: hardcover then ebook",
+			[]string{pg("Copyright © 1998 by Author. All rights reserved.",
+				"Originally published in hardcover by Bantam Spectra in 1998.",
+				"ISBN 9780553575637", "Ebook ISBN 9780553900255")},
+			[]string{"9780553900255", "9780553575637"}},
+		{"next book in the series advertised in the back",
+			[]string{
+				pg("Copyright © 2001", "eISBN 978-0-547-72202-3"),
+				pg("THE STORY CONTINUES", "Next in the series: The Harbour Light", "ISBN 978-0-547-77374-2"),
+			},
+			[]string{"9780547722023"}},
+		{"also-by page at the front lists the other volumes with ISBNs",
+			[]string{
+				pg("Also by the Author", "The First Tide ISBN 978-1-4732-2681-4", "The Second Tide ISBN 978-0-8044-2957-3"),
+				pg("Published by Example Books", "Copyright © 2015", "ISBN 978-0-547-77374-2 (paperback)", "ISBN 978-0-547-72202-3 (ebook)"),
+			},
+			[]string{"9780547722023", "9780547773742"}},
+		{"excerpt of another book at the end with its ISBN",
+			[]string{
+				pg("Copyright © 2019", "ISBN: 9780547722023"),
+				pg("Read an excerpt from The Deep Water, coming soon from Example Books", "ISBN 9781473226814", "Chapter One"),
+			},
+			[]string{"9780547722023"}},
+		{"copyright page mentioning a series still counts",
+			[]string{pg("Book Two of the Tide Trilogy", "Copyright © 2012. All rights reserved.", "eISBN 978-0-547-72202-3")},
+			[]string{"9780547722023"}},
+	}
+	for _, c := range cases {
+		text := strings.Join(c.pages, pageBreak)
+		if got := FromText(text); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
 	}
 }

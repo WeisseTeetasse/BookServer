@@ -187,3 +187,30 @@ func TestPrintedISBNWins(t *testing.T) {
 		t.Fatalf("printed vs search: %v %+v", Decide(r), summary(r))
 	}
 }
+
+// Ship of Destiny prints its own ebook ISBN and, as "Source ISBN", a number
+// Hardcover files under Ship of Magic (book one of the trilogy). The ISBN
+// must not make Ship of Magic a near-tie: the book whose title and author
+// fit wins, and is linked automatically.
+func TestForeignPrintedISBNDistrusted(t *testing.T) {
+	destiny := Book{ID: 378786, Title: "Ship of Destiny", Authors: []string{"Robin Hobb"}, UsersCount: 4000}
+	magic := Book{ID: 445824, Title: "Ship of Magic", Authors: []string{"Robin Hobb"}, UsersCount: 6000}
+	mad := Book{ID: 3, Title: "The Mad Ship", Authors: []string{"Robin Hobb"}, UsersCount: 4500}
+	lb := LocalBook{Title: "Ship of Destiny", Authors: []string{"Robin Hobb"}, Printed: []string{"9780007370474", "9780006498858"}}
+	r := Rank(lb, []Book{magic, mad, destiny}, map[int64][]string{378786: {"9780007370474"}, 445824: {"9780006498858"}})
+	if r[0].BookID != destiny.ID || Decide(r) != DecideAuto {
+		t.Fatalf("got %v %+v", Decide(r), summary(r))
+	}
+	for _, c := range r[1:] {
+		if c.ByISBN || c.Score > 0.8 {
+			t.Fatalf("other book kept the ISBN boost: %+v", summary(r))
+		}
+	}
+
+	// Without a candidate that fits, an ISBN match with an unlike title is
+	// still worth asking about (as before).
+	r = Rank(lb, []Book{magic, mad}, map[int64][]string{445824: {"9780006498858"}})
+	if r[0].BookID != magic.ID || !r[0].ByISBN || Decide(r) == DecideNone {
+		t.Fatalf("lone isbn match: %v %+v", Decide(r), summary(r))
+	}
+}

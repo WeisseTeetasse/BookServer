@@ -4,8 +4,10 @@
 // ebook's and the print editions' ISBNs.
 //
 // Only checksum-valid ISBNs are returned, normalised to ISBN-13, best first:
-// ISBNs labelled as the ebook's, then other labelled ones, then unlabelled
-// 978/979 numbers.
+// ISBNs labelled as the ebook's, then other labelled ones, then ones
+// labelled as a print source ("Source ISBN", "paperback"), then unlabelled
+// 978/979 numbers. ISBNs of other books are left out: those in "Also by",
+// "Coming next" or excerpt pages.
 package isbnscan
 
 import (
@@ -55,7 +57,7 @@ func Scan(epubPath string) ([]string, error) {
 			continue
 		}
 		text.WriteString(pageText(string(b)))
-		text.WriteString("\n")
+		text.WriteString(pageBreak)
 	}
 	return FromText(text.String()), nil
 }
@@ -147,6 +149,8 @@ func pageText(s string) string {
 	return html.UnescapeString(s)
 }
 
+const pageBreak = "\n\f\n"
+
 var (
 	// "ISBN 978-3-16-148410-0", "ISBN-13: 9783161484100", "ISBN: 0 571 08989 5",
 	// "eISBN 978...", "ISBN (ebook) 978...".
@@ -154,39 +158,33 @@ var (
 	// Unlabelled 13-digit EAN starting 978/979.
 	reBare     = regexp.MustCompile(`\b97[89](?:[\s\-‐‑–]?[0-9]){10}\b`)
 	reEbookTag = regexp.MustCompile(`(?i)\b(e-?book|ebook|epub|e-pub|digital|electronic|kindle|kobo|e-?isbn)\b`)
+	// A print edition the ebook was made from, not the ebook itself.
+	reSourceTag = regexp.MustCompile(`(?i)\b(source|print|printed|paperback|hardback|hardcover|hard cover|trade|mass[- ]market|audio(book)?|cloth)\b`)
+	// A qualifier right after the number: "(epub)", "[paperback]", ", ebook",
+	// or a few words up to the end of the line ("EPUB", "in Adobe Digital
+	// Editions format"). Words running on into more text belong to what
+	// follows ("Source ISBN: 978… Ebook Edition © 2010 ISBN: 978…").
+	reQualifier = regexp.MustCompile(`^[ \t]*(?:[(\[][^)\]\n]{0,30}[)\]]|[,;–-][ \t]*[A-Za-z-]+|(?:[A-Za-z-]+[ \t]*){1,5}(?:\n|$))`)
+	// Pages and sections that list other books.
+	reOtherBooks = regexp.MustCompile(`(?i)\b(also by|also available|by the same author|other (books|titles|works) by|more (books )?(by|from)|coming (soon|next)|next (in|book in) the|look out for|available now|now available|forthcoming|read (an excerpt|on|more)|excerpt|sneak peek|preview|in this series|the series continues|order (now|today)|praise for)\b`)
+	// The copyright or imprint page: where the book's own ISBNs are.
+	reCopyright = regexp.MustCompile(`(?i)(copyright|©|\(c\) ?\d{4}|all rights reserved|first published|published by|cataloging|catalogue record|library of congress|british library)`)
 )
 
 type found struct {
 	isbn string
-	rank int // 0 ebook-labelled, 1 labelled, 2 bare
+	rank int // 0 ebook-labelled, 1 labelled, 2 print source, 3 bare
 	pos  int
 }
 
-// FromText returns the valid ISBNs in text, best first, as ISBN-13.
+// FromText returns the valid ISBNs in text, best first, as ISBN-13. Pages
+// are separated by a form feed line (as Scan joins them).
 func FromText(text string) []string {
 	var hits []found
-	for _, m := range reLabelled.FindAllStringSubmatchIndex(text, -1) {
-		isbn := normalize(text[m[6]:m[7]])
-		if isbn == "" {
-			continue
-		}
-		rank := 1
-		// The qualifier sits around the number: "ISBN (ebook) 978…",
-		// "eISBN 978…", "978… (epub)", or on the same line before it.
-		lineStart := strings.LastIndexByte(text[:m[0]], '\n') + 1
-		end := min(len(text), m[1]+30)
-		if nl := strings.IndexByte(text[m[1]:end], '\n'); nl >= 0 {
-			end = m[1] + nl
-		}
-		if m[2] >= 0 || reEbookTag.MatchString(text[lineStart:end]) {
-			rank = 0
-		}
-		hits = append(hits, found{isbn, rank, m[0]})
-	}
-	for _, m := range reBare.FindAllStringIndex(text, -1) {
-		if isbn := normalize(text[m[0]:m[1]]); isbn != "" {
-			hits = append(hits, found{isbn, 2, m[0]})
-		}
+	pageStart := 0
+	for _, pg := range strings.Split(text, "\f") {
+		hits = append(hits, pageHits(pg, pageStart)...)
+		pageStart += len(pg) + 1
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
 		if hits[i].rank != hits[j].rank {
@@ -204,6 +202,70 @@ func FromText(text string) []string {
 				break
 			}
 		}
+	}
+	return out
+}
+
+// pageHits finds the ISBNs on one page, ranked, without those of other books.
+func pageHits(text string, offset int) []found {
+	type m struct {
+		start, end, numStart, numEnd int
+		e                            bool
+	}
+	var ms []m
+	for _, x := range reLabelled.FindAllStringSubmatchIndex(text, -1) {
+		ms = append(ms, m{x[0], x[1], x[6], x[7], x[2] >= 0})
+	}
+	labelledAt := map[int]bool{}
+	for _, x := range ms {
+		for i := x.numStart; i < x.numEnd; i++ {
+			labelledAt[i] = true
+		}
+	}
+	for _, x := range reBare.FindAllStringIndex(text, -1) {
+		if !labelledAt[x[0]] {
+			ms = append(ms, m{x[0], x[1], x[0], x[1], false})
+		}
+	}
+	sort.Slice(ms, func(i, j int) bool { return ms[i].start < ms[j].start })
+
+	copyrightPage := reCopyright.MatchString(text)
+	var out []found
+	for i, x := range ms {
+		isbn := normalize(text[x.numStart:x.numEnd])
+		if isbn == "" {
+			continue
+		}
+		// Its own words: from the end of the previous ISBN (or the line
+		// start) to the end of this one, plus a short qualifier after it
+		// that stops at the next ISBN or line end ("978… (epub)").
+		from := strings.LastIndexByte(text[:x.start], '\n') + 1
+		if i > 0 && ms[i-1].end > from {
+			from = ms[i-1].end
+		}
+		own := text[from:x.end] + reQualifier.FindString(text[x.end:])
+
+		// Other books: a list of them shortly before (unless that is the
+		// copyright page talking about editions), or a page of them.
+		before := text[max(0, x.start-400):x.start]
+		if reOtherBooks.MatchString(before) && !reCopyright.MatchString(before) {
+			continue
+		}
+		if !copyrightPage && reOtherBooks.MatchString(text) {
+			continue
+		}
+
+		rank := 3
+		labelled := x.numStart != x.start
+		switch {
+		case x.e || reEbookTag.MatchString(own):
+			rank = 0
+		case reSourceTag.MatchString(own):
+			rank = 2
+		case labelled:
+			rank = 1
+		}
+		out = append(out, found{isbn, rank, offset + x.start})
 	}
 	return out
 }

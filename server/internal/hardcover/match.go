@@ -472,6 +472,7 @@ func Rank(local LocalBook, books []Book, byISBN map[int64][]string) []Candidate 
 			byID[b.ID] = c
 		}
 	}
+	distrustForeignISBNs(local, books, byID)
 	out := make([]Candidate, 0, len(byID))
 	for _, c := range byID {
 		out = append(out, c)
@@ -486,6 +487,33 @@ func Rank(local LocalBook, books []Book, byISBN map[int64][]string) []Candidate 
 		return out[i].BookID < out[j].BookID
 	})
 	return out
+}
+
+// distrustForeignISBNs drops the ISBN boost from a candidate whose title
+// does not fit when another candidate fits title and author: the ISBN most
+// likely belongs to another book (a series ad, a wrong "Source ISBN" on the
+// copyright page, a Hardcover edition filed under the wrong book).
+func distrustForeignISBNs(local LocalBook, books []Book, byID map[int64]Candidate) {
+	var fits bool
+	for _, b := range books {
+		if TitleSimilarity(local.Title, local.Subtitle, b.Title, b.Subtitle) >= 0.95 && AuthorSimilarity(local.Authors, b.Authors) >= 0.8 {
+			fits = true
+			break
+		}
+	}
+	if !fits {
+		return
+	}
+	plain := local
+	plain.ISBN, plain.Printed = "", nil
+	for id, c := range byID {
+		if !c.ByISBN || TitleSimilarity(local.Title, local.Subtitle, c.Book.Title, c.Book.Subtitle) >= 0.8 {
+			continue
+		}
+		d := Score(plain, c.Book, nil)
+		d.Reasons = append(d.Reasons, "isbn of another book")
+		byID[id] = d
+	}
 }
 
 // Decide picks what to do with a ranked candidate list.
