@@ -92,6 +92,23 @@ describe("useUploadBooks", () => {
     expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items.map((x) => x.id)).toEqual([9, 1]);
   });
 
+  it("works on plain http, where the browser offers no crypto.randomUUID (the server on the home network)", async () => {
+    vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    try {
+      const { result } = renderHookWithQuery(() => useUploadBooks());
+      act(() => result.current.mutate({ files: [epub("a.epub", 10)] }));
+      act(() => result.current.mutate({ files: [epub("b.epub", 10)] }));
+      await waitFor(() => expect(FakeXHR.all).toHaveLength(2));
+      const ids = useUploads.getState().uploads.map((u) => u.id);
+      expect(ids).toHaveLength(2);
+      expect(new Set(ids).size).toBe(2);
+      expect(useUploads.getState().uploads.every((u) => u.state === "sending")).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.stubGlobal("XMLHttpRequest", FakeXHR);
+    }
+  });
+
   it("labels several files by their number and adds up their sizes", async () => {
     const { result } = renderHookWithQuery(() => useUploadBooks());
     act(() => result.current.mutate({ files: [epub("a.epub", 100), epub("b.epub", 250), epub("c.epub", 50)] }));

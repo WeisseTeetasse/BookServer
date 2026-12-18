@@ -56,3 +56,18 @@ export async function jobsIdle(request: APIRequestContext) {
     }, { timeout: 30_000 })
     .toBe(0);
 }
+
+/**
+ * Makes the page behave like the real server on the home network: opened
+ * over plain http by host name, so it is not a secure context and APIs such
+ * as crypto.randomUUID do not exist. The tests' 127.0.0.1 is a secure
+ * context, which once hid that every upload failed on the real server.
+ */
+export async function asOnHomeNetwork(page: Page) {
+  await page.addInitScript(() => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    delete (Crypto.prototype as any).randomUUID;
+    Object.defineProperty(Crypto.prototype, "subtle", { get: () => undefined });
+    Object.defineProperty(window, "isSecureContext", { get: () => false });
+  });
+}
