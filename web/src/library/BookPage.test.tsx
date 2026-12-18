@@ -195,6 +195,7 @@ describe("book page", () => {
     expect(rv.querySelector(".bp-rv-text")).not.toHaveClass("hidden");
     // The author's other books move below the row.
     expect(screen.getByText("More by Ada Example").closest(".bp-rowx")).toBeNull();
+    expect(document.querySelector(".bp-piles")).not.toHaveClass("beside"); // nothing to line up with
     expect(screen.getByText("Standalone · Read")).toBeInTheDocument();
   });
 
@@ -227,6 +228,15 @@ describe("book page", () => {
     expect(screen.getByText("2 books · Want to read")).toBeInTheDocument();
     expect(screen.getByText("Tide Cycle").closest("a")).toHaveAttribute("href", "/series/5");
     expect(screen.getByRole("link", { name: "All 9" })).toHaveAttribute("href", "/authors/2");
+  });
+
+  it("lines the piles up with the series row when both share a row", async () => {
+    setup(
+      { status: "want" },
+      { related: { ...saga({}), author: { id: 2, name: "Ada Example", bookCount: 6, groups: [{ name: "Lone Book", books: [book({ id: 20, title: "Lone Book" })] }] } } },
+    );
+    const piles = (await screen.findByText("More by Ada Example")).closest(".bp-rowx")?.querySelector(".bp-piles");
+    expect(piles).toHaveClass("beside");
   });
 
   it("shows highlights only when there are any", async () => {

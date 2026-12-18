@@ -87,12 +87,12 @@ export function BookPage() {
       {(series || review || author) && (
         <section className="bp-sec bp-rowx">
           {series && <SeriesRow b={b} series={series} stats={stats} />}
-          {review ? <Review b={b} review={review} /> : author && <Piles author={author} pad={!!series} />}
+          {review ? <Review b={b} review={review} /> : author && <Piles author={author} beside={!!series} />}
         </section>
       )}
       {review && author && (
         <section className="bp-sec">
-          <Piles author={author} pad={false} />
+          <Piles author={author} beside={false} />
         </section>
       )}
       <Highlights bookId={b.id} />
@@ -520,7 +520,7 @@ function Review({ b, review }: { b: Book; review: NonNullable<BookStats["review"
   );
 }
 
-function Piles({ author, pad }: { author: NonNullable<BookRelated["author"]>; pad: boolean }) {
+function Piles({ author, beside }: { author: NonNullable<BookRelated["author"]>; beside: boolean }) {
   return (
     <div className="bp-au">
       <p className="bp-lbl">
@@ -529,7 +529,7 @@ function Piles({ author, pad }: { author: NonNullable<BookRelated["author"]>; pa
           All {author.bookCount}
         </Link>
       </p>
-      <div className="bp-piles" style={{ paddingTop: pad ? 30 : 0 }}>
+      <div className={`bp-piles ${beside ? "beside" : ""}`}>
         {author.groups.map((g) => (
           <Pile key={g.seriesId ?? `b${g.books[0].id}`} g={g} />
         ))}
@@ -543,7 +543,7 @@ function Pile({ g }: { g: RelatedGroup }) {
   const to = g.seriesId ? `/series/${g.seriesId}` : `/books/${g.books[0].id}`;
   return (
     <Link className="bp-pile" to={to}>
-      <span className="bp-stk" style={{ width: 92 + (shown.length - 1) * 13 }}>
+      <span className="bp-stk" style={{ ["--n" as string]: shown.length }}>
         {shown.map((x, i) => (
           <Cover key={x.id} url={x.coverUrl} color={x.coverColor} title={x.title} className="s" style={{ ["--i" as string]: i }} />
         ))}
