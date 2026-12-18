@@ -5,6 +5,7 @@ import { Landscape } from "../home/Vista";
 import { Icon } from "./Icon";
 import { JobTray } from "./JobTray";
 import { UploadDropZone } from "../library/UploadDropZone";
+import { ImportProblems } from "../library/ImportProblems";
 import { TopbarSlot } from "./TopbarActions";
 import { ReviewNavLink } from "../review/ReviewNavLink";
 import { SearchBox } from "../search/SearchBox";
@@ -62,6 +63,7 @@ export function Shell() {
       </main>
       <JobTray />
       <UploadDropZone />
+      <ImportProblems />
       <ScrollRestoration />
     </div>
   );

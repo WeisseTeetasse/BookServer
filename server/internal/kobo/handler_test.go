@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -444,5 +445,51 @@ func TestReadingStateFromKobo(t *testing.T) {
 	}
 	if res, body := e.do("PUT", e.base(dev)+"/v1/library/"+uuid.NewString()+"/state", `{"ReadingStates":[]}`); res.StatusCode != 200 || strings.TrimSpace(string(body)) != "{}" {
 		t.Fatalf("store book, proxy off: %d %s", res.StatusCode, body)
+	}
+}
+
+// A Kobo with its clock far ahead must not lock a book: a time in the
+// future counts as now, so the next normal report still applies, and a
+// future time stored earlier does not block either.
+func TestReadingStateFutureClock(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	put := func(pct float64, lm time.Time) {
+		t.Helper()
+		ts := lm.UTC().Format(time.RFC3339)
+		putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+ts+`",
+			"StatusInfo":{"Status":"Reading","LastModified":"`+ts+`"},
+			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+ts+`"}}]}`)
+	}
+	progress := func() float64 {
+		t.Helper()
+		_, p := e.libraryReading(a.ID)
+		return p.Float64
+	}
+
+	put(20, time.Now().AddDate(1, 0, 0)) // clock a year ahead
+	if progress() != 0.2 {
+		t.Fatalf("future report not applied: %v", progress())
+	}
+	put(35, time.Now())
+	if progress() != 0.35 {
+		t.Fatalf("report after a future one was ignored: %v", progress())
+	}
+
+	// A future time already in the database (from before this check).
+	if _, err := e.st.W.Exec("UPDATE kobo_reading SET last_modified = ? WHERE book_id = ?", time.Now().AddDate(2, 0, 0).UTC(), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	put(50, time.Now())
+	if progress() != 0.5 {
+		t.Fatalf("stored future time still blocks: %v", progress())
+	}
+	// Ordinary ordering still holds: an older report loses.
+	put(10, time.Now().Add(-time.Hour))
+	if progress() != 0.5 {
+		t.Fatalf("older report applied: %v", progress())
 	}
 }

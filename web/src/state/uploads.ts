@@ -20,6 +20,10 @@ export interface Upload {
 
 interface UploadsState {
   uploads: Upload[];
+  /** Import jobs of uploads from this window, until their outcome was shown. */
+  watching: number[];
+  watch: (jobId: number) => void;
+  unwatch: (jobId: number) => void;
   put: (u: Upload) => void;
   patch: (id: string, p: Partial<Upload>) => void;
   remove: (id: string) => void;
@@ -27,6 +31,9 @@ interface UploadsState {
 
 export const useUploads = create<UploadsState>((set) => ({
   uploads: [],
+  watching: [],
+  watch: (jobId) => set((s) => ({ watching: s.watching.includes(jobId) ? s.watching : [...s.watching, jobId] })),
+  unwatch: (jobId) => set((s) => ({ watching: s.watching.filter((j) => j !== jobId) })),
   put: (u) => set((s) => ({ uploads: [...s.uploads.filter((x) => x.id !== u.id), u] })),
   patch: (id, p) => set((s) => ({ uploads: s.uploads.map((u) => (u.id === id ? { ...u, ...p } : u)) })),
   remove: (id) => set((s) => ({ uploads: s.uploads.filter((u) => u.id !== id) })),

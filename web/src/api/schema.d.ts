@@ -170,6 +170,36 @@ export interface paths {
         get: operations["getBook"];
         put?: never;
         post?: never;
+        /**
+         * Delete a book from the library
+         * @description Removes the book for good: its files, KEPUB, covers, reading state,
+         *     reading history, highlights, shelf places and review items, and its
+         *     text from the search index. Authors and series no other book uses
+         *     go too. Each Kobo drops the book on its next sync. Hardcover is not
+         *     touched: a linked book stays there and is listed as one-sided.
+         *     Publishes a `library` event with action `removed`.
+         */
+        delete: operations["deleteBook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete several books
+         * @description `deleteBook` for each id. Ids of books that do not exist are
+         *     ignored; `deleted` lists the books that were removed.
+         */
+        post: operations["deleteBooks"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3373,6 +3403,56 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    deleteBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    bookIds: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        deleted: number[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
         };
     };
     getBookStats: {

@@ -267,6 +267,57 @@ paths:
               schema: { $ref: "#/components/schemas/Book" }
         "404":
           $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [library]
+      operationId: deleteBook
+      summary: Delete a book from the library
+      description: |
+        Removes the book for good: its files, KEPUB, covers, reading state,
+        reading history, highlights, shelf places and review items, and its
+        text from the search index. Authors and series no other book uses
+        go too. Each Kobo drops the book on its next sync. Hardcover is not
+        touched: a linked book stays there and is listed as one-sided.
+        Publishes a `library` event with action `removed`.
+      responses:
+        "204":
+          description: Deleted
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /books/delete:
+    post:
+      tags: [library]
+      operationId: deleteBooks
+      summary: Delete several books
+      description: |
+        `deleteBook` for each id. Ids of books that do not exist are
+        ignored; `deleted` lists the books that were removed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bookIds]
+              properties:
+                bookIds:
+                  type: array
+                  minItems: 1
+                  items: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted:
+                    type: array
+                    items: { type: integer, format: int64 }
+        "400":
+          $ref: "#/components/responses/BadRequest"
 
   /books/{bookId}/stats:
     parameters:

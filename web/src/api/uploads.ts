@@ -75,6 +75,7 @@ export function useUploadBooks() {
           onProgress: (loaded, t) => store.patch(id, { loaded, total: t }),
         });
         store.patch(id, { state: "sent", loaded: total, jobId: job.id });
+        store.watch(job.id);
         upsertJob(qc, job);
         return job;
       } catch (e) {
