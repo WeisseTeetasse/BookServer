@@ -1,0 +1,192 @@
+// The Highlights page: quote cards from the Kobo with search, starred, by
+// book and the 30-day trash; starring, deleting and restoring are optimistic;
+// Hardcover quotes are off by default and set here.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { HighlightsPage } from "./HighlightsPage";
+import type { Highlight, HighlightSettings } from "../api/highlights";
+import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
+import { renderAt } from "../test/render";
+
+const hl = (id: number, p: Partial<Highlight> = {}): Highlight => ({
+  id,
+  bookId: 1,
+  bookTitle: "Quiet Harbour",
+  authors: ["Ada Example"],
+  coverVersion: 1,
+  kind: "highlight",
+  text: `Made-up line number ${id}`,
+  note: null,
+  color: null,
+  chapterTitle: null,
+  position: null,
+  pageLabel: null,
+  pageSource: null,
+  starred: false,
+  deviceName: "Kobo",
+  createdAt: "2026-12-10T10:00:00Z",
+  updatedAt: "2026-12-10T10:00:00Z",
+  deletedAt: null,
+  deletedBy: null,
+  onHardcover: false,
+  ...p,
+});
+
+const LIVE = [
+  hl(1, { pageLabel: "12", note: "my own note" }),
+  hl(2, { bookId: 2, bookTitle: "Night Ferry", authors: ["Ben Sample"], starred: true }),
+  hl(3, { pageLabel: "40", pageSource: "estimate" }),
+];
+const TRASH = [hl(4, { deletedAt: "2026-12-15T10:00:00Z", deletedBy: "kobo" })];
+
+type Opts = {
+  live?: Highlight[];
+  list?: (r: Req) => Response | Promise<Response> | undefined;
+  patch?: (r: Req) => Response | Promise<Response>;
+  del?: (r: Req) => Response | Promise<Response>;
+  settings?: HighlightSettings;
+};
+
+function setup(o: Opts = {}) {
+  const live = o.live ?? LIVE;
+  let settings: HighlightSettings = o.settings ?? { hardcoverQuotes: "off", hardcoverPrivacy: "private" };
+  serve((r) => {
+    let m: RegExpMatchArray | null;
+    if (r.method === "GET" && r.path === "/api/highlights") {
+      const custom = o.list?.(r);
+      if (custom) return custom;
+      let items = r.query.get("trash") === "true" ? TRASH : live;
+      if (r.query.get("starred") === "true") items = items.filter((h) => h.starred);
+      const q = r.query.get("q");
+      if (q) items = items.filter((h) => h.text.includes(q) || h.bookTitle.includes(q));
+      return json({ items, total: items.length });
+    }
+    if (r.method === "GET" && r.path === "/api/highlights/summary")
+      return json({ highlights: live.length, books: new Set(live.map((h) => h.bookId)).size, starred: live.filter((h) => h.starred).length, trash: TRASH.length });
+    if (r.method === "GET" && r.path === "/api/highlights/settings") return json(settings);
+    if (r.method === "PUT" && r.path === "/api/highlights/settings") {
+      settings = r.body as HighlightSettings;
+      return json(settings);
+    }
+    if (r.method === "PATCH" && (m = r.path.match(/^\/api\/highlights\/(\d+)$/)))
+      return o.patch ? o.patch(r) : json({ ...live.find((h) => h.id === Number(m![1])), ...(r.body as object) });
+    if (r.method === "DELETE" && /^\/api\/highlights\/\d+$/.test(r.path)) return o.del ? o.del(r) : new Response(null, { status: 204 });
+    if (r.method === "POST" && /^\/api\/highlights\/\d+\/restore$/.test(r.path)) return json(TRASH[0]);
+    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+  });
+  const user = userEvent.setup();
+  return { ...renderAt(<HighlightsPage />, { url: "/highlights" }), user };
+}
+
+const card = (text: string) => screen.getByText(text).closest("figure") as HTMLElement;
+const show = () => screen.getByRole("radiogroup", { name: "Show" });
+
+describe("highlights page", () => {
+  it("shows every highlight with its book, page and note, and the totals", async () => {
+    setup();
+    expect(await screen.findByText("Made-up line number 1")).toBeInTheDocument();
+    expect(screen.getByText("3 from 2 books")).toBeInTheDocument();
+    const first = card("Made-up line number 1");
+    expect(within(first).getByText("p. 12")).toBeInTheDocument();
+    expect(within(first).getByText("my own note")).toBeInTheDocument();
+    expect(within(first).getByRole("link", { name: /Quiet Harbour/ })).toHaveAttribute("href", "/books/1");
+    // An estimated page is marked as such.
+    expect(within(card("Made-up line number 3")).getByText("p. ~40")).toBeInTheDocument();
+    expect(within(show()).getByRole("radio", { name: /Starred/ })).toHaveTextContent("1");
+  });
+
+  it("stars at once and sends the change", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup({ patch: () => answer.promise });
+    await screen.findByText("Made-up line number 1");
+    await user.click(within(card("Made-up line number 1")).getByRole("button", { name: "Star" }));
+    expect(within(card("Made-up line number 1")).getByRole("button", { name: "Unstar" })).toHaveAttribute("aria-pressed", "true");
+    await waitFor(() => expect(sent("PATCH", "/api/highlights/1")[0]?.body).toEqual({ starred: true }));
+    answer.resolve(json({ ...LIVE[0], starred: true }));
+  });
+
+  it("deleting removes the card at once and sends DELETE", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup({ del: () => answer.promise });
+    await screen.findByText("Made-up line number 1");
+    await user.click(within(card("Made-up line number 1")).getByRole("button", { name: "Delete" }));
+    expect(screen.queryByText("Made-up line number 1")).toBeNull();
+    await waitFor(() => expect(sent("DELETE", "/api/highlights/1")).toHaveLength(1));
+    answer.resolve(new Response(null, { status: 204 }));
+  });
+
+  it("the trash lists deleted highlights, says who deleted them, and restores", async () => {
+    const { user } = setup();
+    await screen.findByText("Made-up line number 1");
+    await user.click(within(show()).getByRole("radio", { name: /Trash/ }));
+    expect(await screen.findByText("Made-up line number 4")).toBeInTheDocument();
+    expect(sent("GET", "/api/highlights").at(-1)?.query.get("trash")).toBe("true");
+    expect(screen.getByText(/stay here for 30 days/)).toBeInTheDocument();
+    expect(within(card("Made-up line number 4")).getByText(/deleted on the Kobo/)).toBeInTheDocument();
+    await user.click(within(card("Made-up line number 4")).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(sent("POST", "/api/highlights/4/restore")).toHaveLength(1));
+  });
+
+  it("Starred asks the server for starred highlights only", async () => {
+    const { user } = setup();
+    await screen.findByText("Made-up line number 1");
+    await user.click(within(show()).getByRole("radio", { name: /Starred/ }));
+    await waitFor(() => expect(screen.queryByText("Made-up line number 1")).toBeNull());
+    expect(screen.getByText("Made-up line number 2")).toBeInTheDocument();
+    expect(sent("GET", "/api/highlights").at(-1)?.query.get("starred")).toBe("true");
+  });
+
+  it("searches on the server as you type", async () => {
+    const { user } = setup();
+    await screen.findByText("Made-up line number 1");
+    await user.type(screen.getByRole("searchbox", { name: "Search highlights" }), "Ferry");
+    await waitFor(() => expect(screen.queryByText("Made-up line number 1")).toBeNull());
+    expect(screen.getByText("Made-up line number 2")).toBeInTheDocument();
+    expect(sent("GET", "/api/highlights").at(-1)?.query.get("q")).toBe("Ferry");
+  });
+
+  it("says when a search matches nothing", async () => {
+    const { user } = setup();
+    await screen.findByText("Made-up line number 1");
+    await user.type(screen.getByRole("searchbox", { name: "Search highlights" }), "zzz");
+    expect(await screen.findByText("No highlight matches")).toBeInTheDocument();
+  });
+
+  it("By book groups the highlights under their book", async () => {
+    const { user } = setup({ live: [hl(1), hl(3), hl(2, { bookId: 2, bookTitle: "Night Ferry", authors: ["Ben Sample"] })] });
+    await screen.findByText("Made-up line number 1");
+    await user.click(within(screen.getByRole("radiogroup", { name: "Order" })).getByRole("radio", { name: "By book" }));
+    const harbour = await screen.findByRole("heading", { name: /Quiet Harbour/ });
+    expect(harbour).toHaveTextContent("Ada Example · 2");
+    expect(screen.getByRole("heading", { name: /Night Ferry/ })).toHaveTextContent("Ben Sample · 1");
+    expect(sent("GET", "/api/highlights").at(-1)?.query.get("sort")).toBe("book");
+  });
+
+  it("explains how highlights get here when there are none", async () => {
+    setup({ live: [] });
+    expect(await screen.findByText("No highlights yet")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Kobo settings" })).toHaveAttribute("href", "/settings/kobo");
+  });
+
+  it("says so when the list cannot be loaded", async () => {
+    setup({ list: () => apiError(500, "database is locked") });
+    expect(await screen.findByText("Could not load the highlights.")).toBeInTheDocument();
+  });
+
+  it("Hardcover quotes are off by default; choosing one saves it and offers who sees them", async () => {
+    const { user } = setup();
+    const quotes = await screen.findByRole("combobox", { name: /Quotes to Hardcover/ });
+    expect(quotes).toHaveValue("off");
+    expect(screen.queryByRole("combobox", { name: "Who sees them on Hardcover" })).toBeNull();
+    await user.selectOptions(quotes, "starred");
+    await waitFor(() =>
+      expect(sent("PUT", "/api/highlights/settings")[0]?.body).toEqual({ hardcoverQuotes: "starred", hardcoverPrivacy: "private" }),
+    );
+    const privacy = await screen.findByRole("combobox", { name: "Who sees them on Hardcover" });
+    await user.selectOptions(privacy, "followers");
+    await waitFor(() =>
+      expect(sent("PUT", "/api/highlights/settings")[1]?.body).toEqual({ hardcoverQuotes: "starred", hardcoverPrivacy: "followers" }),
+    );
+  });
+});
