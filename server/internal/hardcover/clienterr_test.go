@@ -37,6 +37,7 @@ func TestClientTokenRefusals(t *testing.T) {
 		"401":                 func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
 		"403":                 func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) },
 		"expired jwt":         gql(`{"errors":[{"message":"Could not verify JWT: JWTExpired","extensions":{"code":"invalid-jwt"}}]}`),
+		"bad jwt":             gql(`{"errors":[{"message":"Could not verify JWT: JWSError","extensions":{"code":"invalid-jwt"}}]}`),
 		"bad header":          gql(`{"errors":[{"message":"Malformed Authorization header","extensions":{"code":"invalid-headers"}}]}`),
 		"access denied":       gql(`{"errors":[{"message":"not allowed","extensions":{"code":"access-denied"}}]}`),
 		"message only":        gql(`{"errors":[{"message":"Unauthorized"}]}`),

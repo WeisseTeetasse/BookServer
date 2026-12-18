@@ -24,7 +24,8 @@ func recv(t *testing.T, ch <-chan Event) Event {
 
 // Replay is exact: the events after lastID, in order, with their names and
 // JSON data; an up-to-date or zero lastID replays nothing and needs no
-// resync; the oldest event still in the ring is the resync boundary.
+// resync; the oldest event still in the ring is the resync boundary; an id
+// from an earlier run (lower than this run's first) asks for a resync.
 func TestReplayIsExact(t *testing.T) {
 	b := NewBroker()
 	var ids []int64
@@ -67,6 +68,12 @@ func TestReplayIsExact(t *testing.T) {
 	c2()
 	if !resync {
 		t.Fatal("an event that fell out of the ring must lead to a resync")
+	}
+	// Ids start at the boot time in ms: an id from before this broker existed.
+	_, resync, _, c3 := NewBroker().Subscribe(time.Now().Add(-time.Hour).UnixMilli())
+	c3()
+	if !resync {
+		t.Fatal("an id from an earlier run must lead to a resync")
 	}
 }
 

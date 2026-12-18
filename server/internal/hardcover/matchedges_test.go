@@ -178,7 +178,8 @@ func TestRankMergesAndOrders(t *testing.T) {
 	}
 }
 
-// Titles ignore leading articles, bracketed series notes, case, accents and "&"; subtitles cost a little.
+// Titles ignore leading articles, bracketed series notes, case, accents and
+// "&"; subtitles cost a little; a different or longer title scores low.
 func TestTitleSimilarityForms(t *testing.T) {
 	equal := [][2]string{
 		{"The Hobbit", "Hobbit"}, {"A Wizard of Earthsea", "Wizard of Earthsea"}, {"An Unkindness of Ghosts", "Unkindness of Ghosts"},
@@ -201,6 +202,20 @@ func TestTitleSimilarityForms(t *testing.T) {
 	if s := TitleSimilarity("Of Mice and Men", "", "Mice and Men", ""); s >= 1 {
 		t.Errorf("only articles are dropped: %.3f", s)
 	}
+	if s := TitleSimilarity("Harry Potter and the Philosopher's Stone", "", "Harry Potter & the Philosophers Stone", ""); s < 0.9 {
+		t.Errorf("apostrophe and &: %.3f, want >= 0.9", s)
+	}
+	if s := TitleSimilarity("Project Hail Mary", "", "Project Hail Mary", "A Novel"); s != 1 {
+		t.Errorf("subtitle kept apart = %.3f, want 1", s)
+	}
+	if s := TitleSimilarity("Dune", "", "Dune: The Graphic Novel", ""); s >= 0.95 {
+		t.Errorf("a longer title is not the same book: %.3f, want < 0.95", s)
+	}
+	for _, p := range [][2]string{{"Dune", "God Emperor of Dune"}, {"Piranesi", "The Ladies of Grace Adieu"}} {
+		if s := TitleSimilarity(p[0], "", p[1], ""); s > 0.6 {
+			t.Errorf("%q vs %q = %.3f, want <= 0.6", p[0], p[1], s)
+		}
+	}
 }
 
 // Authors match across "Last, First", initials, suffixes, accents, and all of the book's authors.
@@ -216,6 +231,7 @@ func TestAuthorSimilarityForms(t *testing.T) {
 		{[]string{"Brontë, Charlotte"}, []string{"Charlotte Bronte"}, 1, 1},
 		{[]string{"U. K. Le Guin"}, []string{"Ursula K. Le Guin"}, 0.85, 1},
 		{[]string{"Anne Brontë"}, []string{"Charlotte Brontë"}, 0, 0.84},
+		{[]string{"Susanna Clarke"}, []string{"William J. Collopy"}, 0, 0.5},
 		{[]string{"Terry Pratchett", "Neil Gaiman"}, []string{"Terry Pratchett"}, 0, 0.8},
 		{[]string{"Terry Pratchett", "Neil Gaiman"}, []string{"Neil Gaiman", "Terry Pratchett"}, 1, 1},
 	}

@@ -80,6 +80,11 @@ func TestPlanDirectionsPerField(t *testing.T) {
 			row(kv{"status": "dnf"}, kv{"status": "reading"}, kv{"status": "reading"}),
 			func(s *SyncSettings) { s.StatusFromHardcover = "readOnly" },
 			"status toHardcover reading->dnf planned"},
+		{"readOnly: other statuses from Hardcover are not taken",
+			row(kv{"status": "reading"}, kv{"status": "dnf"}, kv{"status": "reading"}),
+			func(s *SyncSettings) { s.StatusFromHardcover = "readOnly" }, ""},
+		{"first comparison: want to read here yields to Hardcover's status",
+			row(nil, kv{"status": "reading"}, nil), nil, "status fromHardcover want->reading planned"},
 
 		{"rating changed here goes to Hardcover",
 			row(kv{"rating": "4"}, kv{"status": "want", "rating": "3"}, kv{"status": "want", "rating": "3"}), nil,
@@ -93,6 +98,9 @@ func TestPlanDirectionsPerField(t *testing.T) {
 		{"rating toHardcover only: Hardcover's rating is not taken",
 			row(kv{"rating": "3"}, kv{"status": "want", "rating": "4.5"}, kv{"status": "want", "rating": "3"}),
 			func(s *SyncSettings) { s.Rating = DirTo }, ""},
+		{"rating off",
+			row(kv{"rating": "4"}, kv{"status": "want"}, kv{"status": "want"}),
+			func(s *SyncSettings) { s.Rating = DirOff }, ""},
 
 		{"start date changed here goes to Hardcover", startedHere, nil,
 			"started toHardcover 2026-12-01->2026-12-03 planned"},
@@ -106,7 +114,7 @@ func TestPlanDirectionsPerField(t *testing.T) {
 	})
 }
 
-// Progress goes only library -> Hardcover, in whole percent with 1 % tolerance; 100 % goes out without a page count.
+// Progress goes only library -> Hardcover, in whole percent with 1 % tolerance; it needs the page count, except 100 %.
 func TestPlanProgressOneWay(t *testing.T) {
 	bothChanged := row(kv{"status": "reading", "progress": "55"}, kv{"status": "reading", "progress": "70"},
 		kv{"status": "reading", "progress": "40"})
@@ -138,6 +146,15 @@ func TestPlanProgressOneWay(t *testing.T) {
 			func(s *SyncSettings) { s.Progress = DirOff }, ""},
 		{"finished without a page count: 100 % still goes out", noPages, nil,
 			"status toHardcover reading->read planned; progress toHardcover 40->100 planned"},
+		{"changed only on Hardcover: never taken (the Kobo is the source)",
+			row(kv{"status": "reading", "progress": "40"}, kv{"status": "reading", "progress": "70"},
+				kv{"status": "reading", "progress": "40"}), nil, ""},
+		{"no page count: other progress cannot be sent",
+			func() syncRow {
+				r := row(kv{"status": "reading", "progress": "40"}, kv{"status": "reading"}, kv{"status": "reading", "progress": ""})
+				r.Pages = 0
+				return r
+			}(), nil, "progress toHardcover ->40 skipped"},
 	})
 }
 
@@ -192,6 +209,7 @@ func TestPlanAddingAndRemoval(t *testing.T) {
 	runPlanCases(t, []planCase{
 		{"a reading book goes to Hardcover with its values", reading(), nil,
 			"status toHardcover ->reading planned; progress toHardcover ->40 planned; started toHardcover ->2026-12-01 planned"},
+		{"a book you want to read goes to Hardcover as want", row(nil, nil, nil), nil, "status toHardcover ->want planned"},
 		{"adding off: each field is listed as skipped", reading(), func(s *SyncSettings) { s.AddToHardcover = false },
 			"status toHardcover ->reading skipped; progress toHardcover ->40 skipped; started toHardcover ->2026-12-01 skipped"},
 		{"removed on Hardcover since the last sync: taken as a removal",

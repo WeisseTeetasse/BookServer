@@ -39,8 +39,9 @@ func readingStore(t *testing.T) *Store {
 
 // Status changes keep the reading state consistent: reading starts the
 // clock, read finishes it, reading a finished book again starts over, dnf
-// stops without finishing; progress and rating are clamped, ratings go in
-// half steps and 0 clears them; the same status again changes nothing.
+// stops without finishing, want clears it all; progress on a book you want
+// to read starts it; progress and rating are clamped, ratings go in half
+// steps and 0 clears them; the same status again changes nothing.
 func TestReadingStateTransitions(t *testing.T) {
 	s := readingStore(t)
 	ctx := context.Background()
@@ -58,6 +59,9 @@ func TestReadingStateTransitions(t *testing.T) {
 
 	if r := upd(ReadingUpdate{Progress: num(0)}, t1); r.Status != "want" || r.Started.Valid || r.Progress.Float64 != 0 {
 		t.Fatalf("progress 0 does not start reading: %+v", r)
+	}
+	if r := upd(ReadingUpdate{Progress: num(0.25)}, t1); r.Status != "reading" || !r.Started.Time.Equal(t1) || r.Progress.Float64 != 0.25 {
+		t.Fatalf("progress on a book you want to read starts reading it: %+v", r)
 	}
 	r := upd(ReadingUpdate{Status: str("reading")}, t1)
 	if r.Status != "reading" || !r.Started.Time.Equal(t1) || r.Finished.Valid {
@@ -105,6 +109,11 @@ func TestReadingStateTransitions(t *testing.T) {
 	}
 	if r = upd(ReadingUpdate{}, t5); r.Status != "dnf" || r.Progress.Float64 != 0.5 {
 		t.Fatalf("an empty update changes nothing: %+v", r)
+	}
+	// Back to want to read clears progress and both dates; rating 0 clears the rating.
+	upd(ReadingUpdate{Status: str("read"), Rating: num(4)}, t5)
+	if r = upd(ReadingUpdate{Status: str("want"), Rating: num(0)}, t5); r.Status != "want" || r.Progress.Valid || r.Rating.Valid || r.Started.Valid || r.Finished.Valid {
+		t.Fatalf("want: %+v", r)
 	}
 	if err := s.UpdateReadingState(ctx, 99, ReadingUpdate{Progress: num(0.5)}, t5); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("missing book: %v", err)

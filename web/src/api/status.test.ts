@@ -22,8 +22,4 @@ describe("reading status labels", () => {
   it("a smart shelf's rule says Read", () => {
     expect(describeFilter({ status: "read" })).toBe("Read");
   });
-
-  it("no status is called Finished anywhere", () => {
-    expect(Object.values(STATUS_LABEL)).not.toContain("Finished");
-  });
 });

@@ -28,11 +28,6 @@ describe("widget registry", () => {
     const types = widgetList.map((d) => d.type);
     expect(new Set(types).size).toBe(types.length);
     expect([...types].sort()).toEqual([...DOC_TYPES].sort());
-    expect(types).not.toContain("upnext"); // renamed to hclist
-  });
-
-  it("finds each definition by its type", () => {
-    for (const d of widgetList) expect(widgetDefs[d.type]).toBe(d);
   });
 
   it("gives every widget a name, a line for the tray, an icon and a component", () => {

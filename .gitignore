@@ -87,3 +87,7 @@ Thumbs.db
 .vscode/
 *.swp
 *~
+
+# Playwright (web/e2e)
+test-results
+playwright-report
