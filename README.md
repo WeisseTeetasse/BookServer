@@ -4,14 +4,32 @@
 
 A self-hosted book server for one reader: a cover-first library for your EPUBs, two-way reading sync with [Hardcover](https://hardcover.app), and wireless sync to Kobo e-readers.
 
-![BookServer home page: continue reading, now reading, reading goal and up next widgets](docs/screenshots/home.jpg)
+![BookServer home page: the current book over a landscape in its cover's colours, with up next and reading goal widgets](docs/screenshots/home.jpg)
 
-## What it does
+## Stand-out features
 
-- **Library:** upload EPUB or KEPUB files; covers, authors, series and shelves, with duplicates flagged for review.
-- **Hardcover:** matches books, fills in metadata, and keeps reading status, ratings and dates in sync both ways.
-- **Kobo:** books arrive on the Kobo as KEPUBs, shelves become collections, and reading progress comes back.
-- **Home:** a page of widgets for what you are reading, what is next, goals and stats.
+- **A home page that looks like your book:** the landscape takes its colours from the cover of the book you are reading. Below it, arrange your own widgets: up next, reading goal, stats, streak, highlights and more.
+- **Two-way Hardcover sync:** books are matched by ISBN, title and author, and get their details and covers from Hardcover. Status, rating and dates sync both ways; matches it is unsure about wait for your decision.
+- **Wireless Kobo sync:** every EPUB is converted to KEPUB and sent to your Kobo over Wi-Fi. Shelves become collections, reading progress and highlights come back, and the Kobo store keeps working.
+- **Book pages with real numbers:** pages left, time left, your pace and a finish forecast, next to the whole series and more by the same author.
+- **Search inside your books:** press ⌘K to find books, authors, shelves and settings, or any passage in the text of your library.
+- **Smart shelves:** save a library filter as a shelf that keeps itself up to date, on the Kobo too.
+- **Easy import:** drop EPUB or KEPUB files onto the library. Identical files are skipped and suspected duplicates are flagged for review.
+- **Small and fast:** one Go program with SQLite that runs on a Raspberry Pi. Heavy work happens in the background with live progress. There is no login, so keep it on your home network.
+
+## Screenshots
+
+**Library**
+
+![Library page: a grid of book covers with filters for reading status](docs/screenshots/library.jpg)
+
+**A book you are reading**
+
+![Book page of a book being read: progress, pages and time left, pace and finish forecast, with the series below](docs/screenshots/book-reading.jpg)
+
+**A book you have read**
+
+![Book page of a finished book: star rating, start and finish dates, days and pace, with the series below](docs/screenshots/book-read.jpg)
 
 ## Built with
 
