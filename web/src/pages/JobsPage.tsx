@@ -13,19 +13,30 @@ import "../activity/activity.css";
 
 export function JobsPage() {
   const { data, isPending, isError, error } = useJobTasks();
+  const { data: running } = useRunningJobs();
   const tasks = data ?? [];
   const scheduled = tasks.filter((t) => t.recurring);
   const other = tasks.filter((t) => !t.recurring);
+  // Rows never move (owner, 2026-12-18): a running task is shaded where it
+  // is, with what each of its runs is doing.
+  const runsOf = (t: JobTask) => (running ?? []).filter((j) => j.kind === t.kind);
+  const waiting = tasks.reduce((n, t) => n + t.waiting, 0);
+  const busy = running?.length ?? tasks.reduce((n, t) => n + t.running, 0);
   return (
     <div className="act jobs-page">
       <header className="act-head">
         <h1>Jobs</h1>
+        {!isPending && (
+          <p className="muted jobs-busy" aria-live="polite">
+            {busy === 0 ? "Nothing is running" : `${busy} ${busy === 1 ? "worker" : "workers"} busy`}
+            {waiting > 0 && ` · ${waiting} waiting`}
+          </p>
+        )}
       </header>
       {isError && <p className="error">Could not load the jobs: {error.message}</p>}
       {isPending && <div className="tasks tasks-loading" />}
-      {!isPending && <RunningNow tasks={tasks} />}
-      {scheduled.length > 0 && <TaskGroup title="Scheduled" hint="Run by themselves" tasks={scheduled} />}
-      {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} />}
+      {scheduled.length > 0 && <TaskGroup title="Scheduled" hint="Run by themselves" tasks={scheduled} runsOf={runsOf} />}
+      {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} runsOf={runsOf} />}
       {!isPending && tasks.length === 0 && <p className="muted">No background work yet.</p>}
       <p className="muted small tasks-foot">
         Each task is shown once with its latest run. Every single run is in the <Link to="/settings/activity?area=jobs">log</Link>.
@@ -34,62 +45,15 @@ export function JobsPage() {
   );
 }
 
-/** What the workers are doing now: one row per running run, with the
- *  book it is on (the run's message) and its progress. */
-function RunningNow({ tasks }: { tasks: JobTask[] }) {
-  const { data: running } = useRunningJobs();
-  const cancel = useCancelJob();
-  const waiting = tasks.reduce((n, t) => n + t.waiting, 0);
-  if (!running) return null;
+function TaskGroup({ title, hint, tasks, runsOf }: { title: string; hint: string; tasks: JobTask[]; runsOf: (t: JobTask) => Job[] }) {
   return (
-    <section className="tasks-group running-now" aria-label="Running now">
-      <h2 className="tasks-title">
-        Running now{" "}
-        <span>
-          {running.length === 0 ? "Nothing is running" : `${running.length} ${running.length === 1 ? "worker" : "workers"} busy`}
-          {waiting > 0 && ` · ${waiting} waiting`}
-        </span>
-      </h2>
-      {running.length > 0 && (
-        <div className="tasks">
-          {running.map((j) => (
-            <div className="task tone-running worker" key={j.id}>
-              <div className="task-main">
-                <span className="task-ic" aria-hidden="true">
-                  <span className="spin" />
-                </span>
-                <span className="task-name">
-                  <b>{j.title || j.kind}</b>
-                  <small>{j.message || "Starting"}</small>
-                </span>
-                <span className="task-when">
-                  <span className="task-last">{Math.round(j.progress * 100)} %</span>
-                  {j.startedAt && <span className="task-next">Started {ago(j.startedAt)}</span>}
-                </span>
-                <button className="link-btn" onClick={() => cancel.mutate(j.id)}>
-                  Cancel
-                </button>
-              </div>
-              <div className="task-live">
-                <ProgressBar value={j.progress} />
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-function TaskGroup({ title, hint, tasks }: { title: string; hint: string; tasks: JobTask[] }) {
-  return (
-    <section className="tasks-group">
+    <section className="tasks-group" aria-label={title}>
       <h2 className="tasks-title">
         {title} <span>{hint}</span>
       </h2>
       <div className="tasks">
         {tasks.map((t) => (
-          <TaskRow key={t.key} t={t} />
+          <TaskRow key={t.key} t={t} runs={runsOf(t)} />
         ))}
       </div>
     </section>
@@ -104,10 +68,10 @@ function toneOf(t: JobTask): Tone {
   return t.lastRun.status === "done" ? "ok" : t.lastRun.status === "failed" ? "failed" : "canceled";
 }
 
-function TaskRow({ t }: { t: JobTask }) {
+function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
   const [open, setOpen] = useState(false);
   const cancel = useCancelJob();
-  const tone = toneOf(t);
+  const tone = runs.length > 0 ? "running" : toneOf(t);
   const last = t.lastRun;
   const lastText = last
     ? `${last.status === "done" ? "Worked" : last.status === "failed" ? "Failed" : "Cancelled"} ${ago(last.finishedAt ?? last.createdAt)}`
@@ -124,7 +88,7 @@ function TaskRow({ t }: { t: JobTask }) {
           ? ""
           : "When needed";
   return (
-    <div className={`task tone-${tone} ${open ? "open" : ""}`}>
+    <div className={`task tone-${tone} ${runs.length > 0 ? "busy" : ""} ${open ? "open" : ""}`}>
       <button type="button" className="task-main" onClick={() => setOpen(!open)} aria-expanded={open}>
         <span className="task-ic" aria-label={TONE_LABEL[tone]} title={TONE_LABEL[tone]}>
           {tone === "running" ? (
@@ -144,19 +108,38 @@ function TaskRow({ t }: { t: JobTask }) {
         <History t={t} />
         <Icon name="right" size={15} className="task-chev" />
       </button>
-      {t.active && (
+      {(runs.length > 0 || t.active) && (
         <div className="task-live">
-          <ProgressBar value={t.active.progress} />
-          <div className="job-msg">
-            <span>{t.active.title && t.active.title !== t.title ? `${t.active.title}: ` : ""}{t.active.message || (t.active.status === "queued" ? "Waiting for a free worker" : "Working")}
-              {t.running > 1 && ` (and ${t.running - 1} more)`}</span>
-            <span>
-              {Math.round(t.active.progress * 100)} %{" "}
-              <button className="link-btn" onClick={() => cancel.mutate(t.active!.id)}>
-                Cancel
-              </button>
-            </span>
-          </div>
+          {runs.length > 0
+            ? runs.map((j) => (
+                <div className="task-run" key={j.id}>
+                  <div className="job-msg">
+                    <span>
+                      {j.title && j.title !== t.title ? `${j.title}: ` : ""}
+                      {j.message || "Working"}
+                    </span>
+                    <span>
+                      {Math.round(j.progress * 100)} %{" "}
+                      <button className="link-btn" onClick={() => cancel.mutate(j.id)}>
+                        Cancel
+                      </button>
+                    </span>
+                  </div>
+                  <ProgressBar value={j.progress} />
+                </div>
+              ))
+            : t.active && (
+                <div className="job-msg">
+                  <span>
+                    {t.active.status === "queued" ? "Waiting for a free worker" : t.active.message || "Working"}
+                  </span>
+                  <span>
+                    <button className="link-btn" onClick={() => cancel.mutate(t.active!.id)}>
+                      Cancel
+                    </button>
+                  </span>
+                </div>
+              )}
         </div>
       )}
       {open && <TaskDetails t={t} />}

@@ -129,7 +129,8 @@
 .hc-dupe-rec a, .hc-dupe-rec span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hc-dupe-rec .lnk { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
 
-/* Settings > Jobs, Running now: one row per busy worker */
-.worker .task-main { grid-template-columns: 30px minmax(0, 1fr) minmax(170px, auto) auto; cursor: default; }
-.worker .task-main:hover { background: none; }
-.worker .task-name small { white-space: normal; }
+/* Settings > Jobs: a running task is shaded in place (rows never move) */
+.task.busy { background: color-mix(in srgb, var(--accent-2) 7%, var(--card)); box-shadow: inset 3px 0 0 var(--accent-2); }
+.task-run + .task-run { margin-top: 10px; }
+.task-run .job-msg { margin-bottom: 5px; }
+.jobs-busy { margin: 4px 0 0; font-size: 14px; }
