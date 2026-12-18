@@ -2,6 +2,7 @@
 // would do under them, conflicts, and what the sync did. All logic is on
 // the server; this page only shows and edits.
 import { HardcoverAccount } from "./HardcoverAccount";
+import { useJobTasks } from "../api/hooks";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
@@ -81,6 +82,11 @@ export function HardcoverSyncPage() {
   const save = useSaveSyncSettings();
   const run = useRunSync();
   const refresh = useRefreshHardcover();
+  // One fetch or sync at a time: the server returns the one already going,
+  // and the buttons say so while it runs.
+  const { data: tasks } = useJobTasks();
+  const fetching = !!tasks?.some((t) => t.kind === "hardcover.refresh" && t.active);
+  const syncing = !!tasks?.some((t) => t.kind === "hardcover.sync" && t.active);
   const s = status?.settings;
   const set = (patch: Partial<SyncSettings>) => s && save.mutate({ ...s, ...patch });
 
@@ -99,11 +105,11 @@ export function HardcoverSyncPage() {
     <div className="sync-page">
       <div className="toolbar">
         <h1>Hardcover sync</h1>
-        <button className="btn btn-quiet" disabled={!conn?.configured || refresh.isPending} onClick={() => refresh.mutate()}>
-          Fetch from Hardcover
+        <button className="btn btn-quiet" disabled={!conn?.configured || refresh.isPending || fetching} onClick={() => refresh.mutate()}>
+          {fetching ? "Fetching…" : "Fetch from Hardcover"}
         </button>
-        <button className="btn" disabled={!s.enabled || !conn?.configured || run.isPending} onClick={() => run.mutate()}>
-          Sync now
+        <button className="btn" disabled={!s.enabled || !conn?.configured || run.isPending || syncing} onClick={() => run.mutate()}>
+          {syncing ? "Syncing…" : "Sync now"}
         </button>
       </div>
       {(run.error || refresh.error || save.error) && (

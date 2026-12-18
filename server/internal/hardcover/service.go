@@ -65,7 +65,8 @@ type Service struct {
 	// Zero keeps the default.
 	RefreshEvery time.Duration
 
-	stateMu sync.Mutex
+	stateMu   sync.Mutex
+	enqueueMu sync.Mutex // check-then-enqueue of one-at-a-time jobs
 
 	applyMu      sync.Mutex
 	applyPending []int64
@@ -288,7 +289,7 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 	}
 	s.Client.SetToken(token)
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
-	return s.EnqueueRefresh(ctx, true)
+	return s.enqueueRefresh(ctx, true, true)
 }
 
 // ClearToken forgets the token. The cache stays until another account's
@@ -326,16 +327,33 @@ type RefreshParams struct {
 }
 
 // EnqueueRefresh starts a sync of lists, statuses and ratings, or returns
-// the one already queued (a queued quick sync is upgraded by a full one).
+// the one already queued or running that covers it (a full one covers a
+// quick one), so pressing Fetch twice never runs two at once.
 func (s *Service) EnqueueRefresh(ctx context.Context, full bool) (dbq.Job, error) {
+	return s.enqueueRefresh(ctx, full, false)
+}
+
+// enqueueRefresh with afterRunning queues a new run even while one is
+// running (a new token must be checked with a run that uses it); a queued
+// one is still reused.
+func (s *Service) enqueueRefresh(ctx context.Context, full, afterRunning bool) (dbq.Job, error) {
 	if !s.Client.HasToken() {
 		return dbq.Job{}, ErrNoToken
 	}
-	if j, ok := s.activeJob(ctx, KindRefresh, func(raw json.RawMessage) bool {
+	s.enqueueMu.Lock()
+	defer s.enqueueMu.Unlock()
+	rows, err := s.Store.RQ.ListJobsByStatus(ctx, dbq.ListJobsByStatusParams{Statuses: []string{"queued", "running"}, Limit: 200})
+	if err != nil {
+		return dbq.Job{}, err
+	}
+	for _, j := range rows {
 		var p RefreshParams
-		return json.Unmarshal(raw, &p) == nil && (p.Full || !full)
-	}); ok && j.Status == "queued" {
-		return j, nil
+		if j.Kind != KindRefresh || json.Unmarshal([]byte(j.Params), &p) != nil || (full && !p.Full) {
+			continue
+		}
+		if j.Status == "queued" || !afterRunning {
+			return j, nil
+		}
 	}
 	return s.Jobs.Enqueue(ctx, KindRefresh, "", RefreshParams{Full: full})
 }

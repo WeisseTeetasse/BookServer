@@ -46,6 +46,7 @@ type Opts = {
   put?: (r: Req) => Response | Promise<Response>;
   preview?: SyncChange[];
   conflicts?: boolean;
+  tasks?: object[];
 };
 
 function setup(o: Opts = {}) {
@@ -81,6 +82,8 @@ function setup(o: Opts = {}) {
         });
       case "POST /api/review/33/resolve":
         return json({ id: 33 });
+      case "GET /api/jobs/tasks":
+        return json({ items: o.tasks ?? [] });
       case "GET /api/hardcover/sync/one-sided":
         return json({ hardcoverOnly: [], libraryOnly: [] });
       case "POST /api/hardcover/sync/run":
@@ -97,6 +100,18 @@ const lastPut = () => sent("PUT", "/api/hardcover/sync/settings").at(-1)?.body a
 const rule = (label: string) => screen.getByText(label).closest(".rule") as HTMLElement;
 
 describe("Hardcover sync page", () => {
+  it("disables Fetch and Sync now while one of them runs", async () => {
+    const t = (kind: string, key: string) => ({ key, kind, title: kind, recurring: false, runs: 0, failedRuns: 0, recent: [], running: 1, waiting: 0, active: job({ kind }) });
+    setup({ tasks: [t("hardcover.refresh", "hardcover.refresh.full"), t("hardcover.sync", "hardcover.sync")] });
+    expect(await screen.findByRole("button", { name: "Fetching…" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Syncing…" })).toBeDisabled();
+  });
+
+  it("enables Fetch when nothing runs", async () => {
+    setup({ tasks: [] });
+    expect(await screen.findByRole("button", { name: "Fetch from Hardcover" })).toBeEnabled();
+  });
+
   // BUG (fixed with this test): a failed status request left the page on
   // "Loading…" for good.
   it("says so when the sync state cannot be loaded, and Try again loads it", async () => {
