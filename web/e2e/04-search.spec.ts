@@ -34,6 +34,25 @@ for (const width of [1440, 1100, 900]) {
   });
 }
 
+// Size and place as in the Vista design: at most 320 px wide, as tall as the
+// nav pill, on the right of the bar after the empty space (not next to the nav).
+for (const width of [1440, 1100]) {
+  test(`the search field sits on the right at Vista's size in a ${width} px window`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    const field = (await page.locator(".sbox-field").boundingBox())!;
+    const nav = (await page.locator(".topbar .nav").boundingBox())!;
+    expect(field.width).toBeLessThanOrEqual(320);
+    expect(field.width).toBeGreaterThanOrEqual(180);
+    expect(field.height).toBe(nav.height);
+    // Right half of the bar, after the empty space that follows the nav.
+    const grow = (await page.locator(".topbar > .grow").boundingBox())!;
+    expect(grow.x).toBeGreaterThanOrEqual(nav.x + nav.width);
+    expect(field.x).toBeGreaterThanOrEqual(grow.x + grow.width);
+    expect(field.x).toBeGreaterThan(width / 2);
+  });
+}
+
 test("search inside the books finds words from the text", async ({ page, request }) => {
   await jobsIdle(request); // the text index is built in the background
   await page.goto("/");

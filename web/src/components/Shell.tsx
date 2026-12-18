@@ -49,8 +49,9 @@ export function Shell() {
             <span>Settings</span>
           </NavLink>
         </nav>
-        <SearchBox />
         <span className="grow" />
+        {/* Right side, as in the Vista design: search, then the page's actions. */}
+        <SearchBox />
         <div className="topbar-actions" ref={setSlot} />
         <LinkBadge />
       </header>

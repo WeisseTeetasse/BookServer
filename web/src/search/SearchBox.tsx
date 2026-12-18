@@ -314,8 +314,8 @@ export function SearchBox() {
 
   return (
     <div className={`sbox ${show ? "is-open" : ""}`} ref={wrap}>
-      <label className="sbox-field glass">
-        <Icon name="search" size={16} stroke={2.2} />
+      <label className="sbox-field glass" title={`Search (${isMac ? "⌘K" : "Ctrl K"})`}>
+        <Icon name="search" size={17} stroke={2.1} />
         <input
           ref={input}
           type="search"
@@ -336,7 +336,6 @@ export function SearchBox() {
           aria-expanded={show}
           aria-controls="sbox-list"
         />
-        {!q && <kbd className="sbox-kbd">{isMac ? "⌘K" : "Ctrl K"}</kbd>}
         {q && (
           <button type="button" className="sbox-clear" aria-label="Clear" onClick={() => { setQ(""); input.current?.focus(); }}>
             <Icon name="x" size={14} stroke={2.4} />
