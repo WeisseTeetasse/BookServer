@@ -1,7 +1,8 @@
 /* Global search in the floating top bar. */
-.sbox { position: relative; flex: 1 1 260px; max-width: 520px; min-width: 0; }
+/* Sized and placed like the Vista design: 320 px wide at most, right side of the bar. */
+.sbox { position: relative; flex: 0 1 320px; min-width: 0; }
 .sbox-field {
-  display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 10px 0 14px;
+  display: flex; align-items: center; gap: 9px; height: 46px; padding: 0 10px 0 14px;
   border-radius: 14px; color: var(--ink-2); cursor: text;
   transition: box-shadow .15s, background-color .15s;
 }
@@ -16,7 +17,7 @@
 }
 .sbox-field input::placeholder { color: var(--ink-3); }
 .sbox-field input::-webkit-search-cancel-button { display: none; }
-.sbox-kbd, .sr-kbd {
+.sr-kbd {
   font: 600 11px var(--sans); color: var(--ink-3); border: 1px solid var(--line);
   border-radius: 6px; padding: 2px 6px; background: #ffffff90; white-space: nowrap;
 }
@@ -24,7 +25,7 @@
 .sbox-clear:hover { color: var(--ink); background: #00000008; }
 
 .sbox-panel {
-  position: absolute; top: calc(100% + 8px); left: 0;
+  position: absolute; top: calc(100% + 8px); right: 0;
   width: max(100%, min(720px, calc(100vw - 2 * var(--px))));
   max-height: min(72vh, 760px); overflow-y: auto; overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
@@ -92,10 +93,9 @@
 
 @media (max-width: 900px) {
   /* A round button; open, the field spans the top bar. */
-  .sbox { flex: 0 0 40px; }
-  .sbox-field { width: 40px; padding: 0 12px; }
+  .sbox { flex: 0 0 40px; min-width: 0; }
+  .sbox-field { width: 40px; height: 40px; padding: 0 12px; }
   .sbox.is-open .sbox-field { position: fixed; left: var(--px); right: var(--px); top: 18px; width: auto; z-index: 41; }
-  .sbox-kbd { display: none; }
   .sbox-panel { position: fixed; top: 70px; left: var(--px); right: var(--px); width: auto; max-height: calc(100vh - 90px); }
 }
 
