@@ -36,6 +36,7 @@ scripts/test.sh run <pkg> <regexp> [n]  # one test, n times (hunting flakiness)
 scripts/test.sh contract                # every endpoint against api/openapi.yaml
 scripts/test.sh web [files...]          # web tests (Vitest)
 scripts/test.sh cover                   # coverage, Go and web (fails if a test fails)
+scripts/test.sh e2e [files...]          # WebKit end-to-end against the real server (web/e2e)
 scripts/test.sh live                    # real Hardcover API, read only (token needed)
 scripts/test.sh all                     # race + web (not live)
 ```
@@ -52,6 +53,7 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
 | HTTP / contract | `server/internal/api` | every operation in `api/openapi.yaml` through the real router; every response, error and live event validated against the spec |
 | Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
 | Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour (incl. Review, Hardcover match review, Highlights, Hardcover sync) |
+| End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling at 1440 and 1024 px |
 | Live (opt-in) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
 | Manual / device | kobosim on the server, the real Kobo, Safari | see below |
 
@@ -135,11 +137,25 @@ The rule each test checks is in a one-line comment above it. In short:
 | `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books |
 | `home`, `highlights` | widgets' maths in Europe/Vienna (DST, midnight, year end, Feb 29), streaks, goals; highlights upsert, 30-day trash, quotes off by default |
 
+## End-to-end tests (WebKit)
+
+`scripts/test.sh e2e` builds the UI and a server binary for this machine,
+writes made-up EPUBs (`server/cmd/mkepub`) and runs Playwright
+(`web/playwright.config.ts`). Playwright starts the server with an empty
+data folder under `$TMPDIR/bookserver-e2e`; no Hardcover token, no Kobo.
+The spec files run in name order, one at a time, against the one library:
+`01-import` uploads the books the later files use. On the development Mac
+the WebKit build lives in `BookServer/.cache/ms-playwright` (set
+`PLAYWRIGHT_BROWSERS_PATH`; the script does when `BS_ROOT` is set).
+`helpers.ts` `watchErrors` fails a test on page errors, console errors or
+error answers (an unset pref's 404 is expected).
+
 ## Not automated (and why)
 
-- **Safari.** jsdom is not WebKit. The headless WebKit scripts live outside
-  the repository (`tools/webkit` in the BookServer folder) and a real Safari
-  pass is done with the owner watching.
+- **Real Safari.** The e2e tests use Playwright's WebKit, which is close to
+  Safari but not Safari itself; a real Safari pass (safaridriver) is done
+  with the owner watching. Phone widths are not designed for yet (at 390 px
+  the top bar is wider than the screen), so e2e checks 1440 and 1024 px.
 - **Real Kobo.** The protocol is tested against fakes and kobosim; the first
   sync on the real Kobo Libra 2 is a manual check.
 - **kobosim end to end on the server.** `internal/api/kobosim_test.go`

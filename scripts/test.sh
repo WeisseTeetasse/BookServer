@@ -9,8 +9,9 @@
 #   scripts/test.sh web [files...]       web tests (Vitest), e.g. web src/search
 #   scripts/test.sh cover                Go coverage per package, plus web coverage
 #   scripts/test.sh contract             the API contract test (every endpoint against api/openapi.yaml)
+#   scripts/test.sh e2e [args...]       browser end-to-end tests in WebKit (web/e2e) against the real server
 #   scripts/test.sh live                 read-only checks against the real Hardcover API (needs a token)
-#   scripts/test.sh all                  everything except live: race + web
+#   scripts/test.sh all                  race + web (not e2e, not live)
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -61,6 +62,27 @@ cover)
   [ "$rc" -eq 0 ] || echo "cover: some tests FAILED (see above)" >&2
   exit "$rc"
   ;;
+e2e)
+  # Builds the UI and a server binary for this machine, writes the test
+  # EPUBs and starts Playwright, which runs the server on a fresh data folder.
+  out="${TMPDIR:-/tmp}/bookserver-e2e"
+  rm -rf "$out"
+  mkdir -p "$out/data" "$out/epubs"
+  cd "$REPO/web"
+  [ -d node_modules ] || npm ci
+  npx vite build --outDir "$out/ui" --emptyOutDir >/dev/null
+  cd "$REPO/server"
+  go build -o "$out/bookserver" ./cmd/bookserver
+  go run ./cmd/mkepub -out "$out/epubs"
+  # The WebKit build Playwright needs; on the development Mac it lives in
+  # the BookServer folder (npx playwright install webkit puts it there).
+  if [ -z "${PLAYWRIGHT_BROWSERS_PATH:-}" ] && [ -n "${BS_ROOT:-}" ]; then
+    export PLAYWRIGHT_BROWSERS_PATH="$BS_ROOT/.cache/ms-playwright"
+  fi
+  cd "$REPO/web"
+  E2E_BIN="$out/bookserver" E2E_DATA="$out/data" E2E_UI="$out/ui" E2E_EPUBS="$out/epubs" E2E_OUT="$out/results" \
+    npx playwright test "$@"
+  ;;
 live)
   # Read-only, about ten requests of the daily allowance. The token comes
   # from HARDCOVER_TOKEN or, on the development machine, from the secrets
@@ -79,7 +101,7 @@ all)
   "$0" web
   ;;
 *)
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
   [ "$target" = help ] || exit 2
   ;;
 esac
