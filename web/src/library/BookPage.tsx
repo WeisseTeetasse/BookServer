@@ -1,24 +1,35 @@
-// /books/:id: one book as an open spread. Cover on the left over its own
-// colour, everything about it on the right. Reading status and rating change
-// in place (optimistic; the server confirms). Progress is shown only: it comes
-// from the Kobo.
-import { BookHighlights } from "../highlights/BookHighlights";
-import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router";
-import type { Book } from "../api/client";
-import { useBook, useBookWindow, useUpdateReading, type ReadingStatus } from "../api/library";
-import { Icon } from "./icons";
-import { BookTile, Cover, Empty, STATUS, fmtIndex } from "./parts";
+// /books/:id, the "Quote" design (owner, 2026-12-18): a banner washed in the
+// cover's colours that fades out downward, the reading figures standing in
+// the fade, the series row and more by the author on the page below, the
+// owner's Hardcover review beside the series for a Read book, highlights when
+// there are any, and a slim bar once the banner has scrolled away.
+// Every figure comes from the server (GET /books/{id}/stats and /related);
+// this page only formats it. Progress is shown only: it comes from the Kobo.
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, useParams, useSearchParams } from "react-router";
+import { absoluteUrl, type Book, type BookSummary } from "../api/client";
+import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
+import { useBookHighlights, whereLabel } from "../api/highlights";
+import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
+import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
-import { BookShelves } from "./ShelvesPage";
+import { Icon } from "./icons";
+import { Popover } from "./overlay";
+import { Cover, Empty, STATUS, fmtIndex, statusLabel } from "./parts";
+import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
+import "./bookpage.css";
 
 export function BookPage() {
   const id = Number(useParams().bookId);
   const { data: b, isError, isPending } = useBook(id);
-  const nav = useNavigate();
-  const back = () => (history.length > 1 ? nav(-1) : nav("/library"));
+  const stats = useBookStats(id).data;
+  const related = useBookRelated(id).data;
+  const sentinel = useRef<HTMLDivElement>(null);
+  const slim = useSlim(sentinel);
+  // Search inside the book only when the global search sent us here with ?find=.
+  const fromSearch = useSearchParams()[0].has("find");
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -35,137 +46,280 @@ export function BookPage() {
       </div>
     );
   }
-  if (isPending || !b) return <div className="bk bk-loading" />;
+  if (isPending || !b) return <div className="bp bp-loading" />;
 
-  const full = "description" in b || "files" in b; // false while showing the grid's summary
-  const year = b.publishedDate?.slice(0, 4);
+  const style = {
+    "--tint": tintOf(b),
+    "--img": b.coverUrl ? `url("${absoluteUrl(b.coverUrl)}")` : "none",
+    "--wo": b.status === "want" ? 0.34 : 0.55,
+  } as CSSProperties;
+  const series = related?.series;
+  const review = b.status === "read" ? stats?.review : undefined;
+  const author = related?.author;
+
   return (
-    <article className="bk" style={{ ["--cc" as string]: b.coverColor ?? "#8c7f6a" }}>
-      <aside className="bk-left">
-        <div className="bk-cover">
+    <article className={`bp st-${b.status}`} style={style}>
+      <section className="bp-ban">
+        <div className="bp-bg" />
+        <div className="bp-top">
+          <Head b={b} related={related} />
+          <Actions b={b} stats={stats} />
+        </div>
+        <div className="bp-fade">
+          <Figures b={b} stats={stats} related={related} />
+        </div>
+        <div className="bp-cover">
           <Cover url={b.coverUrl} color={b.coverColor} title={b.title} full />
         </div>
-        <Facts b={b} />
-      </aside>
-
-      <div className="bk-main">
-        <button type="button" className="back" onClick={back}>
-          <Icon name="left" size={15} stroke={2.3} />
-          Back
-        </button>
-        {b.series && (
-          <Link className="kick" to={`/series/${b.series.id}`}>
-            {b.series.name}
-            {b.series.index != null && ` · Book ${fmtIndex(b.series.index)}`}
-          </Link>
+        {b.status === "reading" && (
+          <span className="bp-cvbar" role="progressbar" aria-label="Progress" aria-valuenow={pct(stats?.progress ?? b.progress)} aria-valuemin={0} aria-valuemax={100}>
+            <i style={{ width: `${pct(stats?.progress ?? b.progress)}%` }} />
+          </span>
         )}
-        <h1>{b.title}</h1>
-        {b.subtitle && <p className="bk-sub">{b.subtitle}</p>}
-        <p className="by">
-          {b.authors.map((a, i) => (
-            <span key={a.id}>
-              {i > 0 && ", "}
-              <Link to={`/authors/${a.id}`}>{a.name}</Link>
-            </span>
-          ))}
-          {year && <> · {year}</>}
-          {b.pageCount ? <> · {b.pageCount.toLocaleString()} pages</> : null}
-        </p>
-        <MetadataSourceNote b={b} />
+        <div ref={sentinel} className="bp-sentinel" />
+      </section>
 
-        <ReadingControls b={b} />
-        <BookShelves bookId={b.id} />
+      <section className="bp-under">
+        <About b={b} />
+        {fromSearch && <BookTextSearch bookId={b.id} />}
+      </section>
 
-        {b.description ? (
-          <div className="bk-desc" dangerouslySetInnerHTML={{ __html: b.description }} />
-        ) : (
-          full && <p className="bk-desc muted">No description yet.</p>
-        )}
-        {b.tags && b.tags.length > 0 && (
-          <div className="tags">
-            {b.tags.map((t) => (
-              <span key={t}>{t}</span>
-            ))}
-          </div>
-        )}
+      {(series || review || author) && (
+        <section className="bp-sec bp-rowx">
+          {series && <SeriesRow b={b} series={series} stats={stats} />}
+          {review ? <Review b={b} review={review} /> : author && <Piles author={author} pad={!!series} />}
+        </section>
+      )}
+      {review && author && (
+        <section className="bp-sec">
+          <Piles author={author} pad={false} />
+        </section>
+      )}
+      <Highlights bookId={b.id} />
 
-        <BookHighlights bookId={b.id} />
-        <BookTextSearch bookId={b.id} />
-
-        {b.series && <Strip title={`More in ${b.series.name}`} filter={{ seriesId: b.series.id, sort: "series", order: "asc" }} self={b.id} />}
-        {b.authors[0] && (
-          <Strip
-            title={`More by ${b.authors[0].name}`}
-            filter={{ authorId: b.authors[0].id, sort: "added", order: "desc" }}
-            self={b.id}
-            skipSeries={b.series?.id}
-            link={`/authors/${b.authors[0].id}`}
-          />
-        )}
-      </div>
+      <SlimBar b={b} stats={stats} on={slim} />
     </article>
   );
 }
 
-function ReadingControls({ b }: { b: Book }) {
-  const upd = useUpdateReading(b.id);
-  const set = (status: ReadingStatus) => status !== b.status && upd.mutate({ status });
+// ---- banner ----
+
+function Head({ b, related }: { b: Book; related?: BookRelated }) {
+  const year = b.publishedDate?.slice(0, 4);
+  const n = related?.series?.books.length;
   return (
-    <div className="bk-reading">
-      <div className="seg status" role="radiogroup" aria-label="Reading status">
-        {STATUS.map((s) => (
-          <button
-            key={s.key}
-            type="button"
-            role="radio"
-            aria-checked={b.status === s.key}
-            className={b.status === s.key ? "on" : ""}
-            onClick={() => set(s.key)}
-          >
-            <Icon name={s.icon} size={15} />
-            {s.label}
-          </button>
+    <div className="bp-head">
+      <div className="bp-kick">
+        {b.series ? (
+          <>
+            <Link to={`/series/${b.series.id}`}>{b.series.name}</Link>
+            {b.series.index != null && ` · Book ${fmtIndex(b.series.index)}${n ? ` of ${n}` : ""}`}
+          </>
+        ) : (
+          "Standalone"
+        )}
+      </div>
+      <h1 title={b.title}>{b.title}</h1>
+      <p className="bp-by">
+        {b.authors.map((a, i) => (
+          <span key={a.id}>
+            {i > 0 && ", "}
+            <Link to={`/authors/${a.id}`}>{a.name}</Link>
+          </span>
+        ))}
+        {year && <> · {year}</>}
+      </p>
+    </div>
+  );
+}
+
+/** Status, + Shelf and Hardcover: the same in the banner and the slim bar. */
+function Actions({ b, stats }: { b: Book; stats?: BookStats }) {
+  return (
+    <div className="bp-acts">
+      <StatusPill b={b} />
+      <ShelfPill bookId={b.id} />
+      {stats?.hardcoverUrl && (
+        <a className="bp-pill line" href={stats.hardcoverUrl} target="_blank" rel="noreferrer" title="Open on hardcover.app">
+          <Icon name="external" size={15} stroke={2.2} />
+          Hardcover
+        </a>
+      )}
+    </div>
+  );
+}
+
+function StatusPill({ b }: { b: Book }) {
+  const upd = useUpdateReading(b.id);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const set = (status: ReadingStatus) => {
+    setOpen(false);
+    if (status !== b.status) upd.mutate({ status });
+  };
+  const kind = b.status === "reading" ? "tint" : b.status === "read" ? "dark" : "line";
+  return (
+    <>
+      <button ref={btn} type="button" className={`bp-pill ${kind}`} onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="dialog">
+        {b.status === "read" && <Icon name="check" size={15} stroke={2.6} />}
+        {statusLabel(b.status)}
+        <Icon name="down" size={13} stroke={2.6} />
+      </button>
+      {open && (
+        <Popover anchor={btn.current} onClose={() => setOpen(false)} width={220}>
+          <div className="bp-menu" role="radiogroup" aria-label="Reading status">
+            {STATUS.map((s) => (
+              <button key={s.key} type="button" role="radio" aria-checked={b.status === s.key} className={b.status === s.key ? "on" : ""} onClick={() => set(s.key)}>
+                <Icon name={s.icon} size={15} />
+                {s.label}
+              </button>
+            ))}
+          </div>
+        </Popover>
+      )}
+      {upd.isError && <p className="error small bp-err">Could not save: {String(upd.error)}</p>}
+    </>
+  );
+}
+
+function ShelfPill({ bookId }: { bookId: number }) {
+  const { data } = useBookShelves(bookId);
+  const btn = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const manual = (data ?? []).filter((s) => s.kind === "manual");
+  return (
+    <>
+      <button ref={btn} type="button" className="bp-pill line" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <Icon name="plus" size={14} stroke={2.6} />
+        Shelf
+      </button>
+      {open && (
+        <Popover anchor={btn.current} onClose={() => setOpen(false)} width={300}>
+          <ShelfPicker bookIds={[bookId]} on={manual} />
+        </Popover>
+      )}
+    </>
+  );
+}
+
+type Cell = { v: ReactNode; unit?: string; label: string };
+
+/** The numbers in the fade: one big figure, the rest in a row, the end date on the right. */
+function Figures({ b, stats: s, related }: { b: Book; stats?: BookStats; related?: BookRelated }) {
+  if (!s) return <div className="bp-srow" />;
+  const day = (d?: string) => (d ? fmtDay(d) : undefined);
+  const cells: (Cell | false | undefined)[] = [];
+  let hero: ReactNode = null;
+  let fin: Cell | undefined;
+
+  switch (b.status) {
+    case "reading":
+    case "dnf": {
+      hero = (
+        <div className="bp-sc bp-hero">
+          <b>
+            {pct(s.progress)}
+            <small>%</small>
+          </b>
+          <span>{s.page != null && s.pageCount ? `Page ${s.page} of ${s.pageCount}` : "Progress"}</span>
+        </div>
+      );
+      if (b.status === "reading") {
+        cells.push(
+          s.pagesLeft != null && { v: s.pagesLeft, unit: "pages", label: "Left" },
+          s.minutesLeft != null && { v: fmtMinutes(s.minutesLeft), label: "Time left" },
+          s.pagesPerDay != null && { v: fmtPace(s.pagesPerDay), unit: "p/day", label: "Pace" },
+          s.days != null && { v: s.days, label: "Day" },
+          s.startedAt != null && { v: day(s.startedAt), label: "Started" },
+        );
+        if (s.finishForecast) fin = { v: day(s.finishForecast), label: "Finish forecast" };
+      } else {
+        cells.push(
+          s.days != null && { v: s.days, unit: s.days === 1 ? "day" : "days", label: "Read for" },
+          s.pagesPerDay != null && { v: fmtPace(s.pagesPerDay), unit: "p/day", label: "Pace" },
+          s.minutesSpent != null && { v: fmtMinutes(s.minutesSpent), label: "Time spent" },
+          s.startedAt != null && { v: day(s.startedAt), label: "Started" },
+        );
+      }
+      break;
+    }
+    case "want": {
+      hero = s.pageCount ? (
+        <div className="bp-sc bp-hero">
+          <b>{s.pageCount}</b>
+          <span>Pages</span>
+        </div>
+      ) : null;
+      const rs = related?.series;
+      const prev = rs?.position && rs.position > 1 ? rs.books[rs.position - 2] : undefined;
+      cells.push(
+        s.minutesLeft != null && { v: fmtMinutes(s.minutesLeft), label: "Reading time" },
+        s.daysAtPace != null && { v: s.daysAtPace, unit: s.daysAtPace === 1 ? "day" : "days", label: "At your pace" },
+        prev?.status === "reading" && {
+          v: pct(prev.progress),
+          unit: "%",
+          label: `Book ${prev.series?.index != null ? fmtIndex(prev.series.index) : rs!.position! - 1}, reading now`,
+        },
+        rs?.position != null && { v: rs.position, unit: `of ${rs.books.length}`, label: "In the series" },
+      );
+      if (s.finishForecast) fin = { v: day(s.finishForecast), label: "Finish by" };
+      break;
+    }
+    case "read": {
+      hero = <RatingHero b={b} />;
+      cells.push(
+        s.startedAt != null && { v: day(s.startedAt), label: "Started" },
+        s.days != null && { v: s.days, unit: s.days === 1 ? "day" : "days", label: "Start to finish" },
+        s.pagesPerDay != null && { v: fmtPace(s.pagesPerDay), unit: "p/day", label: "Pace" },
+        s.minutesSpent != null && { v: fmtMinutes(s.minutesSpent), label: "Reading time" },
+        s.pageCount != null && { v: s.pageCount, label: "Pages" },
+        s.highlights > 0 && { v: s.highlights, label: s.highlights === 1 ? "Highlight" : "Highlights" },
+      );
+      if (s.finishedAt) fin = { v: day(s.finishedAt), label: "Finished" };
+      break;
+    }
+  }
+  return (
+    <div className="bp-srow">
+      {hero}
+      <div className="bp-stats">
+        {cells.filter((c): c is Cell => !!c).map((c) => (
+          <StatCell key={c.label} c={c} />
         ))}
       </div>
-      {(b.status === "reading" || b.status === "dnf") && (
-        <ProgressReadout value={b.progress ?? 0} pages={b.pageCount} />
-      )}
-      <Stars value={b.rating ?? 0} onChange={(rating) => upd.mutate({ rating })} />
-      {upd.isError && <p className="error small">Could not save: {String(upd.error)}</p>}
+      {fin && <StatCell c={fin} className="bp-fin" />}
     </div>
   );
 }
 
-/** Reading progress, read only: it comes from the Kobo. */
-function ProgressReadout({ value, pages }: { value: number; pages?: number }) {
-  const v = Math.round(value * 100);
+function StatCell({ c, className = "" }: { c: Cell; className?: string }) {
   return (
-    <div className="bk-prog" title="Progress comes from your Kobo">
-      <span className="bk-prog-bar" role="progressbar" aria-label="Progress" aria-valuenow={v} aria-valuemin={0} aria-valuemax={100}>
-        <i style={{ width: `${v}%` }} />
-      </span>
-      <output>{v} %</output>
-      <small>
-        {pages ? `Page ${Math.round(value * pages)} of ${pages} · ` : ""}from your Kobo
-      </small>
+    <div className={`bp-sc ${className}`}>
+      <b>
+        {c.v}
+        {c.unit && <small>{c.unit}</small>}
+      </b>
+      <span>{c.label}</span>
     </div>
   );
 }
 
-function Stars({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+/** Big stars for a Read book: half steps, clicking the current rating clears it. */
+function RatingHero({ b }: { b: Book }) {
+  const upd = useUpdateReading(b.id);
+  const value = b.rating ?? 0;
   const [hover, setHover] = useState<number | null>(null);
   const shown = hover ?? value;
   return (
-    <div className="bk-rate">
-      <span className="lbl">Your rating</span>
-      <span className="stars" onMouseLeave={() => setHover(null)} role="group" aria-label="Rating">
+    <div className="bp-sc bp-hero bp-rate">
+      <span className="bp-stars" onMouseLeave={() => setHover(null)} role="group" aria-label="Rating">
         {[1, 2, 3, 4, 5].map((n) => {
           const fill = Math.max(0, Math.min(1, shown - (n - 1)));
           return (
-            <span key={n} className="star">
-              <Icon name="star" size={22} stroke={1.6} />
-              <span className="star-fill" style={{ width: `${fill * 100}%` }}>
-                <Icon name="star" size={22} stroke={1.6} />
+            <span key={n} className="bp-star">
+              <Star />
+              <span className="bp-star-fill" style={{ width: `${fill * 100}%` }}>
+                <Star />
               </span>
               {[n - 0.5, n].map((r) => (
                 <button
@@ -176,74 +330,358 @@ function Stars({ value, onChange }: { value: number; onChange: (v: number) => vo
                   onMouseEnter={() => setHover(r)}
                   onFocus={() => setHover(r)}
                   onBlur={() => setHover(null)}
-                  onClick={() => onChange(r === value ? 0 : r)}
+                  onClick={() => upd.mutate({ rating: r === value ? 0 : r })}
                 />
               ))}
             </span>
           );
         })}
       </span>
-      {value > 0 && <span className="muted small">{value} of 5</span>}
+      <span>{value > 0 ? `Your rating · ${value}` : "Rate it"}</span>
     </div>
   );
 }
 
-function Facts({ b }: { b: Book }) {
-  const date = (s?: string) => (s ? new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : undefined);
-  const size = (n: number) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} kB`);
-  const rows: [string, string | undefined][] = [
-    ...((b.files ?? []).map((f) => [f.format === "kepub" ? "For Kobo" : "Original", `${f.format.toUpperCase()} · ${size(f.size)}`]) as [string, string][]),
-    ["Publisher", b.publisher],
-    ["Published", b.publishedDate],
-    ["Language", b.language?.toUpperCase()],
-    ["ISBN", b.isbn],
-    ["Added", date(b.addedAt)],
-    ["Started", date(b.startedAt)],
-    ["Finished", date(b.finishedAt)],
-  ];
+const Star = () => (
+  <svg viewBox="0 0 24 24" aria-hidden>
+    <path d="M12 2.8l2.85 5.8 6.4.93-4.63 4.5 1.1 6.37L12 17.4l-5.72 3 1.1-6.37-4.63-4.5 6.4-.93z" />
+  </svg>
+);
+
+/** Static stars (the review heading). */
+function Stars({ value }: { value: number }) {
   return (
-    <dl className="bk-facts">
-      {rows
-        .filter(([, v]) => v)
-        .map(([k, v]) => (
-          <div key={k}>
-            <dt>{k}</dt>
-            <dd>{v}</dd>
-          </div>
-        ))}
-    </dl>
+    <span className="bp-stars static" aria-label={`${value} of 5 stars`}>
+      {[1, 2, 3, 4, 5].map((n) => (
+        <span key={n} className="bp-star">
+          <Star />
+          <span className="bp-star-fill" style={{ width: `${Math.max(0, Math.min(1, value - (n - 1))) * 100}%` }}>
+            <Star />
+          </span>
+        </span>
+      ))}
+    </span>
   );
 }
 
-function Strip({
-  title,
-  filter,
-  self,
-  skipSeries,
-  link,
-}: {
-  title: string;
-  filter: Parameters<typeof useBookWindow>[0];
-  self: number;
-  skipSeries?: number;
-  link?: string;
-}) {
-  const win = useBookWindow(filter, [0, 0]);
-  const items = Array.from({ length: Math.min(win.total, 40) }, (_, i) => win.at(i))
-    .filter((x) => x && x.id !== self && (!skipSeries || x.series?.id !== skipSeries))
-    .slice(0, 16);
-  if (items.length === 0) return null;
+// ---- below the banner ----
+
+function About({ b }: { b: Book }) {
+  const [all, setAll] = useState(false);
+  const text = useRef<HTMLDivElement>(null);
+  const [clipped, setClipped] = useState(false);
+  useEffect(() => {
+    const el = text.current;
+    if (el) setClipped(el.scrollHeight > el.clientHeight + 2);
+  }, [b.description]);
+  const { data: shelves } = useBookShelves(b.id);
+  const facts = [
+    b.publisher,
+    b.publishedDate?.slice(0, 4),
+    b.pageCount ? `${b.pageCount.toLocaleString()} pages` : undefined,
+    b.isbn ? `ISBN ${b.isbn}` : undefined,
+    b.language ? languageName(b.language) : undefined,
+    formats(b),
+  ].filter(Boolean);
   return (
-    <section className="bk-strip">
-      <h4>
-        {title}
-        {link && win.total > 17 && (
-          <Link to={link} className="lnk">
-            All {win.total}
-          </Link>
+    <>
+      <p className="bp-lbl">
+        About the book
+        {(clipped || all) && (
+          <button type="button" className="bp-lnk" onClick={() => setAll(!all)}>
+            {all ? "Show less" : "Show all"}
+          </button>
         )}
-      </h4>
-      <div className="bk-row">{items.map((x) => x && <BookTile key={x.id} book={x} />)}</div>
+      </p>
+      {b.description ? (
+        <div ref={text} className={`bp-desc ${all ? "all" : ""}`} dangerouslySetInnerHTML={{ __html: b.description }} />
+      ) : (
+        "description" in b && <p className="bp-desc muted">No description yet.</p>
+      )}
+      <div className="bp-fine">
+        <span>{facts.join(" · ")}</span>
+        {shelves && shelves.length > 0 && (
+          <span className="bp-shelves">
+            On{" "}
+            {shelves.map((s, i) => (
+              <span key={s.id}>
+                {i > 0 && ", "}
+                <Link to={`/shelves/${s.id}`}>{s.name}</Link>
+              </span>
+            ))}
+          </span>
+        )}
+        <MetadataSourceNote b={b} />
+      </div>
+    </>
+  );
+}
+
+function SeriesRow({ b, series, stats }: { b: Book; series: NonNullable<BookRelated["series"]>; stats?: BookStats }) {
+  const n = series.books.length;
+  return (
+    <div className="bp-series">
+      <p className="bp-lbl">
+        {series.name}
+        {series.position != null && ` · book ${series.position} of ${n}`}
+        <Link className="bp-lnk" to={`/series/${series.id}`}>
+          Whole series
+        </Link>
+      </p>
+      <div className="bp-shelf">
+        {series.books.map((x) => {
+          const here = x.id === b.id;
+          const status = here ? b.status : x.status;
+          const tag = here ? "This book" : x.id === series.upNextId ? "Up next" : status === "reading" ? "Reading now" : undefined;
+          const progress = here ? (stats?.progress ?? b.progress) : x.progress;
+          const fill = status === "read" ? 100 : status === "reading" || status === "dnf" ? pct(progress) : 0;
+          const rating = here ? b.rating : x.rating;
+          const sub =
+            status === "read" && rating ? `Read · ★ ${rating}` : status === "reading" ? `Reading · ${pct(progress)}%` : statusLabel(status);
+          const cls = `bp-sb ${here ? "here" : ""} ${status === "want" && !here ? (x.id === series.upNextId ? "next" : "later") : ""}`;
+          const body = (
+            <>
+              {tag && <span className="bp-tag">{tag}</span>}
+              <Cover url={x.coverUrl} color={x.coverColor} title={x.title} className="s" />
+              <span className="bp-seg">
+                <i style={{ width: `${fill}%` }} />
+              </span>
+              <b>
+                {x.series?.index != null && `${fmtIndex(x.series.index)} · `}
+                {x.title}
+              </b>
+              <small>{sub}</small>
+            </>
+          );
+          return here ? (
+            <div key={x.id} className={cls} aria-current="page">
+              {body}
+            </div>
+          ) : (
+            <Link key={x.id} to={`/books/${x.id}`} className={cls}>
+              {body}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function Review({ b, review }: { b: Book; review: NonNullable<BookStats["review"]> }) {
+  const [all, setAll] = useState(false);
+  const [spoil, setSpoil] = useState(!review.spoilers);
+  const paras = review.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  return (
+    <div className="bp-rv">
+      <p className="bp-lbl">Your review</p>
+      {b.rating ? (
+        <div className="bp-rv-hd">
+          <Stars value={b.rating} />
+          <b>{b.rating}</b>
+        </div>
+      ) : null}
+      <div className={`bp-rv-text ${all ? "all" : ""} ${spoil ? "" : "hidden"}`}>
+        {paras.map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
+      </div>
+      <p className="bp-rv-meta">
+        {review.reviewedAt && <span>Written {fmtDay(review.reviewedAt)}</span>}
+        {!spoil && (
+          <button type="button" className="bp-lnk" onClick={() => setSpoil(true)}>
+            Contains spoilers · Show
+          </button>
+        )}
+        {spoil && (paras.length > 2 || review.text.length > 600) && (
+          <button type="button" className="bp-lnk" onClick={() => setAll(!all)}>
+            {all ? "Show less" : "Read all"}
+          </button>
+        )}
+        {review.url && (
+          <a className="bp-lnk" href={review.url} target="_blank" rel="noreferrer">
+            <Icon name="external" size={13} stroke={2.4} /> On Hardcover
+          </a>
+        )}
+      </p>
+    </div>
+  );
+}
+
+function Piles({ author, pad }: { author: NonNullable<BookRelated["author"]>; pad: boolean }) {
+  return (
+    <div className="bp-au">
+      <p className="bp-lbl">
+        More by {author.name}
+        <Link className="bp-lnk" to={`/authors/${author.id}`}>
+          All {author.bookCount}
+        </Link>
+      </p>
+      <div className="bp-piles" style={{ paddingTop: pad ? 30 : 0 }}>
+        {author.groups.map((g) => (
+          <Pile key={g.seriesId ?? `b${g.books[0].id}`} g={g} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Pile({ g }: { g: RelatedGroup }) {
+  const shown = g.books.slice(0, 5);
+  const to = g.seriesId ? `/series/${g.seriesId}` : `/books/${g.books[0].id}`;
+  return (
+    <Link className="bp-pile" to={to}>
+      <span className="bp-stk" style={{ width: 92 + (shown.length - 1) * 13 }}>
+        {shown.map((x, i) => (
+          <Cover key={x.id} url={x.coverUrl} color={x.coverColor} title={x.title} className="s" style={{ ["--i" as string]: i }} />
+        ))}
+      </span>
+      <b>{g.name}</b>
+      <small>{pileSub(g)}</small>
+    </Link>
+  );
+}
+
+/** "5 books · Want to read", "3 books · 1 read", "Book 2 · Reading", "Standalone · Read". */
+function pileSub(g: RelatedGroup): string {
+  const books = g.books;
+  if (books.length === 1) {
+    const x = books[0];
+    const where = !g.seriesId ? "Standalone" : x.series?.index != null ? `Book ${fmtIndex(x.series.index)}` : "1 book";
+    return `${where} · ${statusLabel(x.status)}`;
+  }
+  const read = books.filter((x) => x.status === "read").length;
+  const reading = books.filter((x) => x.status === "reading").length;
+  const state = read === books.length ? "all read" : reading ? `${reading} reading` : read ? `${read} read` : "Want to read";
+  return `${books.length} books · ${state}`;
+}
+
+function Highlights({ bookId }: { bookId: number }) {
+  const { data } = useBookHighlights(bookId);
+  const [all, setAll] = useState(false);
+  const quotes = (data?.items ?? []).filter((h) => h.kind !== "bookmark");
+  if (quotes.length === 0) return null;
+  const shown = all ? quotes : quotes.slice(0, 3);
+  return (
+    <section className="bp-sec">
+      <p className="bp-lbl">
+        Highlights
+        {quotes.length > 3 ? (
+          <button type="button" className="bp-lnk" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `All ${quotes.length}`}
+          </button>
+        ) : (
+          <span className="bp-count">{quotes.length}</span>
+        )}
+      </p>
+      <div className="bp-qs" style={{ gridTemplateColumns: `repeat(${Math.min(3, quotes.length)}, minmax(0, 1fr))` }}>
+        {shown.map((h) => (
+          <figure key={h.id} className="bp-q">
+            <blockquote>{h.text || h.note}</blockquote>
+            {h.text && h.note && <p className="bp-q-note">{h.note}</p>}
+            <figcaption>{[whereLabel(h), "from your Kobo"].filter(Boolean).join(" · ")}</figcaption>
+          </figure>
+        ))}
+      </div>
     </section>
   );
+}
+
+// ---- slim bar ----
+
+/** True once the banner's bottom edge has scrolled under the top of the window. */
+function useSlim(sentinel: React.RefObject<HTMLDivElement | null>) {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([e]) => setOn(!e.isIntersecting && e.boundingClientRect.top < 40), { rootMargin: "-40px 0px 0px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  });
+  return on;
+}
+
+function SlimBar({ b, stats: s, on }: { b: Book; stats?: BookStats; on: boolean }) {
+  let line: ReactNode = null;
+  if (s) {
+    if (b.status === "reading" || b.status === "dnf") {
+      line = (
+        <>
+          <b>{pct(s.progress)}%</b>
+          {s.page != null && s.pageCount ? ` · page ${s.page} of ${s.pageCount}` : ""}
+          {b.status === "reading" && s.finishForecast ? ` · finish ${fmtDay(s.finishForecast)}` : ""}
+        </>
+      );
+    } else if (b.status === "want") {
+      line = s.pageCount ? (
+        <>
+          <b>{s.pageCount}</b> pages{s.minutesLeft ? ` · ${fmtMinutes(s.minutesLeft)}` : ""}
+          {s.daysAtPace ? ` · ${s.daysAtPace} days at your pace` : ""}
+        </>
+      ) : null;
+    } else {
+      line = (
+        <>
+          {b.rating ? <b>★ {b.rating}</b> : null}
+          {s.startedAt && s.finishedAt ? `${b.rating ? " · " : ""}${fmtDay(s.startedAt)} to ${fmtDay(s.finishedAt)}` : ""}
+          {s.days ? ` · ${s.days} ${s.days === 1 ? "day" : "days"}` : ""}
+        </>
+      );
+    }
+  }
+  return (
+    <div className={`bp-slim ${on ? "on" : ""}`} aria-hidden={!on} inert={!on}>
+      <Cover url={b.coverUrl} color={b.coverColor} title={b.title} />
+      <div className="bp-slim-t">
+        {b.title}
+        <small>{b.authors.map((a) => a.name).join(", ")}</small>
+      </div>
+      <span className="bp-slim-st">{line}</span>
+      <span className="bp-slim-sp" />
+      <Actions b={b} stats={s} />
+      {b.status === "reading" && <span className="bp-slim-bar" style={{ width: `${pct(s?.progress ?? b.progress)}%` }} />}
+    </div>
+  );
+}
+
+// ---- helpers ----
+
+const pct = (p?: number) => Math.round((p ?? 0) * 100);
+
+function formats(b: Book): string | undefined {
+  const f = new Set((b.files ?? []).map((x) => x.format));
+  if (f.has("epub") && f.has("kepub")) return "EPUB and KEPUB";
+  if (f.has("kepub")) return "KEPUB";
+  if (f.has("epub")) return "EPUB";
+  return undefined;
+}
+
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code.toUpperCase();
+  } catch {
+    return code.toUpperCase();
+  }
+}
+
+/**
+ * The page's accent: the most colourful cover colour that is dark enough to
+ * carry white text, else the dominant colour darkened.
+ */
+export function tintOf(b: Pick<BookSummary, "coverPalette" | "coverColor">): string {
+  const cands = [...(b.coverPalette ?? []), b.coverColor].filter((c): c is string => !!c && /^#[0-9a-f]{6}$/i.test(c));
+  let best: { c: string; score: number } | undefined;
+  for (const c of cands) {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16) / 255);
+    const mx = Math.max(r, g, bl);
+    const mn = Math.min(r, g, bl);
+    const sat = mx === 0 ? 0 : (mx - mn) / mx;
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    if (lum > 0.75 || lum < 0.06) continue; // near white or black: no accent
+    const score = sat - Math.abs(lum - 0.4) * 0.6;
+    if (!best || score > best.score) best = { c, score };
+  }
+  if (!best) return "#5d594f";
+  return `color-mix(in oklab, ${best.c} 78%, #2b2a26)`;
 }

@@ -89,6 +89,8 @@ const P = {
     </>
   ),
   minus: <path d="M5 12h14" />,
+  external: <path d="M14 4h6v6M20 4l-9 9M19 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 4 18.5v-12A1.5 1.5 0 0 1 5.5 5H10" />,
+  down: <path d="M6 9l6 6 6-6" />,
 } as const;
 
 export type IconName = keyof typeof P;
