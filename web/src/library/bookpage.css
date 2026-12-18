@@ -36,7 +36,7 @@
 .bp-kick { font: 700 12.5px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--l-ink2); }
 .bp-kick a { border-bottom: 1.5px solid #0003; }
 .bp-kick a:hover { border-color: currentColor; }
-.bp-head h1 { font-size: clamp(36px, 3.7vw, 58px); line-height: 1.04; letter-spacing: -.015em; margin: 7px 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-head h1 { font-size: clamp(36px, 3.7vw, 58px); line-height: 1.04; letter-spacing: -.015em; margin: 7px 0 calc(5px - .16em); padding-bottom: .16em; /* room for g and y */ white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bp-by { margin: 0; font-size: 18px; color: var(--l-ink2); }
 .bp-by a { border-bottom: 1.5px solid #0002; }
 .bp-by a:hover { color: var(--l-ink); border-color: currentColor; }
