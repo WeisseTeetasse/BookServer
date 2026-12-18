@@ -13,15 +13,17 @@ import { useSettingFocus } from "../search/focus";
 
 // The top bar floats over the landscape (the Vista look): no bar of its own,
 // just the brand and glass pills. On the home page the landscape is the big
-// picture; on other pages a low band of it sits behind the bar.
+// picture; on other pages a low band of it sits behind the bar (not on book pages).
 export function Shell() {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const loc = useLocation();
   const home = loc.pathname === "/";
+  // A book page has its own banner tinted by the cover; the landscape would clash with it.
+  const band = !home && !/^\/books\/\d+/.test(loc.pathname);
   useSettingFocus();
   return (
     <div className={`shell ${home ? "shell-home" : ""}`}>
-      {!home && (
+      {band && (
         <div className="shell-band" aria-hidden="true">
           <Landscape />
         </div>
