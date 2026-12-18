@@ -210,7 +210,13 @@ func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 		case status == "Finished":
 			r.ProgressPercent = ptr(100.0)
 		case b.Reading.Progress.Valid:
+			// Both percentages, as Calibre-Web sends them: with no exact
+			// position the Kobo opens the book near this spot (e.g. progress
+			// taken over from Hardcover once).
 			r.ProgressPercent = ptr(b.Reading.Progress.Float64 * 100)
+			if r.ContentPercent == nil {
+				r.ContentPercent = r.ProgressPercent
+			}
 		}
 	}
 	return r

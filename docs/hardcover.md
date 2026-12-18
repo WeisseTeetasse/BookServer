@@ -185,6 +185,19 @@ conflict); skips are logged once per value.
 | addToHardcover | on: linked books go to Hardcover as want-to-read |
 | hardcoverOnly / libraryOnly | list |
 
+**Progress taken over once (owner, 2026-12-18).** One exception to "progress
+comes from the Kobo": a book that is being read here with no progress, that
+no Kobo has reported progress for, and that Hardcover has as reading or
+paused with some progress, takes Hardcover's progress once (`seed.go`, run
+at the start of every comparison and after status pulls; it uses the cached
+shelf, no requests). It is stored as `reading_states.progress_seed`, and
+`progress_seeded_at` makes sure it happens only once per book. It adds no
+"read today" step to the reading stats. A Kobo's first sync of the book
+sends it as `ProgressPercent` and `ContentSourceProgressPercent` (no exact
+position, so the Kobo opens near that spot). Kobo reports lower than the
+seed do not change the library until the Kobo passes it; a status change
+also ends that guard. After that, progress comes only from the Kobo again.
+
 **Hardcover write behaviour (checked live 2026-12-15).** Status 2
 (reading) opens a read started today; status 3 (read) finishes the open
 read today with progress 100 %. A rating sent without a status marks the

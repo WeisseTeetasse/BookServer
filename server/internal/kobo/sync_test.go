@@ -1,6 +1,7 @@
 package kobo
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -521,4 +522,48 @@ func putState(t *testing.T, e *env, dev Device, bookUUID, body string) map[strin
 		t.Fatalf("put state answer: %v %s", err, data)
 	}
 	return out
+}
+
+// Progress taken over from Hardcover once (owner, 2026-12-18): a Kobo's
+// first sync of the book gets it as both percentages, and lower Kobo reports
+// do not wind the library back until the Kobo passes it.
+func TestSeededProgressToKobo(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	b := e.addBook(bookSpec{Title: "Seeded One", Status: "reading", Progress: 0.4})
+	e.exec(`UPDATE reading_states SET progress_seed = 0.4, progress_seeded_at = ? WHERE book_id = ?`, time.Now().UTC(), b.ID)
+	dev := e.device("Libra")
+
+	entries, _, _ := e.sync(dev, "")
+	bm := get(entry(entries, "NewEntitlement", b.UUID), "ReadingState", "CurrentBookmark")
+	if get(bm, "ProgressPercent") != 40.0 || get(bm, "ContentSourceProgressPercent") != 40.0 {
+		t.Fatalf("first sync bookmark: %v", bm)
+	}
+
+	seed := func() sql.NullFloat64 {
+		var s sql.NullFloat64
+		if err := e.st.R.QueryRow(`SELECT progress_seed FROM reading_states WHERE book_id = ?`, b.ID).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	report := func(at string, pct int) {
+		putState(t, e, dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"%s",
+			"StatusInfo":{"Status":"Reading","LastModified":"%s"},
+			"CurrentBookmark":{"ProgressPercent":%d,"LastModified":"%s"}}]}`, b.UUID, at, at, pct, at))
+	}
+	// The Kobo opened it at the start: the library keeps 40 %.
+	report("2026-12-18T10:00:00Z", 2)
+	if _, p := e.libraryReading(b.ID); p.Float64 != 0.4 || !seed().Valid {
+		t.Fatalf("after a lower report: progress %v seed %v", p, seed())
+	}
+	// Passing it: the Kobo's progress counts again and the guard ends.
+	report("2026-12-18T11:00:00Z", 42)
+	if _, p := e.libraryReading(b.ID); p.Float64 != 0.42 || seed().Valid {
+		t.Fatalf("after passing: progress %v seed %v", p, seed())
+	}
+	report("2026-12-18T12:00:00Z", 10)
+	if _, p := e.libraryReading(b.ID); p.Float64 != 0.1 {
+		t.Fatalf("after the guard ended: progress %v, want 0.1", p)
+	}
 }

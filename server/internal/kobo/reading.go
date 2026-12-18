@@ -79,6 +79,17 @@ func (s *Service) currentReading(ctx context.Context, b *store.BookMeta) (koboRe
 	return r, nil
 }
 
+// progressSeed is the progress taken over from Hardcover that still guards
+// the book against lower Kobo reports (NULL: none).
+func (s *Service) progressSeed(ctx context.Context, bookID int64) (sql.NullFloat64, error) {
+	var seed sql.NullFloat64
+	err := s.Store.R.QueryRowContext(ctx, "SELECT progress_seed FROM reading_states WHERE book_id = ?", bookID).Scan(&seed)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return seed, err
+}
+
 // readingUpdate is one entry of a Kobo's PUT .../state.
 type readingUpdate struct {
 	EntitlementID   string `json:"EntitlementId"`
@@ -205,8 +216,24 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		}
 		if r.ProgressPercent != nil && (cur == "reading" || lu.Status != nil) {
 			p := min(max(*r.ProgressPercent/100, 0), 1)
-			if !b.Reading.Progress.Valid || b.Reading.Progress.Float64 != p {
+			seed, err := s.progressSeed(ctx, b.ID)
+			if err != nil {
+				return false, err
+			}
+			switch {
+			case seed.Valid && p < seed.Float64:
+				// Progress taken over from Hardcover: a Kobo that opened the
+				// book at the start does not wind it back (owner, 2026-12-18).
+				slog.Debug(fmt.Sprintf("Kobo %q is at %.0f%% in %q, behind the %.0f%% taken over from Hardcover; the library keeps %.0f%% until the Kobo passes it.",
+					dev.Name, p*100, b.Title, seed.Float64*100, seed.Float64*100),
+					"code", "KOB-151", "device", dev.ID, "book", b.ID)
+			case !b.Reading.Progress.Valid || b.Reading.Progress.Float64 != p:
 				lu.Progress = &p
+			}
+			if seed.Valid && p >= seed.Float64 {
+				if _, err := s.Store.W.ExecContext(ctx, "UPDATE reading_states SET progress_seed = NULL WHERE book_id = ?", b.ID); err != nil {
+					return false, err
+				}
 			}
 		}
 	case "ReadyToRead":

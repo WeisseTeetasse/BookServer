@@ -432,6 +432,11 @@ func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, a
 }
 
 func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
+	// Hardcover's progress may be taken over once (seed.go); again after
+	// status pulls below.
+	if _, err := s.SeedProgress(ctx, bookID); err != nil {
+		return false, err
+	}
 	r, ok, err := s.loadRow(ctx, bookID)
 	if err != nil || !ok {
 		return false, err
@@ -465,7 +470,12 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 			base[pulls[i].Field] = pulls[i].To
 			pulls[i].Outcome = "done"
 		}
-		if len(pushes) > 0 {
+		// A status just taken over may allow the progress seed (seed.go).
+		seeded, err := s.SeedProgress(ctx, bookID)
+		if err != nil {
+			return false, err
+		}
+		if len(pushes) > 0 || len(seeded) > 0 {
 			// Record what was taken over, then plan the pushes against the
 			// library as it is now.
 			if err := s.saveBase(ctx, r, base); err != nil {
