@@ -8,8 +8,8 @@ A self-hosted book server for one reader: a cover-first library for your EPUBs, 
 
 ## Stand-out features
 
-- **A home page that looks like your book:** the landscape takes its colours from the cover of the book you are reading. Below it, arrange your own widgets: up next, reading goal, stats, streak, highlights and more.
 - **Two-way Hardcover sync:** books are matched by ISBN, title and author, and get their details and covers from Hardcover. Status, rating and dates sync both ways; matches it is unsure about wait for your decision.
+- **Finds the right book by its printed ISBN:** BookServer opens each EPUB and reads the ISBN printed inside the book, usually on the copyright page. It uses that number to match the book on Hardcover, even when the file's own metadata has no ISBN.
 - **Wireless Kobo sync:** every EPUB is converted to KEPUB and sent to your Kobo over Wi-Fi. Shelves become collections, reading progress and highlights come back, and the Kobo store keeps working.
 - **Book pages with real numbers:** pages left, time left, your pace and a finish forecast, next to the whole series and more by the same author.
 - **Search inside your books:** press ⌘K to find books, authors, shelves and settings, or any passage in the text of your library.
