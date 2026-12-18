@@ -3,6 +3,7 @@ package hardcover
 import (
 	"archive/zip"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -68,7 +69,7 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":{"list_books":[{"book_id":175280,"position":0},{"book_id":427401,"position":1},{"book_id":37746,"position":2}]}}`)
 	case "BookServerUserBooks":
 		io.WriteString(w, `{"data":{"user_books":[
-			{"id":5,"book_id":427401,"status_id":3,"rating":"4.5","date_added":"2026-12-15","updated_at":"2026-12-15T16:32:51.331274+00:00","user_book_reads":[{"started_at":"2026-11-01","finished_at":"2026-11-20","progress":100,"progress_pages":183}]},
+			{"id":5,"book_id":427401,"status_id":3,"rating":"4.5","date_added":"2026-12-15","review_raw":" Wise and strange.\n\nRead it twice. ","reviewed_at":"2026-12-10T00:00:00","review_has_spoilers":true,"updated_at":"2026-12-15T16:32:51.331274+00:00","user_book_reads":[{"started_at":"2026-11-01","finished_at":"2026-11-20","progress":100,"progress_pages":183}]},
 			{"id":6,"book_id":37746,"status_id":2,"rating":null,"date_added":"2026-12-15","updated_at":"2026-12-15T16:32:50.900089+00:00","user_book_reads":[{"started_at":null,"finished_at":"2025-01-01","progress":100,"progress_pages":null},{"started_at":"2026-12-15","finished_at":null,"progress":40.5,"progress_pages":73}]},
 			{"id":7,"book_id":99,"status_id":42,"rating":null,"user_book_reads":[]}]}}`)
 	case "BookServerUserBooksSince":
@@ -237,6 +238,21 @@ func TestRefreshCachesListsAndStatuses(t *testing.T) {
 	}
 	if only, _ := f.svc.UserBooks(ctx, "reading"); len(only) != 1 {
 		t.Fatalf("status filter: %d", len(only))
+	}
+	// The owner's review is kept for the book page (trimmed, with its date).
+	var review string
+	var reviewed time.Time
+	var spoilers int
+	if err := f.st.R.QueryRowContext(ctx, `SELECT review, reviewed_at, review_spoilers FROM hc_user_books WHERE hc_book_id = 427401`).Scan(&review, &reviewed, &spoilers); err != nil {
+		t.Fatal(err)
+	}
+	if review != "Wise and strange.\n\nRead it twice." || reviewed.Format(time.DateOnly) != "2026-12-10" || spoilers != 1 {
+		t.Errorf("review %q %v %d", review, reviewed, spoilers)
+	}
+	var none sql.NullString
+	f.st.R.QueryRowContext(ctx, `SELECT review FROM hc_user_books WHERE hc_book_id = 37746`).Scan(&none)
+	if none.Valid {
+		t.Errorf("entry without a review got %q", none.String)
 	}
 
 	// A quick refresh asks only for lists and changed statuses: no account

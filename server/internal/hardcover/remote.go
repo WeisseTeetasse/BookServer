@@ -41,7 +41,7 @@ const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $offs
 
 const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset: Int!) {
   user_books(where: {user_id: {_eq: $uid}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
-    id book_id status_id rating date_added updated_at edition { pages }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
@@ -49,7 +49,7 @@ const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset:
 // Only statuses changed since a time (the quick 30-minute sync).
 const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $offset: Int!) {
   user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
-    id book_id status_id rating date_added updated_at edition { pages }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
@@ -134,8 +134,11 @@ type UserBook struct {
 	FinishedAt    *time.Time
 	DateAdded     *time.Time
 	UpdatedAt     *time.Time
-	ReadID        int64 // the read the dates and progress come from (0: none)
-	EditionPages  *int  // pages of that read's edition (else the user book's)
+	ReadID        int64      // the read the dates and progress come from (0: none)
+	EditionPages  *int       // pages of that read's edition (else the user book's)
+	Review        string     // the owner's review, plain text ("" = none)
+	ReviewedAt    *time.Time // when it was written
+	ReviewSpoiler bool
 }
 
 // Hardcover status ids.
@@ -653,13 +656,16 @@ func dedupe(in []string) []string {
 // ---- user books: decoding shared by the list and single fetches ----
 
 type rawUserBook struct {
-	ID        flexInt   `json:"id"`
-	BookID    flexInt   `json:"book_id"`
-	StatusID  flexInt   `json:"status_id"`
-	Rating    *flexNum  `json:"rating"`
-	DateAdded *flexTime `json:"date_added"`
-	UpdatedAt *flexTime `json:"updated_at"`
-	Edition   *struct {
+	ID         flexInt   `json:"id"`
+	BookID     flexInt   `json:"book_id"`
+	StatusID   flexInt   `json:"status_id"`
+	Rating     *flexNum  `json:"rating"`
+	DateAdded  *flexTime `json:"date_added"`
+	UpdatedAt  *flexTime `json:"updated_at"`
+	Review     *string   `json:"review_raw"`
+	ReviewedAt *flexTime `json:"reviewed_at"`
+	Spoilers   *bool     `json:"review_has_spoilers"`
+	Edition    *struct {
 		Pages *flexNum `json:"pages"`
 	} `json:"edition"`
 	Reads []struct {
@@ -685,6 +691,13 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 	}
 	if ub.Rating != nil && *ub.Rating <= 0 {
 		ub.Rating = nil // 0 means "no rating"
+	}
+	if r.Review != nil {
+		ub.Review = strings.TrimSpace(*r.Review)
+	}
+	if ub.Review != "" {
+		ub.ReviewedAt = r.ReviewedAt.ptr()
+		ub.ReviewSpoiler = r.Spoilers != nil && *r.Spoilers
 	}
 	pages := func(p *flexNum) *int {
 		if v := p.ptr(); v != nil && *v > 0 {
@@ -734,14 +747,14 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 
 const qUserBookByID = `query BookServerUserBook($id: Int!) {
   user_books(where: {id: {_eq: $id}}) {
-    id book_id status_id rating date_added updated_at edition { pages }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
 
 const qUserBookByBook = `query BookServerUserBookByBook($uid: Int!, $bookId: Int!) {
   user_books(where: {user_id: {_eq: $uid}, book_id: {_eq: $bookId}}) {
-    id book_id status_id rating date_added updated_at edition { pages }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`

@@ -222,6 +222,15 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("reading state after refused PATCHes: status %q rating %v", b.Status, b.Rating)
 	}
 	c.call(404, "PATCH", "/books/999999/reading", map[string]any{"status": "read"})
+	// The book page's own data.
+	if st := decode[BookStats](t, c.call(200, "GET", fmt.Sprintf("/books/%d/stats", lighthouse), nil)); st.Status != "reading" || st.Days == nil || *st.Days != 1 {
+		t.Errorf("book stats: %+v", st)
+	}
+	c.call(404, "GET", "/books/999999/stats", nil)
+	if rel := decode[BookRelated](t, c.call(200, "GET", fmt.Sprintf("/books/%d/related", lighthouse), nil)); rel.Series == nil || rel.Series.Position == nil || rel.Series.Books[*rel.Series.Position-1].Id != lighthouse {
+		t.Errorf("related: %+v", rel)
+	}
+	c.call(404, "GET", "/books/999999/related", nil)
 
 	// ---- prefs ----
 	c.call(404, "GET", "/prefs/web.test.unset", nil)
