@@ -5,6 +5,7 @@ import { Link, useSearchParams } from "react-router";
 import { useLogSettings, useLogs, useSetLogLevel, type LogEntry, type LogLevel } from "../api/logs";
 import { HardcoverDuplicates } from "./HardcoverDuplicates";
 import { Icon } from "../components/Icon";
+import { copyText } from "../components/clipboard";
 import "../settings/settings.css"; // .seg, .btn-quiet
 import "./activity.css";
 
@@ -162,12 +163,11 @@ export function LogPage() {
 
 function LogRow({ e, area }: { e: LogEntry; area: string }) {
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
   const details = Object.entries(e.details);
   const copy = async () => {
-    await navigator.clipboard?.writeText(lineText(e));
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1500);
+    setCopied((await copyText(lineText(e))) ? "ok" : "failed");
+    window.setTimeout(() => setCopied(""), 1500);
   };
   return (
     <div className={`log-row lvl-${e.level} ${open ? "open" : ""}`}>
@@ -205,7 +205,7 @@ function LogRow({ e, area }: { e: LogEntry; area: string }) {
             <dd>{new Date(e.at).toLocaleString()}</dd>
           </dl>
           <button className="btn btn-quiet btn-small" onClick={copy}>
-            {copied ? "Copied" : "Copy this line"}
+            {copied === "ok" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy this line"}
           </button>
         </div>
       )}

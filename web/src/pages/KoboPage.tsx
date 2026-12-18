@@ -16,6 +16,7 @@ import {
 import { useImportKoboDB } from "../api/highlights";
 import { KoboActivity } from "./KoboActivity";
 import { ago } from "./time";
+import { copyText } from "../components/clipboard";
 import "./kobo.css";
 
 export function KoboPage() {
@@ -108,7 +109,7 @@ function DeviceCard({ device: d }: { device: KoboDevice }) {
   const reset = useResetKobo();
   const remove = useRemoveKobo();
   const [pick, setPick] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"" | "ok" | "failed">("");
   const endpoint = d.apiEndpoints[Math.min(pick, d.apiEndpoints.length - 1)] ?? "";
   const line = `api_endpoint=${endpoint}`;
 
@@ -135,13 +136,13 @@ function DeviceCard({ device: d }: { device: KoboDevice }) {
         <button
           className="btn"
           onClick={() => {
-            navigator.clipboard?.writeText(line).then(() => {
-              setCopied(true);
-              window.setTimeout(() => setCopied(false), 1500);
+            void copyText(line).then((ok) => {
+              setCopied(ok ? "ok" : "failed");
+              window.setTimeout(() => setCopied(""), 1500);
             });
           }}
         >
-          {copied ? "Copied" : "Copy"}
+          {copied === "ok" ? "Copied" : copied === "failed" ? "Copy failed" : "Copy"}
         </button>
       </div>
       {d.apiEndpoints.length > 1 && (
