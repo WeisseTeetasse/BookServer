@@ -71,6 +71,14 @@ func (b *Broker) LastID() int64 {
 	return b.nextID
 }
 
+// Subscribers is how many listeners are registered right now (the SSE
+// clients plus the server's own watchers).
+func (b *Broker) Subscribers() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.subs)
+}
+
 // Subscribe registers a listener. With lastID > 0 it returns the events after
 // lastID to replay first, or resync=true if they are no longer available.
 // The channel is closed when the subscriber falls too far behind.

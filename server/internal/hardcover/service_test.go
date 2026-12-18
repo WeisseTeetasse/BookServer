@@ -401,7 +401,12 @@ func TestNewBooksAreMatchedAutomatically(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go f.svc.watchLibrary(ctx)
-	time.Sleep(20 * time.Millisecond) // let it subscribe
+	// Publish only once the watcher listens (an event before that is missed).
+	for deadline := time.Now().Add(5 * time.Second); f.broker.Subscribers() == 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the library watcher never subscribed")
+		}
+	}
 
 	f.addBook(t, 7, "Piranesi", "Susanna Clarke", "")
 	f.broker.Publish("library", libraryEvent{Action: "added", BookIDs: []int64{7}})

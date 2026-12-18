@@ -106,6 +106,9 @@ func TestConvertSamples(t *testing.T) {
 		t.Skip("BOOKSERVER_SAMPLE_EPUBS not set")
 	}
 	files, _ := filepath.Glob(filepath.Join(folder, "*.epub"))
+	if len(files) == 0 {
+		t.Fatalf("BOOKSERVER_SAMPLE_EPUBS=%s holds no .epub files: nothing would be tested", folder)
+	}
 	dir := t.TempDir()
 	for _, f := range files {
 		if _, err := Convert(context.Background(), f, filepath.Join(dir, "out.kepub.epub"), dir, Metadata{Title: "T"}); err != nil {

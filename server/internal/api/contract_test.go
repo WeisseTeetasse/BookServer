@@ -211,14 +211,24 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", fmt.Sprintf("/series/%d", seriesID), nil)
 	c.call(404, "GET", "/series/999999", nil)
 	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading", "rating": 4.5})
+	// The change is stored: a fresh read returns it.
+	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Status != "reading" || b.Rating == nil || *b.Rating != 4.5 {
+		t.Errorf("reading state after PATCH: status %q rating %v, want reading 4.5", b.Status, b.Rating)
+	}
 	c.call(400, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"progress": 0.5}) // progress only from the Kobo
 	c.call(400, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "finished"})
+	// Refused requests change nothing.
+	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Status != "reading" || b.Rating == nil || *b.Rating != 4.5 {
+		t.Errorf("reading state after refused PATCHes: status %q rating %v", b.Status, b.Rating)
+	}
 	c.call(404, "PATCH", "/books/999999/reading", map[string]any{"status": "read"})
 
 	// ---- prefs ----
 	c.call(404, "GET", "/prefs/web.test.unset", nil)
 	c.call(200, "PUT", "/prefs/web.test.layout", map[string]any{"value": map[string]any{"widgets": []string{"a"}}})
-	c.call(200, "GET", "/prefs/web.test.layout", nil)
+	if p := decode[Pref](t, c.call(200, "GET", "/prefs/web.test.layout", nil)); fmt.Sprint(p.Value) != "map[widgets:[a]]" {
+		t.Errorf("pref read back: %#v, want the stored {widgets: [a]}", p.Value)
+	}
 
 	// ---- review ----
 	items := decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review", nil))
@@ -234,6 +244,15 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/review?kind=duplicate&limit=5", nil)
 	c.call(400, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "noSuchAction"})
 	c.call(200, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "keepBoth"})
+	// keepBoth: the item leaves the queue, both books stay.
+	for _, it := range decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review", nil)).Items {
+		if it.Id == dupItem {
+			t.Errorf("review item %d still queued after keepBoth", dupItem)
+		}
+	}
+	if n := decode[BookPage](t, c.call(200, "GET", "/books", nil)).Total; n != 3 {
+		t.Errorf("books after keepBoth: %d, want 3", n)
+	}
 	c.call(404, "POST", "/review/999999/resolve", map[string]any{"action": "keepBoth"})
 
 	// ---- shelves ----
@@ -247,10 +266,29 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", fmt.Sprintf("/shelves/%d", smart.Id), nil)
 	c.call(404, "GET", "/shelves/999999", nil)
 	c.call(200, "PATCH", fmt.Sprintf("/shelves/%d", manual.Id), map[string]any{"description": "Holiday reads", "sort": "shelf"})
+	if sh := decode[Shelf](t, c.call(200, "GET", fmt.Sprintf("/shelves/%d", manual.Id), nil)); sh.Description == nil || *sh.Description != "Holiday reads" {
+		t.Errorf("shelf description after PATCH: %v", sh.Description)
+	}
+	shelfBooks := func() []int64 {
+		var ids []int64
+		for _, b := range decode[BookPage](t, c.call(200, "GET", fmt.Sprintf("/books?shelfId=%d&sort=shelf", manual.Id), nil)).Items {
+			ids = append(ids, b.Id)
+		}
+		return ids
+	}
 	c.call(404, "PATCH", "/shelves/999999", map[string]any{"name": "x"})
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{harbour, lighthouse}) {
+		t.Errorf("shelf after add: %s, want [harbour lighthouse] = %v", got, []int64{harbour, lighthouse})
+	}
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/move", manual.Id), map[string]any{"bookIds": []int64{lighthouse}, "before": harbour})
+	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{lighthouse, harbour}) {
+		t.Errorf("shelf after move: %s, want lighthouse before harbour", got)
+	}
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/remove", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{harbour}) {
+		t.Errorf("shelf after remove: %s, want only harbour", got)
+	}
 	c.call(400, "POST", fmt.Sprintf("/shelves/%d/books", smart.Id), map[string]any{"bookIds": []int64{lighthouse}}) // smart shelves have no manual books
 	c.call(404, "POST", "/shelves/999999/books", map[string]any{"bookIds": []int64{lighthouse}})
 	c.call(404, "POST", "/shelves/999999/books/remove", map[string]any{"bookIds": []int64{lighthouse}})
@@ -268,7 +306,7 @@ func TestAPIContract(t *testing.T) {
 		t.Fatalf("Hardcover refresh after setting the token: %+v", j)
 	}
 	refresh := decode[Job](t, c.call(202, "POST", "/hardcover/refresh", nil))
-	env.waitJob(refresh.Id)
+	c.waitDone(refresh.Id, "Hardcover refresh")
 	lists := decode[struct{ Items []HardcoverList }](t, c.call(200, "GET", "/hardcover/lists", nil))
 	if len(lists.Items) == 0 {
 		t.Fatal("no Hardcover lists cached after the refresh")
@@ -282,15 +320,22 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/hardcover/matches", nil)
 	c.call(200, "GET", "/hardcover/matches?state=linked&limit=10&offset=0", nil)
 	match := decode[Job](t, c.call(202, "POST", "/hardcover/matches", map[string]any{"bookIds": []int64{lighthouse}}))
-	env.waitJob(match.Id)
+	c.waitDone(match.Id, "Hardcover match")
 	c.call(200, "GET", fmt.Sprintf("/hardcover/matches/%d", lighthouse), nil)
 	c.call(404, "GET", "/hardcover/matches/999999", nil)
 	c.call(200, "PUT", fmt.Sprintf("/hardcover/matches/%d", lighthouse), map[string]any{"hardcoverBookId": 501})
+	if m := decode[HardcoverMatch](t, c.call(200, "GET", fmt.Sprintf("/hardcover/matches/%d", lighthouse), nil)); m.State != "confirmed" || m.HardcoverBookId == nil || *m.HardcoverBookId != 501 {
+		t.Errorf("match after choosing 501: state %q book %v, want confirmed 501", m.State, m.HardcoverBookId)
+	}
 	c.call(404, "PUT", "/hardcover/matches/999999", map[string]any{"hardcoverBookId": 501})
 	meta := c.call(200, "GET", "/hardcover/metadata", nil)
 	c.call(200, "PUT", "/hardcover/metadata", json.RawMessage(meta))
 	c.call(400, "PUT", "/hardcover/metadata", map[string]any{"title": "sometimes"})
-	c.call(202, "PUT", fmt.Sprintf("/books/%d/metadata", lighthouse), map[string]any{"source": "file"})
+	metaJob := decode[Job](t, c.call(202, "PUT", fmt.Sprintf("/books/%d/metadata", lighthouse), map[string]any{"source": "file"}))
+	c.waitDone(metaJob.Id, "metadata source switch")
+	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.MetadataSource == nil || *b.MetadataSource != "file" {
+		t.Errorf("metadata source after switching to file: %v", b.MetadataSource)
+	}
 	c.call(404, "PUT", "/books/999999/metadata", map[string]any{"source": "file"})
 	c.call(200, "GET", "/hardcover/sync", nil)
 	settings := c.call(200, "GET", "/hardcover/sync/settings", nil)
@@ -298,12 +343,19 @@ func TestAPIContract(t *testing.T) {
 	var set map[string]any
 	_ = json.Unmarshal(settings, &set)
 	set["enabled"] = true
+	set["push"] = "manual"
 	c.call(200, "PUT", "/hardcover/sync/settings", set)
+	if got := decode[HardcoverSyncSettings](t, c.call(200, "GET", "/hardcover/sync/settings", nil)); !got.Enabled || got.Push != "manual" {
+		t.Errorf("sync settings after PUT: enabled %v push %q, want true manual", got.Enabled, got.Push)
+	}
 	set["push"] = "sometimes"
 	c.call(400, "PUT", "/hardcover/sync/settings", set)
 	c.call(400, "POST", "/hardcover/sync/preview", set)
+	if got := decode[HardcoverSyncSettings](t, c.call(200, "GET", "/hardcover/sync/settings", nil)); got.Push != "manual" {
+		t.Errorf("a refused PUT changed the stored push setting to %q", got.Push)
+	}
 	syncJob := decode[Job](t, c.call(202, "POST", "/hardcover/sync/run", nil))
-	env.waitJob(syncJob.Id)
+	c.waitDone(syncJob.Id, "Hardcover sync run")
 	c.call(200, "GET", "/hardcover/sync/log?limit=20", nil)
 	c.call(200, "GET", "/hardcover/sync/conflicts", nil)
 	c.call(200, "GET", "/hardcover/sync/one-sided?limit=10", nil)
@@ -326,8 +378,14 @@ func TestAPIContract(t *testing.T) {
 	// ---- Kobo ----
 	c.call(200, "GET", "/kobo", nil)
 	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "highlights": true})
+	if ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings; ks.ProxyStore || ks.Highlights == nil || !*ks.Highlights {
+		t.Errorf("kobo settings after PUT: %+v, want proxyStore false, highlights true", ks)
+	}
 	dev := decode[KoboDevice](t, c.call(201, "POST", "/kobo/devices", map[string]any{"name": "Test Kobo"}))
 	c.call(200, "PATCH", fmt.Sprintf("/kobo/devices/%d", dev.Id), map[string]any{"name": "Renamed Kobo"})
+	if ds := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Devices; len(ds) != 1 || ds[0].Name != "Renamed Kobo" {
+		t.Errorf("kobo devices after rename: %+v", ds)
+	}
 	c.call(404, "PATCH", "/kobo/devices/999999", map[string]any{"name": "x"})
 	c.call(200, "POST", fmt.Sprintf("/kobo/devices/%d/reset", dev.Id), nil)
 	c.call(404, "POST", "/kobo/devices/999999/reset", nil)
@@ -354,11 +412,28 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/highlights/settings", nil)
 	c.call(200, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "off", "hardcoverPrivacy": "private"})
 	c.call(400, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "loud", "hardcoverPrivacy": "private"})
+	if hs := decode[HighlightSettings](t, c.call(200, "GET", "/highlights/settings", nil)); hs.HardcoverQuotes != "off" || hs.HardcoverPrivacy != "private" {
+		t.Errorf("highlight settings: %+v, want off/private", hs)
+	}
+	listHL := func(query string) []Highlight {
+		return decode[struct{ Items []Highlight }](t, c.call(200, "GET", "/highlights"+query, nil)).Items
+	}
 	c.call(200, "PATCH", fmt.Sprintf("/highlights/%d", hid), map[string]any{"starred": true})
+	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 1 || !h[0].Starred {
+		t.Errorf("highlight after starring: %+v", h)
+	}
 	c.call(404, "PATCH", "/highlights/999999", map[string]any{"starred": true})
 	c.call(204, "DELETE", fmt.Sprintf("/highlights/%d", hid), nil)
-	c.call(200, "GET", "/highlights?trash=true", nil)
+	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 0 {
+		t.Errorf("deleted highlight still listed: %+v", h)
+	}
+	if h := listHL("?trash=true"); len(h) != 1 || h[0].Id != hid {
+		t.Errorf("trash after delete: %+v, want the deleted highlight", h)
+	}
 	c.call(200, "POST", fmt.Sprintf("/highlights/%d/restore", hid), nil)
+	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 1 || h[0].Id != hid {
+		t.Errorf("highlight not back after restore: %+v", h)
+	}
 	c.call(404, "POST", "/highlights/999999/restore", nil)
 	c.call(404, "DELETE", "/highlights/999999", nil)
 	koboDB := filepath.Join(t.TempDir(), "KoboReader.sqlite")
@@ -387,6 +462,9 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/logs/settings", nil)
 	c.call(200, "PUT", "/logs/settings", map[string]any{"level": "debug"})
 	c.call(400, "PUT", "/logs/settings", map[string]any{"level": "chatty"})
+	if ls := decode[LogSettings](t, c.call(200, "GET", "/logs/settings", nil)); ls.Level != "debug" {
+		t.Errorf("log level after PUT debug (and a refused PUT): %q", ls.Level)
+	}
 
 	// ---- uploads (multipart) ----
 	ct, body = multipartBody("files", map[string][]byte{"notes.txt": []byte("plain text")})
@@ -395,10 +473,12 @@ func TestAPIContract(t *testing.T) {
 
 	// ---- deletions last ----
 	c.call(204, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
+	c.call(404, "GET", fmt.Sprintf("/shelves/%d", manual.Id), nil)
 	c.call(404, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
 	c.call(204, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
 	c.call(404, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
 	c.call(200, "DELETE", "/hardcover/token", nil)
+	c.call(409, "POST", "/hardcover/refresh", nil) // the token is gone
 
 	// ---- everything in the spec was exercised ----
 	c.requireAllOperations("streamEvents") // the SSE stream has its own test
@@ -448,6 +528,15 @@ func (c *contract) checkEvents(since int64, required ...string) {
 		if seen[name] == 0 {
 			c.t.Errorf("no %q event was published during the contract run", name)
 		}
+	}
+}
+
+// waitDone waits for a job and requires it to have succeeded: a job that
+// ended in failed or canceled is a broken feature, not a finished one.
+func (c *contract) waitDone(id int64, what string) {
+	c.t.Helper()
+	if j := c.env.waitJob(id); j.Status != Done {
+		c.t.Errorf("%s: job ended %s, want done: %+v", what, j.Status, j)
 	}
 }
 

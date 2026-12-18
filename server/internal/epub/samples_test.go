@@ -19,6 +19,9 @@ func TestSampleFiles(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join(dir, "*.epub"))
 	kepubs, _ := filepath.Glob(filepath.Join(dir, "*.kepub"))
 	files = append(files, kepubs...)
+	if len(files) == 0 {
+		t.Fatalf("BOOKSERVER_SAMPLE_EPUBS=%s holds no .epub or .kepub files: nothing would be tested", dir)
+	}
 	for _, f := range files {
 		b, err := epub.Open(f)
 		if err != nil {
