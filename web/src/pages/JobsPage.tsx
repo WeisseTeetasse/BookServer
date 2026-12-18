@@ -7,6 +7,7 @@ import { Link } from "react-router";
 import type { Job, JobTask } from "../api/client";
 import { useCancelJob, useJobTasks } from "../api/hooks";
 import { ActivityTabs } from "../activity/ActivityTabs";
+import { HardcoverDuplicates } from "../activity/HardcoverDuplicates";
 import { Icon } from "../components/Icon";
 import { ProgressBar } from "../components/Progress";
 import { ago, duration, until } from "./time";
@@ -24,6 +25,7 @@ export function JobsPage() {
         <ActivityTabs />
       </header>
       {isError && <p className="error">Could not load the jobs: {error.message}</p>}
+      <HardcoverDuplicates />
       {isPending && <div className="tasks tasks-loading" />}
       {scheduled.length > 0 && <TaskGroup title="Scheduled" hint="Run by themselves" tasks={scheduled} />}
       {other.length > 0 && <TaskGroup title="When needed" hint="Run after uploads, changes or a click" tasks={other} />}

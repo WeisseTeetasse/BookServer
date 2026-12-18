@@ -121,3 +121,17 @@
   .task-hist { display: none; }
   .task-chev { grid-row: 1; grid-column: 3; }
 }
+
+/* Hardcover duplicates (Activity) */
+.hc-dupe-main {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: 18px; align-items: center;
+  padding: 14px 20px;
+}
+.hc-dupe-book, .hc-dupe-rec { display: grid; min-width: 0; gap: 2px; }
+.hc-dupe-book a { color: var(--ink); text-decoration: none; }
+.hc-dupe-book b { font-size: 15px; }
+.hc-dupe-book small { font-size: 13px; color: var(--ink-3); }
+.hc-dupe-book small.bad { color: var(--bad); font-weight: 600; }
+.hc-dupe-rec small { font-size: 12.5px; color: var(--ink-3); }
+.hc-dupe-rec a, .hc-dupe-rec span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-dupe-rec .lnk { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }

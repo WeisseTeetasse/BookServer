@@ -83,6 +83,7 @@ type syncRow struct {
 
 	Base      map[string]*string // nil: never agreed
 	RemovedAt time.Time          // when it was taken off Hardcover (base status "")
+	Twin      int64              // not on the shelves, but the same book is, under this Hardcover id
 	ChangedAt map[string]time.Time
 	Conflicts map[string]bool
 }
@@ -230,6 +231,15 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 		if rAt.Valid {
 			r.RemoteAt = rAt.Time
 		}
+	}
+	if !r.HasRemote {
+		// Not on the shelves: the same book may be there under another
+		// Hardcover record (duplicates.go). Then it is not added again.
+		twin, err := s.shelfTwin(ctx, r.HCBookID, nil)
+		if err != nil {
+			return r, false, err
+		}
+		r.Twin = twin
 	}
 	r.Pages = edPages.Int64
 	if r.Pages <= 0 {
@@ -391,6 +401,9 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 		}
 		if way == DirTo {
 			switch {
+			case !r.HasRemote && r.Twin != 0:
+				add(f, DirTo, "skipped", "possible duplicate on Hardcover: this book is on your shelves under another Hardcover record")
+				continue
 			case !r.HasRemote && !st.AddToHardcover:
 				add(f, DirTo, "skipped", "not on your Hardcover shelves; adding is off")
 				continue

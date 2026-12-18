@@ -3,6 +3,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
+import { upsertJob } from "./events";
 import type { components } from "./schema";
 
 export type SyncSettings = components["schemas"]["HardcoverSyncSettings"];
@@ -11,6 +12,7 @@ export type SyncChange = components["schemas"]["HardcoverSyncChange"];
 export type SyncLogEntry = components["schemas"]["HardcoverSyncLogEntry"];
 export type SyncConflict = components["schemas"]["HardcoverSyncConflict"];
 export type SyncDirection = components["schemas"]["HardcoverSyncDirection"];
+export type HardcoverDuplicate = components["schemas"]["HardcoverDuplicate"];
 
 const k = {
   status: [...keys.hardcover, "sync"] as const,
@@ -19,6 +21,7 @@ const k = {
   conflicts: [...keys.hardcover, "sync-conflicts"] as const,
   oneSided: [...keys.hardcover, "sync-one-sided"] as const,
   connection: [...keys.hardcover, "status"] as const,
+  duplicates: [...keys.hardcover, "duplicates"] as const,
 };
 
 export function useHardcoverConnection() {
@@ -82,3 +85,25 @@ export function useRunSync() {
 export function useRefreshHardcover() {
   return useMutation({ mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")) });
 }
+
+/** Library books linked to a Hardcover record that is not on the shelves
+ *  while another record of the same book is (Settings > Activity). */
+export function useHardcoverDuplicates() {
+  return useQuery({
+    queryKey: k.duplicates,
+    queryFn: async () => unwrap(await api.GET("/hardcover/duplicates")).items,
+    staleTime: Infinity,
+  });
+}
+
+/** "Check again": fetches the shelves and matches the book again (a job). */
+export function useCheckDuplicate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (bookId: number) =>
+      unwrap(await api.POST("/hardcover/duplicates/{bookId}/check", { params: { path: { bookId } } })),
+    onSuccess: (job) => upsertJob(qc, job),
+  });
+}
+
+export const duplicatesKey = k.duplicates;

@@ -74,6 +74,8 @@ type fakeShelf struct {
 	nextID int64
 	calls  map[string]int
 	pages  int
+	// search answers BookServerSearch: Hardcover's search hits (documents).
+	search []map[string]any
 }
 
 func (f *fakeShelf) today() string { return time.Now().UTC().Format(time.DateOnly) }
@@ -247,6 +249,14 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":{"followed_lists":[]}}`)
 	case "BookServerBooks":
 		io.WriteString(w, `{"data":{"books":[]}}`)
+	case "BookServerSearch":
+		var hits []map[string]any
+		for _, d := range f.search {
+			hits = append(hits, map[string]any{"document": d})
+		}
+		res, _ := json.Marshal(map[string]any{"hits": hits, "found": len(hits)})
+		out, _ := json.Marshal(map[string]any{"data": map[string]any{"search": map[string]any{"results": json.RawMessage(res)}}})
+		w.Write(out)
 	default:
 		http.Error(w, "unknown op "+req.OperationName, 400)
 	}

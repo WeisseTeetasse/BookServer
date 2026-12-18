@@ -72,6 +72,10 @@ type Service struct {
 	applyTimer   *time.Timer
 	syncMu       sync.Mutex    // one comparison run at a time
 	wakeCh       chan struct{} // nudges the sync loop
+
+	shelfMu    sync.Mutex // shelfBooks' cache (duplicates.go)
+	shelfStamp string
+	shelfCache []Book
 }
 
 // New wires the service and registers its job kinds.
@@ -81,6 +85,7 @@ func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broke
 	jm.Register(KindSync, jobs.Kind{Title: "Sync with Hardcover", Run: s.runSync})
 	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch})
 	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply})
+	jm.Register(KindRecheck, jobs.Kind{Title: "Check a Hardcover duplicate again", Run: s.runRecheck})
 	jm.DescribeTask(KindRefresh, "quick", jobs.TaskInfo{
 		Title:       "Hardcover quick sync",
 		Description: "Fetches your Hardcover lists and the reading statuses that changed since the last sync.",
@@ -95,6 +100,7 @@ func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broke
 	})
 	jm.DescribeTask(KindSync, "", jobs.TaskInfo{Title: "Sync with Hardcover", Description: "Compares every linked book with Hardcover and sends what changed (Sync now)."})
 	jm.DescribeTask(KindMatch, "", jobs.TaskInfo{Title: "Match books on Hardcover", Description: "Looks up new library books on Hardcover and links the confident matches."})
+	jm.DescribeTask(KindRecheck, "", jobs.TaskInfo{Title: "Check a Hardcover duplicate again", Description: "Fetches your Hardcover shelves and matches one book again (Check again on a duplicate)."})
 	jm.DescribeTask(KindApply, "", jobs.TaskInfo{Title: "Apply Hardcover details", Description: "Copies title, authors, series and cover from Hardcover onto linked books."})
 	return s
 }
