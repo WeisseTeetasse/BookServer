@@ -1,7 +1,7 @@
 // The top of the home page: a landscape tinted by the book you are reading,
 // with that book standing on its shore. Without a current book it shows a
 // greeting. Pure presentation; the data comes from GET /books?status=reading.
-import { memo, useEffect, useMemo, useState } from "react";
+import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
 import { useBooks, usePref, useSavePref } from "../api/hooks";
@@ -170,8 +170,19 @@ export function Vista() {
               </div>
               <h1>{book.title}</h1>
               <p className="by">
-                {authors(book)}
-                {book.series && ` · ${book.series.name}${book.series.index != null ? ` ${book.series.index}` : ""}`}
+                {book.authors.map((a, i) => (
+                  <Fragment key={a.id}>
+                    {i > 0 && ", "}
+                    <Link to={`/authors/${a.id}`}>{a.name}</Link>
+                  </Fragment>
+                ))}
+                {book.series && (
+                  <>
+                    {" · "}
+                    <Link to={`/series/${book.series.id}`}>{book.series.name}</Link>
+                    {book.series.index != null && ` ${book.series.index}`}
+                  </>
+                )}
               </p>
               {pct != null && (
                 <div className="hero-prog">
