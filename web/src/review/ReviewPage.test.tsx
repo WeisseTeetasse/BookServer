@@ -1,0 +1,179 @@
+// The review page: one item at a time (duplicates, uncertain Hardcover
+// matches, sync conflicts). Every decision sends the action the server offers
+// for it, the next item appears at once, and the counts cover every kind the
+// page shows.
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { ReviewPage } from "./ReviewPage";
+import type { ReviewItem } from "../api/review";
+import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
+import { book, fullBook } from "../test/data";
+import { renderAt } from "../test/render";
+
+const dup = (id: number, title: string, other: string): ReviewItem => ({
+  id,
+  kind: "duplicate",
+  book: book({ id: id * 10, title }),
+  otherBook: book({ id: id * 10 + 1, title: other }),
+  reason: "sameIsbn",
+  actions: ["keepOld", "replaceOld", "keepBoth"],
+  createdAt: "2026-12-17T10:00:00Z",
+});
+
+const conflict = (id: number, title: string): ReviewItem => ({
+  id,
+  kind: "hardcover.conflict",
+  book: book({ id: id * 10, title }),
+  actions: ["keepLibrary", "keepHardcover"],
+  createdAt: "2026-12-17T10:00:00Z",
+});
+
+const match = (id: number, title: string): ReviewItem => ({
+  id,
+  kind: "hardcover.match",
+  book: book({ id: id * 10, title }),
+  reason: "uncertain",
+  actions: ["link", "noMatch"],
+  createdAt: "2026-12-17T10:00:00Z",
+});
+
+function queue(items: ReviewItem[]) {
+  const byKind: Record<string, number> = {};
+  for (const i of items) byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
+  return { items, total: items.length, byKind };
+}
+
+function setup(items: ReviewItem[] | "error", opts: { resolve?: (r: Req) => Response | Promise<Response>; url?: string } = {}) {
+  // Like the server, a resolved item leaves the queue for good.
+  const done = new Set<number>();
+  serve((r) => {
+    let m: RegExpMatchArray | null;
+    if (r.method === "GET" && r.path === "/api/review")
+      return items === "error" ? apiError(500, "database is locked") : json(queue(items.filter((i) => !done.has(i.id))));
+    if (r.method === "POST" && (m = r.path.match(/^\/api\/review\/(\d+)\/resolve$/))) {
+      if (opts.resolve) return opts.resolve(r);
+      done.add(Number(m[1]));
+      return json({ id: Number(m[1]) });
+    }
+    if (r.method === "GET" && (m = r.path.match(/^\/api\/books\/(\d+)$/))) {
+      const id = Number(m[1]);
+      const all = items === "error" ? [] : items.flatMap((i) => [i.book, i.otherBook]);
+      const b = all.find((x) => x?.id === id);
+      return b ? json(fullBook(b)) : apiError(404, "book not found");
+    }
+    if (r.method === "GET" && r.path === "/api/hardcover/sync/conflicts")
+      return json({
+        items: [{ bookId: 50, title: "Quiet Harbour", field: "rating", libraryValue: "4", hardcoverValue: "3.5", detectedAt: "2026-12-17T10:00:00Z" }],
+      });
+    if (r.method === "GET" && (m = r.path.match(/^\/api\/hardcover\/matches\/(\d+)$/)))
+      return json({ bookId: Number(m[1]), state: "review", score: 0.3, method: "search", candidates: [], updatedAt: "2026-12-17T10:00:00Z" });
+    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+  });
+  const user = userEvent.setup();
+  return { ...renderAt(<ReviewPage />, { url: opts.url ?? "/review", path: "/review" }), user };
+}
+
+const resolved = () => sent("POST", /^\/api\/review\/\d+\/resolve$/);
+const tab = (name: RegExp) => within(screen.getByRole("navigation", { name: "Show" })).getByRole("button", { name });
+
+describe("review page counts", () => {
+  // BUG (fixed with this test): "All" left sync conflicts out, so a queue
+  // holding only a conflict said "nothing waiting" while showing it.
+  it("counts sync conflicts in the total and on All", async () => {
+    setup([conflict(5, "Quiet Harbour")]);
+    expect(await screen.findByText("1 waiting")).toBeInTheDocument();
+    expect(screen.queryByText("nothing waiting")).toBeNull();
+    expect(tab(/^All/)).toHaveTextContent("1");
+    expect(tab(/^Sync conflicts/)).toHaveTextContent("1");
+  });
+
+  it("adds up every kind on All", async () => {
+    setup([dup(1, "A", "A old"), match(2, "B"), conflict(5, "Quiet Harbour")]);
+    expect(await screen.findByText("3 waiting")).toBeInTheDocument();
+    expect(tab(/^All/)).toHaveTextContent("3");
+    expect(tab(/^Duplicates/)).toHaveTextContent("1");
+    expect(tab(/^Hardcover/)).toHaveTextContent("1");
+  });
+
+  it("says nothing is waiting for an empty queue", async () => {
+    setup([]);
+    expect(await screen.findByText("nothing waiting")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+  });
+
+  it("says so when the queue cannot be loaded", async () => {
+    setup("error");
+    expect(await screen.findByText("The review queue could not be loaded")).toBeInTheDocument();
+  });
+
+  it("shows only the chosen kind", async () => {
+    const { user } = setup([dup(1, "Dup Book", "Dup Old"), conflict(5, "Quiet Harbour")]);
+    await screen.findByText("Is this the same book?");
+    await user.click(tab(/^Sync conflicts/));
+    expect(await screen.findByRole("link", { name: "Quiet Harbour" })).toBeInTheDocument();
+    expect(screen.queryByText("Is this the same book?")).toBeNull();
+  });
+});
+
+describe("review decisions", () => {
+  it.each([
+    ["Keep the one I had", "keepOld"],
+    ["Use the new file", "replaceOld"],
+    ["Keep both", "keepBoth"],
+  ])("duplicate: %s sends %s for that item", async (label, action) => {
+    const { user } = setup([dup(1, "Lighthouse", "Lighthouse (old)")]);
+    await screen.findByText("Is this the same book?");
+    await user.click(screen.getByRole("button", { name: new RegExp(label) }));
+    await waitFor(() => expect(resolved()).toHaveLength(1));
+    expect(resolved()[0].path).toBe("/api/review/1/resolve");
+    expect(resolved()[0].body).toMatchObject({ action });
+  });
+
+  it("shows the next item at once, before the server answers", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup([dup(1, "First Book", "First (old)"), dup(2, "Second Book", "Second (old)")], {
+      resolve: () => answer.promise,
+    });
+    expect(await screen.findByRole("heading", { name: "First Book" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Keep both/ }));
+    expect(await screen.findByRole("heading", { name: "Second Book" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "First Book" })).toBeNull();
+    answer.resolve(json({ id: 1 }));
+  });
+
+  it("sync conflict: Keep library and Keep Hardcover send their actions", async () => {
+    const { user } = setup([conflict(5, "Quiet Harbour"), conflict(6, "Other Book")]);
+    await screen.findByRole("link", { name: "Quiet Harbour" });
+    // The conflicting values are shown.
+    expect(await screen.findByText("4 ★")).toBeInTheDocument();
+    expect(screen.getByText("3.5 ★")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep library" }));
+    await waitFor(() => expect(resolved()).toHaveLength(1));
+    expect(resolved()[0]).toMatchObject({ path: "/api/review/5/resolve", body: { action: "keepLibrary" } });
+    await screen.findByRole("link", { name: "Other Book" });
+    await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
+    await waitFor(() => expect(resolved()).toHaveLength(2));
+    expect(resolved()[1]).toMatchObject({ path: "/api/review/6/resolve", body: { action: "keepHardcover" } });
+  });
+
+  it("Decide later and the arrow keys move on without deciding", async () => {
+    const { user } = setup([dup(1, "First Book", "First (old)"), dup(2, "Second Book", "Second (old)")]);
+    await screen.findByRole("heading", { name: "First Book" });
+    expect(screen.getByText("1 of 2")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Decide later" }));
+    expect(await screen.findByRole("heading", { name: "Second Book" })).toBeInTheDocument();
+    await user.keyboard("{ArrowRight}");
+    expect(await screen.findByRole("heading", { name: "First Book" })).toBeInTheDocument();
+    await user.keyboard("{ArrowLeft}");
+    expect(await screen.findByRole("heading", { name: "Second Book" })).toBeInTheDocument();
+    expect(resolved()).toHaveLength(0);
+  });
+
+  it("an upload whose look-alike is gone can only be kept", async () => {
+    const item = { ...dup(1, "Lonely Book", "x"), otherBook: undefined };
+    const { user } = setup([item]);
+    await user.click(await screen.findByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(resolved()[0]?.body).toMatchObject({ action: "keepBoth" }));
+  });
+});
