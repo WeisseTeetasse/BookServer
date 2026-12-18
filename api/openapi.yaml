@@ -336,6 +336,33 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /books/{bookId}/files/{format}:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+      - name: format
+        in: path
+        required: true
+        schema: { type: string, enum: [epub, kepub] }
+    get:
+      tags: [library]
+      operationId: downloadBookFile
+      summary: Download a book file
+      description: |
+        The book's EPUB as uploaded (`epub`) or its Kobo version (`kepub`),
+        as an attachment named "Title - Author.epub" (".kepub.epub" for the
+        Kobo version). `Book.files` lists the formats a book has. Supports
+        range requests.
+      responses:
+        "200":
+          description: The file
+          content:
+            application/epub+zip:
+              schema: { type: string, format: binary }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   # ---- import (feat/import) ----
   /uploads:
     post:

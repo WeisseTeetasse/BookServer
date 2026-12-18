@@ -251,6 +251,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/books/{bookId}/files/{format}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                format: "epub" | "kepub";
+            };
+            cookie?: never;
+        };
+        /**
+         * Download a book file
+         * @description The book's EPUB as uploaded (`epub`) or its Kobo version (`kepub`),
+         *     as an attachment named "Title - Author.epub" (".kepub.epub" for the
+         *     Kobo version). `Book.files` lists the formats a book has. Supports
+         *     range requests.
+         */
+        get: operations["downloadBookFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/uploads": {
         parameters: {
             query?: never;
@@ -3417,6 +3443,31 @@ export interface operations {
                     "image/jpeg": string;
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    downloadBookFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                format: "epub" | "kepub";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/epub+zip": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

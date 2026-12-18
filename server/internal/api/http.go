@@ -20,6 +20,7 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/events", s.streamEvents)
 	mux.HandleFunc("GET /api/books/{bookId}/cover", s.bookCover)
+	mux.HandleFunc("GET /api/books/{bookId}/files/{format}", s.bookFile)
 	mux.HandleFunc("GET /api/openapi.json", s.openapiSpec)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errBody("no such endpoint: %s %s", r.Method, r.URL.Path))

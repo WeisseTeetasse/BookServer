@@ -1,5 +1,5 @@
 # Generates Go types and a strict server interface from api/openapi.yaml.
-# The SSE stream and binary cover endpoint are written by hand (see routes.go).
+# The SSE stream and the binary cover and file endpoints are written by hand (see routes.go).
 package: api
 output: gen.go
 generate:
@@ -11,4 +11,5 @@ output-options:
   exclude-operation-ids:
     - streamEvents
     - getBookCover
+    - downloadBookFile
   skip-prune: true

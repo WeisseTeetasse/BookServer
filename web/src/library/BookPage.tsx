@@ -400,6 +400,7 @@ function About({ b }: { b: Book }) {
       )}
       <div className="bp-fine">
         <span>{facts.join(" · ")}</span>
+        <Downloads b={b} />
         {shelves && shelves.length > 0 && (
           <span className="bp-shelves">
             On{" "}
@@ -414,6 +415,27 @@ function About({ b }: { b: Book }) {
         <MetadataSourceNote b={b} />
       </div>
     </>
+  );
+}
+
+/** The uploaded EPUB, and the Kobo version beside it when there is one. */
+function Downloads({ b }: { b: Book }) {
+  const has = new Set((b.files ?? []).map((f) => f.format));
+  const href = (format: "epub" | "kepub") => absoluteUrl(`/api/books/${b.id}/files/${format}`);
+  if (!has.has("epub") && !has.has("kepub")) return null;
+  const main = has.has("epub") ? "epub" : "kepub";
+  return (
+    <span className="bp-dl">
+      <a className="bp-lnk" href={href(main)} download title={main === "epub" ? "Download the EPUB as uploaded" : "Download the Kobo version"}>
+        <Icon name="download" size={14} stroke={2.4} />
+        Download
+      </a>
+      {main === "epub" && has.has("kepub") && (
+        <a className="bp-lnk" href={href("kepub")} download title="Download the Kobo version (KEPUB)">
+          KEPUB
+        </a>
+      )}
+    </span>
   );
 }
 
