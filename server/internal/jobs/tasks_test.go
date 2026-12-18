@@ -215,3 +215,41 @@ func TestTasksActivePrefersRunning(t *testing.T) {
 		t.Fatalf("kepub: running %d waiting %d active %+v (want next %d)", kp.Running, kp.Waiting, kp.Active, nextKepub)
 	}
 }
+
+// A waiting task says which running task it waits for when they share a lane;
+// a task outside the lane waits for a free worker.
+func TestTasksWaitingFor(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	m := NewManager(s, 1, nil)
+	noop := func(context.Context, *Run) (any, error) { return nil, nil }
+	m.Register("match", Kind{Title: "Match books", Run: noop, Lane: "hc"})
+	m.Register("apply", Kind{Title: "Apply details", Run: noop, Lane: "hc"})
+	m.Register("kepub", Kind{Title: "KEPUB", Run: noop})
+	for _, j := range [][2]string{{"match", "running"}, {"match", "queued"}, {"apply", "queued"}, {"kepub", "queued"}} {
+		if _, err := s.W.ExecContext(ctx, `INSERT INTO jobs (kind, title, status, params, created_at) VALUES (?, 'x', ?, '{}', ?)`, j[0], j[1], time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waits := func() map[string]string {
+		tasks, err := m.Tasks(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		by := map[string]string{}
+		for _, tk := range tasks {
+			by[tk.Key] = tk.WaitingFor
+		}
+		return by
+	}
+	if w := waits(); w["apply"] != "Match books" || w["match"] != "" || w["kepub"] != "" {
+		t.Fatalf("waiting for: %v", w)
+	}
+	// Nothing runs in the lane any more: only a worker is missing.
+	if _, err := s.W.ExecContext(ctx, `UPDATE jobs SET status = 'done' WHERE status = 'running'`); err != nil {
+		t.Fatal(err)
+	}
+	if w := waits(); w["apply"] != "" {
+		t.Fatalf("free lane, waiting for: %v", w)
+	}
+}

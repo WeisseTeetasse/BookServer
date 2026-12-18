@@ -68,6 +68,9 @@ function toneOf(t: JobTask): Tone {
   return t.lastRun.status === "done" ? "ok" : t.lastRun.status === "failed" ? "failed" : "canceled";
 }
 
+/** Why a queued task has not started: another task it never runs beside, or no free worker. */
+const waitText = (t: JobTask) => (t.waitingFor ? `Starts after “${t.waitingFor}”` : "Waiting for a free worker");
+
 function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
   const [open, setOpen] = useState(false);
   const cancel = useCancelJob();
@@ -78,7 +81,7 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
     : "Not run yet";
   const nextText = t.active
     ? t.active.status === "queued"
-      ? `${t.waiting} waiting for a free worker`
+      ? `${t.waiting} waiting`
       : `${runs.length > 0 ? `${Math.round(runs[0].progress * 100)} % · ` : ""}${t.running > 1 ? `${t.running} running` : "Running now"}${t.waiting ? ` · ${t.waiting} waiting` : ""}`
     : t.paused
       ? `Paused: ${t.paused}`
@@ -103,7 +106,7 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
             {runs.length > 0
               ? `${runs[0].message || "Working"}${runs.length > 1 ? ` (and ${runs.length - 1} more)` : ""}`
               : t.active?.status === "queued"
-                ? "Waiting for a free worker"
+                ? waitText(t)
                 : `${t.every ? `${cap(t.every)} · ` : ""}${t.description}`}
           </small>
         </span>
@@ -178,7 +181,7 @@ function TaskDetails({ t, runs, onCancel }: { t: JobTask; runs: Job[]; onCancel:
           ))}
           {runs.length === 0 && t.active && (
             <div className="task-run">
-              <span>{t.active.title || "Waiting for a free worker"}</span>
+              <span>{t.active.title || waitText(t)}</span>
               <button className="link-btn" onClick={() => onCancel(t.active!.id)}>
                 Cancel
               </button>

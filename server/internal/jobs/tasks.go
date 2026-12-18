@@ -29,11 +29,14 @@ type Task struct {
 	Key  string
 	Kind string
 	TaskInfo
-	NextRunAt     *time.Time
-	Paused        string
-	Active        *dbq.Job // running now, else the next waiting run
-	Running       int      // runs going now
-	Waiting       int      // runs waiting for a free worker
+	NextRunAt *time.Time
+	Paused    string
+	Active    *dbq.Job // running now, else the next waiting run
+	Running   int      // runs going now
+	Waiting   int      // runs waiting for their turn
+	// WaitingFor is the title of the running task this one waits for: both
+	// are in one lane (Kind.Lane). Empty when it waits for a free worker.
+	WaitingFor    string
 	LastRun       *dbq.Job // latest finished run
 	LastSuccessAt *time.Time
 	Runs, Failed  int
@@ -101,9 +104,10 @@ func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 	for i, k := range m.taskOrder {
 		order[k] = i
 	}
-	titles := map[string]string{}
+	titles, lanes := map[string]string{}, map[string]string{}
 	for k, v := range m.kinds {
 		titles[k] = v.Title
+		lanes[k] = v.Lane
 	}
 	m.mu.Unlock()
 
@@ -176,12 +180,21 @@ func (m *Manager) Tasks(ctx context.Context) ([]Task, error) {
 		}
 		return &j
 	}
+	laneBusy := map[string]string{} // lane -> title of the task running in it
+	for _, t := range byKey {
+		if l := lanes[t.Kind]; l != "" && t.Running > 0 {
+			laneBusy[l] = t.Title
+		}
+	}
 	out := make([]Task, 0, len(byKey))
 	for key, t := range byKey {
 		if id, ok := runningIDs[key]; ok {
 			t.Active = load(id)
 		} else if id, ok := queuedIDs[key]; ok {
 			t.Active = load(id)
+		}
+		if t.Waiting > 0 && t.Running == 0 && lanes[t.Kind] != "" {
+			t.WaitingFor = laneBusy[lanes[t.Kind]]
 		}
 		if id, ok := lastIDs[key]; ok {
 			t.LastRun = load(id)

@@ -92,3 +92,32 @@ func TestEnqueueRefreshFullAfterQuick(t *testing.T) {
 		t.Fatalf("second full: %d, want %d", again.ID, full.ID)
 	}
 }
+
+// Applying details needs hardly any API requests: it does not wait for
+// matching to end, while a second match, a sync or a refresh does.
+func TestApplyDoesNotWaitForMatching(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	jm := jobs.NewManager(st, 2, nil) // not running
+	New(st, NewClient("http://127.0.0.1:9"), jm, events.NewBroker())
+	for _, j := range [][2]string{{KindMatch, "running"}, {KindApply, "queued"}, {KindSync, "queued"}} {
+		if _, err := st.W.ExecContext(ctx, `INSERT INTO jobs (kind, title, status, params, created_at) VALUES (?, 'x', ?, '{}', ?)`, j[0], j[1], time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tasks, err := jm.Tasks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, tk := range tasks {
+		got[tk.Kind] = tk.WaitingFor
+	}
+	if got[KindApply] != "" || got[KindSync] != "Match books on Hardcover" {
+		t.Fatalf("waiting for: apply %q, sync %q", got[KindApply], got[KindSync])
+	}
+}

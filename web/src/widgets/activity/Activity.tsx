@@ -22,7 +22,7 @@ function JobLine({ job }: { job: Job }) {
     job.status === "failed"
       ? job.error || "Failed"
       : active
-        ? job.message || (job.status === "queued" ? "Waiting for a free worker" : "Working")
+        ? job.message || (job.status === "queued" ? "Waiting for its turn" : "Working")
         : job.status === "canceled"
           ? "Cancelled"
           : `Done ${ago(job.finishedAt)}`;

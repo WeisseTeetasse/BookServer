@@ -1798,8 +1798,15 @@ export interface components {
             active?: components["schemas"]["Job"];
             /** @description Runs going now */
             running: number;
-            /** @description Runs waiting for a free worker */
+            /** @description Runs waiting for their turn */
             waiting: number;
+            /**
+             * @description Title of the running task this one waits for, when the two never
+             *     run at the same time (all Hardcover work shares one rate limit).
+             *     Missing when it waits for a free worker, or does not wait.
+             * @example Match books on Hardcover
+             */
+            waitingFor?: string;
             lastRun?: components["schemas"]["Job"];
             /** Format: date-time */
             lastSuccessAt?: string;

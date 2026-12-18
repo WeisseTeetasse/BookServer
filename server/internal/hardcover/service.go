@@ -84,12 +84,14 @@ type Service struct {
 // New wires the service and registers its job kinds.
 func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broker) *Service {
 	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker, wakeCh: make(chan struct{}, 1)}
-	// All Hardcover work shares one request allowance: one job at a time.
+	// Hardcover work shares one request allowance: one job at a time.
+	// Applying details makes one request per 100 books (covers come from the
+	// image host), so it runs beside the others, but not beside itself.
 	const lane = "hardcover"
 	jm.Register(KindRefresh, jobs.Kind{Title: "Hardcover sync", Run: s.runRefresh, Variant: refreshVariant, Lane: lane})
 	jm.Register(KindSync, jobs.Kind{Title: "Sync with Hardcover", Run: s.runSync, Lane: lane})
 	jm.Register(KindMatch, jobs.Kind{Title: "Match books on Hardcover", Run: s.runMatch, Lane: lane})
-	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply, Lane: lane})
+	jm.Register(KindApply, jobs.Kind{Title: "Apply Hardcover details", Run: s.runApply, Lane: "hardcover.apply"})
 	jm.Register(KindRecheck, jobs.Kind{Title: "Check a Hardcover duplicate again", Run: s.runRecheck, Lane: lane})
 	jm.DescribeTask(KindRefresh, "quick", jobs.TaskInfo{
 		Title:       "Hardcover quick sync",

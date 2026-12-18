@@ -66,7 +66,15 @@ describe("Jobs page", () => {
   it("task rows say how many run and wait", async () => {
     setup([m1, m2], tasks);
     expect(await screen.findByText("65 % · 2 running · 3 waiting")).toBeInTheDocument();
-    expect(screen.getByText("2 waiting for a free worker")).toBeInTheDocument();
+    expect(screen.getByText("2 waiting")).toBeInTheDocument();
+  });
+
+  it("names the task a waiting one starts after", async () => {
+    const apply = job({ id: 14, kind: "hardcover.metadata", status: "queued", title: "Apply Hardcover details to 18 books" });
+    setup([m1], [tasks[0], task({ key: "hardcover.metadata", title: "Apply Hardcover details", waiting: 4, waitingFor: "Match books on Hardcover", active: apply })]);
+    expect(await screen.findByText("Starts after “Match books on Hardcover”")).toBeInTheDocument();
+    expect(screen.getByText("4 waiting")).toBeInTheDocument();
+    expect(screen.queryByText(/free worker/)).toBeNull();
   });
 
   it("patches progress of a running run in place", async () => {

@@ -27,7 +27,7 @@ export function JobRow({ job, compact }: { job: Job; compact?: boolean }) {
       </div>
       <ProgressBar value={job.progress} tone={tone} />
       <div className="job-msg">
-        {job.status === "failed" ? job.error : job.message || (job.status === "queued" ? "Waiting for a free worker" : "")}
+        {job.status === "failed" ? job.error : job.message || (job.status === "queued" ? "Waiting for its turn" : "")}
         {!compact && <span className="job-time">{new Date(job.createdAt).toLocaleString()}</span>}
       </div>
     </div>
