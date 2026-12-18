@@ -129,8 +129,13 @@
 .hc-dupe-rec a, .hc-dupe-rec span { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hc-dupe-rec .lnk { color: var(--accent-2); text-decoration: underline; text-underline-offset: 3px; }
 
-/* Settings > Jobs: a running task is shaded in place (rows never move) */
+/* Settings > Jobs: a running task is shaded in place (rows never move,
+   and a running row is exactly as tall as an idle one: the progress bar
+   lies over its bottom edge, the run's step replaces the description) */
+.task { position: relative; }
 .task.busy { background: color-mix(in srgb, var(--accent-2) 7%, var(--card)); box-shadow: inset 3px 0 0 var(--accent-2); }
-.task-run + .task-run { margin-top: 10px; }
-.task-run .job-msg { margin-bottom: 5px; }
+.task-bar { position: absolute; left: 0; right: 0; bottom: 0; pointer-events: none; }
+.task-bar .bar { height: 3px; border-radius: 0; background: transparent; }
+.task-runs { display: grid; gap: 6px; width: 100%; font-size: 13.5px; }
+.task-run { display: flex; justify-content: space-between; gap: 16px; }
 .jobs-busy { margin: 4px 0 0; font-size: 14px; }

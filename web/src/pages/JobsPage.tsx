@@ -79,7 +79,7 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
   const nextText = t.active
     ? t.active.status === "queued"
       ? `${t.waiting} waiting for a free worker`
-      : `${t.running > 1 ? `${t.running} running` : "Running now"}${t.waiting ? ` · ${t.waiting} waiting` : ""}`
+      : `${runs.length > 0 ? `${Math.round(runs[0].progress * 100)} % · ` : ""}${t.running > 1 ? `${t.running} running` : "Running now"}${t.waiting ? ` · ${t.waiting} waiting` : ""}`
     : t.paused
       ? `Paused: ${t.paused}`
       : t.nextRunAt
@@ -99,7 +99,13 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
         </span>
         <span className="task-name">
           <b>{t.title}</b>
-          <small>{t.every ? `${cap(t.every)} · ` : ""}{t.description}</small>
+          <small>
+            {runs.length > 0
+              ? `${runs[0].message || "Working"}${runs.length > 1 ? ` (and ${runs.length - 1} more)` : ""}`
+              : t.active?.status === "queued"
+                ? "Waiting for a free worker"
+                : `${t.every ? `${cap(t.every)} · ` : ""}${t.description}`}
+          </small>
         </span>
         <span className="task-when">
           <span className={`task-last ${tone === "failed" ? "bad" : ""}`}>{lastText}</span>
@@ -108,41 +114,13 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
         <History t={t} />
         <Icon name="right" size={15} className="task-chev" />
       </button>
-      {(runs.length > 0 || t.active) && (
-        <div className="task-live">
-          {runs.length > 0
-            ? runs.map((j) => (
-                <div className="task-run" key={j.id}>
-                  <div className="job-msg">
-                    <span>
-                      {j.title && j.title !== t.title ? `${j.title}: ` : ""}
-                      {j.message || "Working"}
-                    </span>
-                    <span>
-                      {Math.round(j.progress * 100)} %{" "}
-                      <button className="link-btn" onClick={() => cancel.mutate(j.id)}>
-                        Cancel
-                      </button>
-                    </span>
-                  </div>
-                  <ProgressBar value={j.progress} />
-                </div>
-              ))
-            : t.active && (
-                <div className="job-msg">
-                  <span>
-                    {t.active.status === "queued" ? "Waiting for a free worker" : t.active.message || "Working"}
-                  </span>
-                  <span>
-                    <button className="link-btn" onClick={() => cancel.mutate(t.active!.id)}>
-                      Cancel
-                    </button>
-                  </span>
-                </div>
-              )}
+      {runs.length > 0 && (
+        // Laid over the row's bottom edge: a running row is as tall as an idle one.
+        <div className="task-bar" aria-hidden="true">
+          <ProgressBar value={runs[0].progress} />
         </div>
       )}
-      {open && <TaskDetails t={t} />}
+      {open && <TaskDetails t={t} runs={runs} onCancel={(id) => cancel.mutate(id)} />}
     </div>
   );
 }
@@ -167,7 +145,7 @@ function History({ t }: { t: JobTask }) {
   );
 }
 
-function TaskDetails({ t }: { t: JobTask }) {
+function TaskDetails({ t, runs, onCancel }: { t: JobTask; runs: Job[]; onCancel: (id: number) => void }) {
   const j: Job | undefined = t.lastRun;
   const rows: [string, React.ReactNode][] = [];
   if (j) {
@@ -185,6 +163,29 @@ function TaskDetails({ t }: { t: JobTask }) {
   rows.push(["Last 7 days", `${t.runs} ${t.runs === 1 ? "run" : "runs"}${t.failedRuns ? `, ${t.failedRuns} failed` : ""}`]);
   return (
     <div className="task-details">
+      {(runs.length > 0 || t.active?.status === "queued") && (
+        <div className="task-runs">
+          {runs.map((j) => (
+            <div className="task-run" key={j.id}>
+              <span>
+                {j.title && j.title !== t.title ? `${j.title}: ` : ""}
+                {j.message || "Working"} · {Math.round(j.progress * 100)} %
+              </span>
+              <button className="link-btn" onClick={() => onCancel(j.id)}>
+                Cancel
+              </button>
+            </div>
+          ))}
+          {runs.length === 0 && t.active && (
+            <div className="task-run">
+              <span>{t.active.title || "Waiting for a free worker"}</span>
+              <button className="link-btn" onClick={() => onCancel(t.active!.id)}>
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       <dl>
         {rows.map(([k, v]) => (
           <div key={k}>

@@ -46,9 +46,13 @@ describe("Jobs page", () => {
     expect(await screen.findByText(/2 workers busy · 5 waiting/)).toBeInTheDocument();
     const match = rowOf("Match books on Hardcover");
     expect(match).toHaveClass("busy");
-    expect(within(match).getByText("23 of 34: Livesuit", { exact: false })).toBeInTheDocument();
+    expect(within(match).getByText("23 of 34: Livesuit (and 1 more)")).toBeInTheDocument();
+    expect(within(match).getByText("65 % · 2 running · 3 waiting")).toBeInTheDocument();
+    expect(within(match).getByRole("progressbar", { hidden: true })).toHaveAttribute("aria-valuenow", "65");
+    // Opened: every run with its step and Cancel.
+    await userEvent.click(within(match).getByRole("button", { expanded: false }));
     expect(within(match).getByText("3 of 30: Dune", { exact: false })).toBeInTheDocument();
-    expect(within(match).getByText("65 %", { exact: false })).toBeInTheDocument();
+    expect(within(match).getAllByRole("button", { name: "Cancel" })).toHaveLength(2);
     expect(rowOf("KEPUB conversion")).not.toHaveClass("busy");
     expect(within(rowOf("KEPUB conversion")).getByText("Waiting for a free worker")).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Running now" })).toBeNull(); // no section rows move into
@@ -61,15 +65,16 @@ describe("Jobs page", () => {
 
   it("task rows say how many run and wait", async () => {
     setup([m1, m2], tasks);
-    expect(await screen.findByText("2 running · 3 waiting")).toBeInTheDocument();
+    expect(await screen.findByText("65 % · 2 running · 3 waiting")).toBeInTheDocument();
     expect(screen.getByText("2 waiting for a free worker")).toBeInTheDocument();
   });
 
   it("patches progress of a running run in place", async () => {
     const { qc } = setup([m1, m2], tasks);
-    await screen.findByText("3 of 30: Dune", { exact: false });
-    patchJobTasks(qc, { ...m2, progress: 0.2, message: "6 of 30: Emma" });
-    expect(await screen.findByText("6 of 30: Emma", { exact: false })).toBeInTheDocument();
+    await screen.findByText("23 of 34: Livesuit (and 1 more)");
+    patchJobTasks(qc, { ...m1, progress: 0.7, message: "24 of 34: Emma" });
+    expect(await screen.findByText("24 of 34: Emma (and 1 more)")).toBeInTheDocument();
+    expect(screen.getByText("70 % · 2 running · 3 waiting")).toBeInTheDocument();
   });
 
   it("rows keep their order while runs finish and start; counts update live", async () => {
@@ -83,7 +88,7 @@ describe("Jobs page", () => {
     patchJobTasks(qc, { ...m1, status: "done", progress: 1 });
     patchJobTasks(qc, m3);
     expect(await screen.findByText(/2 workers busy · 3 waiting/, {}, { timeout: 2500 })).toBeInTheDocument();
-    expect(screen.getByText("1 of 28: Emma", { exact: false })).toBeInTheDocument();
+    expect(screen.getByText("3 of 30: Dune (and 1 more)")).toBeInTheDocument();
     expect(screen.queryByText("23 of 34: Livesuit", { exact: false })).toBeNull();
     expect(names()).toEqual(before);
 
@@ -99,7 +104,7 @@ describe("Jobs page", () => {
 
   it("cancelling says so in place and never flips back to running", async () => {
     const { qc, server } = setup([m1, m2], tasks);
-    await screen.findByText("3 of 30: Dune", { exact: false });
+    await userEvent.click(within(await screen.findByText("23 of 34: Livesuit (and 1 more)").then((e) => e.closest(".task") as HTMLElement)).getByRole("button", { expanded: false }));
     server.cancelAnswer = m2; // still stopping when the server answers
     const run = screen.getByText("3 of 30: Dune", { exact: false }).closest(".task-run") as HTMLElement;
     await userEvent.click(within(run).getByRole("button", { name: "Cancel" }));
