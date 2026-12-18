@@ -96,29 +96,63 @@ export function abortUpload(id: string) {
 }
 
 /**
- * Collects the files of a drop, walking into dropped folders. Read the
- * DataTransfer synchronously in the drop handler (call this there), since
- * the browser empties it afterwards.
+ * Collects the files of a drop, walking into dropped folders. Call it in the
+ * drop handler before anything is awaited: the browser empties the
+ * DataTransfer once the handler returns, so everything is read from it
+ * synchronously first.
+ *
+ * Plain files come from getAsFile(), never from FileSystemFileEntry.file():
+ * Safari fails file() for most of a multi-file Finder drop (it answers
+ * NotFoundError once the drop event is over), which dropped every book.
+ * Entries are used only to walk folders. A file inside a folder that cannot
+ * be read is counted in `unreadable` instead of failing the whole drop.
  */
-export async function filesFromDrop(dt: DataTransfer): Promise<File[]> {
-  const entries = Array.from(dt.items)
-    .map((i) => i.webkitGetAsEntry?.())
-    .filter((e): e is FileSystemEntry => !!e);
-  if (entries.length === 0) return Array.from(dt.files);
+export async function filesFromDrop(dt: DataTransfer): Promise<DroppedFiles> {
   const out: File[] = [];
-  const walk = async (e: FileSystemEntry): Promise<void> => {
-    if (e.isFile) {
-      out.push(await new Promise<File>((res, rej) => (e as FileSystemFileEntry).file(res, rej)));
-    } else if (e.isDirectory) {
-      const reader = (e as FileSystemDirectoryEntry).createReader();
-      // readEntries returns at most ~100 entries per call.
-      for (;;) {
-        const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
-        if (batch.length === 0) break;
-        for (const c of batch) await walk(c);
+  const folders: FileSystemDirectoryEntry[] = [];
+  const items = Array.from(dt.items ?? []).filter((i) => i.kind === undefined || i.kind === "file");
+  for (const item of items) {
+    const entry = item.webkitGetAsEntry?.();
+    if (entry?.isDirectory) {
+      folders.push(entry as FileSystemDirectoryEntry);
+      continue;
+    }
+    const file = item.getAsFile?.();
+    if (file) out.push(file);
+  }
+  if (items.length === 0) out.push(...Array.from(dt.files ?? []));
+
+  let unreadable = 0;
+  const walk = async (dir: FileSystemDirectoryEntry): Promise<void> => {
+    const reader = dir.createReader();
+    // readEntries returns at most ~100 entries per call.
+    for (;;) {
+      const batch = await new Promise<FileSystemEntry[]>((res, rej) => reader.readEntries(res, rej));
+      if (batch.length === 0) break;
+      for (const c of batch) {
+        if (c.isDirectory) await walk(c as FileSystemDirectoryEntry);
+        else if (c.isFile) {
+          try {
+            out.push(await new Promise<File>((res, rej) => (c as FileSystemFileEntry).file(res, rej)));
+          } catch {
+            unreadable++;
+          }
+        }
       }
     }
   };
-  for (const e of entries) await walk(e);
-  return out;
+  for (const d of folders) {
+    try {
+      await walk(d);
+    } catch {
+      unreadable++;
+    }
+  }
+  return { files: out, unreadable };
+}
+
+export interface DroppedFiles {
+  files: File[];
+  /** Files (or whole folders) the browser would not hand over. */
+  unreadable: number;
 }

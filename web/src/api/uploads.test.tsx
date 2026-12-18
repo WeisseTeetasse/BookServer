@@ -121,8 +121,21 @@ describe("useUploadBooks", () => {
 });
 
 describe("filesFromDrop", () => {
-  type Entry = { isFile: boolean; isDirectory: boolean; name: string; file?: (ok: (f: File) => void) => void; createReader?: () => { readEntries: (ok: (e: Entry[]) => void) => void } };
+  type Entry = {
+    isFile: boolean;
+    isDirectory: boolean;
+    name: string;
+    file?: (ok: (f: File) => void, fail: (e: Error) => void) => void;
+    createReader?: () => { readEntries: (ok: (e: Entry[]) => void) => void };
+  };
   const fileEntry = (f: File): Entry => ({ isFile: true, isDirectory: false, name: f.name, file: (ok) => ok(f) });
+  /** An entry whose file() fails, as Safari answers for Finder drops once the drop event is over. */
+  const brokenEntry = (name: string): Entry => ({
+    isFile: true,
+    isDirectory: false,
+    name,
+    file: (_ok, fail) => fail(new DOMException("Path does not exist", "NotFoundError")),
+  });
   /** A folder whose reader hands out its entries in batches, like the browser (about 100 at a time). */
   const dirEntry = (name: string, children: Entry[], batch = 2): Entry => ({
     isFile: false,
@@ -139,19 +152,54 @@ describe("filesFromDrop", () => {
       };
     },
   });
-  const drop = (entries: (Entry | null)[], files: File[] = []) =>
-    ({ items: entries.map((e) => ({ webkitGetAsEntry: () => e })), files }) as unknown as DataTransfer;
+  /** A dropped item: a plain file (getAsFile answers) or a folder (only its entry is useful). */
+  type Item = { entry: Entry | null; file: File | null };
+  const fileItem = (f: File, entry: Entry | null = fileEntry(f)): Item => ({ entry, file: f });
+  const dirItem = (entry: Entry): Item => ({ entry, file: null });
+  const drop = (items: Item[], files: File[] = items.flatMap((i) => (i.file ? [i.file] : []))) =>
+    ({
+      items: items.map((i) => ({ kind: "file", webkitGetAsEntry: () => i.entry, getAsFile: () => i.file })),
+      files,
+    }) as unknown as DataTransfer;
 
   it("collects the files of dropped folders, nested ones too, past one batch of entries", async () => {
     const [a, b, c, d, e] = ["a.epub", "b.epub", "c.epub", "d.epub", "e.epub"].map((n) => epub(n, 1));
     const tree = dirEntry("Books", [fileEntry(a), fileEntry(b), dirEntry("More", [fileEntry(c)]), fileEntry(d)]);
-    const out = await filesFromDrop(drop([tree, fileEntry(e)]));
-    expect(out.map((f) => f.name).sort()).toEqual(["a.epub", "b.epub", "c.epub", "d.epub", "e.epub"]);
+    const out = await filesFromDrop(drop([dirItem(tree), fileItem(e)]));
+    expect(out.files.map((f) => f.name).sort()).toEqual(["a.epub", "b.epub", "c.epub", "d.epub", "e.epub"]);
+    expect(out.unreadable).toBe(0);
   });
 
-  it("falls back to the plain file list when the browser gives no entries", async () => {
+  it("keeps every dropped file when the browser's entries cannot read them (Safari, several files from Finder)", async () => {
+    const files = ["a.epub", "b.epub", "c.epub"].map((n) => epub(n, 1));
+    const out = await filesFromDrop(drop(files.map((f) => fileItem(f, brokenEntry(f.name)))));
+    expect(out.files).toEqual(files);
+    expect(out.unreadable).toBe(0);
+  });
+
+  it("counts files inside a folder it cannot read and still returns the rest", async () => {
+    const [a, b] = ["a.epub", "b.epub"].map((n) => epub(n, 1));
+    const tree = dirEntry("Books", [fileEntry(a), brokenEntry("lost.epub"), fileEntry(b)]);
+    const out = await filesFromDrop(drop([dirItem(tree)]));
+    expect(out.files.map((f) => f.name)).toEqual(["a.epub", "b.epub"]);
+    expect(out.unreadable).toBe(1);
+  });
+
+  it("uses the plain file list when the browser gives no items, and getAsFile when it gives no entries", async () => {
     const f = epub("x.epub", 1);
-    expect(await filesFromDrop(drop([null], [f]))).toEqual([f]);
-    expect(await filesFromDrop({ items: [], files: [f] } as unknown as DataTransfer)).toEqual([f]);
+    expect((await filesFromDrop(drop([fileItem(f, null)]))).files).toEqual([f]);
+    expect((await filesFromDrop({ items: [], files: [f] } as unknown as DataTransfer)).files).toEqual([f]);
+  });
+
+  it("ignores dragged items that are not files (text, links)", async () => {
+    const f = epub("x.epub", 1);
+    const dt = {
+      items: [
+        { kind: "string", webkitGetAsEntry: () => null, getAsFile: () => null },
+        { kind: "file", webkitGetAsEntry: () => fileEntry(f), getAsFile: () => f },
+      ],
+      files: [f],
+    } as unknown as DataTransfer;
+    expect((await filesFromDrop(dt)).files).toEqual([f]);
   });
 });
