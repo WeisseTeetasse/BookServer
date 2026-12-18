@@ -187,6 +187,10 @@ func TestStats(t *testing.T) {
 	mustExec(t, st, `INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, finished_at, fetched_at) VALUES
 		(800, 1, 'read', 5, ?, ?), (700, 2, 'read', 2, ?, ?), (900, 3, 'read', 4, NULL, ?)`,
 		at(2026, 3, 5, 12, 0).UTC(), old, at(2026, 4, 1, 12, 0).UTC(), old, old) // 900: read, no finish date: no year, no month
+	// Page counts: the edition read (700), the Hardcover book (800), the library (3, 4); 6 has none.
+	mustExec(t, st, `UPDATE hc_user_books SET edition_pages = 250 WHERE hc_book_id = 700`)
+	mustExec(t, st, `INSERT INTO hc_books (id, title, pages, fetched_at) VALUES (800, 'x', 400, ?1), (700, 'y', 999, ?1)`, old)
+	mustExec(t, st, `UPDATE books SET page_count = 100 WHERE id IN (3, 4)`)
 	mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, spent_minutes, last_modified) VALUES (1, 'Reading', 120, ?1), (2, 'Reading', 30, ?1)`, old)
 	mustExec(t, st, `INSERT INTO hc_goals (id, metric, goal, progress, start_date, end_date, state, archived, fetched_at) VALUES
 		(1, 'book', 24, 10, '2026-01-01', '2026-12-31', 'active', 0, ?1),
@@ -210,8 +214,8 @@ func TestStats(t *testing.T) {
 	if math.Abs(got.PagesPerDay-30.0/7) > 1e-9 {
 		t.Errorf("pages per day = %v, want 30/7", got.PagesPerDay)
 	}
-	if got.YearPages != 130 || got.YearMinutes != 30 {
-		t.Errorf("year pages %d minutes %d, want 130 and 30 (the Hardcover journal is left out)", got.YearPages, got.YearMinutes)
+	if got.YearPages != 850 || got.YearMinutes != 30 {
+		t.Errorf("year pages %d minutes %d, want 850 (the finished books) and 30", got.YearPages, got.YearMinutes)
 	}
 	if got.YearBooks != 5 || got.RatingCount != 4 || got.RatingAverage == nil || *got.RatingAverage != 3.5 {
 		t.Errorf("year books %d, ratings %d avg %v; want 5 books, 4 ratings averaging 3.5", got.YearBooks, got.RatingCount, got.RatingAverage)

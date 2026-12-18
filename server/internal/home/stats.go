@@ -250,7 +250,6 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	st.PagesPerDay = float64(total) / float64(days)
 	for k, d := range m {
 		if k >= yearStart.Format(time.DateOnly) {
-			st.YearPages += d.Pages
 			st.YearMinutes += d.Minutes
 		}
 	}
@@ -262,10 +261,15 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	monthStart := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, loc)
 	counts := map[string]int{}
 	var ratingSum float64
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.finished_at, hu.rating FROM hc_user_books hu
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.finished_at, hu.rating,
+			COALESCE(hu.edition_pages, (SELECT hb.pages FROM hc_books hb WHERE hb.id = hu.hc_book_id),
+				(SELECT b.page_count FROM books b WHERE b.hardcover_id = hu.hc_book_id), 0)
+		FROM hc_user_books hu
 		WHERE hu.status = 'read' AND hu.finished_at IS NOT NULL
 		UNION ALL
-		SELECT rs.finished_at, rs.rating FROM reading_states rs JOIN books b ON b.id = rs.book_id
+		SELECT rs.finished_at, rs.rating,
+			COALESCE(b.page_count, (SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0)
+		FROM reading_states rs JOIN books b ON b.id = rs.book_id
 		WHERE rs.status = 'read' AND rs.finished_at IS NOT NULL
 		  AND NOT EXISTS (SELECT 1 FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id)`)
 	if err != nil {
@@ -274,7 +278,8 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	for rows.Next() {
 		var at time.Time
 		var rating sql.NullFloat64
-		if err := rows.Scan(&at, &rating); err != nil {
+		var pages int
+		if err := rows.Scan(&at, &rating, &pages); err != nil {
 			rows.Close()
 			return st, err
 		}
@@ -284,6 +289,7 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		}
 		if at.Year() == st.Year {
 			st.YearBooks++
+			st.YearPages += pages
 			if rating.Valid && rating.Float64 > 0 {
 				ratingSum += rating.Float64
 				st.RatingCount++

@@ -157,7 +157,8 @@ Stats and the streak need to know what was read on which day. The
 
 Books finished per year and month are counted by finish date as Hardcover
 has them (as its reading goal counts), plus library reads of books not on
-the Hardcover shelves. Read books without a finish date count nowhere. Pace
+the Hardcover shelves. Read books without a finish date count nowhere.
+Pages this year are the page counts of those books, not the Kobo steps. Pace
 compares the current Hardcover goal with an even pace from its start to its end date.
 
 Server code: `internal/home` (what the widgets show, read only) and its

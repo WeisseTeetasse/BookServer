@@ -1396,7 +1396,8 @@ export interface paths {
          *     journal, which counts those as pages read). Books finished are
          *     counted by finish date as Hardcover has them (as its reading goal
          *     does), plus library reads of books not on the Hardcover shelves;
-         *     read books without a finish date are not counted.
+         *     read books without a finish date are not counted. The year's pages
+         *     are the page counts of those books.
          */
         get: operations["getReadingStats"];
         put?: never;
@@ -2829,6 +2830,7 @@ export interface components {
             year: number;
             /** @description Books finished this year */
             yearBooks: number;
+            /** @description Page counts of the books finished this year */
             yearPages: number;
             /** @description Kobo reading minutes logged this year */
             yearMinutes: number;
