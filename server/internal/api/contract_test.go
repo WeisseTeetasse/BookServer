@@ -202,6 +202,19 @@ func TestAPIContract(t *testing.T) {
 	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=thumb", lighthouse), "", nil)
 	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=full", lighthouse), "", nil)
 	c.send(404, "GET", "/books/999999/cover", "", nil)
+	// Downloads: the uploaded EPUB, named after the book, as an attachment.
+	if data := c.send(200, "GET", fmt.Sprintf("/books/%d/files/epub", lighthouse), "", nil); !bytes.HasPrefix(data, []byte("PK")) {
+		t.Errorf("downloaded EPUB is not a zip: %q", clip(data))
+	}
+	if res, err := http.Get(fmt.Sprintf("%s/api/books/%d/files/epub", c.env.ts.URL, lighthouse)); err != nil {
+		t.Fatal(err)
+	} else {
+		res.Body.Close()
+		if cd := res.Header.Get("Content-Disposition"); !strings.Contains(cd, `filename="The Lighthouse - Ada Example.epub"`) || res.Header.Get("Content-Type") != "application/epub+zip" {
+			t.Errorf("download headers: %q %q", cd, res.Header.Get("Content-Type"))
+		}
+	}
+	c.send(404, "GET", "/books/999999/files/epub", "", nil)
 	c.call(200, "GET", "/library/counts?q=light", nil)
 	c.call(200, "GET", "/library/languages", nil)
 	c.call(200, "GET", "/authors?sort=name", nil)
