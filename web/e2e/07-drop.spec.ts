@@ -4,10 +4,11 @@
 // only passes if the drop reads the files themselves.
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { epub, watchErrors } from "./helpers";
+import { asOnHomeNetwork, epub, watchErrors } from "./helpers";
 
 test("several EPUBs dropped on the window are all added to the library", async ({ page }) => {
   const errors = watchErrors(page);
+  await asOnHomeNetwork(page);
   await page.goto("/library");
   const files = ["drop-north.epub", "drop-south.epub"].map((name) => ({
     name,

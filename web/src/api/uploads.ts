@@ -55,7 +55,7 @@ export function useUploadBooks() {
   return useMutation({
     mutationFn: async ({ files, duplicates }: { files: File[]; duplicates?: DuplicatePolicy }) => {
       const store = useUploads.getState();
-      const id = crypto.randomUUID();
+      const id = uploadId();
       const total = files.reduce((n, f) => n + f.size, 0);
       store.put({
         id,
@@ -89,6 +89,17 @@ export function useUploadBooks() {
 }
 
 const controllers = new Map<string, AbortController>();
+
+/**
+ * A local id for one upload. Not the browser's random UUID: it exists only
+ * on HTTPS or localhost, and the server is reached over plain http on the
+ * home network, where it is undefined and every upload threw before sending.
+ */
+let uploadSeq = 0;
+export function uploadId(): string {
+  uploadSeq += 1;
+  return `up-${Date.now().toString(36)}-${uploadSeq}-${Math.random().toString(36).slice(2, 8)}`;
+}
 
 /** Stops an upload that is still sending. */
 export function abortUpload(id: string) {

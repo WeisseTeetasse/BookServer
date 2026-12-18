@@ -1,10 +1,11 @@
 // Uploading books in the browser: the files go to the real server, are
 // imported in the background, and show up in the library without a reload.
 import { expect, test } from "@playwright/test";
-import { epub, watchErrors } from "./helpers";
+import { asOnHomeNetwork, epub, watchErrors } from "./helpers";
 
 test("books added with Add books appear in the library", async ({ page }) => {
   const errors = watchErrors(page);
+  await asOnHomeNetwork(page);
   await page.goto("/library");
   await expect(page.getByText("No books yet")).toBeVisible();
   await page.locator('input[type="file"][accept*="epub"]').first().setInputFiles([
