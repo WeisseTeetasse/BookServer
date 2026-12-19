@@ -172,7 +172,9 @@ call `Service.PushReading(ctx, bookIDs)`.
 **Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
 change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs
 nothing (cache only). The preview (`POST /hardcover/sync/preview`) shows
-what a sync would do under any rules without changing anything.
+what a sync would do under any rules without changing anything. It also
+lists a waiting review and progress about to be taken over once (below),
+found with the same queries the sync uses.
 
 **Log.** `hc_sync_log` keeps the last 5000 actions (done, failed, skipped,
 conflict); skips are logged once per value.

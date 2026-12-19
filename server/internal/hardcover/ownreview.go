@@ -220,33 +220,62 @@ var emptySlate = map[string]any{"document": map[string]any{"object": "document",
 	map[string]any{"object": "block", "type": "paragraph", "data": map[string]any{}, "children": []any{
 		map[string]any{"object": "text", "text": ""}}}}}}
 
+// waitingReview is a review written here that Hardcover does not have yet.
+type waitingReview struct {
+	text, seen, title string // seen: Hardcover's review when ours was written
+	spoilers          bool
+	written           time.Time
+	hcBook            int64
+	// The book's entry on the Hardcover shelves, as cached (ubID 0: none).
+	ubID          int64
+	status, there string
+}
+
+// reviewWaiting returns the book's review that the rules let go out (ok
+// false: none). The sync and its preview both ask it.
+func (s *Service) reviewWaiting(ctx context.Context, bookID int64, st SyncSettings) (w waitingReview, ok bool, err error) {
+	if d := st.direction("rating"); d != DirBoth && d != DirTo {
+		return w, false, nil
+	}
+	err = s.Store.R.QueryRowContext(ctx, `SELECT o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
+			COALESCE(u.user_book_id, 0), COALESCE(u.status, ''), COALESCE(u.review, '')
+		FROM own_reviews o JOIN books b ON b.id = o.book_id LEFT JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
+		WHERE o.book_id = ? AND o.state = 'pending' AND b.hardcover_id IS NOT NULL`, bookID).
+		Scan(&w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.status, &w.there)
+	if errors.Is(err, sql.ErrNoRows) {
+		return w, false, nil
+	}
+	w.there = cleanReview(w.there)
+	return w, err == nil, err
+}
+
+// clashes tells whether Hardcover's review (there) is one the owner did not
+// see when writing ours. Ours may be there already, in Hardcover's plain
+// copy (a retry after a lost or unconfirmed answer): that is no change made
+// on Hardcover.
+func (w waitingReview) clashes(there string) bool {
+	return !sameReview(there, w.seen) && !sameWords(there, w.text)
+}
+
+// change is the review as one line of the preview or the history.
+func (w waitingReview) change(bookID int64, there, outcome string) SyncChange {
+	return SyncChange{BookID: bookID, HCBookID: w.hcBook, Title: w.title, Field: "review", Direction: DirTo,
+		From: reviewSize(there), To: reviewSize(w.text), Outcome: outcome}
+}
+
 // pushReview sends the book's waiting review. It returns whether one is left
 // waiting because pushes are not allowed now.
 func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (bool, error) {
-	var (
-		text, seen, title string
-		status            string
-		spoilers          bool
-		written           time.Time
-		hcBook, ubID      int64
-	)
+	w, ok, err := s.reviewWaiting(ctx, bookID, st)
 	// A book that is not on the Hardcover shelves keeps its review here; it
 	// goes out once the book is back on them.
-	err := s.Store.R.QueryRowContext(ctx, `SELECT o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id, u.user_book_id, u.status
-		FROM own_reviews o JOIN books b ON b.id = o.book_id JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
-		WHERE o.book_id = ? AND o.state = 'pending'`, bookID).Scan(&text, &seen, &spoilers, &written, &title, &hcBook, &ubID, &status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
+	if err != nil || !ok || w.ubID == 0 {
 		return false, err
-	}
-	if d := st.direction("rating"); d != DirBoth && d != DirTo {
-		return false, nil
 	}
 	if !allowPush {
 		return true, nil
 	}
+	text, spoilers, written, hcBook, ubID := w.text, w.spoilers, w.written, w.hcBook, w.ubID
 
 	// The cache can be half an hour old: look at what is there now, so a
 	// review changed on Hardcover is never overwritten unseen.
@@ -259,17 +288,14 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	}
 	there := cleanReview(ub.Review)
 	same := there == text && (text == "" || ub.ReviewSpoiler == spoilers)
-	// Ours may be there already, in Hardcover's plain copy (a retry after
-	// a lost or unconfirmed answer): that is no change made on Hardcover.
-	if !sameReview(there, seen) && !sameWords(there, text) {
-		return false, s.reviewConflict(ctx, bookID, hcBook, title, written, ub)
+	if w.clashes(there) {
+		return false, s.reviewConflict(ctx, bookID, hcBook, w.title, written, ub)
 	}
-	change := SyncChange{BookID: bookID, HCBookID: hcBook, Title: title, Field: "review", Direction: DirTo,
-		From: reviewSize(there), To: reviewSize(text), Outcome: "done"}
+	change := w.change(bookID, there, "done")
 	if !same {
 		// The status goes along, as with a rating: the one both agreed on,
 		// since the entry just fetched may still show an older one.
-		obj := map[string]any{"status_id": StatusID(status), "review_has_spoilers": spoilers}
+		obj := map[string]any{"status_id": StatusID(w.status), "review_has_spoilers": spoilers}
 		if text == "" {
 			obj["review_slate"] = emptySlate
 		} else {
@@ -288,7 +314,7 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 			case reviewAnswer(ub, there, text, spoilers) == answerOther:
 				// Changed on Hardcover right as ours went out: ask, as
 				// when it changed before.
-				return false, s.reviewConflict(ctx, bookID, hcBook, title, written, ub)
+				return false, s.reviewConflict(ctx, bookID, hcBook, w.title, written, ub)
 			case reviewAnswer(ub, there, text, spoilers) == answerOld:
 				// Hardcover may still be answering with the entry as it
 				// was. Not sent until it shows ours: the review waits and

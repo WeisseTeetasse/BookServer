@@ -193,6 +193,25 @@ describe("Hardcover sync page", () => {
     expect((sent("POST", "/api/hardcover/sync/preview")[0]?.body as SyncSettings).enabled).toBe(true);
   });
 
+  // BS-15: both are part of a sync, so the sides do not agree yet.
+  it("the preview shows a waiting review and progress taken over once", async () => {
+    setup({
+      preview: [
+        change({ field: "review", from: "", to: "15 characters", message: "your review waits to be sent" }),
+        change({ bookId: 2, title: "Night Ferry", field: "progress", direction: "fromHardcover", from: "", to: "40", message: "taken over once, as a start for the Kobo" }),
+      ],
+    });
+    const review = (await screen.findByRole("link", { name: "Quiet Harbour" })).closest("tr");
+    expect(review).toHaveTextContent("Review→ HCnone → 15 characters · your review waits to be sent");
+    expect(screen.getByRole("link", { name: "Night Ferry" }).closest("tr")).toHaveTextContent("Progress← HCnone → 40 % · taken over once");
+    expect(screen.queryByText("Library and Hardcover agree.")).toBeNull();
+  });
+
+  it("the preview says both sides agree when there is nothing to do", async () => {
+    setup({ preview: [] });
+    expect(await screen.findByText("Library and Hardcover agree.")).toBeInTheDocument();
+  });
+
   it("a conflict can be decided here: Keep library resolves its review item", async () => {
     const { user } = setup({ conflicts: true });
     const panel = (await screen.findByRole("heading", { name: "Waiting for you" })).closest("section") as HTMLElement;

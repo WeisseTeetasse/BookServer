@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1491,9 +1492,64 @@ func (s *Service) SyncPreview(ctx context.Context, st *SyncSettings) ([]SyncChan
 		if err != nil {
 			return nil, err
 		}
-		if ok {
-			out = append(out, plan(r, *st).Changes...)
+		if !ok {
+			continue
 		}
+		cs, err := s.previewBook(ctx, r, *st)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cs...)
+	}
+	return out, nil
+}
+
+// previewBook lists what syncBook would do for one book: the field plan, the
+// progress seed (seed.go) before it or after a status pull, and the waiting
+// review (ownreview.go) after it.
+func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) ([]SyncChange, error) {
+	seedChange := func(p sql.NullFloat64) SyncChange {
+		return SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: "progress", Direction: DirFrom,
+			To: pctStr(p), Outcome: "planned", Message: "taken over once, as a start for the Kobo"}
+	}
+	var out []SyncChange
+	seed, err := s.seedDue(ctx, r.BookID, false)
+	if err != nil {
+		return nil, err
+	}
+	if seed.Valid {
+		out = append(out, seedChange(seed))
+		r.Local["progress"] = pctStr(seed) // the plan is made after the seed
+	}
+	changes := plan(r, st).Changes
+	pullsReading := slices.ContainsFunc(changes, func(c SyncChange) bool {
+		return c.Field == "status" && c.Direction == DirFrom && c.Outcome == "planned" && c.To == "reading"
+	})
+	if pullsReading {
+		if seed, err = s.seedDue(ctx, r.BookID, true); err != nil {
+			return nil, err
+		}
+		if seed.Valid {
+			// The sync compares again after the seed: progress agrees then.
+			changes = slices.DeleteFunc(changes, func(c SyncChange) bool { return c.Field == "progress" })
+			changes = append(changes, seedChange(seed))
+		}
+	}
+	out = append(out, changes...)
+
+	w, ok, err := s.reviewWaiting(ctx, r.BookID, st)
+	if err != nil {
+		return nil, err
+	}
+	// The review needs an entry on the shelves: one that is there, or the
+	// one the pushes before it add.
+	if ok && (w.ubID != 0 || syncPlan{Changes: changes}.has(DirTo, "planned")) {
+		c := w.change(r.BookID, w.there, "planned")
+		c.Message = "your review waits to be sent"
+		if w.clashes(w.there) {
+			c.Direction, c.Outcome, c.Message = "none", "conflict", "changed on Hardcover; you will be asked"
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
