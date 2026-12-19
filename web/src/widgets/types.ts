@@ -48,6 +48,15 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
    */
   size: { w: 4 | 8 | 12; h: number; minH?: number; maxH?: number };
   /**
+   * Pixels the whole widget (with its padding) needs to show its content
+   * uncut, or a function of its options. Where its width gives it less, its
+   * neighbours in the row shrink, down to a third; if that is not enough it
+   * moves to a row with more space. A board narrower than this can't honour
+   * it, so the widget still has to cope with less. Leave it out if the
+   * widget looks right from a third of a row up.
+   */
+  minWidth?: number | ((opts: O) => number);
+  /**
    * The widget shows a row of items and honours `opts.max` (a number; absent
    * or 0 = as many as fit). The settings popover then shows a field for it,
    * "Max books" unless `label` says otherwise (e.g. "Max quotes").

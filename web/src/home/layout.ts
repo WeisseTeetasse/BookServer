@@ -57,26 +57,50 @@ export function baseSpan(w: number, cols: number) {
   return 2;
 }
 
+/** Columns a widget can shrink to when a neighbour needs the space (WidgetDef.minWidth): a third, or all for large. */
+const floorSpan = (w: number, cols: number) => (cols >= 12 && w <= 8 ? 4 : baseSpan(w, cols));
+
+/** Columns that together are at least `px` wide (with the gaps between them), at most the whole board. */
+export function colsFor(px: number, cols: number, colW: number, gap: number) {
+  if (!(px > 0) || !(colW > 0)) return 0;
+  return Math.min(cols, Math.ceil((px + gap) / (colW + gap)));
+}
+
 /**
  * Packs widgets into rows that are always full, in display order. A row takes
  * the next widget that still fits, also a later one if the next is too wide.
  * Columns left over go to the row's widest widget, or are shared evenly if
  * there is no single widest: S+M is a third and two thirds, S+S two halves.
+ *
+ * `need` gives the columns a widget's content needs at least (0: no minimum).
+ * If a widget would get fewer, its neighbours give up columns, the widest
+ * first, down to a third of the row. If that is not enough they don't share
+ * a row.
  */
-export function packRows<T extends { w: number }>(items: T[], cols: number): { item: T; span: number }[] {
-  const waiting = items.map((item) => ({ item, span: baseSpan(item.w, cols) }));
+export function packRows<T extends { w: number }>(
+  items: T[],
+  cols: number,
+  need: (item: T) => number = () => 0,
+): { item: T; span: number }[] {
+  const waiting = items.map((item) => ({
+    item,
+    span: baseSpan(item.w, cols),
+    min: Math.min(cols, Math.max(floorSpan(item.w, cols), need(item))),
+  }));
   const out: { item: T; span: number }[] = [];
   while (waiting.length) {
     const row: typeof waiting = [];
     let left = cols;
+    let leftMin = cols;
     for (let i = 0; i < waiting.length && left > 0; ) {
-      if (waiting[i].span > left) {
+      if (waiting[i].span > left || waiting[i].min > leftMin) {
         i++;
         continue;
       }
       const [x] = waiting.splice(i, 1);
       row.push(x);
       left -= x.span;
+      leftMin -= x.min;
     }
     const widest = Math.max(...row.map((x) => x.span));
     const top = row.filter((x) => x.span === widest);
@@ -84,7 +108,15 @@ export function packRows<T extends { w: number }>(items: T[], cols: number): { i
     const each = Math.floor(left / share.length);
     for (const x of share) x.span += each;
     share[0].span += left - each * share.length;
-    out.push(...row);
+    // The row is full and its minimums fit, so while one is too narrow another has columns to spare.
+    for (const x of row) {
+      while (x.span < x.min) {
+        const from = row.filter((y) => y.span > y.min).reduce((a, y) => (y.span > a.span ? y : a));
+        from.span--;
+        x.span++;
+      }
+    }
+    out.push(...row.map(({ item, span }) => ({ item, span })));
   }
   return out;
 }
@@ -122,6 +154,13 @@ export function limits(type: string) {
     minH: s?.minH ?? 2,
     maxH: Math.min(s?.maxH ?? MAX_H, MAX_H),
   };
+}
+
+/** Pixels a widget's content needs with its current options (WidgetDef.minWidth), 0 for no minimum. */
+export function minWidth(item: Pick<LayoutItem, "type" | "opts">) {
+  const d = widgetDefs[item.type];
+  const m = d?.minWidth;
+  return (typeof m === "function" ? m({ ...d.defaults, ...item.opts }) : m) ?? 0;
 }
 
 /** Grid widgets: one of the three widths, one row tall. Bottom widgets: full width, their own height. */

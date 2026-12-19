@@ -67,7 +67,7 @@
   .st-roomy { display: none; }
 }
 @container st-tile (max-width: 200px) { .st-pace { gap: 7px; } .st-ring { max-height: 54px; } }
-/* Small widget: at most four tiles, two by two, that share the height; nothing scrolls. */
+/* Narrow widget (up to four tiles picked, or a board too narrow for its minWidth): at most four tiles, two by two, that share the height; nothing scrolls. */
 @container (max-width: 780px) {
   .st { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); overflow: hidden; }
   .st-more { display: none; }

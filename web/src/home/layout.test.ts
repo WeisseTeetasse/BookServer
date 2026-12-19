@@ -1,6 +1,6 @@
 // Home layout model: three widths (S/M/L = 4/8/12 of 12 columns), one row tall, cleanup of stored layouts (docs/widgets.md).
 import { describe, expect, it } from "vitest";
-import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW, packRows } from "./layout";
+import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW, packRows, colsFor, minWidth } from "./layout";
 import { widgetDefs, widgetList } from "../widgets/registry";
 
 const gridTypes = widgetList.filter((d) => d.place !== "bottom").map((d) => d.type);
@@ -201,6 +201,65 @@ describe("packRows", () => {
     expect(pack("S S M L S", 6)).toBe("S1:3 S2:3 M3:6 L4:6 S5:6");
     expect(pack("S M S", 6)).toBe("S1:3 S3:3 M2:6");
     expect(pack("S M L", 2)).toBe("S1:2 M2:2 L3:2");
+  });
+
+  describe("with a minimum width", () => {
+    const GAP = 18;
+    /** Like pack, with "S*" a widget that needs `px` pixels, on a board `board` px wide. */
+    const packPx = (widths: string, board: number, px = 880, cols = 12) => {
+      const colW = (board - GAP * (cols - 1)) / cols;
+      const items = widths.split(" ").map((k, i) => ({ id: `${k}${i + 1}`, w: W[k[0] as keyof typeof W], px: k.endsWith("*") ? px : 0 }));
+      const tiles = packRows(items, cols, (x) => colsFor(x.px, cols, colW, GAP));
+      for (const t of tiles.filter((x) => x.item.px && x.span < cols)) {
+        expect(t.span * colW + (t.span - 1) * GAP, `${t.item.id} at ${board}`).toBeGreaterThanOrEqual(px);
+      }
+      return tiles.map((x) => `${x.item.id}:${x.span}`).join(" ");
+    };
+
+    it("counts the columns that are wide enough, gaps included, up to the whole board", () => {
+      expect(colsFor(318, 12, 150, 18)).toBe(2); // exactly 150 + 18 + 150
+      expect(colsFor(319, 12, 150, 18)).toBe(3);
+      expect(colsFor(5000, 12, 150, 18)).toBe(12);
+      expect(colsFor(0, 12, 150, 18)).toBe(0);
+      expect(colsFor(880, 12, 0, 0)).toBe(0); // not measured yet
+    });
+
+    it.each([
+      [2220, "M1:7 S*2:5"],
+      [1850, "M1:6 S*2:6"],
+      [1390, "M1:4 S*2:8"],
+      [1050, "M1:12 S*2:12"], // 10 columns and a third do not fit in one row
+    ])("gives a small widget the columns it needs next to a medium one at %i px", (board, want) =>
+      expect(packPx("M S*", board)).toBe(want),
+    );
+
+    it("takes from the widest neighbour first and never below a third", () => {
+      expect(packPx("S* S", 1390)).toBe("S*1:8 S2:4");
+      expect(packPx("S* M", 1390)).toBe("S*1:8 M2:4");
+      expect(packPx("M* M", 1390)).toBe("M*1:8 M2:4");
+    });
+
+    it("leaves a neighbour that does not fit any more to the next row, and lets a later one in", () => {
+      expect(packPx("S* S S", 1850)).toBe("S*1:6 S2:6 S3:12");
+      expect(packPx("S* L S", 1390)).toBe("S*1:8 S3:4 L2:12");
+    });
+
+    it("changes nothing where the widget has enough space already", () => {
+      expect(packPx("M S*", 1850, 400)).toBe("M1:8 S*2:4");
+      expect(packPx("S* S", 1850)).toBe("S*1:6 S2:6");
+    });
+
+    it("gives it the whole row on a 6 column board and no more than there is", () => {
+      expect(packPx("S* S", 800, 880, 6)).toBe("S*1:6 S2:6");
+      expect(packPx("S* S", 400, 880, 2)).toBe("S*1:2 S2:2");
+    });
+  });
+
+  it("asks for a minimum only for Stats with more than four figures", () => {
+    expect(minWidth({ type: "stats", opts: {} })).toBe(880);
+    expect(minWidth({ type: "stats", opts: { author: false } })).toBe(880);
+    expect(minWidth({ type: "stats", opts: { author: false, finish: false } })).toBe(0);
+    expect(gridTypes.filter((type) => minWidth({ type }))).toEqual(["stats"]);
   });
 
   it("gives an empty board no rows and does not change the items", () => {

@@ -21,6 +21,17 @@ over goes to the row's widest widget, so S+M is a third and two thirds; with
 no single widest it is shared evenly, so S+S is two halves. A widget alone in
 its row fills it.
 
+A widget whose content needs more than that sets `minWidth` in its
+definition: pixels for the whole tile, or a function of its options. Stats
+needs 880 px when more than four figures are picked. Where the rules above
+give it less, its neighbours give up columns, the widest first, down to a
+third of the row (large never shrinks): small Stats next to a medium widget
+is 5+7 columns on a 2200 px board, 6+6 on 1850 px and 8+4 on 1390 px. If
+that is not enough, they don't share a row. The board works this out again
+on every resize. On tablets and phones the board itself can be narrower than
+`minWidth`, so the widget still needs a layout for less (Stats shows its
+first four figures there).
+
 On a 6-column
 board (tablets) small is half a row and medium or large a whole row; on
 phones every widget is a whole row. Every widget must look right in every
@@ -233,6 +244,7 @@ handlers in `internal/api/home.go`.
      icon: "list",              // a name from components/Icon.tsx (add one there if needed)
      size: { w: 4, h: 4 },      // w: 4, 8 or 12 (small, medium, large); h is always 4
      max: {},                   // optional: a "Max books" setting (opts.max)
+     minWidth: 600,             // optional: px the tile needs, see Widths
      multi: true,               // optional: several on one board
      defaults: { listId: 0 },
      Settings: Pick,            // optional; or `choices` for simple selects

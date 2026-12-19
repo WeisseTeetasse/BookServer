@@ -10,7 +10,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../components/Icon";
 import { widgetDefs, widgetList } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
-import { baseSpan, fitSize, makeItem, packRows, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
+import { baseSpan, colsFor, fitSize, makeItem, minWidth, packRows, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
 import { SettingsPopover } from "./SettingsPopover";
 import { TileTools, WidgetBody, tileStyle } from "./WidgetFrame";
 
@@ -31,21 +31,24 @@ type Drag = {
   landing: boolean;
 };
 
+/** The board's columns, and their width in px, which widgets with a minWidth need to know. Follows every resize. */
 function useColumns(ref: React.RefObject<HTMLElement | null>) {
-  const [cols, setCols] = useState(12);
+  const [grid, setGrid] = useState({ cols: 12, colW: 0, gap: 0 });
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measure = () => {
       const w = el.clientWidth;
-      setCols(w < 540 ? 2 : w < 860 ? 6 : 12);
+      const cols = w < 540 ? 2 : w < 860 ? 6 : 12;
+      const { colW, gap } = gridMetrics(el, cols);
+      setGrid((g) => (g.cols === cols && g.colW === colW && g.gap === gap ? g : { cols, colW, gap }));
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, [ref]);
-  return cols;
+  return grid;
 }
 
 /** Animates tiles from where they were to where they are after a render (not when the column count changes). */
@@ -104,7 +107,7 @@ export function Board({
   const boardRef = useRef<HTMLDivElement>(null);
   const trayRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
-  const cols = useColumns(boardRef);
+  const { cols, colW, gap } = useColumns(boardRef);
 
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -398,7 +401,11 @@ export function Board({
     return () => document.body.classList.remove("home-arranging");
   }, [arranging]);
 
-  const tiles = packRows(items.filter((x) => !atBottom(x)), cols);
+  const tiles = packRows(
+    items.filter((x) => !atBottom(x)),
+    cols,
+    (x) => colsFor(minWidth(x), cols, colW, gap),
+  );
   const bottomItems = items.filter(atBottom);
   const dragTile = dragId ? tiles.find((x) => x.item.id === dragId) : undefined;
   const popItem = popover ? items.find((x) => x.id === popover.id) : undefined;

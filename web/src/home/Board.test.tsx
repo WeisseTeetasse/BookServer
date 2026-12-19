@@ -1,6 +1,6 @@
 // Arranging the board (docs/widgets.md): S / M / L widths, arrow keys move a tile, Shift + left/right change its width, remove, Esc leaves, the tray adds widgets.
 import { useState } from "react";
-import { screen, within } from "@testing-library/react";
+import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Board } from "./Board";
@@ -169,5 +169,51 @@ describe("rows on the board", () => {
     ]);
     expect(t.order()).toEqual(["a", "b", "c"]);
     expect(t.saves).not.toHaveBeenCalled();
+  });
+
+  it("gives small Stats the space its figures need, and follows the window", () => {
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    try {
+      setup([
+        { id: "a", type: "hclist", w: 8, h: 4, opts: {} },
+        { id: "b", type: "stats", w: 4, h: 4, opts: {} },
+      ]);
+      // jsdom has no gaps: 880 px is 6 of the 150 px columns.
+      expect(tileSpans()).toEqual([
+        ["a", "6"],
+        ["b", "6"],
+      ]);
+      // Still 12 columns, but narrower ones (110 px).
+      vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1320);
+      act(() => resized.forEach((cb) => cb()));
+      expect(tileSpans()).toEqual([
+        ["a", "4"],
+        ["b", "8"],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("leaves small Stats at a third when only four figures are picked", () => {
+    setup([
+      { id: "a", type: "hclist", w: 8, h: 4, opts: {} },
+      { id: "b", type: "stats", w: 4, h: 4, opts: { finish: false, author: false } },
+    ]);
+    expect(tileSpans()).toEqual([
+      ["a", "8"],
+      ["b", "4"],
+    ]);
   });
 });

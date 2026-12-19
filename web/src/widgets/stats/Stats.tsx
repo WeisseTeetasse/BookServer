@@ -303,8 +303,11 @@ function rowsOf(shown: StatKey[]): StatKey[][] {
   return [shown.slice(0, cut), shown.slice(cut)];
 }
 
-/** A small widget shows this many tiles, two by two; the rest are hidden there (CSS, .st-more). */
+/** A widget under 780 px inside shows this many tiles, two by two; the rest are hidden there (CSS, .st-more). */
 const SMALL_MAX = 4;
+
+/** Width at which the two rows show six tiles with no text cut off (measured in WebKit: 860 still cuts some). */
+const FULL_WIDTH = 880;
 
 function Stats({ opts }: WidgetProps<Opts>) {
   const q = useReadingStats(30);
@@ -352,6 +355,8 @@ export default defineWidget<Opts>({
   desc: "Pages per day, books per month, pace against your goal, reading time, top author and more",
   icon: "chart",
   size: { w: 8, h: 4 },
+  // Up to four tiles are all shown in the small layout; more need the two rows.
+  minWidth: (o) => (ORDER.filter((k) => o[k]).length > SMALL_MAX ? FULL_WIDTH : 0),
   multi: true,
   defaults: { ppd: true, bpm: true, pace: true, time: true, finish: true, author: true, year: false, rating: false },
   Settings: Pick,
