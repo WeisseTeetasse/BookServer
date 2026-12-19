@@ -113,6 +113,15 @@ A plain `go test ./...` never talks to a real service.
   (`Release`); `MaxRunning` shows runs that overlapped. Inside `jobs`, the
   `afterClaim` hook holds a worker between claiming a job and starting it.
   Run such tests with two workers, as the server does.
+- Hardcover's timing: every `syncFixture` in `internal/hardcover` talks to
+  the fake shelf through `f.gate` (`hcgate_test.go`). `Hold` keeps an
+  answer (worked out at once) until the test releases it, so a slow
+  refresh can land after a push; `LoseAnswer` applies a change but sends
+  the server an error, as when the answer is lost; `Rewrite` and `Replace`
+  change a request or its answer. `f.shelf.stale = n` makes the next n
+  fetches of an entry after an update show it as it was (Hardcover does
+  that for a few seconds). The fake gives reviews back as plain text, as
+  Hardcover does, so Markdown in a review is tested by default.
 - Tests that run on optional real files (`BOOKSERVER_SAMPLE_EPUBS`) skip
   when the variable is unset, and fail when it names a folder with no books
   (a test that checks nothing must not pass).
@@ -174,7 +183,7 @@ The rule each test checks is in a one-line comment above it. In short:
 | `kobo` | sync tokens, entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |
 | `kobosim` | screen and command helpers |
 | `offline` | the guard itself: local only, redirects, the run fails on a refused request |
-| `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books |
+| `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books, own reviews (sent only once Hardcover shows them, old and lost answers, plain-text copies) |
 | `home`, `highlights` | widgets' maths in Europe/Vienna (DST, midnight, year end, Feb 29), streaks, goals; highlights upsert, 30-day trash, quotes off by default |
 
 ## End-to-end tests (WebKit)

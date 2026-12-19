@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -52,6 +54,50 @@ type OwnReview struct {
 // cleanReview makes texts comparable: Hardcover trims and may change line ends.
 func cleanReview(s string) string {
 	return strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+}
+
+// Hardcover reads a review as Markdown and gives it back as plain text
+// (review_raw, checked live 2026-12-19): "I *loved* it." comes back as
+// "I loved it.".
+var (
+	mdLink  = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
+	mdRule  = regexp.MustCompile(`(?m)^[ \t]*([-*_])(?:[ \t]*[-*_]){2,}[ \t]*$`)
+	mdLine  = regexp.MustCompile(`(?m)^[ \t]*(?:(?:#{1,6}|>|[-*+]|\d{1,9}[.)])[ \t]+|>)+`)
+	mdMarks = strings.NewReplacer("*", "", "_", "", "~", "", "`", "", "\\", "")
+	mdSpace = regexp.MustCompile(`\s+`)
+)
+
+// plainReview is a review without its Markdown marks and with its spaces
+// and line breaks evened out: what is left of it in Hardcover's copy.
+func plainReview(s string) string {
+	s = mdLink.ReplaceAllString(s, "$1")
+	s = mdRule.ReplaceAllString(s, "")
+	s = mdLine.ReplaceAllString(s, "")
+	s = mdMarks.Replace(s)
+	return strings.TrimSpace(mdSpace.ReplaceAllString(s, " "))
+}
+
+// sameReview tells whether two texts are the same review, one of them
+// perhaps as Hardcover gives it back. Only for recognising a review: whether
+// one needs sending is decided on the exact text, so a change of formatting
+// alone still goes out.
+func sameReview(a, b string) bool {
+	return plainReview(a) == plainReview(b)
+}
+
+// sameWords is looser: the same letters and digits in the same order.
+// Hardcover's plain copy of some Markdown cannot be foreseen, but it keeps
+// the words.
+func sameWords(a, b string) bool {
+	words := func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return r
+			}
+			return -1
+		}, plainReview(s))
+	}
+	return words(a) == words(b)
 }
 
 // OwnReview returns the owner's rating and review of a book: the one waiting
@@ -213,7 +259,9 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	}
 	there := cleanReview(ub.Review)
 	same := there == text && (text == "" || ub.ReviewSpoiler == spoilers)
-	if there != seen && there != text {
+	// Ours may be there already, in Hardcover's plain copy (a retry after
+	// a lost or unconfirmed answer): that is no change made on Hardcover.
+	if !sameReview(there, seen) && !sameWords(there, text) {
 		return false, s.reviewConflict(ctx, bookID, hcBook, title, written, ub)
 	}
 	change := SyncChange{BookID: bookID, HCBookID: hcBook, Title: title, Field: "review", Direction: DirTo,
@@ -231,11 +279,21 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 		err := s.Client.UpdateUserBook(ctx, ubID, obj)
 		if err == nil {
 			ub, found, err = s.settledUserBook(ctx, ubID, func(ub UserBook) bool {
-				got := cleanReview(ub.Review)
-				return got == text || got != there && (got == "") == (text == "")
+				return reviewAnswer(ub, there, text, spoilers) != answerOld
 			})
-			if err == nil && (!found || (ub.Review == "") != (text == "")) {
-				err = errors.New("hardcover: did not take the review")
+			switch {
+			case err != nil:
+			case !found:
+				err = errors.New("hardcover: the entry is gone; the review waits")
+			case reviewAnswer(ub, there, text, spoilers) == answerOther:
+				// Changed on Hardcover right as ours went out: ask, as
+				// when it changed before.
+				return false, s.reviewConflict(ctx, bookID, hcBook, title, written, ub)
+			case reviewAnswer(ub, there, text, spoilers) == answerOld:
+				// Hardcover may still be answering with the entry as it
+				// was. Not sent until it shows ours: the review waits and
+				// is checked again with the usual backoff.
+				err = errors.New("hardcover: does not show the new review yet; it is checked again later")
 			}
 		}
 		if err != nil {
@@ -256,6 +314,30 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	s.publish(Event{What: "sync", BookIDs: []int64{bookID}})
 	s.publishLibrary([]int64{bookID})
 	return false, nil
+}
+
+// What an entry fetched after sending a review shows.
+const (
+	answerOld   = iota // the review as it was (maybe an old answer), or not yet our spoiler mark
+	answerOurs         // ours, perhaps as Hardcover's plain copy, with our spoiler mark
+	answerOther        // another review: changed on Hardcover meanwhile
+)
+
+// reviewAnswer sorts an entry fetched after sending text (with spoilers)
+// over there, the review Hardcover had. Hardcover may answer with the entry
+// as it was for a while (seen live 2026-12-19), so the old review never
+// confirms a new one.
+func reviewAnswer(ub UserBook, there, text string, spoilers bool) int {
+	got := cleanReview(ub.Review)
+	ours := got == text ||
+		text != "" && got != "" && (sameReview(got, text) || !sameReview(got, there) && sameWords(got, text))
+	switch {
+	case ours && (text == "" || ub.ReviewSpoiler == spoilers):
+		return answerOurs
+	case ours, got == "", sameReview(got, there):
+		return answerOld
+	}
+	return answerOther
 }
 
 // saveRemoteReview caches only the review of an entry; its other fields

@@ -1,7 +1,9 @@
 // A book finished on the Kobo, in the review queue: stars (half steps) and,
 // if you like, a review. OK sends both to Hardcover; Later leaves the book
 // waiting; Skip drops the question. What was typed is kept in this browser
-// until it is saved, so leaving the page loses nothing.
+// until it is saved, so leaving the page loses nothing. A kept draft
+// remembers the Hardcover review it was written against: if that changed
+// meanwhile, the form shows the one there now before yours replaces it.
 import { useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useOwnReview, useSaveOwnReview, type OwnReview, type ReviewItem } from "../api/review";
@@ -12,14 +14,25 @@ import { Icon } from "../library/icons";
 import { Cover, Empty, authorsText, fmtIndex } from "../library/parts";
 import { Choice } from "./ReviewPage";
 
-type Draft = { rating: number; text: string; spoilers: boolean };
+type Form = { rating: number; text: string; spoilers: boolean };
+/** What was typed, and the Hardcover review the form showed when it was typed. */
+type Draft = Form & { hardcoverText: string; hardcoverSpoilers: boolean };
 
 const draftKey = (bookId: number) => `bookserver.review-draft.${bookId}`;
 
 function readDraft(bookId: number): Draft | undefined {
   try {
     const d = JSON.parse(localStorage.getItem(draftKey(bookId)) ?? "null");
-    if (d && typeof d.rating === "number" && typeof d.text === "string") return { rating: d.rating, text: d.text, spoilers: !!d.spoilers };
+    if (d && typeof d.rating === "number" && typeof d.text === "string")
+      return {
+        rating: d.rating,
+        text: d.text,
+        spoilers: !!d.spoilers,
+        // Drafts kept before this was stored: as if written against no review,
+        // so any review on Hardcover now is shown.
+        hardcoverText: typeof d.hardcoverText === "string" ? d.hardcoverText : "",
+        hardcoverSpoilers: !!d.hardcoverSpoilers,
+      };
   } catch {
     // unreadable or storage is off: start from the server's values
   }
@@ -56,8 +69,9 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   // What the form was opened with; later refetches do not change it under
   // the person's hands. The server compares hardcoverText when saving.
   const [start] = useState(latest);
+  const current = { hardcoverText: start.hardcoverText, hardcoverSpoilers: start.hardcoverSpoilers };
   const [form, setForm] = useState<Draft>(
-    () => readDraft(b.id) ?? { rating: start.rating ?? 0, text: start.text, spoilers: start.spoilers },
+    () => readDraft(b.id) ?? { rating: start.rating ?? 0, text: start.text, spoilers: start.spoilers, ...current },
   );
   const change = (p: Partial<Draft>) => {
     const next = { ...form, ...p };
@@ -65,7 +79,13 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
     writeDraft(b.id, next);
   };
   const changed = item.reason === "hardcoverChanged" && start.state === "conflict";
+  // The review on Hardcover is no longer the one the draft was written against.
+  const moved = !changed && (form.hardcoverText !== current.hardcoverText || form.hardcoverSpoilers !== current.hardcoverSpoilers);
+  const showTheirs = changed || moved;
 
+  // hardcoverText is the review the form shows: the one there now, shown
+  // beside the draft when it changed since (the server refuses to replace
+  // any other).
   const ok = () =>
     save.mutate(
       { rating: form.rating, text: form.text, spoilers: form.spoilers, hardcoverText: start.hardcoverText },
@@ -80,6 +100,10 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
           {changed ? (
             <>
               <b>Which review should stay?</b> Yours was not sent: the one on Hardcover changed in the meantime.
+            </>
+          ) : moved ? (
+            <>
+              <b>Hardcover's review changed</b> since you started writing yours. Both are shown below.
             </>
           ) : (
             <>
@@ -123,10 +147,20 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
             <input type="checkbox" checked={form.spoilers} onChange={(e) => change({ spoilers: e.target.checked })} />
             Contains spoilers
           </label>
-          {changed && (
+          {showTheirs && (
             <div className="rv-theirs">
               <span className="kick">On Hardcover now</span>
               <blockquote>{start.hardcoverText || "No review."}</blockquote>
+              {start.hardcoverText && start.hardcoverSpoilers && <p className="rv-none">Marked as containing spoilers.</p>}
+              {moved && (
+                <button
+                  type="button"
+                  className="rv-skip"
+                  onClick={() => change({ text: start.hardcoverText, spoilers: start.hardcoverSpoilers, ...current })}
+                >
+                  Use this one
+                </button>
+              )}
             </div>
           )}
           {!start.linked && <p className="rv-none">This book has no match on Hardcover yet. Your review is kept here and sent once it has one.</p>}
@@ -136,7 +170,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
         <Choice icon="check" title={save.isPending ? "Saving…" : "OK"} primary onClick={ok} disabled={form.rating <= 0 || save.isPending}>
           {form.rating <= 0
             ? "Pick your stars first."
-            : changed
+            : showTheirs
               ? "Yours replaces the one on Hardcover."
               : form.text.trim()
                 ? "Stars and review go to Hardcover."

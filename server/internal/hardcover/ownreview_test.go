@@ -364,3 +364,242 @@ func TestOldAnswerDoesNotUndoLibrary(t *testing.T) {
 		t.Fatalf("Hardcover after old answers: %+v", ub)
 	}
 }
+
+// quickSettle makes the looks after a change instant for one test.
+func quickSettle(t *testing.T) {
+	old := settleWaits
+	settleWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { settleWaits = old })
+}
+
+// freshAnswers ends the old answers: Hardcover shows its entries as they are.
+func (f *syncFixture) freshAnswers() {
+	f.shelf.mu.Lock()
+	f.shelf.stale, f.shelf.behind = 0, nil
+	f.shelf.mu.Unlock()
+}
+
+// retry runs the book's next try, as the queue does once its backoff is over.
+func (f *syncFixture) retry(t *testing.T, id int64) {
+	t.Helper()
+	if err := f.svc.queueBooks(context.Background(), []int64{id}); err != nil {
+		t.Fatal(err)
+	}
+	f.drain(t)
+}
+
+func (f *syncFixture) queued(t *testing.T, id int64) (attempts int, lastErr string, ok bool) {
+	t.Helper()
+	err := f.st.R.QueryRow(`SELECT attempts, COALESCE(last_error, '') FROM hc_sync_queue WHERE book_id = ?`, id).Scan(&attempts, &lastErr)
+	return attempts, lastErr, err == nil
+}
+
+func (f *syncFixture) reviewWrites() int {
+	f.shelf.mu.Lock()
+	defer f.shelf.mu.Unlock()
+	return f.shelf.calls["BookServerUpdateUserBook"]
+}
+
+// sentReview is a read book whose review is on Hardcover, as sent from here.
+func (f *syncFixture) sentReview(t *testing.T, id, hcID int64, text string, spoilers bool) {
+	t.Helper()
+	f.finished(t, id, hcID)
+	f.save(t, id, ReviewInput{Rating: 4, Text: text, Spoilers: spoilers})
+	f.drain(t)
+	if o := f.own(t, id); o.State != ReviewSent || o.HardcoverText != text || o.HardcoverSpoilers != spoilers {
+		t.Fatalf("setup: %+v", o)
+	}
+}
+
+// BS-03: Hardcover answers with the old review through all the looks after
+// a write. The new review is not taken as sent: it stays visible and
+// waiting, and the next try confirms it once Hardcover shows it, without
+// sending it again.
+func TestReviewWaitsWhileHardcoverShowsTheOldOne(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.sentReview(t, 1, 100, "Review A.", false)
+
+	f.shelf.mu.Lock()
+	f.shelf.stale = 10 // longer than all the looks
+	f.shelf.mu.Unlock()
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Review B.", HardcoverText: ptr("Review A.")})
+	f.drain(t)
+	if got := f.remote(100).Review; got != "Review B." {
+		t.Fatalf("setup: Hardcover has %q, want the write applied", got)
+	}
+	// What the review page gets when it is opened again.
+	if o := f.own(t, 1); o.State != ReviewPending || o.Text != "Review B." || o.HardcoverText != "Review A." {
+		t.Fatalf("after old answers only: %+v, want review B waiting", o)
+	}
+	if n, msg, ok := f.queued(t, 1); !ok || n != 1 || !strings.Contains(msg, "does not show the new review") {
+		t.Fatalf("queue: attempts %d, %q, queued %v; want one failed try, kept", n, msg, ok)
+	}
+
+	f.freshAnswers()
+	writes := f.reviewWrites()
+	f.retry(t, 1)
+	if o := f.own(t, 1); o.State != ReviewSent || o.Text != "Review B." || o.HardcoverText != "Review B." {
+		t.Fatalf("after the next try: %+v, want review B sent", o)
+	}
+	if got := f.reviewWrites(); got != writes {
+		t.Fatalf("the next try wrote %d more time(s); Hardcover already had it", got-writes)
+	}
+	if _, _, ok := f.queued(t, 1); ok {
+		t.Fatal("still queued after the review was confirmed")
+	}
+	if _, _, ok := f.prompt(t, 1); ok {
+		t.Fatal("a prompt opened for the owner's own review")
+	}
+}
+
+// BS-03: Hardcover shows the new review after a few old answers, within
+// the looks: it is sent at once, with no failure in the history.
+func TestReviewConfirmedWhenHardcoverCatchesUp(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.sentReview(t, 1, 100, "Review A.", false)
+	f.shelf.mu.Lock()
+	f.shelf.stale = 2
+	f.shelf.mu.Unlock()
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Review B.", HardcoverText: ptr("Review A.")})
+	f.drain(t)
+	if o := f.own(t, 1); o.State != ReviewSent || o.Text != "Review B." || o.HardcoverText != "Review B." {
+		t.Fatalf("after catching up: %+v", o)
+	}
+	var failed int
+	_ = f.st.R.QueryRow(`SELECT count(*) FROM hc_sync_log WHERE outcome = 'failed'`).Scan(&failed)
+	if failed != 0 {
+		t.Fatalf("%d failures in the history", failed)
+	}
+}
+
+// BS-03: right after ours went out, Hardcover shows a third review (changed
+// there meanwhile). Ours is not taken as sent; the owner is asked which
+// one stays, with both shown.
+func TestReviewChangedOnHardcoverRightAfterSending(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.sentReview(t, 1, 100, "Review A.", false)
+	f.gate.Rewrite(func(op string, vars map[string]any) {
+		if obj, _ := vars["object"].(map[string]any); op == "BookServerUpdateUserBook" && obj["review_markdown"] != nil {
+			obj["review_markdown"] = "Review C, written on the website."
+		}
+	})
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Review B.", HardcoverText: ptr("Review A.")})
+	f.drain(t)
+	f.gate.Rewrite(nil)
+	o := f.own(t, 1)
+	if o.State != ReviewConflict || o.Text != "Review B." || o.HardcoverText != "Review C, written on the website." {
+		t.Fatalf("after a third review showed: %+v, want a conflict showing both", o)
+	}
+	if reason, _, ok := f.prompt(t, 1); !ok || reason != review.ReasonHardcoverChanged {
+		t.Fatalf("prompt: %q %v, want hardcoverChanged", reason, ok)
+	}
+}
+
+// BS-03: only the spoiler mark changes. Old answers still show the old mark
+// with the same words: that is no confirmation either.
+func TestReviewSpoilerMarkMustBeConfirmed(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.sentReview(t, 1, 100, "Same words.", false)
+	f.shelf.mu.Lock()
+	f.shelf.stale = 10
+	f.shelf.mu.Unlock()
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Same words.", Spoilers: true, HardcoverText: ptr("Same words.")})
+	f.drain(t)
+	if ub := f.remote(100); !ub.Spoilers {
+		t.Fatalf("setup: the mark was not written: %+v", ub)
+	}
+	if o := f.own(t, 1); o.State != ReviewPending || !o.Spoilers || o.HardcoverSpoilers {
+		t.Fatalf("after old answers only: %+v, want the marked review waiting", o)
+	}
+	f.freshAnswers()
+	writes := f.reviewWrites()
+	f.retry(t, 1)
+	if o := f.own(t, 1); o.State != ReviewSent || !o.Spoilers || !o.HardcoverSpoilers {
+		t.Fatalf("after the next try: %+v", o)
+	}
+	if got := f.reviewWrites(); got != writes {
+		t.Fatalf("the next try wrote %d more time(s)", got-writes)
+	}
+}
+
+// EX-1: Hardcover gives a review back as plain text. A formatted review
+// whose answer was lost is found there on the next try as Hardcover's plain
+// copy: that is ours, not a review changed on Hardcover.
+func TestFormattedReviewAfterALostAnswer(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.finished(t, 1, 100)
+	f.drain(t)
+	f.gate.LoseAnswer("BookServerUpdateUserBook", func(vars map[string]any) bool {
+		obj, _ := vars["object"].(map[string]any)
+		return obj["review_markdown"] != nil
+	})
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "I *loved* it.\n\n## Why\n\n- the [harbour](https://example.com) scenes"})
+	f.drain(t) // applied on Hardcover, answer lost
+	if got := f.remote(100).Review; strings.Contains(got, "*") || !strings.Contains(got, "loved") {
+		t.Fatalf("setup: Hardcover has %q, want its plain copy of ours", got)
+	}
+	if o := f.own(t, 1); o.State != ReviewPending {
+		t.Fatalf("after the lost answer: %+v", o)
+	}
+	f.retry(t, 1)
+	if reason, _, ok := f.prompt(t, 1); ok {
+		t.Fatalf("the owner's own review was taken for a change on Hardcover (prompt %q)", reason)
+	}
+	if o := f.own(t, 1); o.State != ReviewSent {
+		t.Fatalf("after the next try: %+v, want sent", o)
+	}
+}
+
+// EX-1 and BS-03 together: a formatted review that Hardcover shows only
+// after the looks are over is confirmed on the next try, not asked about.
+func TestFormattedReviewConfirmedLate(t *testing.T) {
+	quickSettle(t)
+	f := newSyncFixture(t)
+	f.sentReview(t, 1, 100, "Plain words.", false)
+	f.shelf.mu.Lock()
+	f.shelf.stale = 10
+	f.shelf.mu.Unlock()
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Some **bold** words.", HardcoverText: ptr("Plain words.")})
+	f.drain(t)
+	if o := f.own(t, 1); o.State != ReviewPending {
+		t.Fatalf("after old answers only: %+v", o)
+	}
+	f.freshAnswers()
+	f.retry(t, 1)
+	if _, _, ok := f.prompt(t, 1); ok {
+		t.Fatal("asked about the owner's own review")
+	}
+	if o := f.own(t, 1); o.State != ReviewSent || o.HardcoverText != "Some bold words." {
+		t.Fatalf("after the next try: %+v", o)
+	}
+}
+
+// What a review comes back as from Hardcover still counts as the same
+// review; another review never does.
+func TestSameReviewIgnoresMarkdownOnly(t *testing.T) {
+	for _, c := range []struct {
+		ours, back string
+		same       bool
+	}{
+		{"I *loved* it.", "I loved it.", true},
+		{"**Bold** and __strong__ and ~~gone~~ and `code`", "Bold and strong and gone and code", true},
+		{"# Title\n\n> quoted\n\n- one\n- two\n1. first", "Title\nquoted\none\ntwo\nfirst", true},
+		{"See [the site](https://example.com/x_y).", "See the site.", true},
+		{"Line one\n\nLine two", "Line one\nLine two", true},
+		{"Above\n\n---\n\nBelow", "Above\nBelow", true},
+		{"Its great.", "It's great.", false},
+		{"Review A.", "Review B.", false},
+	} {
+		if got := sameReview(c.ours, c.back); got != c.same {
+			t.Errorf("sameReview(%q, %q) = %v, want %v", c.ours, c.back, got, c.same)
+		}
+	}
+	if !sameWords("Tables | a | b |", "Tables a b") || sameWords("Review A.", "Review C.") {
+		t.Error("sameWords: words decide")
+	}
+}

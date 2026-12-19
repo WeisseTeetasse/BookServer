@@ -156,5 +156,6 @@
 .rv-spoil { display: inline-flex; align-items: center; gap: 9px; align-self: flex-start; margin: 14px 0 0; font-size: 14.5px; color: var(--l-ink2); cursor: pointer; }
 .rv-spoil input { width: 17px; height: 17px; margin: 0; accent-color: var(--l-acc); }
 .rv-theirs { margin-top: 24px; }
+.rv-theirs .rv-skip { padding: 8px 0; }
 .rv-theirs blockquote { margin: 0; padding: 14px 18px; border-radius: 14px; background: var(--l-soft); font: 400 16px/1.55 var(--serif); white-space: pre-wrap; overflow-wrap: anywhere; }
 .rv-err { align-self: center; margin: 0; color: var(--bad, #a33a2c); font-size: 14px; font-weight: 600; }

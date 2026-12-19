@@ -231,8 +231,21 @@ without a Hardcover record keeps its review until it is linked.
   the form showed. Right before sending, the entry is fetched; if its review
   is another one, nothing is sent (`state = conflict`) and the `reading.rate`
   item comes back with reason `hardcoverChanged`, showing both. Skipping it
-  keeps Hardcover's.
+  keeps Hardcover's. Hardcover's plain copy of our own review (a retry after
+  a lost answer) is recognised as ours, not as a change (`sameReview`
+  ignores Markdown marks, `sameWords` all but letters and digits).
+- **Sent only once Hardcover shows it.** After writing, the entry is fetched
+  again (see Late answers) until it shows our text, perhaps as plain text,
+  with our spoiler mark. While it still shows the old review, ours stays
+  `pending` and visible, and the next try (usual backoff) checks again
+  before sending anything. A third review showing up right after ours went
+  out is handled like a change before sending: conflict, and the owner is
+  asked.
 - After sending, Hardcover's version is the one shown.
+- **Drafts in the browser** keep the Hardcover review (and spoiler mark)
+  they were written against. If it changed by the time the draft is
+  reopened, the form shows the one there now beside the draft ("Use this
+  one" takes it over) and saving sends it as `hardcoverText`.
 - The sync history says how long a review was, not what it says.
 
 Checked live 2026-12-19 (`update_user_book`): `review_markdown` sets the
@@ -245,7 +258,8 @@ holding one empty paragraph. A later rating keeps the review.
 **Late answers.** For a moment after a change Hardcover can still answer with
 the old entry (seen live: a new review missing, and the read that status 3
 opens missing). `settledUserBook` looks again for up to 7 seconds, so a
-review is not taken for lost and no second read is added. The values just
+review is not taken for lost (nor an old one for ours) and no second read
+is added. The values just
 sent go into the cache whatever it answers (`keepPushed`): an old answer
 would look like a change made on Hardcover and undo the library's.
 

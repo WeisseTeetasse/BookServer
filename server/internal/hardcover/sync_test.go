@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +95,15 @@ type fakeShelf struct {
 	search []map[string]any
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
+}
+
+// hcPlainText is roughly what Hardcover keeps of a Markdown review in
+// review_raw: the words without emphasis, heading and list marks, and a
+// link's text without its address.
+func hcPlainText(md string) string {
+	md = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`).ReplaceAllString(md, "$1")
+	md = regexp.MustCompile(`(?m)^(#+|[-*]) `).ReplaceAllString(md, "")
+	return strings.NewReplacer("**", "", "*", "", "__", "", "_", "").Replace(md)
 }
 
 func orNull(s string) any {
@@ -227,9 +237,10 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Checked live 2026-12-19: an empty review_markdown is ignored, only
-		// a slate with an empty paragraph clears the review.
+		// a slate with an empty paragraph clears the review. The review is
+		// read as Markdown and given back as plain text.
 		if md, _ := obj["review_markdown"].(string); strings.TrimSpace(md) != "" {
-			ub.Review = md
+			ub.Review = hcPlainText(md)
 		}
 		if sl, _ := json.Marshal(obj["review_slate"]); strings.Contains(string(sl), `"text":""`) {
 			ub.Review = ""
@@ -321,6 +332,7 @@ type syncFixture struct {
 	svc   *Service
 	st    *store.Store
 	shelf *fakeShelf
+	gate  *hcGate // between the server and the shelf; see hcgate_test.go
 }
 
 func newSyncFixture(t *testing.T) *syncFixture {
@@ -332,7 +344,8 @@ func newSyncFixture(t *testing.T) *syncFixture {
 		t.Fatal(err)
 	}
 	shelf := &fakeShelf{ubs: map[int64]*fakeUB{}, nextID: 1000, calls: map[string]int{}, pages: 200}
-	srv := httptest.NewServer(shelf)
+	gate := newGate(shelf)
+	srv := httptest.NewServer(gate)
 	client := NewClient(srv.URL)
 	client.Limiter = NewLimiter(1000, time.Second, 100)
 	client.SetToken("good")
@@ -353,7 +366,7 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	if _, err := svc.SetSyncSettings(ctx, set); err != nil {
 		t.Fatal(err)
 	}
-	return &syncFixture{svc: svc, st: st, shelf: shelf}
+	return &syncFixture{svc: svc, st: st, shelf: shelf, gate: gate}
 }
 
 func (f *syncFixture) book(t *testing.T, id, hcID int64) {

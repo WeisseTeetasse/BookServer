@@ -156,3 +156,95 @@ describe("rating a finished book", () => {
     expect(saved()[0].body).toMatchObject({ text: "Written here.", hardcoverText: "Written on the website." });
   });
 });
+
+// BS-02: a draft kept in the browser remembers the Hardcover review it was
+// written against. If that review changed before the draft is saved, the
+// form shows the one there now: it is never replaced unseen.
+describe("a kept draft and a review changed on Hardcover", () => {
+  const item = rate(1, "Quiet Harbour");
+  let onHardcover: Partial<OwnReview>;
+
+  /** Opens the form; the server answers with whatever Hardcover has now. */
+  function visit() {
+    serve((r) => {
+      if (r.method === "GET" && r.path === "/api/review") return json({ items: [item], total: 1, byKind: { "reading.rate": 1 } });
+      if (r.path === "/api/books/10/review")
+        return r.method === "GET"
+          ? json(form({ rating: 4, state: "sent", text: "", ...onHardcover }))
+          : json(form({ state: "pending" }));
+      if (r.method === "GET" && r.path === "/api/books/10") return json(fullBook(item.book));
+      return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    });
+    return { ...renderAt(<ReviewPage />, { url: "/review", path: "/review" }), user: userEvent.setup() };
+  }
+
+  /** First visit: Hardcover has review A; a draft is typed, then Later. */
+  async function draftAgainstA(spoilers = false) {
+    onHardcover = { text: "Review A.", spoilers, hardcoverText: "Review A.", hardcoverSpoilers: spoilers };
+    const first = visit();
+    await waitFor(() => expect(text()).toHaveValue("Review A."));
+    await first.user.clear(text());
+    await first.user.type(text(), "Draft B.");
+    await first.user.click(screen.getByRole("button", { name: "Later" }));
+    first.unmount();
+  }
+
+  beforeEach(() => localStorage.clear());
+
+  it("shows the review there now beside the draft, and sends back the one it showed", async () => {
+    await draftAgainstA();
+    onHardcover = { text: "Review C.", hardcoverText: "Review C." }; // written on the website meanwhile
+    const { user } = visit();
+    await waitFor(() => expect(text()).toHaveValue("Draft B."));
+    expect(screen.getByText(/Hardcover's review changed/)).toBeInTheDocument();
+    expect(screen.getByText("On Hardcover now")).toBeInTheDocument();
+    expect(screen.getByText("Review C.")).toBeInTheDocument();
+    expect(screen.getByText("Yours replaces the one on Hardcover.")).toBeInTheDocument();
+    await user.click(ok());
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0].body).toEqual({ rating: 4, text: "Draft B.", spoilers: false, hardcoverText: "Review C." });
+  });
+
+  it("adds nothing when the review on Hardcover is still the one the draft was written against", async () => {
+    await draftAgainstA();
+    const { user } = visit();
+    await waitFor(() => expect(text()).toHaveValue("Draft B."));
+    expect(screen.queryByText("On Hardcover now")).toBeNull();
+    expect(screen.getByText("How was it?")).toBeInTheDocument();
+    await user.click(ok());
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0].body).toMatchObject({ text: "Draft B.", hardcoverText: "Review A." });
+  });
+
+  it("shows it too when only the spoiler mark changed there", async () => {
+    await draftAgainstA(false);
+    onHardcover = { text: "Review A.", spoilers: true, hardcoverText: "Review A.", hardcoverSpoilers: true };
+    visit();
+    await waitFor(() => expect(text()).toHaveValue("Draft B."));
+    expect(screen.getByText("On Hardcover now")).toBeInTheDocument();
+    expect(screen.getByText("Marked as containing spoilers.")).toBeInTheDocument();
+  });
+
+  it("Use this one takes Hardcover's review into the form instead of the draft", async () => {
+    await draftAgainstA();
+    onHardcover = { text: "Review C.", spoilers: true, hardcoverText: "Review C.", hardcoverSpoilers: true };
+    const { user } = visit();
+    await waitFor(() => expect(text()).toHaveValue("Draft B."));
+    await user.click(screen.getByRole("button", { name: "Use this one" }));
+    expect(text()).toHaveValue("Review C.");
+    expect(screen.getByRole("checkbox", { name: "Contains spoilers" })).toBeChecked();
+    expect(screen.queryByText("On Hardcover now")).toBeNull();
+    await user.click(ok());
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0].body).toEqual({ rating: 4, text: "Review C.", spoilers: true, hardcoverText: "Review C." });
+  });
+
+  it("a draft kept before drafts remembered Hardcover's review shows the review there", async () => {
+    localStorage.setItem("bookserver.review-draft.10", JSON.stringify({ rating: 3, text: "Old draft.", spoilers: false }));
+    onHardcover = { text: "Review C.", hardcoverText: "Review C." };
+    visit();
+    await waitFor(() => expect(text()).toHaveValue("Old draft."));
+    expect(screen.getByText("On Hardcover now")).toBeInTheDocument();
+    expect(screen.getByText("Review C.")).toBeInTheDocument();
+  });
+});
