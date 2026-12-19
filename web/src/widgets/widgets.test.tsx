@@ -139,6 +139,7 @@ describe("Reading goal", () => {
     archived: false,
     expected: 23,
     ahead: -3,
+    daysLeft: 14,
     ...p,
   });
 

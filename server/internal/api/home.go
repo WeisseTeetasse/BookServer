@@ -174,7 +174,7 @@ func hcGoal(g home.Goal, today time.Time) HardcoverGoal {
 		Id: g.ID, Metric: g.Metric, Goal: g.Goal, Progress: g.Progress,
 		StartDate: dayDate(g.StartDate), EndDate: dayDate(g.EndDate), Description: g.Description,
 		State: g.State, Archived: g.Archived, CompletedAt: g.CompletedAt,
-		Expected: p.Expected, Ahead: p.Ahead,
+		Expected: p.Expected, Ahead: p.Ahead, DaysLeft: p.DaysLeft,
 	}
 }
 
@@ -192,6 +192,25 @@ func (s *Server) GetReadingStats(ctx context.Context, req GetReadingStatsRequest
 		BooksPerMonth: make([]MonthCount, len(st.Months)), Year: st.Year, YearBooks: st.YearBooks,
 		YearPages: st.YearPages, YearMinutes: st.YearMinutes, RatingAverage: st.RatingAverage,
 		RatingCount: st.RatingCount, KoboMinutes: st.KoboMinutesAll,
+		MinutesPerDay:   math.Round(st.MinutesPerDay*10) / 10,
+		MinutesPerMonth: make([]MonthMinutes, len(st.MonthMinutes)),
+		FinishTime:      FinishTime{Books: st.FinishTime.Books, Buckets: make([]FinishTimeBucket, len(st.FinishTime.Buckets))},
+		TopAuthors:      make([]AuthorCount, len(st.TopAuthors)),
+	}
+	for i, m := range st.MonthMinutes {
+		out.MinutesPerMonth[i] = MonthMinutes{Month: m.Month, Minutes: m.Minutes}
+	}
+	if ft := st.FinishTime; ft.Books > 0 {
+		out.FinishTime.AverageDays, out.FinishTime.FastestDays = &ft.AverageDays, &ft.FastestDays
+	}
+	for i, b := range st.FinishTime.Buckets {
+		out.FinishTime.Buckets[i] = FinishTimeBucket{MinDays: b.MinDays, Books: b.Books}
+		if b.MaxDays > 0 {
+			out.FinishTime.Buckets[i].MaxDays = &b.MaxDays
+		}
+	}
+	for i, a := range st.TopAuthors {
+		out.TopAuthors[i] = AuthorCount{Name: a.Name, Books: a.Books, Pages: a.Pages}
 	}
 	for i, m := range st.Months {
 		out.BooksPerMonth[i] = MonthCount{Month: m.Month, Books: m.Books}

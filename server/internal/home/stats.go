@@ -1,11 +1,16 @@
 package home
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
+	"strings"
 	"time"
+	"unicode"
 )
 
 // ---- reading days ----
@@ -145,6 +150,12 @@ func midnight(t time.Time) time.Time {
 	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, t.Location())
 }
 
+// daysInclusive counts the days from one local midnight to another, both
+// included: a book started and finished on one day took 1 day.
+func daysInclusive(from, to time.Time) int {
+	return int(math.Round(to.Sub(from).Hours()/24)) + 1
+}
+
 // ---- streak ----
 
 type Streak struct {
@@ -192,6 +203,7 @@ type Pace struct {
 	Goal     Goal
 	Expected float64 // where the goal's progress should be today, at an even pace
 	Ahead    float64 // progress - expected (negative: behind)
+	DaysLeft int     // from today to the goal's end date, 0 once it is over
 }
 
 type Goal struct {
@@ -207,6 +219,32 @@ type Goal struct {
 	CompletedAt *time.Time
 }
 
+type MonthMinutes struct {
+	Month   string // YYYY-MM
+	Minutes int
+}
+
+// FinishTime is how long books took from start to finish, both days counted.
+type FinishTime struct {
+	Books       int // books with a start and a finish date
+	AverageDays float64
+	FastestDays int
+	Buckets     []FinishBucket
+}
+
+// FinishBucket counts the books that took MinDays to MaxDays (0: no upper end).
+type FinishBucket struct {
+	MinDays, MaxDays, Books int
+}
+
+type AuthorCount struct {
+	Name         string
+	Books, Pages int
+}
+
+// topAuthors is how many authors Stats lists.
+const topAuthors = 4
+
 type Stats struct {
 	Today          time.Time
 	Days           []Day   // the last `days` days, oldest first, every day present
@@ -216,7 +254,11 @@ type Stats struct {
 	YearBooks      int
 	YearPages      int
 	YearMinutes    int
-	RatingAverage  *float64 // books finished this year that have a rating
+	MinutesPerDay  float64        // this year, from the first day with logged minutes to today
+	MonthMinutes   []MonthMinutes // January to December of this year
+	FinishTime     FinishTime     // books finished this year
+	TopAuthors     []AuthorCount  // of the books finished this year
+	RatingAverage  *float64       // books finished this year that have a rating
 	RatingCount    int
 	Pace           *Pace
 	KoboMinutesAll int // all time spent reading on Kobos, as the devices report it
@@ -250,11 +292,7 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		total += day.Pages
 	}
 	st.PagesPerDay = float64(total) / float64(days)
-	for k, d := range m {
-		if k >= yearStart.Format(time.DateOnly) {
-			st.YearMinutes += d.Minutes
-		}
-	}
+	st.addMinutes(m, today)
 
 	// Books finished per month, by finish date, as Hardcover counts them
 	// (its reading goal counts the same way), plus the library's read books
@@ -263,14 +301,22 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	monthStart := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, loc)
 	counts := map[string]int{}
 	var ratingSum float64
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.finished_at, hu.rating,
+	var took []int
+	authors := authorTally{}
+	// Authors as the library names them, else as Hardcover does.
+	const libAuthors = `(SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba
+		JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = %s ORDER BY ba.position))`
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.started_at, hu.finished_at, hu.rating,
 			COALESCE(hu.edition_pages, (SELECT hb.pages FROM hc_books hb WHERE hb.id = hu.hc_book_id),
-				(SELECT b.page_count FROM books b WHERE b.hardcover_id = hu.hc_book_id), 0)
+				(SELECT b.page_count FROM books b WHERE b.hardcover_id = hu.hc_book_id), 0),
+			COALESCE(NULLIF(`+fmt.Sprintf(libAuthors, "(SELECT min(b.id) FROM books b WHERE b.hardcover_id = hu.hc_book_id)")+`, '[]'),
+				(SELECT hb.authors FROM hc_books hb WHERE hb.id = hu.hc_book_id), '[]')
 		FROM hc_user_books hu
 		WHERE hu.status = 'read' AND hu.finished_at IS NOT NULL
 		UNION ALL
-		SELECT rs.finished_at, rs.rating,
-			COALESCE(b.page_count, (SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0)
+		SELECT rs.started_at, rs.finished_at, rs.rating,
+			COALESCE(b.page_count, (SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0),
+			`+fmt.Sprintf(libAuthors, "b.id")+`
 		FROM reading_states rs JOIN books b ON b.id = rs.book_id
 		WHERE rs.status = 'read' AND rs.finished_at IS NOT NULL
 		  AND NOT EXISTS (SELECT 1 FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id)`)
@@ -278,10 +324,12 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		return st, err
 	}
 	for rows.Next() {
+		var started sql.NullTime
 		var at time.Time
 		var rating sql.NullFloat64
 		var pages int
-		if err := rows.Scan(&at, &rating, &pages); err != nil {
+		var names string
+		if err := rows.Scan(&started, &at, &rating, &pages, &names); err != nil {
 			rows.Close()
 			return st, err
 		}
@@ -292,6 +340,17 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		if at.Year() == st.Year {
 			st.YearBooks++
 			st.YearPages += pages
+			if started.Valid {
+				if d := daysInclusive(midnight(started.Time.In(loc)), midnight(at)); d > 0 {
+					took = append(took, d)
+				}
+			}
+			var list []string
+			if err := json.Unmarshal([]byte(names), &list); err != nil {
+				rows.Close()
+				return st, fmt.Errorf("authors of a finished book: %w", err)
+			}
+			authors.add(list, pages)
 			if rating.Valid && rating.Float64 > 0 {
 				ratingSum += rating.Float64
 				st.RatingCount++
@@ -302,6 +361,8 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	if err := rows.Err(); err != nil {
 		return st, err
 	}
+	st.FinishTime = finishTimeOf(took)
+	st.TopAuthors = authors.top(topAuthors)
 	for i := 0; i < 12; i++ {
 		mo := monthStart.AddDate(0, i, 0).Format("2006-01")
 		st.Months = append(st.Months, MonthCount{Month: mo, Books: counts[mo]})
@@ -324,6 +385,94 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		st.Pace = &p
 	}
 	return st, nil
+}
+
+// addMinutes fills in the year's reading time from the reading days. The daily
+// average starts at the first day with minutes, so a Kobo connected in
+// December is not averaged over the whole year.
+func (st *Stats) addMinutes(m map[string]*Day, today time.Time) {
+	year := today.Format("2006")
+	months := map[string]int{}
+	first := ""
+	for k, d := range m {
+		if d.Minutes == 0 || k[:4] != year {
+			continue
+		}
+		st.YearMinutes += d.Minutes
+		months[k[:7]] += d.Minutes
+		if first == "" || k < first {
+			first = k
+		}
+	}
+	for i := 1; i <= 12; i++ {
+		mo := fmt.Sprintf("%s-%02d", year, i)
+		st.MonthMinutes = append(st.MonthMinutes, MonthMinutes{Month: mo, Minutes: months[mo]})
+	}
+	if from, err := time.ParseInLocation(time.DateOnly, first, today.Location()); err == nil {
+		st.MinutesPerDay = float64(st.YearMinutes) / float64(max(daysInclusive(from, today), 1))
+	}
+}
+
+// finishTimeOf sums up how many days each book took.
+func finishTimeOf(took []int) FinishTime {
+	ft := FinishTime{Books: len(took), Buckets: []FinishBucket{
+		{MinDays: 1, MaxDays: 7}, {MinDays: 8, MaxDays: 14}, {MinDays: 15, MaxDays: 21},
+		{MinDays: 22, MaxDays: 28}, {MinDays: 29, MaxDays: 42}, {MinDays: 43},
+	}}
+	if len(took) == 0 {
+		return ft
+	}
+	sum := 0
+	for _, d := range took {
+		sum += d
+		for i := range ft.Buckets {
+			if b := &ft.Buckets[i]; b.MaxDays == 0 || d <= b.MaxDays {
+				b.Books++
+				break
+			}
+		}
+	}
+	ft.AverageDays = math.Round(float64(sum)/float64(len(took))*10) / 10
+	ft.FastestDays = slices.Min(took)
+	return ft
+}
+
+// authorTally counts books and pages per author. The library and Hardcover
+// write some names differently ("J. R. R. Tolkien", "J.R.R. Tolkien"), so only
+// letters and digits tell authors apart.
+type authorTally map[string]*AuthorCount
+
+func (t authorTally) add(names []string, pages int) {
+	seen := map[string]bool{}
+	for _, name := range names {
+		key := strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) {
+				return unicode.ToLower(r)
+			}
+			return -1
+		}, name)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if t[key] == nil {
+			t[key] = &AuthorCount{Name: name}
+		}
+		t[key].Books++
+		t[key].Pages += pages
+	}
+}
+
+// top lists the n authors with the most books, then the most pages, then by name.
+func (t authorTally) top(n int) []AuthorCount {
+	out := make([]AuthorCount, 0, len(t))
+	for _, a := range t {
+		out = append(out, *a)
+	}
+	slices.SortFunc(out, func(a, b AuthorCount) int {
+		return cmp.Or(cmp.Compare(b.Books, a.Books), cmp.Compare(b.Pages, a.Pages), cmp.Compare(a.Name, b.Name))
+	})
+	return out[:min(n, len(out))]
 }
 
 // ---- goals ----
@@ -375,6 +524,9 @@ func PaceOf(g Goal, today time.Time) Pace {
 	start, err1 := time.ParseInLocation(time.DateOnly, g.StartDate, loc)
 	end, err2 := time.ParseInLocation(time.DateOnly, g.EndDate, loc)
 	p := Pace{Goal: g}
+	if err2 == nil {
+		p.DaysLeft = max(daysInclusive(today, end)-1, 0)
+	}
 	if err1 != nil || err2 != nil || !end.After(start) {
 		return p
 	}

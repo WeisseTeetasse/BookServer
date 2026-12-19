@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from "react";
-import { useReadingStats, type ReadingStats } from "../../api/home";
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useReadingStats, type HardcoverGoal, type ReadingStats } from "../../api/home";
 import { defineWidget, type WidgetProps } from "../types";
 import { WidgetEmpty, WidgetHeader, WidgetLoading, WidgetError } from "../shared";
 import { duration, shortDay } from "../shared-time";
@@ -7,141 +7,297 @@ import "./stats.css";
 
 // Reading figures, each a tile; the person picks which ones a Stats widget
 // shows. All numbers come from GET /home/stats (pages from the reading
-// history: Kobo/web progress and the Hardcover journal).
+// history: Kobo progress and the Hardcover journal).
+//
+// Every tile has one skeleton, so charts line up across the widget: a label
+// row, a figure row, then the visual in all the space that is left.
 
 const STATS = {
   ppd: "Pages per day",
   bpm: "Books per month",
-  year: "This year",
   pace: "Pace against goal",
   time: "Reading time",
+  finish: "Finish time",
+  author: "Top author",
+  year: "This year",
   rating: "Average rating",
 } as const;
 type StatKey = keyof typeof STATS;
 const ORDER = Object.keys(STATS) as StatKey[];
+const WIDE: StatKey[] = ["ppd", "bpm"];
 
 type Opts = Record<StatKey, boolean>;
 
 const fmt = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const count = (n: number, one: string) => `${fmt(n)} ${one}${n === 1 ? "" : "s"}`;
 
-/** Thin bars on a baseline, one per value, with a hover label each. */
-function Bars({ values, labels, ticks }: { values: number[]; labels: string[]; ticks?: string[] }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const top = Math.max(1, ...values);
+/** What the hover label of a bar, ring or row says: the number, then what it is. */
+interface Tip {
+  num: string;
+  text: string;
+}
+const tipAttrs = (t: Tip) => ({ "data-tip": t.num, "data-tip-text": t.text });
+
+/** The label over the hovered mark, kept inside its tile. */
+function TipLabel({ tip, mark }: { tip: Tip; mark: Element }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const tile = el?.parentElement;
+    if (!el || !tile) return;
+    const t = tile.getBoundingClientRect();
+    const m = mark.getBoundingClientRect();
+    // A bar's label sits on the bar itself; its hover area is the whole column.
+    const bar = mark.querySelector(":scope > i")?.getBoundingClientRect();
+    const half = el.offsetWidth / 2;
+    const mid = m.left + m.width / 2 - t.left;
+    const x = Math.max(half + 4, Math.min(t.width - half - 4, mid));
+    el.style.left = `${x}px`;
+    el.style.top = `${Math.max(el.offsetHeight + 4, (bar?.height ? bar.top : m.top) - t.top - 6)}px`;
+    el.style.setProperty("--arrow", `${Math.max(8, Math.min(2 * half - 8, half + mid - x))}px`);
+  });
   return (
-    <div className="st-bars" onPointerLeave={() => setHover(null)}>
-      <div className="st-plot">
-        {values.map((v, i) => (
-          <span key={i} className={`st-bar ${hover === i ? "on" : ""}`} onPointerEnter={() => setHover(i)} title={labels[i]}>
-            <i style={{ height: v ? `max(3px, ${(v / top) * 100}%)` : 0 }} />
-          </span>
-        ))}
-        {hover != null && (
-          <span className="st-tip" style={{ left: `${((hover + 0.5) / values.length) * 100}%` }}>
-            {labels[hover]}
-          </span>
-        )}
-      </div>
-      {ticks && (
-        <div className="st-ticks">
-          {ticks.map((t, i) => (
-            <span key={i}>{t}</span>
-          ))}
-        </div>
-      )}
+    <div className="st-tip" role="tooltip" ref={ref}>
+      <b>{tip.num}</b> {tip.text}
     </div>
   );
 }
 
-function Tile({ k, wide, children }: { k: StatKey; wide?: boolean; children: ReactNode }) {
+function Tile({ k, figure, small, behind, children }: { k: StatKey; figure: string; small?: ReactNode; behind?: boolean; children?: ReactNode }) {
+  const [hover, setHover] = useState<Element | null>(null);
+  const over = (e: PointerEvent) => setHover((e.target as Element).closest("[data-tip]"));
+  const num = hover?.getAttribute("data-tip");
   return (
-    <div className={`st-tile ${wide ? "wide" : ""}`}>
+    <div className={`st-tile ${WIDE.includes(k) ? "wide" : ""}`} data-stat={k} onPointerOver={over} onPointerLeave={() => setHover(null)}>
       <small className="st-label">{STATS[k]}</small>
+      <div className={`st-fig ${behind ? "behind" : ""}`}>
+        <b title={figure}>{figure}</b>
+        {small && <small>{small}</small>}
+      </div>
       {children}
+      {hover && num && <TipLabel mark={hover} tip={{ num, text: hover.getAttribute("data-tip-text") ?? "" }} />}
+    </div>
+  );
+}
+
+interface Bar extends Tip {
+  value: number;
+  tick: string;
+}
+
+/** Bars on a baseline over a row of ticks. The other bars fade while one is hovered (CSS). */
+function Bars({ label, bars }: { label: string; bars: Bar[] }) {
+  const top = Math.max(1, ...bars.map((b) => b.value));
+  return (
+    <div className="st-bars" role="img" aria-label={label}>
+      <div className="st-plot">
+        {bars.map((b, i) => (
+          <span key={i} className="st-bar" {...tipAttrs(b)}>
+            <i style={{ height: b.value ? `max(3px, ${(b.value / top) * 100}%)` : 0 }} />
+          </span>
+        ))}
+      </div>
+      <div className="st-ticks">
+        {bars.map((b, i) => (
+          <span key={i}>{b.tick}</span>
+        ))}
+      </div>
     </div>
   );
 }
 
 const MONTH = (ym: string) => new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1);
+const monthTick = (ym: string) => MONTH(ym).toLocaleDateString(undefined, { month: "narrow" });
+const inMonth = (ym: string) => `in ${MONTH(ym).toLocaleDateString(undefined, { month: "long" })}`;
+const DAY = (d: string) => new Date(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)));
+
+/** A date under every 7th day; the month only where it starts or changes. */
+function dayTick(day: string, i: number) {
+  if (i % 7) return "";
+  return i === 0 || DAY(day).getDate() <= 7 ? shortDay(day) : String(DAY(day).getDate());
+}
+
+/** "1w", "2w" … under the finish time bars; the open end is "more". */
+const weeks = (days: number) => Math.round(days / 7);
+function bucketText(b: ReadingStats["finishTime"]["buckets"][number]) {
+  if (b.maxDays == null) return `took over ${weeks(b.minDays - 1)} weeks`;
+  const to = weeks(b.maxDays);
+  return b.minDays <= 1 ? `took up to ${to === 1 ? "a week" : `${to} weeks`}` : `took ${weeks(b.minDays - 1)} to ${to} weeks`;
+}
+
+/** Progress as a ring, with the stretch still missing to an even pace and a tick where that pace is today. */
+function PaceRing({ g }: { g: HardcoverGoal }) {
+  const r = 40;
+  const c = 2 * Math.PI * r;
+  const part = (n: number) => (g.goal ? Math.min(Math.max(n / g.goal, 0), 1) : 0);
+  const done = part(g.progress);
+  const due = part(g.expected);
+  const num = fmt(g.progress);
+  return (
+    <svg className="st-ring" viewBox="0 0 100 100" aria-hidden="true" {...tipAttrs({ num: `${num} of ${fmt(g.goal)}`, text: `${fmt(g.expected)} due by today` })}>
+      <circle cx="50" cy="50" r={r} className="track" />
+      <g transform="rotate(-90 50 50)">
+        {due > done && <circle cx="50" cy="50" r={r} className="gap" strokeDasharray={`${c * due} ${c}`} />}
+        {done > 0 && <circle cx="50" cy="50" r={r} className="done" strokeDasharray={`${c * done} ${c}`} />}
+        <line x1={50 + r - 8} y1="50" x2={50 + r + 8} y2="50" className="due" transform={`rotate(${due * 360} 50 50)`} />
+      </g>
+      <text x="50" y="50" className="num" fontSize={num.length > 4 ? 15 : 22}>
+        {num}
+      </text>
+      <text x="50" y="65" className="of">
+        of {fmt(g.goal)}
+      </text>
+    </svg>
+  );
+}
+
+function pace(g: HardcoverGoal) {
+  const n = Math.abs(g.ahead);
+  if (g.progress >= g.goal) return "Goal reached";
+  if (n < 0.5) return "On pace";
+  return `${fmt(n)} ${g.ahead > 0 ? "ahead" : "behind"}`;
+}
 
 function tile(k: StatKey, d: ReadingStats) {
   switch (k) {
     case "ppd":
       return (
-        <Tile key={k} k={k} wide>
-          <b className="st-big">
-            {fmt(d.pagesPerDay)} <small>pages a day, last {d.days.length} days</small>
-          </b>
-          <Bars values={d.days.map((x) => x.pages)} labels={d.days.map((x) => `${shortDay(x.day)}: ${x.pages} pages`)} />
+        <Tile key={k} k={k} figure={fmt(d.pagesPerDay)} small={`a day, last ${d.days.length} days`}>
+          <Bars
+            label={`Pages read on each of the last ${d.days.length} days`}
+            bars={d.days.map((x, i) => ({
+              value: x.pages,
+              tick: dayTick(x.day, i),
+              num: count(x.pages, "page"),
+              text: DAY(x.day).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }),
+            }))}
+          />
         </Tile>
       );
     case "bpm": {
       const avg = d.booksPerMonth.reduce((n, m) => n + m.books, 0) / Math.max(1, d.booksPerMonth.length);
       return (
-        <Tile key={k} k={k} wide>
-          <b className="st-big">
-            {fmt(avg)} <small>a month on average</small>
-          </b>
+        <Tile key={k} k={k} figure={fmt(avg)} small="a month on average">
           <Bars
-            values={d.booksPerMonth.map((m) => m.books)}
-            labels={d.booksPerMonth.map(
-              (m) => `${MONTH(m.month).toLocaleDateString(undefined, { month: "long", year: "numeric" })}: ${m.books} book${m.books === 1 ? "" : "s"}`,
-            )}
-            ticks={d.booksPerMonth.map((m) => MONTH(m.month).toLocaleDateString(undefined, { month: "narrow" }))}
+            label="Books finished in each of the last 12 months"
+            bars={d.booksPerMonth.map((m) => ({ value: m.books, tick: monthTick(m.month), num: count(m.books, "book"), text: inMonth(m.month) }))}
           />
         </Tile>
       );
     }
-    case "year":
-      return (
-        <Tile key={k} k={k}>
-          <b className="st-big">
-            {d.yearBooks} <small>books in {d.year}</small>
-          </b>
-          <span className="st-sub">{d.yearPages.toLocaleString()} pages</span>
-        </Tile>
-      );
     case "pace": {
-      const p = d.pace;
-      if (!p)
-        return (
-          <Tile key={k} k={k}>
-            <span className="st-sub">No current goal on Hardcover</span>
-          </Tile>
-        );
-      const unit = p.metric === "book" ? "book" : p.metric;
-      const n = Math.abs(p.ahead);
-      const word = p.progress >= p.goal ? "Goal reached" : n < 0.5 ? "On pace" : p.ahead > 0 ? `${fmt(n)} ${unit}${n === 1 ? "" : "s"} ahead` : `${fmt(n)} ${unit}${n === 1 ? "" : "s"} behind`;
+      const g = d.pace;
+      if (!g) return <Tile key={k} k={k} figure="–" small="no current goal on Hardcover" />;
+      const behind = g.ahead < -0.5 && g.progress < g.goal;
       return (
-        <Tile key={k} k={k}>
-          <b className={`st-big ${p.ahead < -0.5 ? "behind" : ""}`}>{word}</b>
-          <span className="st-sub">
-            {fmt(p.progress)} of {p.goal} · {fmt(p.expected)} expected by today
-          </span>
+        <Tile key={k} k={k} figure={pace(g)} small={`${fmt(g.progress)} of ${fmt(g.goal)}`} behind={behind}>
+          <div className="st-pace">
+            <PaceRing g={g} />
+            <dl>
+              <div>
+                <dt>To go</dt>
+                <dd>{fmt(Math.max(g.goal - g.progress, 0))}</dd>
+              </div>
+              <div>
+                <dt>Days left</dt>
+                <dd>{g.daysLeft}</dd>
+              </div>
+              <div className={behind ? "behind" : ""}>
+                <dt>Due by today</dt>
+                <dd>{fmt(g.expected)}</dd>
+              </div>
+            </dl>
+          </div>
         </Tile>
       );
     }
-    case "time":
+    case "time": {
+      const year = d.yearMinutes < 60 ? `${d.yearMinutes} min` : `${fmt(Math.round(d.yearMinutes / 60))} h`;
       return (
-        <Tile key={k} k={k}>
-          <b className="st-big">{d.yearMinutes ? duration(d.yearMinutes) : "–"}</b>
-          <span className="st-sub">
-            on the Kobo this year{d.koboMinutes ? ` · ${duration(d.koboMinutes)} in all` : ""}
-          </span>
+        <Tile
+          key={k}
+          k={k}
+          figure={d.yearMinutes ? duration(Math.max(1, Math.round(d.minutesPerDay))) : "–"}
+          small={
+            d.yearMinutes ? (
+              <>
+                a day · {year}
+                <span className="st-roomy"> this year</span>
+              </>
+            ) : (
+              "nothing from the Kobo yet"
+            )
+          }
+        >
+          <Bars
+            label={`Reading time in each month of ${d.year}`}
+            bars={d.minutesPerMonth.map((m) => ({ value: m.minutes, tick: monthTick(m.month), num: duration(m.minutes), text: inMonth(m.month) }))}
+          />
         </Tile>
       );
+    }
+    case "finish": {
+      const f = d.finishTime;
+      return (
+        <Tile
+          key={k}
+          k={k}
+          figure={f.averageDays != null ? count(Math.round(f.averageDays), "day") : "–"}
+          small={f.fastestDays != null ? `per book · fastest ${f.fastestDays}` : `no finished books with dates in ${d.year}`}
+        >
+          <Bars
+            label={`How long the books finished in ${d.year} took`}
+            bars={f.buckets.map((b) => ({
+              value: b.books,
+              tick: b.maxDays == null ? "more" : `${weeks(b.maxDays)}w`,
+              num: count(b.books, "book"),
+              text: bucketText(b),
+            }))}
+          />
+        </Tile>
+      );
+    }
+    case "author": {
+      const first = d.topAuthors[0];
+      if (!first) return <Tile key={k} k={k} figure="–" small={`no finished books in ${d.year}`} />;
+      return (
+        <Tile key={k} k={k} figure={first.name} small={count(first.books, "book")}>
+          <ol className="st-authors">
+            {d.topAuthors.map((a) => (
+              <li key={a.name} {...tipAttrs({ num: count(a.books, "book"), text: `${a.name}, ${count(a.pages, "page")}` })}>
+                <span>{a.name}</span>
+                <span className="st-track">
+                  <u style={{ width: `${(a.books / first.books) * 100}%` }} />
+                </span>
+                <span>{a.books}</span>
+              </li>
+            ))}
+          </ol>
+        </Tile>
+      );
+    }
+    case "year":
+      return <Tile key={k} k={k} figure={fmt(d.yearBooks)} small={`books in ${d.year} · ${fmt(d.yearPages)} pages`} />;
     case "rating":
       return (
-        <Tile key={k} k={k}>
-          <b className="st-big">
-            {d.ratingAverage != null ? `${fmt(d.ratingAverage)} ★` : "–"}
-          </b>
-          <span className="st-sub">
-            {d.ratingCount} rated book{d.ratingCount === 1 ? "" : "s"} read in {d.year}
-          </span>
-        </Tile>
+        <Tile
+          key={k}
+          k={k}
+          figure={d.ratingAverage != null ? `${fmt(d.ratingAverage)} ★` : "–"}
+          small={`${d.ratingCount} rated book${d.ratingCount === 1 ? "" : "s"} read in ${d.year}`}
+        />
       );
   }
+}
+
+/** One row for up to four tiles' width (a wide tile counts twice), else two rows of about the same width. */
+function rowsOf(shown: StatKey[]): StatKey[][] {
+  const width = (ks: StatKey[]) => ks.reduce((n, k) => n + (WIDE.includes(k) ? 2 : 1), 0);
+  const all = width(shown);
+  if (all <= 4) return [shown];
+  let cut = 1;
+  while (width(shown.slice(0, cut)) < all / 2) cut++;
+  return [shown.slice(0, cut), shown.slice(cut)];
 }
 
 function Stats({ opts }: WidgetProps<Opts>) {
@@ -158,7 +314,13 @@ function Stats({ opts }: WidgetProps<Opts>) {
       ) : shown.length === 0 ? (
         <WidgetEmpty icon="chart" title="Nothing picked">Choose figures in this widget's settings.</WidgetEmpty>
       ) : (
-        <div className="st">{shown.map((k) => tile(k, data))}</div>
+        <div className={`st ${shown.length % 2 ? "odd" : ""}`}>
+          {rowsOf(shown).map((row, i) => (
+            <div key={i} className="st-row">
+              {row.map((k) => tile(k, data))}
+            </div>
+          ))}
+        </div>
       )}
     </>
   );
@@ -181,11 +343,11 @@ function Pick({ opts, setOpts }: { opts: Opts; setOpts: (p: Partial<Opts>) => vo
 export default defineWidget<Opts>({
   type: "stats",
   name: "Stats",
-  desc: "Pages per day, books per month, pace against your goal and more",
+  desc: "Pages per day, books per month, pace against your goal, reading time, top author and more",
   icon: "chart",
   size: { w: 8, h: 4 },
   multi: true,
-  defaults: { ppd: true, bpm: true, year: true, pace: true, time: false, rating: false },
+  defaults: { ppd: true, bpm: true, pace: true, time: true, finish: true, author: true, year: false, rating: false },
   Settings: Pick,
   title: (o) => {
     const on = ORDER.filter((k) => o[k]);

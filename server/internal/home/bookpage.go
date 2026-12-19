@@ -134,9 +134,6 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 	loc := s.now().Location()
 	today := midnight(s.now())
 	day := func(t time.Time) time.Time { return midnight(t.In(loc)) }
-	daysBetween := func(a, b time.Time) int { // both days counted
-		return int(math.Round(day(b).Sub(day(a)).Hours()/24)) + 1
-	}
 	ptime := func(t time.Time) *time.Time { return &t }
 
 	st.PageCount = int(pages.Int64)
@@ -173,7 +170,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 			p = *st.Progress
 		}
 		if st.Started != nil {
-			st.Days = daysBetween(*st.Started, today)
+			st.Days = daysInclusive(day(*st.Started), day(today))
 		}
 		if st.PageCount > 0 {
 			st.Page = pageAt(p)
@@ -202,7 +199,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 		}
 	case "read":
 		if st.Started != nil && st.Finished != nil && !st.Finished.Before(*st.Started) {
-			st.Days = daysBetween(*st.Started, *st.Finished)
+			st.Days = daysInclusive(day(*st.Started), day(*st.Finished))
 			if st.PageCount > 0 {
 				st.PagesPerDay = float64(st.PageCount) / float64(st.Days)
 			}
@@ -229,7 +226,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 			return st, err
 		}
 		if st.Started != nil && last.Valid && !day(last.Time).Before(*st.Started) {
-			st.Days = daysBetween(*st.Started, last.Time)
+			st.Days = daysInclusive(day(*st.Started), day(last.Time))
 			if st.Page > 0 {
 				st.PagesPerDay = float64(st.Page) / float64(st.Days)
 			}

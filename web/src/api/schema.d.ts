@@ -2935,6 +2935,41 @@ export interface components {
             month: string;
             books: number;
         };
+        MonthMinutes: {
+            /** @description YYYY-MM */
+            month: string;
+            minutes: number;
+        };
+        /**
+         * @description How long the books finished this year took from start to finish, both
+         *     days counted. Books without a start date are left out.
+         */
+        FinishTime: {
+            /** @description Books with a start and a finish date */
+            books: number;
+            /**
+             * Format: double
+             * @description Missing when there are no such books
+             */
+            averageDays?: number;
+            /** @description Missing when there are no such books */
+            fastestDays?: number;
+            /** @description Books by how long they took, shortest first; always the same buckets */
+            buckets: components["schemas"]["FinishTimeBucket"][];
+        };
+        FinishTimeBucket: {
+            /** @description Shortest time in this bucket */
+            minDays: number;
+            /** @description Longest time in this bucket; missing for the last one */
+            maxDays?: number;
+            books: number;
+        };
+        AuthorCount: {
+            name: string;
+            books: number;
+            /** @description Page counts of those books */
+            pages: number;
+        };
         ReadingStats: {
             /** Format: date */
             today: string;
@@ -2954,6 +2989,21 @@ export interface components {
             yearPages: number;
             /** @description Kobo reading minutes logged this year */
             yearMinutes: number;
+            /**
+             * Format: double
+             * @description Average Kobo reading minutes a day this year, from the first day
+             *     of the year with logged minutes up to today (days without reading
+             *     count); 0 when nothing is logged
+             */
+            minutesPerDay: number;
+            /** @description Kobo reading minutes of every month of this year, January to December */
+            minutesPerMonth: components["schemas"]["MonthMinutes"][];
+            finishTime: components["schemas"]["FinishTime"];
+            /**
+             * @description The (at most four) authors with the most books finished this year,
+             *     most books first, then most pages. A book counts for each of its authors.
+             */
+            topAuthors: components["schemas"]["AuthorCount"][];
             /**
              * Format: double
              * @description Average rating of the books finished this year
@@ -3012,6 +3062,8 @@ export interface components {
              * @description progress minus expected; negative means behind
              */
             ahead: number;
+            /** @description Days from today to endDate; 0 on the last day and after it */
+            daysLeft: number;
         };
         /** @enum {string} */
         LogLevel: "debug" | "info" | "warn" | "error";

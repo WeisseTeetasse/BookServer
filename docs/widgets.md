@@ -91,7 +91,7 @@ Chosen by the owner on 2026-12-16. `type` is stored in layouts: never rename.
 | `nowreading` | Now reading | `GET /home/reading` | – |
 | `hclist` | Hardcover list (was `upnext`, Up next) | `GET /home/hardcover-lists` (the choices), `GET /home/hardcover-list?source&limit` (books; `libraryBook` when owned, else only listed with the Hardcover cover) | which list: Want to read or any own/followed Hardcover list (automatic: a list called "Up next", else the first own list, else Want to read); max books. Several allowed. |
 | `recent` | Recently added | `GET /books?sort=added` | max books |
-| `stats` | Stats | `GET /home/stats` | which figures: pages per day, books per month, this year, pace against goal, reading time, average rating |
+| `stats` | Stats | `GET /home/stats` | which figures: pages per day, books per month, pace against goal, reading time, finish time, top author (all on by default), this year, average rating |
 | `goals` | Reading goal | `GET /hardcover/goals` | – |
 | `streak` | Reading streak | `GET /home/streak?weeks=53` | – |
 | `review` | Review queue | `GET /review` | – |
@@ -164,6 +164,13 @@ has them (as its reading goal counts), plus library reads of books not on
 the Hardcover shelves. Read books without a finish date count nowhere.
 Pages this year are the page counts of those books, not the Kobo steps. Pace
 compares the current Hardcover goal with an even pace from its start to its end date.
+
+Reading time a day is this year's Kobo minutes over the days since the first
+day of the year that has any, so a Kobo connected late is not averaged over
+the whole year. Finish time looks at this year's finished books that have a
+start date and counts both the first and the last day, like the book page.
+Top author ranks by books finished this year, then by their pages; every
+co-author counts.
 
 Server code: `internal/home` (what the widgets show, read only) and its
 handlers in `internal/api/home.go`.
