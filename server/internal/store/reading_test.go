@@ -37,6 +37,35 @@ func readingStore(t *testing.T) *Store {
 	return s
 }
 
+// Giving up on a book that was never started here leaves the start date
+// empty instead of making up today (it would be sent to Hardcover too).
+func TestReadingStateDNFMakesUpNoStart(t *testing.T) {
+	s := readingStore(t)
+	ctx := context.Background()
+	t1 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
+	dnf, reading := "dnf", "reading"
+
+	upd := func(u ReadingUpdate, at time.Time) readingRow {
+		t.Helper()
+		if err := s.UpdateReadingState(ctx, 1, u, at); err != nil {
+			t.Fatal(err)
+		}
+		return readingOf(t, s, 1)
+	}
+	if r := upd(ReadingUpdate{Status: &dnf}, t1); r.Status != "dnf" || r.Started.Valid || r.Finished.Valid {
+		t.Fatalf("want to read -> dnf: %+v, want no dates", r)
+	}
+	var n int
+	if err := s.R.QueryRowContext(ctx, `SELECT count(*) FROM reading_changes
+		WHERE book_id = 1 AND field IN ('started', 'finished')`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d date changes recorded for the sync (err %v), want none", n, err)
+	}
+	// Picking it up afterwards does start it.
+	if r := upd(ReadingUpdate{Status: &reading}, t1.Add(time.Hour)); !r.Started.Time.Equal(t1.Add(time.Hour)) {
+		t.Fatalf("dnf -> reading: %+v, want started then", r)
+	}
+}
+
 // Status changes keep the reading state consistent: reading starts the
 // clock, read finishes it, reading a finished book again starts over, dnf
 // stops without finishing, want clears it all; progress on a book you want

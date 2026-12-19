@@ -73,7 +73,9 @@ func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u Readi
 			}
 			finished = sql.NullTime{Time: at, Valid: true}
 		case "dnf":
-			setNow(&started)
+			// The start stays as it is: giving up on a book says nothing
+			// about when it was started, and a made-up date would also go
+			// to Hardcover (owner, 2026-12-19).
 			finished = sql.NullTime{}
 		}
 	}
