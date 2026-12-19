@@ -223,3 +223,84 @@ func TestSyncRoundAfterAResetWaitsForTheShelf(t *testing.T) {
 		t.Errorf("the round talked to Hardcover before the new account was fetched: %v", got)
 	}
 }
+
+// A new token stops the old account's Hardcover jobs (a running fetch,
+// comparisons, duplicate checks) and starts over with one fetch of the new
+// account.
+// Matching books is not about an account and goes on. What was waiting to
+// be sent stays queued, with its retry wait reset, for the new account.
+func TestNewTokenStartsTheHardcoverWorkOver(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	if err := f.svc.switchUser(ctx, User{ID: 42, Username: "tester"}); err != nil {
+		t.Fatal(err)
+	}
+	f.book(t, 1, 100)
+	execSQL(t, f.st, `UPDATE hc_sync_queue SET attempts = 3, next_at = ?, last_error = 'boom' WHERE book_id = 1`, time.Now().UTC().Add(2*time.Hour))
+	enqueue := func(kind string, params any) int64 {
+		t.Helper()
+		j, err := f.svc.Jobs.Enqueue(ctx, kind, "", params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.ID
+	}
+	refresh := enqueue(KindRefresh, RefreshParams{Full: true})
+	syncJob := enqueue(KindSync, struct{}{})
+	recheck := enqueue(KindRecheck, recheckParams{BookID: 1})
+	match := enqueue(KindMatch, MatchParams{All: true})
+	status := func(id int64) string {
+		t.Helper()
+		j, err := f.st.RQ.GetJob(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j.Status
+	}
+
+	// The same token again changes nothing.
+	if _, err := f.svc.SetToken(ctx, "good"); err != nil {
+		t.Fatal(err)
+	}
+	if status(syncJob) != "queued" || status(recheck) != "queued" {
+		t.Fatal("setting the same token again stopped its jobs")
+	}
+
+	job, err := f.svc.SetToken(ctx, "another")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, id := range map[string]int64{"sync": syncJob, "duplicate check": recheck} {
+		if s := status(id); s != "canceled" {
+			t.Errorf("the old account's %s job is %s, want canceled", name, s)
+		}
+	}
+	if s := status(match); s != "queued" {
+		t.Errorf("the match job is %s; matching is not about an account", s)
+	}
+	// The fetch that had not begun yet takes the new token when it starts,
+	// and always runs in full for a token whose shelf was never fetched.
+	if job.ID != refresh || status(refresh) != "queued" {
+		t.Errorf("the new token is not served by the queued fetch: got job %d (%s), want %d", job.ID, status(job.ID), refresh)
+	}
+	if n := count(t, f.st, `SELECT count(*) FROM jobs WHERE kind = ? AND status = 'queued'`, KindRefresh); n != 1 {
+		t.Errorf("%d fetches queued, want one", n)
+	}
+	// Once the new account turns out to be another one, what waited is
+	// queued again at once, with no retry wait.
+	if err := f.svc.switchUser(ctx, User{ID: 7, Username: "other"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, f.st, `SELECT count(*) FROM hc_sync_queue WHERE book_id = 1 AND attempts = 0 AND last_error IS NULL AND next_at <= ?`, time.Now().UTC()); n != 1 {
+		t.Error("the book waiting to be sent is not queued afresh for the new account")
+	}
+
+	// Removing the token stops them too.
+	syncJob = enqueue(KindSync, struct{}{})
+	if err := f.svc.ClearToken(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(syncJob); s != "canceled" {
+		t.Errorf("after removing the token the sync job is %s", s)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -299,6 +300,7 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 	if token == "" {
 		return dbq.Job{}, errors.New("token is empty")
 	}
+	changed := tokenFingerprint(token) != s.Client.TokenFingerprint()
 	if err := s.swapToken(func() error {
 		if err := s.putSetting(ctx, keyToken, token); err != nil {
 			return err
@@ -307,6 +309,9 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 		return nil
 	}); err != nil {
 		return dbq.Job{}, err
+	}
+	if changed {
+		s.cancelAccountJobs(ctx)
 	}
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
 	return s.enqueueRefresh(ctx, true, true)
@@ -324,8 +329,41 @@ func (s *Service) ClearToken(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	s.cancelAccountJobs(ctx)
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected = false })
 	return nil
+}
+
+// accountJobKinds work on one account's shelf: a token change makes them
+// pointless. Matching and applying book details are about Hardcover's
+// books, not an account, and go on.
+var accountJobKinds = []string{KindRefresh, KindSync, KindRecheck}
+
+// cancelAccountJobs drops queued and stops running jobs of the account the
+// token pointed at before (a queued fetch stays: it has not begun, and
+// fetches with the new token) (a running one would stop at its next book
+// anyway). Nothing waiting to be sent is lost: what was not sent stays
+// in the library and in hc_sync_queue, and the new account's first full
+// refresh compares every linked book again (account.go). A running job is
+// stopped in the background, so changing the token never waits for it.
+func (s *Service) cancelAccountJobs(ctx context.Context) {
+	rows, err := s.Store.RQ.ListJobsByStatus(ctx, dbq.ListJobsByStatusParams{Statuses: []string{"queued", "running"}, Limit: 200})
+	if err != nil {
+		return
+	}
+	for _, j := range rows {
+		if !slices.Contains(accountJobKinds, j.Kind) {
+			continue
+		}
+		if j.Kind == KindRefresh && j.Status == "queued" {
+			continue // not begun: it takes the new token when it starts (and serves it)
+		}
+		if j.Status == "running" {
+			go s.Jobs.Cancel(context.WithoutCancel(ctx), j.ID)
+			continue
+		}
+		_, _ = s.Jobs.Cancel(ctx, j.ID)
+	}
 }
 
 // ---- jobs: enqueueing ----
