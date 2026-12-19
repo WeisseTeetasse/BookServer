@@ -71,6 +71,7 @@ function LibraryWidget({ opts, setOpts, arranging }: WidgetProps<Opts>) {
       </div>
       <div className="lib lw-grid">
         <CoverGrid
+          kind="home-library"
           filter={{ q: q || undefined, status, sort: sort.value, ...(sort.value === "random" ? { seed } : { order: sort.order }) }}
           empty={
             <Empty icon={q ? "search" : "book"} title={q ? `Nothing matches “${q}”` : "No books here yet"}>

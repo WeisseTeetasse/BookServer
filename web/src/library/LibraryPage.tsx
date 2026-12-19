@@ -15,6 +15,7 @@ import {
   type ReadingStatus,
 } from "../api/library";
 import { CoverGrid } from "./CoverGrid";
+import { VirtualGrid, type VirtualGridProps } from "./VirtualGrid";
 import { Icon } from "./icons";
 import { CoverFan, Empty, STATUS, Seg } from "./parts";
 import { FiltersButton, SaveSmartShelfButton, SelectButton, SelectionBar, ShelvesTab } from "./ShelvesPage";
@@ -273,27 +274,39 @@ function useGroupSort() {
 function AuthorsTab({ q }: { q: string }) {
   const [sort, setSort] = useGroupSort();
   const { data, isPending, isError, error, isPlaceholderData } = useAuthors({ q: q || undefined, sort });
+  const items = data?.items ?? [];
   return (
     <>
       <div className="lib-bar">
-        <span className="muted">{data ? `${data.items.length.toLocaleString()} authors` : ""}</span>
+        <span className="muted">{data ? `${items.length.toLocaleString()} authors` : ""}</span>
         <span className="grow" />
         <Seg label="Sort authors" value={sort} options={GROUP_SORTS} onChange={setSort} />
       </div>
       {isError && <p className="error">{String(error)}</p>}
-      {!isPending && data?.items.length === 0 && <Empty icon="user" title={q ? "No author matches" : "No authors yet"} />}
-      <div className={`groups ${isPlaceholderData ? "stale" : ""}`}>
-        {data?.items.map((a) => (
-          <Link key={a.id} to={`/authors/${a.id}`} className="group">
-            <CoverFan covers={a.covers} />
-            <b>{a.name}</b>
-            <small>
-              {a.bookCount} {a.bookCount === 1 ? "book" : "books"}
-              {a.readCount > 0 && ` · ${a.readCount} read`}
-            </small>
-          </Link>
-        ))}
-      </div>
+      {!isPending && data?.items.length === 0 ? (
+        <Empty icon="user" title={q ? "No author matches" : "No authors yet"} />
+      ) : (
+        <GroupGrid
+          kind="authors"
+          count={items.length}
+          stale={isPlaceholderData}
+          resetKey={`${q}|${sort}`}
+          itemKey={(i) => items[i].id}
+          renderItem={(i) => {
+            const a = items[i];
+            return (
+              <Link to={`/authors/${a.id}`} className="group">
+                <CoverFan covers={a.covers} />
+                <b>{a.name}</b>
+                <small>
+                  {a.bookCount} {a.bookCount === 1 ? "book" : "books"}
+                  {a.readCount > 0 && ` · ${a.readCount} read`}
+                </small>
+              </Link>
+            );
+          }}
+        />
+      )}
     </>
   );
 }
@@ -301,29 +314,59 @@ function AuthorsTab({ q }: { q: string }) {
 function SeriesTab({ q }: { q: string }) {
   const [sort, setSort] = useGroupSort();
   const { data, isPending, isError, error, isPlaceholderData } = useSeriesList({ q: q || undefined, sort });
+  const items = data?.items ?? [];
   return (
     <>
       <div className="lib-bar">
-        <span className="muted">{data ? `${data.items.length.toLocaleString()} series` : ""}</span>
+        <span className="muted">{data ? `${items.length.toLocaleString()} series` : ""}</span>
         <span className="grow" />
         <Seg label="Sort series" value={sort} options={GROUP_SORTS} onChange={setSort} />
       </div>
       {isError && <p className="error">{String(error)}</p>}
-      {!isPending && data?.items.length === 0 && <Empty icon="stack" title={q ? "No series matches" : "No series yet"} />}
-      <div className={`groups ${isPlaceholderData ? "stale" : ""}`}>
-        {data?.items.map((s) => (
-          <Link key={s.id} to={`/series/${s.id}`} className="group">
-            <CoverFan covers={s.covers} />
-            <b>{s.name}</b>
-            <small>
-              {s.authors.slice(0, 2).map((a) => a.name).join(", ")}
-              {s.authors.length > 2 && " and others"}
-            </small>
-            <SeriesMeter read={s.readCount} total={s.bookCount} />
-          </Link>
-        ))}
-      </div>
+      {!isPending && data?.items.length === 0 ? (
+        <Empty icon="stack" title={q ? "No series matches" : "No series yet"} />
+      ) : (
+        <GroupGrid
+          kind="series"
+          count={items.length}
+          stale={isPlaceholderData}
+          resetKey={`${q}|${sort}`}
+          itemKey={(i) => items[i].id}
+          renderItem={(i) => {
+            const s = items[i];
+            return (
+              <Link to={`/series/${s.id}`} className="group">
+                <CoverFan covers={s.covers} />
+                <b>{s.name}</b>
+                <small>
+                  {s.authors.slice(0, 2).map((a) => a.name).join(", ")}
+                  {s.authors.length > 2 && " and others"}
+                </small>
+                <SeriesMeter read={s.readCount} total={s.bookCount} />
+              </Link>
+            );
+          }}
+        />
+      )}
     </>
+  );
+}
+
+/** Author and series cards: at least 200 px wide, only the rows on screen rendered. */
+function GroupGrid({
+  stale,
+  ...rest
+}: { stale: boolean } & Pick<VirtualGridProps, "kind" | "count" | "resetKey" | "itemKey" | "renderItem">) {
+  return (
+    <VirtualGrid
+      {...rest}
+      minTile={200}
+      gapX={26}
+      gapY={34}
+      // The fan of covers is 4:3, then the name and one or two lines under it.
+      estimate={(w) => w * 0.75 + (rest.kind === "series" ? 80 : 56)}
+      className={`groups ${stale ? "stale" : ""}`}
+    />
   );
 }
 
