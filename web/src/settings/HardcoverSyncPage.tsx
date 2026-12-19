@@ -16,6 +16,7 @@ import {
   useSyncLog,
   useSyncPreview,
   useSyncStatus,
+  useShownRules,
   type SyncChange,
   type SyncDirection,
   type SyncSettings,
@@ -89,7 +90,7 @@ export function HardcoverSyncPage() {
   const { data: tasks } = useJobTasks();
   const fetching = !!tasks?.some((t) => t.kind === "hardcover.refresh" && t.active);
   const syncing = !!tasks?.some((t) => t.kind === "hardcover.sync" && t.active);
-  const s = status?.settings;
+  const s = useShownRules(status?.settings);
   const set = (patch: Partial<SyncSettings>) => s && save.mutate({ ...s, ...patch });
 
   if (isError && !status) {
@@ -110,13 +111,11 @@ export function HardcoverSyncPage() {
         <button className="btn btn-quiet" disabled={!conn?.configured || refresh.isPending || fetching} onClick={() => refresh.mutate()}>
           {fetching ? "Fetching…" : "Fetch from Hardcover"}
         </button>
-        <button className="btn" disabled={!s.enabled || !conn?.configured || run.isPending || syncing} onClick={() => run.mutate()}>
+        <button className="btn" disabled={!s.enabled || !conn?.configured || run.isPending || syncing} onClick={() => run.start()}>
           {syncing ? "Syncing…" : "Sync now"}
         </button>
       </div>
-      {(run.error || refresh.error || save.error) && (
-        <p className="error">{String((run.error ?? refresh.error ?? save.error)?.message)}</p>
-      )}
+      {[save.error, run.error, refresh.error].map((e, i) => e && <p className="error" key={i}>{e.message}</p>)}
 
       <HardcoverAccount />
 
@@ -288,7 +287,7 @@ function ChangeRows({ items, max = 300, showTime }: { items: (SyncChange & { at?
 function Preview({ settings }: { settings: SyncSettings }) {
   // Preview under the rules as shown, sync switched on (to see what it would do).
   const rules = useMemo(() => ({ ...settings, enabled: true }), [settings]);
-  const { data, isFetching, isPending, isError, error, refetch } = useSyncPreview(rules);
+  const { data, isFetching, isPending, isError, error, refetch, outdated } = useSyncPreview(rules);
   const items = data?.items ?? [];
   const count = (pred: (c: SyncChange) => boolean) => items.filter(pred).length;
   const to = count((c) => c.outcome === "planned" && c.direction === "toHardcover");
@@ -302,10 +301,12 @@ function Preview({ settings }: { settings: SyncSettings }) {
           <h2>Preview</h2>
           <p className="muted small">What a sync would do now under these rules, from the cached Hardcover data. Nothing is changed.</p>
         </div>
-        {isFetching && <span className="muted small">Comparing…</span>}
+        {(isFetching || outdated) && <span className="muted small">Comparing…</span>}
       </div>
       {!isError && !isPending && (
-        <div className="stats">
+        // The answer for the rules before the last change: shown faded
+        // until the new one is in, never as the current state.
+        <div className={"stats" + (outdated ? " outdated" : "")}>
           <Stat n={to} label="to Hardcover" />
           <Stat n={from} label="from Hardcover" />
           <Stat n={conflicts} label="conflicts" tone={conflicts ? "warn" : undefined} />
@@ -318,12 +319,14 @@ function Preview({ settings }: { settings: SyncSettings }) {
           <p className="error">Could not compare: {error.message}</p>
           <button className="btn" disabled={isFetching} onClick={() => refetch()}>Try again</button>
         </div>
-      ) : isPending ? (
+      ) : isPending || (outdated && items.length === 0) ? (
         <p className="muted">Comparing your library with Hardcover…</p>
       ) : items.length === 0 ? (
         <p className="muted">Library and Hardcover agree.</p>
       ) : (
-        <ChangeRows items={items} max={200} />
+        <div className={outdated ? "outdated" : undefined}>
+          <ChangeRows items={items} max={200} />
+        </div>
       )}
     </section>
   );

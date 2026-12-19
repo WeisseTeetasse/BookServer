@@ -13,39 +13,7 @@ import { RatingStars } from "../library/RatingStars";
 import { Icon } from "../library/icons";
 import { Cover, Empty, authorsText, fmtIndex } from "../library/parts";
 import { Choice, type Decide } from "./ReviewPage";
-
-type Form = { rating: number; text: string; spoilers: boolean };
-/** What was typed, and the Hardcover review the form showed when it was typed. */
-type Draft = Form & { hardcoverText: string; hardcoverSpoilers: boolean };
-
-const draftKey = (bookId: number) => `bookserver.review-draft.${bookId}`;
-
-function readDraft(bookId: number): Draft | undefined {
-  try {
-    const d = JSON.parse(localStorage.getItem(draftKey(bookId)) ?? "null");
-    if (d && typeof d.rating === "number" && typeof d.text === "string")
-      return {
-        rating: d.rating,
-        text: d.text,
-        spoilers: !!d.spoilers,
-        // Drafts kept before this was stored: as if written against no review,
-        // so any review on Hardcover now is shown.
-        hardcoverText: typeof d.hardcoverText === "string" ? d.hardcoverText : "",
-        hardcoverSpoilers: !!d.hardcoverSpoilers,
-      };
-  } catch {
-    // unreadable or storage is off: start from the server's values
-  }
-}
-
-function writeDraft(bookId: number, d: Draft | undefined) {
-  try {
-    if (d) localStorage.setItem(draftKey(bookId), JSON.stringify(d));
-    else localStorage.removeItem(draftKey(bookId));
-  } catch {
-    // storage is full or off: the form still works
-  }
-}
+import { clearDraft, readDraft, writeDraft, type Draft } from "./draft";
 
 type Props = { item: ReviewItem; decide: Decide; skip?: () => void };
 
@@ -70,9 +38,12 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   // the person's hands. The server compares hardcoverText when saving.
   const [start] = useState(latest);
   const current = { hardcoverText: start.hardcoverText, hardcoverSpoilers: start.hardcoverSpoilers };
+  const [kept] = useState(() => readDraft(b.id));
   const [form, setForm] = useState<Draft>(
-    () => readDraft(b.id) ?? { rating: start.rating ?? 0, text: start.text, spoilers: start.spoilers, ...current },
+    () => kept?.draft ?? { rating: start.rating ?? 0, text: start.text, spoilers: start.spoilers, ...current },
   );
+  // The revision of the draft on screen, as kept (none until something is typed).
+  const [rev, setRev] = useState(kept?.rev);
   // Nothing changes while saving: what is on screen is what was sent, and
   // nothing typed meanwhile is dropped with the saved draft (BS-45).
   const saving = save.isPending;
@@ -80,7 +51,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
     if (saving) return;
     const next = { ...form, ...p };
     setForm(next);
-    writeDraft(b.id, next);
+    setRev(writeDraft(b.id, next));
   };
   const changed = item.reason === "hardcoverChanged" && start.state === "conflict";
   // The review on Hardcover is no longer the one the draft was written against.
@@ -90,11 +61,14 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   // hardcoverText is the review the form shows: the one there now, shown
   // beside the draft when it changed since (the server refuses to replace
   // any other).
+  // The draft goes once this request succeeded, even if the form is gone by
+  // then; a failure keeps it (the mutation shows the error).
+  const submitted = rev;
+  const dropDraft = () => clearDraft(b.id, submitted);
   const ok = () =>
-    save.mutate(
-      { rating: form.rating, text: form.text, spoilers: form.spoilers, hardcoverText: start.hardcoverText },
-      { onSuccess: () => writeDraft(b.id, undefined) },
-    );
+    void save
+      .mutateAsync({ rating: form.rating, text: form.text, spoilers: form.spoilers, hardcoverText: start.hardcoverText })
+      .then(dropDraft, () => {});
 
   return (
     <>
@@ -188,7 +162,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
           disabled={saving}
           // The draft goes only once the server took the skip; if it fails,
           // the book comes back with what was typed (BS-44).
-          onClick={() => decide("skip", undefined, undefined, () => writeDraft(b.id, undefined))}
+          onClick={() => decide("skip", undefined, undefined, dropDraft)}
         >
           {changed ? "The review written here is dropped." : "No rating; you are not asked again."}
         </Choice>

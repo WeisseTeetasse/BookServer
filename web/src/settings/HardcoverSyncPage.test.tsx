@@ -211,6 +211,48 @@ describe("Hardcover sync page", () => {
     expect(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" })).toHaveAttribute("aria-checked", "true");
   });
 
+  // Pass-3 review, point 2: a Sync now queued behind a rule change that
+  // could not be saved must not run under the old rules.
+  it("a failed rule save stops the Sync now clicked behind it, and the page shows the saved rules", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup({ put: () => answer.promise });
+    await screen.findByRole("heading", { name: "Two-way sync" });
+    await user.click(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" }));
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(1));
+    answer.resolve(apiError(500, "database is locked"));
+    expect(await screen.findByText(/database is locked/)).toBeInTheDocument();
+    expect(await screen.findByText(/Sync now did not start/)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(0);
+    // The rules shown are the ones the server has.
+    await waitFor(() => expect(within(rule("Rating")).getByRole("radio", { name: "Both ways" })).toHaveAttribute("aria-checked", "true"));
+    // A later Sync now under those rules runs.
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(1));
+  });
+
+  it("a status answer older than a rule change still being saved neither shows nor saves older rules", async () => {
+    const answers = [deferred<Response>(), deferred<Response>()];
+    let puts = 0;
+    // The server still has the original rules until a save is answered.
+    const { user, qc } = setup({ sync: () => json(status()), put: () => answers[puts++].promise });
+    await screen.findByRole("heading", { name: "Two-way sync" });
+    await user.click(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(1));
+    // A live update makes the page ask for the state while the save waits.
+    const before = sent("GET", "/api/hardcover/sync").length;
+    await qc.invalidateQueries({ queryKey: ["hardcover", "sync"] });
+    await waitFor(() => expect(sent("GET", "/api/hardcover/sync").length).toBeGreaterThan(before));
+    expect(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" })).toHaveAttribute("aria-checked", "true");
+    // The next change builds on the rules shown, not on the old answer.
+    await user.click(within(rule("Start and finish dates")).getByRole("radio", { name: "Off" }));
+    answers[0].resolve(json({ ...SETTINGS, rating: "fromHardcover" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(2));
+    expect(lastPut()).toEqual({ ...SETTINGS, rating: "fromHardcover", dates: "off" });
+    answers[1].resolve(json({ ...SETTINGS, rating: "fromHardcover", dates: "off" }));
+  });
+
   it("shows the server's refusal when a rule cannot be saved", async () => {
     const { user } = setup({ put: () => apiError(400, "push: unknown value") });
     await screen.findByRole("heading", { name: "Two-way sync" });
@@ -299,6 +341,24 @@ describe("Hardcover sync page", () => {
     // Nothing more is asked once the rules settled.
     await new Promise((r) => setTimeout(r, 400));
     expect(sent("POST", "/api/hardcover/sync/preview")).toHaveLength(2);
+  });
+
+  // Pass-3 review, point 3: while the preview for new rules is not in, the
+  // old answer is not shown as current (no "agree", no counts as final).
+  it("after a rule change the old preview is not shown as current until the new one is in", async () => {
+    const second = deferred<Response>();
+    const { user } = setup({ previewAnswer: (_r, n) => (n === 1 ? json({ items: [] }) : second.promise) });
+    const panel = (await screen.findByRole("heading", { name: "Preview" })).closest("section") as HTMLElement;
+    expect(await within(panel).findByText("Library and Hardcover agree.")).toBeInTheDocument();
+    await user.click(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" }));
+    // At once, before the settling wait is over.
+    expect(within(panel).queryByText("Library and Hardcover agree.")).toBeNull();
+    expect(within(panel).getByText("Comparing your library with Hardcover…")).toBeInTheDocument();
+    await waitFor(() => expect(sent("POST", "/api/hardcover/sync/preview")).toHaveLength(2));
+    expect(within(panel).queryByText("Library and Hardcover agree.")).toBeNull();
+    second.resolve(json({ items: [change({ field: "rating", direction: "fromHardcover", from: "", to: "4" })] }));
+    expect(await within(panel).findByText("Quiet Harbour")).toBeInTheDocument();
+    expect(within(panel).getByText("from Hardcover").closest(".stat")).toHaveTextContent("1");
   });
 
   it.each([

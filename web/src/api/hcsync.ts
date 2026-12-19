@@ -2,7 +2,7 @@
 // `hardcover` events (events.ts invalidates keys.hardcover, and the preview
 // once a sync run ends).
 import { useEffect, useState } from "react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
@@ -39,16 +39,32 @@ export function useSyncStatus() {
  * Rule saves and "Sync now" share one queue: they reach the server one at a
  * time, in the order they were made, so a sync always runs under the rules
  * shown when it was started, and the last rules picked are the ones kept
- * (BS-48).
+ * (BS-48). A Sync now does not start when a save made before it failed
+ * (pass-3 review, point 2).
  */
 const settingsScope = { id: "hardcover-sync-settings" };
+const saveKey = ["hardcover-sync-settings", "save"] as const;
 let lastSave = 0;
+
+/**
+ * The rules to show and to build the next change on: the newest ones still
+ * being saved, else the server's. A status answer that arrives while saves
+ * wait (a live update) can be older than them, so it never replaces them.
+ */
+export function useShownRules(saved: SyncSettings | undefined): SyncSettings | undefined {
+  const pending = useMutationState({
+    filters: { mutationKey: saveKey, status: "pending" },
+    select: (m) => m.state.variables as SyncSettings,
+  });
+  return pending.at(-1) ?? saved;
+}
 
 /** Saves the rules; the page shows the new values right away. */
 export function useSaveSyncSettings() {
   const qc = useQueryClient();
   return useMutation({
     scope: settingsScope,
+    mutationKey: saveKey,
     mutationFn: async (body: SyncSettings) => unwrap(await api.PUT("/hardcover/sync/settings", { body })),
     onMutate: (body) => {
       qc.setQueryData<SyncStatus>(k.status, (old) => (old ? { ...old, settings: body } : old));
@@ -69,7 +85,8 @@ export const PREVIEW_SETTLE_MS = 300;
  * What a sync would do under these rules; changes nothing. Rules changed in
  * quick succession are asked about once they settle, and a question no
  * longer wanted (rules changed again, page left, a run ended) is cancelled,
- * so at most one preview is in flight.
+ * so at most one preview is in flight. `outdated` says the data shown is
+ * the answer for earlier rules (pass-3 review, point 3).
  */
 export function useSyncPreview(settings: SyncSettings | undefined) {
   const [settled, setSettled] = useState(settings);
@@ -82,13 +99,18 @@ export function useSyncPreview(settings: SyncSettings | undefined) {
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only new rules restart the wait
   }, [settings]);
-  return useQuery({
+  const query = useQuery({
     queryKey: k.preview(settled),
     enabled: !!settled,
     queryFn: async ({ signal }) => unwrap(await api.POST("/hardcover/sync/preview", { body: settled, signal })),
     placeholderData: keepPreviousData,
     staleTime: Infinity, // kept fresh by events
   });
+  // outdated: what is shown belongs to other rules than the ones given, from
+  // the first moment (the settling wait included) until their answer is in.
+  // Shown, not hidden, so the panel does not jump, but never as current.
+  const outdated = hashKey(k.preview(settings)) !== hashKey(k.preview(settled)) || query.isPlaceholderData;
+  return { ...query, outdated };
 }
 
 export function useSyncLog() {
@@ -119,9 +141,37 @@ export function useOneSided() {
   });
 }
 
-/** Starts a sync once every rule change made before it is saved. */
+/** Refused when a rule change made before Sync now could not be saved. */
+export class RulesNotSavedError extends Error {
+  constructor() {
+    super("Sync now did not start: a rule change could not be saved, so the rules shown are the saved ones. Check them and start it again.");
+  }
+}
+
+/**
+ * Starts a sync once every rule change made before it is saved, and only if
+ * all of them were: the saves waiting when it was clicked are remembered
+ * and checked when its turn comes (the shared queue runs them first).
+ */
 export function useRunSync() {
-  return useMutation({ scope: settingsScope, mutationFn: async () => unwrap(await api.POST("/hardcover/sync/run")) });
+  const qc = useQueryClient();
+  const run = useMutation({
+    scope: settingsScope,
+    mutationFn: async (before: number[]) => {
+      const cache = qc.getMutationCache();
+      if (before.some((id) => cache.getAll().find((m) => m.mutationId === id)?.state.status !== "success"))
+        throw new RulesNotSavedError();
+      return unwrap(await api.POST("/hardcover/sync/run"));
+    },
+  });
+  const start = () =>
+    run.mutate(
+      qc
+        .getMutationCache()
+        .findAll({ mutationKey: saveKey, status: "pending" })
+        .map((m) => m.mutationId),
+    );
+  return { ...run, start };
 }
 
 export function useRefreshHardcover() {

@@ -33,7 +33,7 @@ const form = (p: Partial<OwnReview> = {}): OwnReview => ({
   ...p,
 });
 
-function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSave?: boolean; failSkip?: boolean; save?: () => Promise<Response> } = {}) {
+function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSave?: boolean; failSkip?: boolean; save?: () => Promise<Response>; skip?: (itemId: number) => Promise<unknown> } = {}) {
   const gone = new Set<number>(); // book ids
   serve((r) => {
     let m: RegExpMatchArray | null;
@@ -52,8 +52,9 @@ function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSa
     }
     if (r.method === "POST" && (m = r.path.match(/^\/api\/review\/(\d+)\/resolve$/))) {
       if (opts.failSkip) return apiError(500, "database is locked");
-      gone.add(Number(m[1]) * 10);
-      return json({ itemId: Number(m[1]) });
+      const itemId = Number(m[1]);
+      const done = () => (gone.add(itemId * 10), json({ itemId }));
+      return opts.skip ? opts.skip(itemId).then(done) : done();
     }
     if (r.method === "GET" && (m = r.path.match(/^\/api\/books\/(\d+)$/))) {
       const b = items.find((i) => i.book.id === Number(m![1]))?.book;
@@ -162,6 +163,52 @@ describe("rating a finished book", () => {
     await waitFor(() => expect(ok()).toHaveTextContent("OK"));
     expect(writes()).toEqual([put({ rating: 3, text: "Lovely.", spoilers: false, hardcoverText: "" })]);
     expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull();
+  });
+
+  // Pass-3 review, point 5: the draft goes with the request that saved or
+  // skipped it, also when another decision follows at once or the page is
+  // left before the answer; a draft changed meanwhile (another tab) stays.
+  it("two quick Skips each drop their own draft, whatever order the answers come in", async () => {
+    const answers = new Map<number, ReturnType<typeof deferred<void>>>([[1, deferred<void>()], [2, deferred<void>()]]);
+    const { user } = setup([rate(1, "Quiet Harbour"), rate(2, "Paper Moons")], {}, { skip: (id) => answers.get(id)!.promise });
+    await user.type(await screen.findByRole("textbox", { name: /Your review/ }), "First thought");
+    await user.click(screen.getByRole("button", { name: /you are not asked again/ }));
+    expect(await screen.findByRole("heading", { name: "Paper Moons" })).toBeInTheDocument();
+    await user.type(text(), "Second thought");
+    await user.click(screen.getByRole("button", { name: /you are not asked again/ }));
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    answers.get(2)!.resolve();
+    answers.get(1)!.resolve();
+    await waitFor(() => expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull());
+    await waitFor(() => expect(localStorage.getItem("bookserver.review-draft.20")).toBeNull());
+  });
+
+  it("a saved draft goes even when the page was left before the answer", async () => {
+    const answer = deferred<Response>();
+    const { user, router } = setup([rate(1, "Quiet Harbour")], {}, { save: () => answer.promise });
+    await user.click(await screen.findByRole("button", { name: "3 stars" }));
+    await user.type(text(), "Lovely.");
+    await user.click(ok());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await router.navigate("/library");
+    expect(await screen.findByTestId("elsewhere")).toBeInTheDocument();
+    answer.resolve(json(form({ state: "pending" })));
+    await waitFor(() => expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull());
+  });
+
+  it("a draft changed elsewhere while saving is kept", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup([rate(1, "Quiet Harbour")], {}, { save: () => answer.promise });
+    await user.click(await screen.findByRole("button", { name: "3 stars" }));
+    await user.type(text(), "Lovely.");
+    await user.click(ok());
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    // Another tab writes the same words again after this save started.
+    const mine = JSON.parse(localStorage.getItem("bookserver.review-draft.10") ?? "null");
+    localStorage.setItem("bookserver.review-draft.10", JSON.stringify({ ...mine, rev: "other-tab" }));
+    answer.resolve(json(form({ state: "pending" })));
+    await waitFor(() => expect(ok()).toHaveTextContent("OK"));
+    expect(JSON.parse(localStorage.getItem("bookserver.review-draft.10") ?? "null")?.rev).toBe("other-tab");
   });
 
   it("a failed Skip keeps what was typed (BS-44)", async () => {

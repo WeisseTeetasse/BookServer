@@ -58,14 +58,15 @@ export function ReviewPage() {
   // Decided: the list shrinks, so the same position shows the next item.
   const decide: Decide = (action, choice, seen, done) => {
     if (!item) return;
-    resolve.mutate(
-      { id: item.id, action, choice, seen },
-      {
+    // done follows this request, not the page: it runs even when another
+    // decision came first or the page was left meanwhile.
+    void resolve
+      .mutateAsync(
+        { id: item.id, action, choice, seen },
         // Refused as out of date: the item is back in its place, show it again.
-        onError: (e) => e instanceof StaleDecisionError && setPos(at),
-        onSuccess: () => done?.(),
-      },
-    );
+        { onError: (e) => e instanceof StaleDecisionError && setPos(at) },
+      )
+      .then(() => done?.(), () => {});
     if (at >= items.length - 1) setPos(0);
   };
   const go = (d: number) => items.length && setPos((at + d + items.length) % items.length);
