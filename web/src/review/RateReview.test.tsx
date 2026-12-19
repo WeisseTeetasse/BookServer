@@ -73,6 +73,13 @@ const text = () => screen.getByRole("textbox", { name: /Your review/ });
 beforeEach(() => localStorage.clear());
 
 describe("rating a finished book", () => {
+  it("names the local day the book was finished, not the UTC one", async () => {
+    const item = rate(1, "Quiet Harbour");
+    Object.assign(item.book, { finishedAt: "2026-12-18T23:30:00Z" }); // 00:30 on the 19th in Vienna
+    setup([item]);
+    expect(await screen.findByText(/You finished this book on 19 Dec/)).toBeInTheDocument();
+  });
+
   it("needs stars, then sends half stars, text and spoilers together", async () => {
     const { user } = setup([rate(1, "Quiet Harbour")]);
     expect(await screen.findByText("How was it?")).toBeInTheDocument();

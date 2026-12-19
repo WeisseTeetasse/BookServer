@@ -612,6 +612,55 @@ func TestKoboChangeToFinishedMarksRead(t *testing.T) {
 	check("reread", time.Date(2026, 12, 18, 13, 0, 0, 0, time.UTC))
 }
 
+// Reading around midnight and New Year keeps the time the Kobo gives, not the
+// time of the sync, so the day it belongs to can be told later.
+func TestReadingAtNewYearKeepsKoboTimes(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	b := e.addBook(bookSpec{Title: "Midnight"})
+	e.exec("UPDATE books SET added_at = ?", time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC))
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	report := func(status, lm string, pct float64, minutes int) {
+		t.Helper()
+		putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"`+lm+`",
+			"StatusInfo":{"Status":"`+status+`","LastModified":"`+lm+`"},
+			"Statistics":{"SpentReadingMinutes":`+fmt.Sprint(minutes)+`,"LastModified":"`+lm+`"},
+			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+lm+`"}}]}`)
+	}
+	report("Reading", "2025-12-30T20:00:00Z", 40, 100)
+	e.exec("UPDATE reading_states SET started_at = ? WHERE book_id = ?", time.Date(2025, 12, 30, 20, 0, 0, 0, time.UTC), b.ID)
+	report("Reading", "2025-12-31T22:30:00Z", 60, 130)        // 31 December 23:30 in Vienna
+	report("Finished", "2026-01-01T00:30:00+01:00", 100, 170) // an hour later, with an offset
+
+	rows, err := e.st.R.QueryContext(e.ctx, "SELECT at, COALESCE(minutes, 0), progress IS NOT NULL FROM reading_log WHERE book_id = ? ORDER BY at, minutes", b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	minutes, steps := map[string]int{}, map[string]int{}
+	for rows.Next() {
+		var at time.Time
+		var m, step int
+		if err := rows.Scan(&at, &m, &step); err != nil {
+			t.Fatal(err)
+		}
+		k := at.UTC().Format(time.RFC3339)
+		minutes[k] += m
+		steps[k] += step
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	const before, after = "2025-12-31T22:30:00Z", "2025-12-31T23:30:00Z"
+	if len(minutes) != 2 || minutes[before] != 30 || minutes[after] != 40 || steps[before] != 1 || steps[after] != 1 {
+		t.Errorf("logged minutes %v and steps %v, want 30 at %s and 40 at %s, a step each", minutes, steps, before, after)
+	}
+	if at := e.finishedAt(b.ID); !at.Valid || at.Time.UTC().Format(time.RFC3339) != after {
+		t.Errorf("finished at %v, want %s", at.Time, after)
+	}
+}
+
 // Each Kobo's own status counts: a Finished sent to it by a sync is no change
 // when it comes back, and a second Kobo can finish a book the first one
 // finished before.

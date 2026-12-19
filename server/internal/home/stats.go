@@ -530,9 +530,9 @@ func PaceOf(g Goal, today time.Time) Pace {
 	if err1 != nil || err2 != nil || !end.After(start) {
 		return p
 	}
-	span := end.AddDate(0, 0, 1).Sub(start).Hours() / 24
-	done := today.AddDate(0, 0, 1).Sub(start).Hours() / 24 // today counts as passed
-	frac := math.Min(math.Max(done/span, 0), 1)
+	// Calendar days, not hours: a clock change must not shift the pace.
+	done := daysInclusive(start, today) // today counts as passed
+	frac := math.Min(math.Max(float64(done)/float64(daysInclusive(start, end)), 0), 1)
 	p.Expected = math.Round(float64(g.Goal)*frac*10) / 10
 	p.Ahead = math.Round((g.Progress-float64(g.Goal)*frac)*10) / 10
 	return p
