@@ -18,6 +18,7 @@ import (
 
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
+	"bookserver/internal/offline"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
@@ -28,6 +29,8 @@ type mockHardcover struct {
 	mu    sync.Mutex
 	calls map[string]int
 	user  int64
+	// unknown: operations it has no answer for; they fail the test.
+	unknown []string
 }
 
 var mockBooks = map[int64]string{
@@ -101,7 +104,14 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		default:
 			io.WriteString(w, `{"data":{"search":{"results":{"found":0,"hits":[]}}}}`)
 		}
+	case "BookServerGoals":
+		io.WriteString(w, `{"data":{"me":[{"goals":[]}]}}`)
+	case "BookServerJournal":
+		io.WriteString(w, `{"data":{"reading_journals":[]}}`)
 	default:
+		m.mu.Lock()
+		m.unknown = append(m.unknown, req.OperationName)
+		m.mu.Unlock()
 		http.Error(w, "unknown op "+req.OperationName, 400)
 	}
 }
@@ -123,6 +133,7 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	offline.Watch(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -142,6 +153,9 @@ func newFixture(t *testing.T) *fixture {
 		<-done
 		srv.Close()
 		st.Close()
+		if len(mock.unknown) > 0 {
+			t.Errorf("operations the fake Hardcover does not know: %v", mock.unknown)
+		}
 	})
 	return &fixture{svc: svc, st: st, jm: jm, mock: mock, broker: broker, cancel: cancel}
 }

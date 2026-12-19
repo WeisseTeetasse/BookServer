@@ -19,6 +19,7 @@ import (
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
 	"bookserver/internal/kobosim"
+	"bookserver/internal/offline"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 )
@@ -27,6 +28,7 @@ import (
 // downloads and covers, a collection, reading on the device, "read"
 // elsewhere, removal on the device and in the library, a factory reset.
 func TestKoboSimulator(t *testing.T) {
+	offline.Watch(t)
 	// A Kobo store that knows nothing (and refuses the pretend sign-in).
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

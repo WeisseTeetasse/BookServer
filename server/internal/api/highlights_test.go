@@ -26,6 +26,7 @@ import (
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
 	"bookserver/internal/kobosim"
+	"bookserver/internal/offline"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 )
@@ -38,6 +39,7 @@ const sampleText = "It was a bright cold day in April, and the clocks were strik
 // highlights API, deletes both ways, the root path, cloud mode copying
 // through to Kobo's reading services, and a KoboReader.sqlite import.
 func TestKoboHighlights(t *testing.T) {
+	offline.Watch(t)
 	// Kobo's reading services, for cloud mode.
 	var rsMu sync.Mutex
 	var rsCalls []string

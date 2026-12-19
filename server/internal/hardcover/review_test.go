@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -52,6 +53,10 @@ func reviewFixture(t *testing.T) (*fixture, *review.Queue, config.Paths) {
 	applyDebounce = 0
 	old := coverHTTP
 	coverHTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Host != "assets.hardcover.app" {
+			t.Errorf("unexpected cover download: %s %s", r.Method, r.URL)
+			return nil, errors.New("unexpected cover download")
+		}
 		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(testJPEG(400, 600, color.RGBA{30, 60, 160, 255}))), Header: http.Header{}}, nil
 	})}
 	t.Cleanup(func() { coverHTTP, applyDebounce = old, oldDebounce })

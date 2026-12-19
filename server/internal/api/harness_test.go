@@ -27,6 +27,7 @@ import (
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
 	"bookserver/internal/logs"
+	"bookserver/internal/offline"
 	"bookserver/internal/review"
 	"bookserver/internal/search"
 	"bookserver/internal/store"
@@ -47,6 +48,7 @@ type apiEnv struct {
 
 func newAPIEnv(t *testing.T) *apiEnv {
 	t.Helper()
+	offline.Watch(t)
 	paths := config.NewPaths(t.TempDir())
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
@@ -134,6 +136,9 @@ func newAPIEnv(t *testing.T) *apiEnv {
 		koboStore.Close()
 		textIndex.Close()
 		st.Close()
+		if len(hc.unknown) > 0 {
+			t.Errorf("operations the fake Hardcover does not know: %v", hc.unknown)
+		}
 	})
 	return &apiEnv{t: t, srv: srv, st: st, paths: paths, ts: ts, hc: hc, kobo: koboStore}
 }
@@ -250,6 +255,8 @@ func sampleBook(title, author, isbn string, rgb color.RGBA) []byte {
 type fakeHardcover struct {
 	mu    sync.Mutex
 	calls map[string]int
+	// unknown: operations it has no answer for; they fail the test.
+	unknown []string
 }
 
 func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -315,6 +322,9 @@ func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerDeleteUserBook":
 		io.WriteString(w, `{"data":{"delete_user_book":{"id":900}}}`)
 	default:
+		f.mu.Lock()
+		f.unknown = append(f.unknown, req.OperationName)
+		f.mu.Unlock()
 		http.Error(w, "unknown op "+req.OperationName, http.StatusBadRequest)
 	}
 }

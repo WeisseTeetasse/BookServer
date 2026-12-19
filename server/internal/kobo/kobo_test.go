@@ -24,6 +24,7 @@ import (
 
 	"bookserver/internal/config"
 	"bookserver/internal/epub/epubtest"
+	"bookserver/internal/offline"
 	"bookserver/internal/store"
 )
 
@@ -121,6 +122,7 @@ func deadURL(t *testing.T) string {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	offline.Watch(t)
 	e := &env{t: t, ctx: context.Background()}
 	e.paths = config.NewPaths(t.TempDir())
 	if err := e.paths.Ensure(); err != nil {

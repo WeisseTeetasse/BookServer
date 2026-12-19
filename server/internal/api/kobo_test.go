@@ -21,6 +21,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
+	"bookserver/internal/offline"
 	"bookserver/internal/review"
 	"bookserver/internal/store"
 )
@@ -30,6 +31,7 @@ import (
 // cover, reading progress back into the library, "read" elsewhere going to
 // the Kobo, removal on the device, deletion from the library.
 func TestKoboEndToEnd(t *testing.T) {
+	offline.Watch(t)
 	// Fake Kobo store.
 	var storeMu sync.Mutex
 	var storeSeen []string

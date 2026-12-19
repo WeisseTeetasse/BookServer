@@ -112,6 +112,9 @@ func TestQuotesToHardcover(t *testing.T) {
 			io.WriteString(w, ans)
 		case "DeleteQuote":
 			io.WriteString(w, `{"data":{"res":{"id":77}}}`)
+		default:
+			t.Errorf("unexpected operation %q", req.OperationName)
+			http.Error(w, "unexpected "+req.OperationName, 400)
 		}
 	}))
 	t.Cleanup(srv.Close)

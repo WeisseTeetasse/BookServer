@@ -16,6 +16,7 @@ import (
 
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
+	"bookserver/internal/offline"
 	"bookserver/internal/store"
 )
 
@@ -91,6 +92,8 @@ type fakeShelf struct {
 	behind map[int64]*staleUB
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
+	// unknown: operations it has no answer for; they fail the test.
+	unknown []string
 }
 
 func orNull(s string) any {
@@ -304,7 +307,12 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res, _ := json.Marshal(map[string]any{"hits": hits, "found": len(hits)})
 		out, _ := json.Marshal(map[string]any{"data": map[string]any{"search": map[string]any{"results": json.RawMessage(res)}}})
 		w.Write(out)
+	case "BookServerGoals":
+		io.WriteString(w, `{"data":{"me":[{"goals":[]}]}}`)
+	case "BookServerJournal":
+		io.WriteString(w, `{"data":{"reading_journals":[]}}`)
 	default:
+		f.unknown = append(f.unknown, req.OperationName)
 		http.Error(w, "unknown op "+req.OperationName, 400)
 	}
 }
@@ -317,6 +325,7 @@ type syncFixture struct {
 
 func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
+	offline.Watch(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -329,7 +338,16 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	client.SetToken("good")
 	jm := jobs.NewManager(st, 2, nil)
 	svc := New(st, client, jm, events.NewBroker())
-	t.Cleanup(func() { cancel(); srv.Close(); st.Close() })
+	t.Cleanup(func() {
+		cancel()
+		srv.Close()
+		st.Close()
+		shelf.mu.Lock()
+		defer shelf.mu.Unlock()
+		if len(shelf.unknown) > 0 {
+			t.Errorf("operations the fake Hardcover does not know: %v", shelf.unknown)
+		}
+	})
 	set := DefaultSyncSettings()
 	set.Enabled = true
 	if _, err := svc.SetSyncSettings(ctx, set); err != nil {

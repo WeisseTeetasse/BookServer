@@ -187,6 +187,7 @@ func TestJournalAndGoals(t *testing.T) {
 			}
 			fmt.Fprintf(w, `{"data":{"reading_journals":[%s]}}`, strings.Join(out, ","))
 		default:
+			t.Errorf("unexpected operation %q", req.OperationName)
 			http.Error(w, "unexpected "+req.OperationName, 400)
 		}
 	}))

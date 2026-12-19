@@ -10,8 +10,9 @@
 #   scripts/test.sh cover                Go coverage per package, plus web coverage
 #   scripts/test.sh contract             the API contract test (every endpoint against api/openapi.yaml)
 #   scripts/test.sh e2e [args...]       browser end-to-end tests in WebKit (web/e2e) against the real server
+#   scripts/test.sh offline              checks that a plain test run contains no live test (lists, runs none)
 #   scripts/test.sh live                 read-only checks against the real Hardcover API (needs a token)
-#   scripts/test.sh all                  race + web (not e2e, not live)
+#   scripts/test.sh all                  offline + race + web (not e2e, not live)
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
@@ -83,6 +84,9 @@ e2e)
   E2E_BIN="$out/bookserver" E2E_DATA="$out/data" E2E_UI="$out/ui" E2E_EPUBS="$out/epubs" E2E_OUT="$out/results" \
     npx playwright test "$@"
   ;;
+offline)
+  "$REPO/scripts/check-offline.sh"
+  ;;
 live)
   # Read-only, about ten requests of the daily allowance. The token comes
   # from HARDCOVER_TOKEN or, on the development machine, from the secrets
@@ -94,14 +98,15 @@ live)
     export HARDCOVER_TOKEN
   fi
   cd "$REPO/server"
-  go test -count=1 -run 'Live' -v ./internal/hardcover/
+  go test -tags live -count=1 -run '^TestLive$' -v ./internal/hardcover/
   ;;
 all)
+  "$0" offline
   "$0" race
   "$0" web
   ;;
 *)
-  sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
   [ "$target" = help ] || exit 2
   ;;
 esac

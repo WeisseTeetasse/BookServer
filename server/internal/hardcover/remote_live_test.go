@@ -1,16 +1,19 @@
+//go:build live
+
 package hardcover
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"testing"
 	"time"
 )
 
 // TestLive checks every query against the real Hardcover API (read only).
-// It runs only with a token:
+// It is only built with the tag "live", and then still needs a token:
 //
-//	HARDCOVER_TOKEN=hc_pat_... go test ./internal/hardcover -run Live -v
+//	HARDCOVER_TOKEN=hc_pat_... go test -tags live ./internal/hardcover -run '^TestLive$' -v
 //
 // It costs about ten requests of the daily allowance.
 func TestLive(t *testing.T) {
@@ -22,6 +25,8 @@ func TestLive(t *testing.T) {
 	defer cancel()
 	c := NewClient(os.Getenv("HARDCOVER_URL"))
 	c.SetToken(token)
+	// Its own transport: the default one refuses other hosts in tests.
+	c.HTTP.Transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
 
 	me, err := c.Me(ctx)
 	if err != nil {

@@ -37,8 +37,9 @@ scripts/test.sh contract                # every endpoint against api/openapi.yam
 scripts/test.sh web [files...]          # web tests (Vitest)
 scripts/test.sh cover                   # coverage, Go and web (fails if a test fails)
 scripts/test.sh e2e [files...]          # WebKit end-to-end against the real server (web/e2e)
+scripts/test.sh offline                 # a plain run contains no live test (only lists tests)
 scripts/test.sh live                    # real Hardcover API, read only (token needed)
-scripts/test.sh all                     # race + web (not live)
+scripts/test.sh all                     # offline + race + web (not e2e, not live)
 ```
 
 Plain commands work too: `cd server && go test ./internal/kobo/`,
@@ -54,8 +55,38 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
 | Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
 | Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour (incl. Review, Hardcover match review, Highlights, Hardcover sync) |
 | End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling at 1440 and 1024 px |
-| Live (opt-in) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
+| Live (opt-in, `-tags live`) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
 | Manual / device | kobosim on the server, the real Kobo, Safari | see below |
+
+### Tests stay offline
+
+A plain `go test ./...` never talks to a real service.
+
+- **Live tests need the build tag `live` and a token.** Without the tag they
+  are not even compiled, so a `HARDCOVER_TOKEN` in the environment does
+  nothing. With the tag but no token they skip. `scripts/test.sh live` sets
+  both; by hand:
+  `HARDCOVER_TOKEN=... go test -tags live -run '^TestLive$' -v ./internal/hardcover`.
+  A new live test starts with `//go:build live`, sets its own
+  `http.Transport` (see `TestLive`) and is added to the `live` target.
+- **`scripts/test.sh offline`** (`scripts/check-offline.sh`, also the first
+  step of `all`) lists all tests with a dummy token, without and with the
+  tag. It fails if `TestLive` shows up without the tag or is missing with
+  it, or if a test file without the tag mentions `HARDCOVER_TOKEN`. It runs
+  no test.
+- **Requests to other machines are refused.** `internal/offline` replaces
+  `http.DefaultTransport` in the `TestMain` of every package that uses an
+  HTTP client (`api`, `hardcover`, `kobo`, `kobosim`, `cmd/bookserver`).
+  Only loopback addresses and `localhost` get through, never over a proxy.
+  A refused request fails the run even if the code handled the error;
+  fixtures call `offline.Watch(t)` so the failure names the test. A new
+  package with an HTTP client needs the same `TestMain`. A client with its
+  own `Transport` is not covered, so don't give it one in tests unless it
+  is a fake.
+- **Fakes refuse what they don't know.** A GraphQL operation that the shared
+  Hardcover fakes have no answer for fails the test: add the answer to the
+  fake. The Kobo store fakes keep answering 404 or 401 to unknown paths,
+  because the server passes on whatever the Kobo asks.
 
 ### Conventions
 
@@ -142,6 +173,7 @@ The rule each test checks is in a one-line comment above it. In short:
 | `content`, `search` | text index and query syntax (incl. FTS escaping); search by name, scores |
 | `kobo` | sync tokens, entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |
 | `kobosim` | screen and command helpers |
+| `offline` | the guard itself: local only, redirects, the run fails on a refused request |
 | `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books |
 | `home`, `highlights` | widgets' maths in Europe/Vienna (DST, midnight, year end, Feb 29), streaks, goals; highlights upsert, 30-day trash, quotes off by default |
 
