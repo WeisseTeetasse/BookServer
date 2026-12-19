@@ -3365,8 +3365,19 @@ export interface operations {
             query?: {
                 /** @description Free-text search over title, author and series */
                 q?: string;
-                /** @description `shelf` is a manual shelf's own order (with `shelfId`); otherwise like `added`. */
-                sort?: "added" | "title" | "author" | "series" | "published" | "shelf";
+                /**
+                 * @description `shelf` is a manual shelf's own order (with `shelfId`); otherwise
+                 *     like `added`. `random` is a shuffle picked by `seed`; it ignores
+                 *     `order`.
+                 */
+                sort?: "added" | "title" | "author" | "series" | "published" | "shelf" | "random";
+                /**
+                 * @description Which shuffle `sort=random` shows. The same seed always gives the
+                 *     same order, so send one seed with every page of a list and a new
+                 *     one for a new shuffle. Books added or deleted in between do not
+                 *     move the others. Absent = 0.
+                 */
+                seed?: number;
                 order?: "asc" | "desc";
                 status?: components["schemas"]["ReadingStatus"];
                 authorId?: number;

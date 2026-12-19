@@ -173,6 +173,27 @@ func TestAPIContract(t *testing.T) {
 			}
 		}
 	}
+	// Random: each page of one seed continues the last, so no book repeats or is skipped.
+	drawn := map[int64]bool{}
+	for off := range 3 {
+		p := decode[BookPage](t, c.call(200, "GET", fmt.Sprintf("/books?sort=random&seed=7&limit=1&offset=%d", off), nil))
+		if len(p.Items) != 1 || p.Total != 3 {
+			t.Fatalf("random page %d: %d items, total %d", off, len(p.Items), p.Total)
+		}
+		drawn[p.Items[0].Id] = true
+	}
+	if len(drawn) != 3 {
+		t.Fatalf("random pages showed %d different books, want 3", len(drawn))
+	}
+	// The seed reaches the query: some seeds start with another book.
+	first := map[int64]bool{}
+	for seed := range 20 {
+		first[decode[BookPage](t, c.call(200, "GET", fmt.Sprintf("/books?sort=random&seed=%d&limit=1", seed), nil)).Items[0].Id] = true
+	}
+	if len(first) < 2 {
+		t.Fatal("20 seeds all start with the same book")
+	}
+	c.call(200, "GET", "/books?sort=random", nil) // no seed: still a list
 	book := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil))
 	if len(book.Authors) == 0 || book.Series == nil {
 		t.Fatalf("book: %+v", book)

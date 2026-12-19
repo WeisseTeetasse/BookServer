@@ -167,6 +167,9 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	if p.Order != nil {
 		q.Desc = *p.Order == ListBooksParamsOrderDesc
 	}
+	if p.Seed != nil {
+		q.Seed = *p.Seed
+	}
 	if p.Status != nil {
 		q.Status = string(*p.Status)
 	}

@@ -1,5 +1,5 @@
 // Library filters live in the URL and turn into listBooks / getLibraryCounts query parameters; chips show the counts the API computes.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { LibraryPage } from "./LibraryPage";
@@ -89,6 +89,42 @@ describe("library filters", () => {
     await waitFor(() => expect(lastBooksQuery()).toMatchObject({ sort: "added", order: "desc" }));
     // Defaults are left out of the address.
     expect(router.state.location.search).toBe("");
+  });
+
+  it("shows a random order with one seed for as long as the page is open", async () => {
+    const { user, router } = setup("/library");
+    await waitFor(() => expect(lastBooksQuery()).toBeDefined());
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort by" }), "random");
+    await waitFor(() => expect(lastBooksQuery()?.sort).toBe("random"));
+    const seed = lastBooksQuery()!.seed;
+    expect(seed).toMatch(/^\d+$/);
+    expect(lastBooksQuery()).not.toHaveProperty("order");
+    expect(router.state.location.search).toBe("?sort=random");
+    // A shuffle has no direction to reverse.
+    expect(screen.queryByRole("button", { name: "Reverse order" })).not.toBeInTheDocument();
+    // Filtering keeps the shuffle.
+    await user.click(await screen.findByRole("radio", { name: /^Reading/ }));
+    await waitFor(() => expect(lastBooksQuery()).toMatchObject({ status: "reading", sort: "random", seed }));
+  });
+
+  it("finds the same shuffle again on going back, and a new one on a new visit", async () => {
+    const { router } = setup("/library?sort=random");
+    await waitFor(() => expect(lastBooksQuery()?.seed).toBeDefined());
+    const seed = lastBooksQuery()!.seed;
+    const visits = () => sent("GET", "/api/books").length;
+
+    await act(() => router.navigate("/books/1"));
+    expect(await screen.findByTestId("elsewhere")).toBeInTheDocument();
+    await act(() => router.navigate(-1));
+    await screen.findByRole("combobox", { name: "Sort by" });
+    // The same query as before: answered from the cache or asked again, but never with another seed.
+    expect(new Set(sent("GET", "/api/books").map((r) => r.query.get("seed")))).toEqual(new Set([seed]));
+
+    const n = visits();
+    await act(() => router.navigate("/books/1"));
+    await act(() => router.navigate("/library?sort=random"));
+    await waitFor(() => expect(visits()).toBeGreaterThan(n));
+    expect(lastBooksQuery()!.seed).not.toBe(seed);
   });
 
   it("searches the library as you type, a moment later, and keeps it in the address", async () => {

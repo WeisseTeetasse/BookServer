@@ -241,3 +241,25 @@ describe("Uploads", () => {
     await waitFor(() => expect(screen.queryByText("Sending Salt Road.epub")).toBeNull());
   });
 });
+
+describe("Library", () => {
+  const routes = {
+    "GET /api/books": () => json(page([book({ id: 1, title: "Salt Road" })], 1)),
+    "GET /api/library/counts": { total: 1, status: { want: 1, reading: 0, read: 0, dnf: 0 } },
+  };
+  const query = () => Object.fromEntries(sent("GET", "/api/books").at(-1)?.query ?? []);
+
+  it("shows the books in random order unless another sort was chosen", async () => {
+    serve(routes);
+    show("library", { opts: { status: "" } }); // as saved by someone who never chose a sort
+    await waitFor(() => expect(query()).toMatchObject({ sort: "random", seed: expect.stringMatching(/^\d+$/) }));
+    expect(screen.getByRole("combobox", { name: "Sort" })).toHaveDisplayValue("Random");
+  });
+
+  it("keeps a sort chosen earlier", async () => {
+    serve(routes);
+    show("library", { opts: { sort: "added", status: "" } });
+    await waitFor(() => expect(query()).toMatchObject({ sort: "added", order: "desc" }));
+    expect(query()).not.toHaveProperty("seed");
+  });
+});

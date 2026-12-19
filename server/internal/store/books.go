@@ -11,7 +11,8 @@ import (
 
 type BookListQuery struct {
 	Q        string
-	Sort     string // added | title | author | series | published
+	Sort     string // added | title | author | series | published | shelf | random
+	Seed     int64  // for Sort "random": the same seed gives the same order
 	Desc     bool
 	Status   string  // "" = any
 	AuthorID int64   // 0 = any
@@ -138,6 +139,9 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		order = "s.sort_name IS NULL, s.sort_name COLLATE NOCASE" + dir + ", b.series_index" + dir + ", b.id"
 	case "published":
 		order = "b.published_date IS NULL, b.published_date" + dir + ", b.id" + dir
+	case "random":
+		order = shuffleFunc + "(b.id, ?), b.id"
+		oargs = append(oargs, lq.Seed)
 	case "shelf":
 		if lq.shelf != nil && lq.shelf.manual != 0 {
 			order = "(SELECT sbo.position FROM shelf_books sbo WHERE sbo.shelf_id = ? AND sbo.book_id = b.id)" + dir + ", b.id"

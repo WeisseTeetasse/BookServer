@@ -3,6 +3,7 @@ import { useLibraryCounts, type BookSort, type ReadingStatus } from "../../api/l
 import { Icon } from "../../components/Icon";
 import { CoverGrid } from "../../library/CoverGrid";
 import { Empty, STATUS } from "../../library/parts";
+import { useShuffleSeed } from "../../library/shuffle";
 import { defineWidget, type WidgetProps } from "../types";
 import { MoreLink, WidgetHeader } from "../shared";
 import "../../library/library.css";
@@ -14,7 +15,8 @@ import "./librarywidget.css";
 
 type Opts = { sort: BookSort; status: string };
 
-const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
+const SORTS: { value: BookSort; label: string; order?: "asc" | "desc" }[] = [
+  { value: "random", label: "Random" },
   { value: "added", label: "Recently added", order: "desc" },
   { value: "title", label: "Title", order: "asc" },
   { value: "author", label: "Author", order: "asc" },
@@ -30,6 +32,7 @@ function LibraryWidget({ opts, setOpts, arranging }: WidgetProps<Opts>) {
   const counts = useLibraryCounts({ q: q || undefined });
   const total = status ? counts.data?.status[status] : counts.data?.total;
   const tab = arranging ? -1 : 0;
+  const seed = useShuffleSeed();
 
   return (
     <>
@@ -68,7 +71,7 @@ function LibraryWidget({ opts, setOpts, arranging }: WidgetProps<Opts>) {
       </div>
       <div className="lib lw-grid">
         <CoverGrid
-          filter={{ q: q || undefined, status, sort: sort.value, order: sort.order }}
+          filter={{ q: q || undefined, status, sort: sort.value, ...(sort.value === "random" ? { seed } : { order: sort.order }) }}
           empty={
             <Empty icon={q ? "search" : "book"} title={q ? `Nothing matches “${q}”` : "No books here yet"}>
               {q ? "Try fewer words, or another status." : "Drop EPUB files anywhere on the page to add them."}
@@ -87,6 +90,6 @@ export default defineWidget<Opts>({
   icon: "books",
   size: { w: 12, h: 4, minH: 3 },
   place: "bottom",
-  defaults: { sort: "added", status: "" },
+  defaults: { sort: "random", status: "" },
   Component: LibraryWidget,
 });

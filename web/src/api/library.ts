@@ -21,7 +21,7 @@ export type CoverRef = components["schemas"]["CoverRef"];
 export type LibraryCounts = components["schemas"]["LibraryCounts"];
 export type ReadingStateUpdate = components["schemas"]["ReadingStateUpdate"];
 
-export type BookSort = "added" | "title" | "author" | "series" | "published" | "shelf";
+export type BookSort = "added" | "title" | "author" | "series" | "published" | "shelf" | "random";
 export type GroupSort = "name" | "books" | "added";
 
 /** Filters of a book list. Same names as the listBooks query parameters. */
@@ -29,6 +29,8 @@ export type BookFilter = {
   q?: string;
   sort?: BookSort;
   order?: "asc" | "desc";
+  /** Which shuffle `sort: "random"` shows (see library/shuffle.ts). */
+  seed?: number;
   status?: ReadingStatus;
   authorId?: number;
   seriesId?: number;
@@ -39,7 +41,7 @@ export type BookFilter = {
 };
 
 /** The filters of a book list without status and sort (what counts and smart shelves take). */
-export type CountFilter = Omit<BookFilter, "sort" | "order" | "status">;
+export type CountFilter = Omit<BookFilter, "sort" | "order" | "seed" | "status">;
 
 const lkeys = {
   page: (f: BookFilter, offset: number, limit: number) => [...keys.booksList({ ...f, offset, limit })] as const,

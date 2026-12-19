@@ -19,6 +19,7 @@ import { Icon } from "./icons";
 import { CoverFan, Empty, STATUS, Seg } from "./parts";
 import { FiltersButton, SaveSmartShelfButton, SelectButton, SelectionBar, ShelvesTab } from "./ShelvesPage";
 import { useSelection } from "./selection";
+import { useShuffleSeed } from "./shuffle";
 import "./library.css";
 
 const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
@@ -28,6 +29,9 @@ const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
   { value: "series", label: "Series", order: "asc" },
   { value: "published", label: "Year published", order: "desc" },
 ];
+
+/** The library page's sorts; Random has no direction. */
+const LIBRARY_SORTS: typeof SORTS = [...SORTS, { value: "random", label: "Random", order: "asc" }];
 
 /** Reads and writes the book filter in the URL's query string. */
 export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "added" }) {
@@ -133,7 +137,15 @@ function BooksTab({ q }: { q: string }) {
   const f = useBookFilterParams();
   const more = { minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays };
   const counts = useLibraryCounts({ q: q || undefined, ...more });
-  const filter: BookFilter = { q: q || undefined, sort: f.sort, order: f.order, status: f.status, ...more };
+  const seed = useShuffleSeed();
+  const random = f.sort === "random";
+  const filter: BookFilter = {
+    q: q || undefined,
+    sort: f.sort,
+    ...(random ? { seed } : { order: f.order }),
+    status: f.status,
+    ...more,
+  };
   const sel = useSelection();
   const filtered = !!(q || f.status || f.minRating || f.language || f.addedWithinDays);
   return (
@@ -142,10 +154,18 @@ function BooksTab({ q }: { q: string }) {
         f={f}
         total={counts.data?.total}
         byStatus={counts.data?.status}
+        sorts={LIBRARY_SORTS}
         extra={
           <>
             <FiltersButton f={f} />
-            {filtered && <SaveSmartShelfButton filter={{ q: q || undefined, status: f.status, ...more }} sort={f.sort} order={f.order} />}
+            {filtered && (
+              <SaveSmartShelfButton
+                filter={{ q: q || undefined, status: f.status, ...more }}
+                // Shelves have no random order: such a shelf gets its usual one.
+                sort={random ? undefined : f.sort}
+                order={random ? undefined : f.order}
+              />
+            )}
             <SelectButton sel={sel} />
           </>
         }
@@ -215,7 +235,7 @@ export function Toolbar({
           ))}
         </select>
       </label>
-      <button
+      {f.sort !== "random" && <button
         type="button"
         className="ibtn"
         onClick={() => f.update({ order: f.order === "asc" ? "desc" : "asc" })}
@@ -223,7 +243,7 @@ export function Toolbar({
         aria-label="Reverse order"
       >
         <Icon name="sort" size={17} className={f.order === "desc" ? "flip" : ""} />
-      </button>
+      </button>}
     </div>
   );
 }
