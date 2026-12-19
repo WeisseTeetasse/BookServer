@@ -5,7 +5,7 @@
 // there are any, and a slim bar once the banner has scrolled away.
 // Every figure comes from the server (GET /books/{id}/stats and /related);
 // this page only formats it. Progress is shown only: it comes from the Kobo.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
 import { absoluteUrl, type Book, type BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
@@ -24,6 +24,13 @@ import "./bookpage.css";
 
 export function BookPage() {
   const id = Number(useParams().bookId);
+  // One fresh view per book: moving from one book to another (series row, more
+  // by the author) must not carry over what was opened on the last one, such
+  // as a revealed spoiler, an expanded review or description, or open menus.
+  return <BookView key={id} id={id} />;
+}
+
+function BookView({ id }: { id: number }) {
   const { data: b, isError, isPending } = useBook(id);
   const stats = useBookStats(id).data;
   const related = useBookRelated(id).data;
@@ -34,7 +41,7 @@ export function BookPage() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
-  }, [id]);
+  }, []);
 
   if (isError) {
     return (
@@ -338,11 +345,7 @@ function Stars({ value }: { value: number }) {
 function About({ b }: { b: Book }) {
   const [all, setAll] = useState(false);
   const text = useRef<HTMLDivElement>(null);
-  const [clipped, setClipped] = useState(false);
-  useEffect(() => {
-    const el = text.current;
-    if (el) setClipped(el.scrollHeight > el.clientHeight + 2);
-  }, [b.description]);
+  const clipped = useClipped(text, all, b.description);
   const { data: shelves } = useBookShelves(b.id);
   const facts = [
     b.publisher,
@@ -452,6 +455,8 @@ function SeriesRow({ b, series, stats }: { b: Book; series: NonNullable<BookRela
 function Review({ b, review }: { b: Book; review: NonNullable<BookStats["review"]> }) {
   const [all, setAll] = useState(false);
   const [spoil, setSpoil] = useState(!review.spoilers);
+  const text = useRef<HTMLDivElement>(null);
+  const clipped = useClipped(text, all, review.text);
   const paras = review.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
   return (
     <div className="bp-rv">
@@ -462,7 +467,7 @@ function Review({ b, review }: { b: Book; review: NonNullable<BookStats["review"
           <b>{b.rating}</b>
         </div>
       ) : null}
-      <div className={`bp-rv-text ${all ? "all" : ""} ${spoil ? "" : "hidden"}`}>
+      <div ref={text} className={`bp-rv-text ${all ? "all" : ""} ${spoil ? "" : "hidden"}`}>
         {paras.map((p, i) => (
           <p key={i}>{p}</p>
         ))}
@@ -474,7 +479,7 @@ function Review({ b, review }: { b: Book; review: NonNullable<BookStats["review"
             Contains spoilers · Show
           </button>
         )}
-        {spoil && (paras.length > 2 || review.text.length > 600) && (
+        {spoil && (clipped || all) && (
           <button type="button" className="bp-lnk" onClick={() => setAll(!all)}>
             {all ? "Show less" : "Read all"}
           </button>
@@ -538,21 +543,27 @@ function pileSub(g: RelatedGroup): string {
 }
 
 function Highlights({ bookId }: { bookId: number }) {
-  const { data } = useBookHighlights(bookId);
+  const { data, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = useBookHighlights(bookId);
   const [all, setAll] = useState(false);
-  const quotes = (data?.items ?? []).filter((h) => h.kind !== "bookmark");
+  const quotes = data?.pages.flatMap((p) => p.items) ?? [];
+  // The server's count, not the loaded rows: a book can have more than one page.
+  const total = data?.pages[0]?.total ?? 0;
+  // "All" means all: load the remaining pages once the owner asks for them.
+  useEffect(() => {
+    if (all && hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [all, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
   if (quotes.length === 0) return null;
   const shown = all ? quotes : quotes.slice(0, 3);
   return (
     <section className="bp-sec">
       <p className="bp-lbl">
         Highlights
-        {quotes.length > 3 ? (
+        {total > 3 ? (
           <button type="button" className="bp-lnk" onClick={() => setAll(!all)}>
-            {all ? "Show fewer" : `All ${quotes.length}`}
+            {all ? "Show fewer" : `All ${total}`}
           </button>
         ) : (
-          <span className="bp-count">{quotes.length}</span>
+          <span className="bp-count">{total}</span>
         )}
       </p>
       <div className="bp-qs" style={{ gridTemplateColumns: `repeat(${Math.min(3, quotes.length)}, minmax(0, 1fr))` }}>
@@ -564,8 +575,43 @@ function Highlights({ bookId }: { bookId: number }) {
           </figure>
         ))}
       </div>
+      {all && hasNextPage && (
+        <p className="bp-count bp-more">
+          {isFetchNextPageError ? (
+            <>
+              Could not load the rest.{" "}
+              <button type="button" className="bp-lnk" onClick={() => void fetchNextPage()}>
+                Try again
+              </button>
+            </>
+          ) : (
+            "Loading the rest…"
+          )}
+        </p>
+      )}
     </section>
   );
+}
+
+/**
+ * True while a line-clamped block hides some of its text. Measured, not
+ * guessed from the text's length: a short review or description with long
+ * words or many lines is clipped too, and a wider window may show it all.
+ * Re-measured when the block resizes; not while it is expanded (nothing is
+ * hidden then, and the toggle stays to fold it back).
+ */
+function useClipped(ref: RefObject<HTMLElement | null>, expanded: boolean, content: unknown): boolean {
+  const [clipped, setClipped] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || expanded) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 2);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ref, expanded, content]);
+  return clipped;
 }
 
 // ---- slim bar ----

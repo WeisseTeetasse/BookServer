@@ -5,7 +5,7 @@
 // Read book; highlights only when there are any.
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BookPage, tintOf } from "./BookPage";
 import type { Book, BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, type BookRelated, type BookStats } from "../api/bookpage";
@@ -316,6 +316,131 @@ describe("book page", () => {
     setup({ status: "want" });
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("searchbox", { name: "Search inside this book" })).toBeNull();
+  });
+});
+
+// Pass-2 review: BS-51 (the highlights count), BS-54 (a short review clipped
+// with no way to read it) and BS-55 (a revealed spoiler carried to the next book).
+describe("book page, pass-2 fixes", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Pretends the browser laid out `selector` with this much text and room. */
+  function layout(selector: string, scroll: number, client: number) {
+    const real = {
+      s: Object.getOwnPropertyDescriptor(Element.prototype, "scrollHeight")!,
+      c: Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!,
+    };
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
+      return this.matches(selector) ? scroll : (real.s.get!.call(this) as number);
+    });
+    vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+      return this.matches(selector) && !this.classList.contains("all") ? client : this.matches(selector) ? scroll : (real.c.get!.call(this) as number);
+    });
+  }
+
+  const readBook = (review: { text: string; spoilers: boolean }) =>
+    setup({ status: "read", rating: 4 }, { stats: { review } });
+
+  it("offers Read all for a short review whose text the clamp cuts off (BS-54)", async () => {
+    layout(".bp-rv-text", 300, 190); // two short paragraphs, but long lines in a narrow column
+    const { user } = readBook({ text: "Short one.\n\nAnother short one.", spoilers: false });
+    const rv = (await screen.findByText("Your review")).closest(".bp-rv") as HTMLElement;
+    await user.click(await within(rv).findByRole("button", { name: "Read all" }));
+    expect(rv.querySelector(".bp-rv-text")).toHaveClass("all");
+    await user.click(within(rv).getByRole("button", { name: "Show less" }));
+    expect(rv.querySelector(".bp-rv-text")).not.toHaveClass("all");
+    expect(within(rv).getByRole("button", { name: "Read all" })).toBeInTheDocument();
+  });
+
+  it("has no Read all when the whole review fits, however long it is (BS-54)", async () => {
+    layout(".bp-rv-text", 190, 190);
+    readBook({ text: Array.from({ length: 4 }, (_, i) => `Paragraph ${i} ${"word ".repeat(60)}`).join("\n\n"), spoilers: false });
+    const rv = (await screen.findByText("Your review")).closest(".bp-rv") as HTMLElement;
+    expect(within(rv).queryByRole("button", { name: "Read all" })).toBeNull();
+  });
+
+  it("offers Read all for a clipped spoiler review only once it is shown (BS-54)", async () => {
+    layout(".bp-rv-text", 300, 190);
+    const { user } = readBook({ text: "Short.\n\nThe twist.", spoilers: true });
+    const rv = (await screen.findByText("Your review")).closest(".bp-rv") as HTMLElement;
+    expect(within(rv).queryByRole("button", { name: "Read all" })).toBeNull();
+    await user.click(within(rv).getByRole("button", { name: /Contains spoilers/ }));
+    expect(within(rv).getByRole("button", { name: "Read all" })).toBeInTheDocument();
+  });
+
+  it("hides the next book's spoilers again after one was revealed (BS-55)", async () => {
+    const review = (id: number) => ({ text: `Spoiler for ${id}.`, spoilers: true });
+    const sagaOf = (id: number): BookRelated => ({
+      series: {
+        id: 3,
+        name: "Harbour Saga",
+        position: id - 6,
+        books: [7, 8].map((x) => book({ id: x, title: `Saga ${x}`, series: { id: 3, name: "Harbour Saga", index: x - 6 }, status: "read" })),
+      },
+    });
+    serve((r) => {
+      const m = r.path.match(/^\/api\/books\/(\d+)(\/stats|\/related|\/shelves)?$/);
+      if (r.method === "GET" && m) {
+        const id = Number(m[1]);
+        if (m[2] === "/stats") return json({ status: "read", highlights: 0, review: review(id) });
+        if (m[2] === "/related") return json(sagaOf(id));
+        if (m[2] === "/shelves") return json({ items: [] });
+        return json(fullBook({ id, title: `Saga ${id}`, status: "read", series: { id: 3, name: "Harbour Saga", index: id - 6 } }));
+      }
+      if (r.method === "GET" && r.path === "/api/highlights") return json({ items: [], total: 0 });
+      if (r.method === "GET" && r.path === "/api/shelves") return json({ items: [] });
+      return noAnswer(r);
+    });
+    const user = userEvent.setup();
+    renderAt(<BookPage />, { url: "/books/7", path: "/books/:bookId" });
+    let rv = (await screen.findByText("Your review")).closest(".bp-rv") as HTMLElement;
+    await user.click(await within(rv).findByRole("button", { name: /Contains spoilers/ }));
+    expect(rv.querySelector(".bp-rv-text")).not.toHaveClass("hidden");
+
+    await user.click(within(document.querySelector(".bp-shelf") as HTMLElement).getByRole("link", { name: /Saga 8/ }));
+    await screen.findByRole("heading", { level: 1, name: "Saga 8" });
+    rv = (await screen.findByText("Spoiler for 8.")).closest(".bp-rv") as HTMLElement;
+    expect(rv.querySelector(".bp-rv-text")).toHaveClass("hidden");
+    expect(within(rv).getByRole("button", { name: /Contains spoilers/ })).toBeInTheDocument();
+  });
+
+  const hl = (id: number) => ({ id, bookId: 7, kind: id % 5 ? "highlight" : "note", text: `Quote ${id}`, createdAt: "2026-12-01T10:00:00Z" });
+
+  it("asks only for highlights and notes, and counts them all (BS-51)", async () => {
+    setup({ status: "reading", progress: 0.3 }, { highlights: [1, 2, 3, 4, 5].map(hl) });
+    expect(await screen.findByRole("button", { name: "All 5" })).toBeInTheDocument();
+    const q = sent("GET", "/api/highlights")[0].query;
+    expect(q.getAll("kinds").sort()).toEqual(["highlight", "note"]);
+    expect(q.get("bookId")).toBe("7");
+  });
+
+  it("names the server's count and loads the rest when asked for all (BS-51)", async () => {
+    const all = Array.from({ length: 230 }, (_, i) => hl(i + 1));
+    serve((r) => {
+      switch (`${r.method} ${r.path}`) {
+        case "GET /api/books/7":
+          return json(fullBook({ id: 7, title: "Quiet Harbour", status: "reading", progress: 0.3 }));
+        case "GET /api/books/7/stats":
+          return json({ status: "reading", highlights: 230 });
+        case "GET /api/books/7/related":
+          return json({});
+        case "GET /api/books/7/shelves":
+        case "GET /api/shelves":
+          return json({ items: [] });
+        case "GET /api/highlights": {
+          const off = Number(r.query.get("offset") ?? 0);
+          const lim = Number(r.query.get("limit"));
+          return json({ items: all.slice(off, off + lim), total: all.length });
+        }
+      }
+      return noAnswer(r);
+    });
+    const user = userEvent.setup();
+    renderAt(<BookPage />, { url: "/books/7", path: "/books/:bookId" });
+    await user.click(await screen.findByRole("button", { name: "All 230" }));
+    expect(await screen.findByText("Quote 230")).toBeInTheDocument();
+    expect(document.querySelectorAll(".bp-q")).toHaveLength(230);
+    expect(sent("GET", "/api/highlights").map((r) => r.query.get("offset") ?? "0")).toEqual(["0", "200"]);
   });
 });
 

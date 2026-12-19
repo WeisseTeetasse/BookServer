@@ -40,19 +40,32 @@ export function useHighlights(f: HighlightFilter) {
   });
 }
 
-/** All of one book's highlights, notes and bookmarks, in reading order. */
+/**
+ * One book's highlights and notes (bookmarks are not shown on the book page),
+ * in reading order, a page at a time. `total` on each page is the full count,
+ * so the page can name it before every page is loaded. No placeholder: the
+ * previous book's quotes must never stand in for this one's.
+ */
 export function useBookHighlights(bookId: number) {
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: [...keys.highlights, "book", bookId],
-    queryFn: async () =>
+    initialPageParam: 0,
+    queryFn: async ({ pageParam }) =>
       unwrap(
         await api.GET("/highlights", {
-          params: { query: { bookId, kinds: ["highlight", "note", "bookmark"], sort: "book", limit: 500 } },
+          params: { query: { bookId, kinds: ["highlight", "note"], sort: "book", limit: BOOK_PAGE, offset: pageParam } },
         }),
       ),
+    getNextPageParam: (last, all) => {
+      const n = all.reduce((s, p) => s + p.items.length, 0);
+      return n < last.total && last.items.length > 0 ? n : undefined;
+    },
     staleTime: 60_000,
   });
 }
+
+/** Book page: most books fit in one page; more load when the owner asks for all. */
+export const BOOK_PAGE = 200;
 
 export function useHighlightSummary() {
   return useQuery({

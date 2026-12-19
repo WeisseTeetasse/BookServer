@@ -106,6 +106,7 @@
 .bp a.bp-lnk { color: var(--l-acc); }
 .bp-lnk:hover { text-decoration: underline; text-underline-offset: 3px; }
 .bp-count { font-size: 13px; letter-spacing: 0; color: var(--l-ink3); }
+.bp-more { margin: 14px 0 0; }
 .bp-desc {
   font: 400 17px/1.62 var(--serif); color: #3a382f; max-width: none;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
