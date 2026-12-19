@@ -157,3 +157,42 @@ func TestReadingMinutesMissingFromReport(t *testing.T) {
 	}, 0)
 	send(clara, minutes(14, 25), 5) // 20 to 25 on the Clara
 }
+
+// Pages count once: a Kobo that opens a book behind the progress taken over
+// from Hardcover, or goes back, and is then moved forward has read only what
+// lies beyond the furthest point (owner, 2026-12-19: 795 pages in a day).
+func TestProgressStepsCountFromTheFurthestPoint(t *testing.T) {
+	e := newEnv(t)
+	b := e.addBook(bookSpec{Title: "Ship", Status: "reading", Progress: 0.83})
+	e.exec("UPDATE reading_states SET progress_seed = 0.83, started_at = '2026-11-19 11:00:00 +0000 UTC' WHERE book_id = ?", b.ID)
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	hour := 0
+	report := func(status string, percent int) {
+		t.Helper()
+		hour++
+		at := fmt.Sprintf("2026-12-18T%02d:00:00Z", hour)
+		putState(t, e, dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"%s",
+			"StatusInfo":{"Status":"%s","LastModified":"%s"},"CurrentBookmark":{"ProgressPercent":%d,"LastModified":"%s"}}]}`, b.UUID, at, status, at, percent, at))
+	}
+	steps := func(label string, want ...string) {
+		t.Helper()
+		e.expectRows(label, e.lines("SELECT printf('%.2f-%.2f', progress_was, progress) FROM reading_log WHERE book_id = ? AND progress IS NOT NULL ORDER BY id", b.ID), want...)
+	}
+	report("Reading", 1)
+	report("Reading", 50)
+	steps("behind Hardcover's progress")
+	report("Reading", 89)
+	steps("moved to the right place", "0.83-0.89")
+	report("Reading", 1)
+	report("Reading", 89)
+	steps("back to the start and forward again", "0.83-0.89")
+	report("Reading", 92)
+	steps("read on", "0.83-0.89", "0.89-0.92")
+
+	// A reread counts from its own start.
+	e.exec("UPDATE reading_states SET started_at = '2026-12-18 06:30:00 +0000 UTC', progress_seed = NULL WHERE book_id = ?", b.ID)
+	report("Reading", 2)
+	report("Reading", 10)
+	steps("reread", "0.83-0.89", "0.89-0.92", "0.02-0.10")
+}

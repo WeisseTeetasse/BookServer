@@ -177,7 +177,10 @@ Stats and the streak need to know what was read on which day. The
 - **library** rows from triggers on `kobo_reading` (migration
   `20261218190500_reading_log_kobo.sql`): a Kobo report with a higher
   progress than the one before, and more reading minutes. The first report
-  of a book carries what was read before and is not a step. Marking a book
+  of a book carries what was read before and is not a step. A step starts at
+  the furthest point logged in this reading or taken over from Hardcover
+  (`20261219220000_reading_log_furthest.sql`), so going back and returning
+  adds no pages. Marking a book
   read or taking a value over from Hardcover writes nothing (owner,
   2026-12-18: marking 40 books read showed as 3,000 pages a day). Pages =
   progress step × the book's page count (the library's, else the Hardcover

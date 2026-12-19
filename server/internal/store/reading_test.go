@@ -279,7 +279,8 @@ func TestLinkingQueuesBook(t *testing.T) {
 // Reading history: a Kobo report with a higher progress than the one before
 // writes a reading_log row with the step (from and to) at the report's
 // time. The first report, going back, and progress changed in the library
-// (marking a book read) write none.
+// (marking a book read) write none. After going back, the step starts at the
+// furthest point logged: pages count once (owner, 2026-12-19).
 func TestReadingLogTrigger(t *testing.T) {
 	s := readingStore(t)
 	ctx := context.Background()
@@ -317,7 +318,7 @@ func TestReadingLogTrigger(t *testing.T) {
 		}
 		got = append(got, st)
 	}
-	want := []step{{t1.Add(time.Hour), 0.1, 0.2}, {t1.Add(2 * time.Hour), 0.2, 0.5}, {t1.Add(4 * time.Hour), 0.3, 0.6}}
+	want := []step{{t1.Add(time.Hour), 0.1, 0.2}, {t1.Add(2 * time.Hour), 0.2, 0.5}, {t1.Add(4 * time.Hour), 0.5, 0.6}}
 	if len(got) != len(want) {
 		t.Fatalf("log %+v, want %+v", got, want)
 	}
