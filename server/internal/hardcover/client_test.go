@@ -137,3 +137,26 @@ func TestNormalizeToken(t *testing.T) {
 		}
 	}
 }
+
+// BS-22: a read whose answer is lost (server error after Hardcover added
+// it) is not sent again, so Hardcover never gets it twice.
+func TestInsertReadNotRepeatedAfterLostAnswer(t *testing.T) {
+	var inserts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if inserts.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		io.WriteString(w, `{"data":{"insert_user_book_read":{"id":7,"error":null}}}`)
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL)
+	c.Limiter = NewLimiter(1000, time.Second, 100)
+	c.SetToken("good")
+	if _, err := c.InsertUserBookRead(context.Background(), 1, map[string]any{"started_at": "2026-12-01"}); err == nil {
+		t.Error("a lost answer was taken for success")
+	}
+	if n := inserts.Load(); n != 1 {
+		t.Errorf("the insert was sent %d times", n)
+	}
+}

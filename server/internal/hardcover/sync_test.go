@@ -87,6 +87,9 @@ type fakeShelf struct {
 	pages  int
 	// failReview: updates carrying a review are refused.
 	failReview bool
+	// loseReadInserts: this many inserts of a read are done, but answered
+	// with a server error (the answer is lost on the way).
+	loseReadInserts int
 	// stale: after an update, this many fetches of the entry still answer
 	// with it as it was before (seen live 2026-12-19).
 	stale  int
@@ -297,6 +300,11 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			target.Pages = &n
 		}
 		touch(owner)
+		if req.OperationName == "BookServerInsertRead" && f.loseReadInserts > 0 {
+			f.loseReadInserts--
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		fmt.Fprintf(w, `{"data":{"x":{"id":%d,"error":null}}}`, target.ID)
 	case "BookServerUserBooks", "BookServerUserBooksSince":
 		var all []*fakeUB

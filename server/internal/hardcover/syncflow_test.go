@@ -950,3 +950,35 @@ func TestSyncReadWithoutDatesStaysWithoutDates(t *testing.T) {
 		t.Errorf("%d writes to Hardcover", n)
 	}
 }
+
+// BS-22: when the answer to a new read is lost, the next try finds the read
+// Hardcover added and changes it instead of adding a second one.
+func TestLostReadInsertLeavesOneRead(t *testing.T) {
+	f := newSyncFixture(t)
+	f.linked(t, 1, 100, 200)
+	f.shelve(t, 100, hcEntry{status: 3, at: t0}) // read on Hardcover, without dates
+	f.agreed(t, 1, 100, kv{"status": "read", "progress": "", "rating": "", "started": "", "finished": ""})
+	fin := t0.Add(24 * time.Hour)
+	f.setLocal(t, 1, libState{status: "read", finished: &fin}, t0.Add(2*time.Hour))
+	f.changedAt(t, 1, "finished", t0.Add(2*time.Hour))
+	f.shelf.mu.Lock()
+	f.shelf.loseReadInserts = 1
+	f.shelf.mu.Unlock()
+
+	ctx := context.Background()
+	st, err := f.svc.SyncSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.syncBook(ctx, 1, st, true); err == nil {
+		t.Fatal("the lost answer was taken for success")
+	}
+	f.syncNow(t, 1)
+	ub := f.remote(100)
+	if len(ub.Reads) != 1 {
+		t.Fatalf("Hardcover has %d reads, want 1", len(ub.Reads))
+	}
+	if got := ub.Reads[0].Finished; got == nil || *got != fin.Format(time.DateOnly) {
+		t.Errorf("finished on Hardcover: %v, want %s", got, fin.Format(time.DateOnly))
+	}
+}

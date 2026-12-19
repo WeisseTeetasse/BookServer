@@ -282,6 +282,16 @@ as plain text (`*` and `#` marks gone). `review_has_spoilers` and
 `reviewed_at` (a date) are stored with it. An empty or null `review_markdown`
 is ignored without an error; a review is cleared only by a `review_slate`
 holding one empty paragraph. A later rating keeps the review.
+A review sent alone leaves the status as it is (checked live 2026-12-19,
+`TestLiveReviewKeepsStatus`), so a review goes out with the review fields
+only; the status and rating stay with the field sync and its rules (BS-21).
+A rating needs the status along (alone it marks the book read). When the
+status itself is not being sent, the sync fetches the entry first (one extra
+request); a status changed there, with an `updated_at` newer than the cached
+one, is saved and the book is compared again under the sync rules.
+`insert_user_book_read` is sent once (`DoOnce`): after a lost answer the
+next try fetches the entry and changes the read Hardcover may have added
+(BS-22).
 
 **Late answers.** For a moment after a change Hardcover can still answer with
 the old entry (seen live: a new review missing, and the read that status 3

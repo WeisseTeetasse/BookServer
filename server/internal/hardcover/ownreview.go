@@ -227,8 +227,8 @@ type waitingReview struct {
 	written           time.Time
 	hcBook            int64
 	// The book's entry on the Hardcover shelves, as cached (ubID 0: none).
-	ubID          int64
-	status, there string
+	ubID  int64
+	there string
 }
 
 // reviewWaiting returns the book's review that the rules let go out (ok
@@ -254,7 +254,7 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 		where, args = " AND o.book_id = ?", []any{bookID}
 	}
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT o.book_id, o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
-			COALESCE(u.user_book_id, 0), COALESCE(u.status, ''), COALESCE(u.review, '')
+			COALESCE(u.user_book_id, 0), COALESCE(u.review, '')
 		FROM own_reviews o JOIN books b ON b.id = o.book_id LEFT JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
 		WHERE o.state = 'pending' AND b.hardcover_id IS NOT NULL`+where, args...)
 	if err != nil {
@@ -264,7 +264,7 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 	for rows.Next() {
 		var id int64
 		var w waitingReview
-		if err := rows.Scan(&id, &w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.status, &w.there); err != nil {
+		if err := rows.Scan(&id, &w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.there); err != nil {
 			return nil, err
 		}
 		w.there = cleanReview(w.there)
@@ -317,9 +317,11 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	}
 	change := w.change(bookID, there, "done")
 	if !same {
-		// The status goes along, as with a rating: the one both agreed on,
-		// since the entry just fetched may still show an older one.
-		obj := map[string]any{"status_id": StatusID(w.status), "review_has_spoilers": spoilers}
+		// Only the review fields: the status and rating belong to the field
+		// sync and its rules. A review alone leaves the status as it is
+		// (checked live 2026-12-19), unlike a rating alone, and the cached
+		// status may be older than Hardcover's (BS-21).
+		obj := map[string]any{"review_has_spoilers": spoilers}
 		if text == "" {
 			obj["review_slate"] = emptySlate
 		} else {

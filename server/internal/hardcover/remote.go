@@ -894,12 +894,14 @@ func (c *Client) DeleteUserBook(ctx context.Context, id int64) error {
 }
 
 // InsertUserBookRead adds a read (DatesReadInput: started_at, finished_at
-// as YYYY-MM-DD, progress_pages, edition_id).
+// as YYYY-MM-DD, progress_pages, edition_id). It is sent once: after a lost
+// answer Hardcover may have added it already, and the sync looks at the
+// entry again before adding a read (BS-22).
 func (c *Client) InsertUserBookRead(ctx context.Context, userBookID int64, read map[string]any) (int64, error) {
 	var out struct {
 		R writeResult `json:"insert_user_book_read"`
 	}
-	if err := c.Do(ctx, Background, "BookServerInsertRead", mInsertUserBookRead, map[string]any{"ubId": userBookID, "read": read}, &out); err != nil {
+	if err := c.DoOnce(ctx, Background, "BookServerInsertRead", mInsertUserBookRead, map[string]any{"ubId": userBookID, "read": read}, &out); err != nil {
 		return 0, err
 	}
 	return out.R.check("add read")

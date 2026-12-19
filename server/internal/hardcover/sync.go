@@ -791,6 +791,22 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			}
 		}
 	} else if len(book) > 0 {
+		if !want["status"] {
+			// The status only goes along with the rating, and the cached one
+			// may be older than Hardcover's: look first, and compare again if
+			// it was changed there (BS-21). An answer not newer than the cache
+			// may be a late one from before our own last push: no change.
+			ub, found, err := s.Client.UserBook(ctx, ubID)
+			if err != nil {
+				return nil, err
+			}
+			if found && ub.Status != r.RemoteRaw && ub.UpdatedAt != nil && ub.UpdatedAt.After(r.RemoteAt) {
+				if err := s.saveRemote(ctx, r.HCBookID, &ub); err != nil {
+					return nil, err
+				}
+				return nil, errStaleCache
+			}
+		}
 		if err := s.Client.UpdateUserBook(ctx, ubID, book); err != nil {
 			return nil, err
 		}

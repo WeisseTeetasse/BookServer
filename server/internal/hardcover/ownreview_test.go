@@ -603,3 +603,92 @@ func TestSameReviewIgnoresMarkdownOnly(t *testing.T) {
 		t.Error("sameWords: words decide")
 	}
 }
+
+// BS-21: a review goes out with the review fields only. A status changed on
+// Hardcover since the last refresh stays, whatever the status rule says.
+func TestReviewKeepsNewerHardcoverStatus(t *testing.T) {
+	for _, dir := range []string{DirOff, DirBoth} {
+		t.Run(dir, func(t *testing.T) {
+			f := newSyncFixture(t)
+			f.finished(t, 1, 100)
+			f.shelve(t, 100, hcEntry{status: 3, at: t0})
+			f.rules(t, func(s *SyncSettings) { s.Status = dir })
+			f.save(t, 1, ReviewInput{Rating: 4, Text: "Good."})
+			f.onHardcover(100, func(ub *fakeUB) { ub.Status = 2 }) // re-reading, set on Hardcover
+			f.drain(t)
+			ub := f.remote(100)
+			if ub.Review != "Good." {
+				t.Fatalf("review not sent: %+v", ub)
+			}
+			if ub.Status != 2 {
+				t.Errorf("Hardcover status went from 2 (set there) to %d with the review", ub.Status)
+			}
+		})
+	}
+}
+
+// BS-21: a rating takes the status along, but never an old one: a status
+// changed on Hardcover since the last refresh stays and follows the rule.
+func TestRatingKeepsNewerHardcoverStatus(t *testing.T) {
+	for dir, wantLocal := range map[string]string{DirOff: "read", DirBoth: "reading"} {
+		t.Run(dir, func(t *testing.T) {
+			f := newSyncFixture(t)
+			f.finished(t, 1, 100)
+			f.shelve(t, 100, hcEntry{status: 3, at: t0})
+			f.rules(t, func(s *SyncSettings) { s.Status = dir })
+			f.save(t, 1, ReviewInput{Rating: 4})
+			f.onHardcover(100, func(ub *fakeUB) { ub.Status = 2 })
+			f.drain(t)
+			ub := f.remote(100)
+			if ub.Rating == nil || *ub.Rating != 4 {
+				t.Fatalf("rating not sent: %+v", ub)
+			}
+			if ub.Status != 2 {
+				t.Errorf("Hardcover status went from 2 (set there) to %d with the rating", ub.Status)
+			}
+			if got := f.lib(t, 1).status; got != wantLocal {
+				t.Errorf("library status %q, want %q", got, wantLocal)
+			}
+		})
+	}
+}
+
+// A late answer, still showing the status from before our own push, is no
+// change made on Hardcover: the rating goes out and the status stays.
+func TestRatingAfterStatusPushIgnoresLateAnswer(t *testing.T) {
+	f := newSyncFixture(t)
+	f.linked(t, 1, 100, 200)
+	f.shelve(t, 100, hcEntry{status: 2, at: t0})
+	f.agreed(t, 1, 100, kv{"status": "reading", "progress": "", "rating": "", "started": "", "finished": ""})
+	f.shelf.mu.Lock()
+	var id int64
+	var old string
+	for _, ub := range f.shelf.ubs {
+		id, old = ub.ID, f.shelf.json(ub)
+	}
+	f.shelf.mu.Unlock()
+
+	f.setLocal(t, 1, libState{status: "read"}, t0.Add(2*time.Hour))
+	f.syncNow(t, 1)
+	if ub := f.remote(100); ub.Status != 3 {
+		t.Fatalf("status not sent: %+v", ub)
+	}
+	late := &staleUB{json: old, left: 1}
+	f.shelf.mu.Lock()
+	f.shelf.behind = map[int64]*staleUB{id: late}
+	f.shelf.mu.Unlock()
+	four := 4.0
+	f.setLocal(t, 1, libState{status: "read", rating: &four}, t0.Add(3*time.Hour))
+	f.syncNow(t, 1)
+
+	if late.left != 0 {
+		t.Fatal("the entry was not looked at")
+	}
+	ub := f.remote(100)
+	if ub.Status != 3 || ub.Rating == nil || *ub.Rating != 4 {
+		t.Errorf("on Hardcover: %+v", ub)
+	}
+	if got := f.lib(t, 1).status; got != "read" {
+		t.Errorf("library status %q, want read", got)
+	}
+}
