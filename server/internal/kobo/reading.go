@@ -274,13 +274,23 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		}
 	}
 	changed := lu.Status != nil || lu.Progress != nil
-	if lu.Status != nil && *lu.Status == "read" {
+	if lu.Status != nil {
+		// Start and finish are when it happened on the Kobo, not when it synced.
 		at := lm
-		if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
-			at = t
+		// A status the Kobo had all along (the book went back to want here)
+		// carries its old time; this reading began with the report.
+		if finishedNow || statusChanged {
+			if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
+				at = t
+			}
 		}
 		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
-			lu.FinishedAt = &at
+			switch *lu.Status {
+			case "reading":
+				lu.StartedAt = &at
+			case "read":
+				lu.FinishedAt = &at
+			}
 		}
 	}
 	var prompt int64

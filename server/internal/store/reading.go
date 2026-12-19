@@ -15,6 +15,10 @@ type ReadingUpdate struct {
 	Progress *float64 // 0..1
 	Rating   *float64 // 0..5 in half steps; 0 clears it
 
+	// StartedAt is when reading began, for Status "reading" on a book that has
+	// no start date or is read again (nil: now). Times in the future are not believed.
+	StartedAt *time.Time
+
 	// FinishedAt is when the book was finished, for Status "read" (nil: now).
 	// Times in the future, or before the book was started, are not believed.
 	FinishedAt *time.Time
@@ -57,6 +61,9 @@ func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u Readi
 		case "reading":
 			if prev == "read" { // reading again
 				progress, started = sql.NullFloat64{}, sql.NullTime{}
+			}
+			if !started.Valid && u.StartedAt != nil && u.StartedAt.Before(now) {
+				started = sql.NullTime{Time: *u.StartedAt, Valid: true}
 			}
 			setNow(&started)
 			finished = sql.NullTime{}

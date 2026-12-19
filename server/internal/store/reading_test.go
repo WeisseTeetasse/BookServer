@@ -328,6 +328,43 @@ func TestReadingLogTrigger(t *testing.T) {
 	}
 }
 
+// A start time given with "reading" is used for a first read and a reread,
+// unless it lies in the future; a start date that is there stays.
+func TestReadingStartedAt(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	old := now.AddDate(0, -1, 0)
+	early, future := now.Add(-14*time.Hour), now.Add(time.Hour)
+	for _, c := range []struct {
+		name   string
+		before []string // statuses the book had a month ago
+		at     *time.Time
+		want   time.Time
+	}{
+		{"first read", nil, &early, early},
+		{"no time", nil, nil, now},
+		{"future", nil, &future, now},
+		{"read again", []string{"reading", "read"}, &early, early},
+		{"back from dnf", []string{"reading", "dnf"}, &early, old},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := readingStore(t)
+			for _, st := range c.before {
+				if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &st}, old); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reading := "reading"
+			if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &reading, StartedAt: c.at}, now); err != nil {
+				t.Fatal(err)
+			}
+			if r := readingOf(t, s, 1); !r.Started.Time.Equal(c.want) {
+				t.Errorf("started %v, want %v", r.Started.Time, c.want)
+			}
+		})
+	}
+}
+
 // A finish time given with "read" is used, unless it lies in the future or
 // before the start.
 func TestReadingFinishedAt(t *testing.T) {

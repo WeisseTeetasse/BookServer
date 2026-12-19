@@ -512,8 +512,6 @@ func finishedOnKobo(t *testing.T) (*env, Device, seeded) {
 	dev := e.device("Libra")
 	e.sync(dev, "")
 	putState(t, e, dev, b.UUID, stateBody(b, "Reading", "2026-12-17T10:00:00Z", 40))
-	// The start is when the report came in (today); a finish before it would not be believed.
-	e.exec("UPDATE reading_states SET started_at = ? WHERE book_id = ?", time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC), b.ID)
 	putState(t, e, dev, b.UUID, stateBody(b, "Finished", "2026-12-18T10:00:00Z", 100))
 	if st, _ := e.libraryReading(b.ID); st != "read" {
 		t.Fatalf("after Finished: %q", st)
@@ -542,6 +540,15 @@ func (e *env) koboState(bookID int64) (status string, pct float64) {
 		e.t.Fatal(err)
 	}
 	return status, pct
+}
+
+func (e *env) startedAt(bookID int64) sql.NullTime {
+	e.t.Helper()
+	var at sql.NullTime
+	if err := e.st.R.QueryRowContext(e.ctx, "SELECT started_at FROM reading_states WHERE book_id = ?", bookID).Scan(&at); err != nil {
+		e.t.Fatal(err)
+	}
+	return at
 }
 
 func (e *env) finishedAt(bookID int64) sql.NullTime {
@@ -629,7 +636,6 @@ func TestReadingAtNewYearKeepsKoboTimes(t *testing.T) {
 			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+lm+`"}}]}`)
 	}
 	report("Reading", "2025-12-30T20:00:00Z", 40, 100)
-	e.exec("UPDATE reading_states SET started_at = ? WHERE book_id = ?", time.Date(2025, 12, 30, 20, 0, 0, 0, time.UTC), b.ID)
 	report("Reading", "2025-12-31T22:30:00Z", 60, 130)        // 31 December 23:30 in Vienna
 	report("Finished", "2026-01-01T00:30:00+01:00", 100, 170) // an hour later, with an offset
 
@@ -658,6 +664,81 @@ func TestReadingAtNewYearKeepsKoboTimes(t *testing.T) {
 	}
 	if at := e.finishedAt(b.ID); !at.Valid || at.Time.UTC().Format(time.RFC3339) != after {
 		t.Errorf("finished at %v, want %s", at.Time, after)
+	}
+}
+
+// A book is started when the Kobo says, however late it syncs; a finish before
+// the sync keeps its time too.
+func TestStartDateIsTheKobosTime(t *testing.T) {
+	day := func(d, h, min int) time.Time { return time.Date(2025, 12, d, h, min, 0, 0, time.UTC) }
+	type rep struct{ status, lm, statusAt string }
+	for _, c := range []struct {
+		name            string
+		reports         []rep
+		started, finish time.Time // zero started: the time of the sync
+	}{
+		{"23:30 in Vienna, synced after midnight",
+			[]rep{{"Reading", "2025-12-18T22:50:00Z", "2025-12-18T22:30:00Z"}}, day(18, 22, 30), time.Time{}},
+		{"read offline for days",
+			[]rep{{"Reading", "2025-12-18T20:00:00Z", "2025-12-15T19:00:00Z"}}, day(15, 19, 0), time.Time{}},
+		{"later reports leave the start alone",
+			[]rep{{"Reading", "2025-12-15T19:00:00Z", "2025-12-15T19:00:00Z"}, {"Reading", "2025-12-17T19:00:00Z", "2025-12-17T19:00:00Z"}}, day(15, 19, 0), time.Time{}},
+		{"finished before the next sync",
+			[]rep{{"Reading", "2025-12-15T19:00:00Z", "2025-12-15T19:00:00Z"}, {"Finished", "2025-12-18T08:00:00Z", "2025-12-17T22:30:00Z"}}, day(15, 19, 0), day(17, 22, 30)},
+		{"no time for the status: the report's",
+			[]rep{{"Reading", "2025-12-16T19:00:00Z", ""}}, day(16, 19, 0), time.Time{}},
+		{"clock never set",
+			[]rep{{"Reading", "2000-01-01T00:05:00Z", "2000-01-01T00:05:00Z"}}, time.Time{}, time.Time{}},
+		{"clock a year ahead",
+			[]rep{{"Reading", "2999-01-01T00:05:00Z", "2999-01-01T00:05:00Z"}}, time.Time{}, time.Time{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.settings(false, true)
+			b := e.addBook(bookSpec{Title: "Late"})
+			e.exec("UPDATE books SET added_at = ?", day(1, 0, 0))
+			dev := e.device("Libra")
+			e.sync(dev, "")
+			before := time.Now().Add(-time.Second) // a time in the future is cut to whole seconds
+			for _, r := range c.reports {
+				putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"`+r.lm+`",
+					"StatusInfo":{"Status":"`+r.status+`","LastModified":"`+r.statusAt+`"},
+					"CurrentBookmark":{"ProgressPercent":20,"LastModified":"`+r.lm+`"}}]}`)
+			}
+			at := e.startedAt(b.ID)
+			if c.started.IsZero() {
+				if !at.Valid || at.Time.Before(before) || at.Time.After(time.Now()) {
+					t.Errorf("started %v, want the time of the sync", at)
+				}
+			} else if !at.Valid || !at.Time.Equal(c.started) {
+				t.Errorf("started %v, want %v", at, c.started)
+			}
+			if fin := e.finishedAt(b.ID); fin.Valid != !c.finish.IsZero() || (fin.Valid && !fin.Time.Equal(c.finish)) {
+				t.Errorf("finished %v, want %v", fin, c.finish)
+			}
+		})
+	}
+}
+
+// Put back to want here while the Kobo still has it as Reading: the new
+// reading starts with the Kobo's next report, not at the old start.
+func TestStartDateAfterBackToWant(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	b := e.addBook(bookSpec{Title: "Again"})
+	e.exec("UPDATE books SET added_at = ?", time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC))
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	report := func(lm string) {
+		t.Helper()
+		putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"`+lm+`",
+			"StatusInfo":{"Status":"Reading","LastModified":"2025-12-10T19:00:00Z"}}]}`)
+	}
+	report("2025-12-10T19:00:00Z")
+	e.setReading(b.ID, store.ReadingUpdate{Status: ptrTo("want")})
+	report("2025-12-16T19:00:00Z")
+	if at, want := e.startedAt(b.ID), time.Date(2025, 12, 16, 19, 0, 0, 0, time.UTC); !at.Valid || !at.Time.Equal(want) {
+		t.Errorf("started %v, want %v", at, want)
 	}
 }
 
