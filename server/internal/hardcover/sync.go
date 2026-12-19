@@ -405,6 +405,14 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 		if way == "" {
 			continue
 		}
+		if f == "status" && offHardcover && way == DirTo {
+			// Taken off there and changed here since, and the library wins:
+			// back as on a first comparison, with all its values. Against the
+			// old agreement the new entry's missing rating and dates would
+			// look removed on Hardcover and be cleared here too.
+			r.Base = map[string]*string{}
+			return plan(r, st)
+		}
 		if way == DirTo {
 			switch {
 			case !r.HasRemote && r.Twin != 0:
