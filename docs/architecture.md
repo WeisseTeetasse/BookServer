@@ -205,7 +205,9 @@ every book on the Pi 4 server (283 ms per book, one core, 8 MB of memory),
 searches 0.3 to 3 ms (a word in nearly every page: about 120 ms).
 `cmd/contentbench -dir <folder> -out <file>` repeats the measurement.
 
-Web: the field in the top bar (`web/src/search/SearchBox.tsx`, ⌘K or /);
+Web: the field in the top bar (`web/src/search/SearchBox.tsx`, ⌘K or /; on
+the library's books, authors and series tabs, which have their own search
+field, it only shows once ⌘K or / opens it);
 `in:` or "quotes" go straight inside the books; when nothing matches by
 name it searches inside the books by itself; a book's page has its own
 search inside that book (`BookTextSearch.tsx`, `?find=` opens it).

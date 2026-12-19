@@ -1,3 +1,5 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { Shell } from "./Shell";
 import { apiError, serve } from "../test/http";
@@ -24,5 +26,34 @@ describe("Shell landscape band", () => {
     expect(band("/")).toBe(false);
     expect(band("/books/42")).toBe(false);
     expect(band("/books/42?find=lamp")).toBe(false);
+  });
+});
+
+// The library's tabs with their own search field do without the one in the
+// top bar; ⌘K still opens it there.
+describe("Shell search field", () => {
+  const field = () => screen.queryByRole("combobox", { name: "Search everything" }); // visible ones only
+  const at = (url: string) => {
+    serve(() => apiError(503));
+    return renderAt(<Shell />, { url });
+  };
+
+  it.each(["/library", "/library?q=lamp", "/library/authors", "/library/series"])("is out of the way on %s", (url) => {
+    at(url);
+    expect(field()).not.toBeInTheDocument();
+  });
+
+  it.each(["/", "/library/shelves", "/shelves/3", "/authors/2", "/books/42", "/highlights", "/settings"])("stays on %s", (url) => {
+    at(url);
+    expect(field()).toBeInTheDocument();
+  });
+
+  it("opens with ⌘K on the library page, ready to type, and goes away again", async () => {
+    const user = userEvent.setup();
+    at("/library");
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(field()).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(field()).not.toBeInTheDocument());
   });
 });

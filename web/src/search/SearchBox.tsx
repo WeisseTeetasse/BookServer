@@ -1,4 +1,5 @@
-// The search field in the floating top bar (every page, home too). Finds
+// The search field in the floating top bar (every page, home too; tucked away
+// until ⌘K on library pages with a search field of their own). Finds
 // books, authors, series, shelves, reading statuses and settings (from the
 // server) plus this UI's pages, commands and widgets, in one list ranked
 // best first. ⌘K or / focuses it; arrows and Enter pick; Esc closes.
@@ -7,6 +8,7 @@
 // list: the last line offers it, `in:` or "quotes" run it at once, and it
 // runs by itself when nothing is found by name.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
 import { api, absoluteUrl } from "../api/client";
 import { usePref } from "../api/hooks";
@@ -46,7 +48,11 @@ function useDebounced<T>(v: T, ms: number): T {
   return d;
 }
 
-export function SearchBox() {
+/**
+ * `tucked`: the page has a search field of its own, so this one stays out of
+ * the top bar until ⌘K (or /) opens it.
+ */
+export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const nav = useNavigate();
   const loc = useLocation();
   const [q, setQ] = useState("");
@@ -86,9 +92,9 @@ export function SearchBox() {
       const typing = t.closest("input, textarea, select, [contenteditable=true]");
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
         e.preventDefault();
+        flushSync(() => setOpen(true)); // a tucked field must be on screen before it can take the focus
         input.current?.focus();
         input.current?.select();
-        setOpen(true);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -313,7 +319,7 @@ export function SearchBox() {
   }, [show]);
 
   return (
-    <div className={`sbox ${show ? "is-open" : ""}`} ref={wrap}>
+    <div className={`sbox ${show ? "is-open" : ""}`} ref={wrap} hidden={tucked && !show}>
       <label className="sbox-field glass" title={`Search (${isMac ? "⌘K" : "Ctrl K"})`}>
         <Icon name="search" size={17} stroke={2.1} />
         <input

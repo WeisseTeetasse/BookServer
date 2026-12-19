@@ -34,6 +34,20 @@ for (const width of [1440, 1100, 900]) {
   });
 }
 
+// The library has its own search field, so the top bar's only shows while ⌘K has it open.
+test("the library page shows one search field, and ⌘K still opens the global one", async ({ page }) => {
+  await page.goto("/library");
+  await expect(page.getByRole("searchbox", { name: "Search the library" })).toBeVisible();
+  const global = page.getByRole("combobox", { name: "Search everything" });
+  await expect(global).toBeHidden();
+  await page.keyboard.press("Meta+k");
+  await expect(global).toBeFocused();
+  await global.press("Escape");
+  await expect(global).toBeHidden();
+  await page.goto("/highlights");
+  await expect(global).toBeVisible();
+});
+
 // Size and place as in the Vista design: at most 320 px wide, as tall as the
 // nav pill, on the right of the bar after the empty space (not next to the nav).
 for (const width of [1440, 1100]) {

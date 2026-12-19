@@ -54,7 +54,7 @@ export function Shell() {
         </nav>
         <span className="grow" />
         {/* Right side, as in the Vista design: search, then the page's actions. */}
-        <SearchBox />
+        <SearchBox tucked={hasOwnSearch(loc.pathname)} />
         <div className="topbar-actions" ref={setSlot} />
         <LinkBadge />
       </header>
@@ -74,6 +74,11 @@ export function Shell() {
 /** Pages that belong to the library (a book, an author, a series, a shelf). */
 function inLibrary(path: string) {
   return /^\/(books|authors|series|shelves)\//.test(path);
+}
+
+/** The library's books, authors and series tabs have their own search field; its shelves tab has none. */
+function hasOwnSearch(path: string) {
+  return /^\/library(\/(authors|series))?\/?$/.test(path);
 }
 
 function LinkBadge() {
