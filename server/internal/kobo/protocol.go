@@ -2,6 +2,7 @@ package kobo
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"strconv"
@@ -174,6 +175,7 @@ type koboReading struct {
 	RemainMinutes   *int64
 	TimesStarted    int64
 	LastModified    time.Time
+	Seed            sql.NullFloat64 // the library's progress seed (see progressSeed), read along with a stored state
 }
 
 func statusFor(libStatus string) string {

@@ -195,8 +195,10 @@ shelf, no requests). It is stored as `reading_states.progress_seed`, and
 "read today" step to the reading stats. A Kobo's first sync of the book
 sends it as `ProgressPercent` and `ContentSourceProgressPercent` (no exact
 position, so the Kobo opens near that spot). Kobo reports lower than the
-seed do not change the library until the Kobo passes it; a status change
-also ends that guard. After that, progress comes only from the Kobo again.
+seed do not change the library until the Kobo passes it, and until then
+every Kobo is sent the library's percentage, not that lower position; a
+status change also ends that guard. After that, progress comes only from the
+Kobo again.
 
 **Hardcover write behaviour (checked live 2026-12-15).** Status 2
 (reading) opens a read started today; status 3 (read) finishes the open

@@ -627,3 +627,56 @@ func TestSeededProgressToKobo(t *testing.T) {
 		t.Fatalf("after the guard ended: progress %v, want 0.1", p)
 	}
 }
+
+// While progress taken over from Hardcover guards a book, a lower Kobo report
+// does not reach other Kobos either: they get the library's percentage and no
+// exact position, at a first sync and when asking for the state. A position
+// past the seed is sent as the Kobo reported it.
+func TestKoboSeedGuardOutgoingState(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		report   int     // what the first Kobo reports, percent
+		library  float64 // the library's progress afterwards
+		want     float64 // percent sent to Kobos
+		location any     // the position's Value sent to Kobos
+	}{
+		{"behind the seed", 2, 0.6, 60, nil},
+		{"past the seed", 70, 0.7, 70, "kobo.1.1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.settings(false, true)
+			b := e.addBook(bookSpec{Title: "Seeded", Status: "reading", Progress: 0.6})
+			e.exec(`UPDATE reading_states SET progress_seed = 0.6, progress_seeded_at = ? WHERE book_id = ?`, time.Now().UTC(), b.ID)
+			dev := e.device("Libra")
+			e.sync(dev, "")
+			putState(t, e, dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"2026-12-18T10:00:00Z",
+				"StatusInfo":{"Status":"Reading","LastModified":"2026-12-18T10:00:00Z"},
+				"CurrentBookmark":{"ProgressPercent":%d,"ContentSourceProgressPercent":%d,"LastModified":"2026-12-18T10:00:00Z",
+				"Location":{"Value":"kobo.1.1","Type":"KoboSpan","Source":"Text/c1.xhtml"}}}]}`, b.UUID, tc.report, tc.report))
+			if _, p := e.libraryReading(b.ID); p.Float64 != tc.library {
+				t.Fatalf("library progress %v, want %v", p, tc.library)
+			}
+
+			check := func(what string, state any) {
+				t.Helper()
+				bm := get(state, "CurrentBookmark")
+				if get(state, "StatusInfo", "Status") != "Reading" || get(bm, "ProgressPercent") != tc.want ||
+					get(bm, "ContentSourceProgressPercent") != tc.want || get(bm, "Location", "Value") != tc.location {
+					t.Errorf("%s: %v, want %v %% at %v", what, state, tc.want, tc.location)
+				}
+			}
+			dev2 := e.device("Second")
+			entries, _, _ := e.sync(dev2, "")
+			check("second Kobo's first sync", get(entry(entries, "NewEntitlement", b.UUID), "ReadingState"))
+			for _, d := range []Device{dev, dev2} {
+				res, data := e.do("GET", e.base(d)+"/v1/library/"+b.UUID+"/state", "")
+				var states []any
+				if err := json.Unmarshal(data, &states); err != nil || res.StatusCode != 200 || len(states) != 1 {
+					t.Fatalf("GET state for %s: %d %v %s", d.Name, res.StatusCode, err, data)
+				}
+				check("GET state for "+d.Name, states[0])
+			}
+		})
+	}
+}

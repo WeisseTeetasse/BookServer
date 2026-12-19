@@ -18,7 +18,8 @@ import (
 // koboReadings loads the reading state Kobos last reported, by book id.
 func (s *Service) koboReadings(ctx context.Context) (map[int64]*koboReading, error) {
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT book_id, status, progress_percent, content_percent, location,
-		spent_minutes, remaining_minutes, COALESCE(times_started, 0), last_modified FROM kobo_reading`)
+		spent_minutes, remaining_minutes, COALESCE(times_started, 0), last_modified,
+		(SELECT progress_seed FROM reading_states rs WHERE rs.book_id = kobo_reading.book_id) FROM kobo_reading`)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +39,8 @@ func (s *Service) koboReadings(ctx context.Context) (map[int64]*koboReading, err
 func (s *Service) koboReading(ctx context.Context, bookID int64) (*koboReading, error) {
 	var id int64
 	r, err := scanReading(s.Store.R.QueryRowContext(ctx, `SELECT book_id, status, progress_percent, content_percent, location,
-		spent_minutes, remaining_minutes, COALESCE(times_started, 0), last_modified FROM kobo_reading WHERE book_id = ?`, bookID), &id)
+		spent_minutes, remaining_minutes, COALESCE(times_started, 0), last_modified,
+		(SELECT progress_seed FROM reading_states rs WHERE rs.book_id = kobo_reading.book_id) FROM kobo_reading WHERE book_id = ?`, bookID), &id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -50,7 +52,7 @@ func scanReading(sc interface{ Scan(...any) error }, id *int64) (*koboReading, e
 	var pp, cp sql.NullFloat64
 	var loc sql.NullString
 	var spent, remain sql.NullInt64
-	if err := sc.Scan(id, &r.Status, &pp, &cp, &loc, &spent, &remain, &r.TimesStarted, &r.LastModified); err != nil {
+	if err := sc.Scan(id, &r.Status, &pp, &cp, &loc, &spent, &remain, &r.TimesStarted, &r.LastModified, &r.Seed); err != nil {
 		return nil, err
 	}
 	if pp.Valid {
@@ -90,6 +92,13 @@ func (s *Service) progressSeed(ctx context.Context, bookID int64) (sql.NullFloat
 		err = nil
 	}
 	return seed, err
+}
+
+// behindSeed reports whether a Kobo's position (percent) is behind the
+// progress taken over from Hardcover. Such a position neither winds the
+// library back (applyReading) nor goes out to Kobos (seedReading).
+func behindSeed(percent float64, seed sql.NullFloat64) bool {
+	return seed.Valid && min(max(percent/100, 0), 1) < seed.Float64
 }
 
 // deviceStatus is the status the Kobo last had for the book: what it reported
@@ -239,7 +248,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 				return false, err
 			}
 			switch {
-			case seed.Valid && p < seed.Float64:
+			case behindSeed(*r.ProgressPercent, seed):
 				// Progress taken over from Hardcover: a Kobo that opened the
 				// book at the start does not wind it back (owner, 2026-12-18).
 				slog.Debug(fmt.Sprintf("Kobo %q is at %.0f%% in %q, behind the %.0f%% taken over from Hardcover; the library keeps %.0f%% until the Kobo passes it.",
@@ -248,7 +257,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 			case !b.Reading.Progress.Valid || b.Reading.Progress.Float64 != p:
 				lu.Progress = &p
 			}
-			if seed.Valid && p >= seed.Float64 {
+			if seed.Valid && !behindSeed(*r.ProgressPercent, seed) {
 				seedPassed = true
 			}
 		}

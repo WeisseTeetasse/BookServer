@@ -186,9 +186,19 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 func ptr[T any](v T) *T { return &v }
 
 // seedReading is the state a book starts with on a device: what a Kobo last
-// reported (exact position), else the library's status and progress.
+// reported (exact position), else the library's status and progress. A Kobo
+// position behind the progress taken over from Hardcover counts as none.
 func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 	status := statusFor(b.Reading.Status)
+	if kr != nil && kr.ProgressPercent != nil && behindSeed(*kr.ProgressPercent, kr.Seed) && b.Reading.Progress.Valid {
+		r := *kr
+		r.Status = status
+		r.TimesStarted = max(r.TimesStarted, 1)
+		r.Location = nil
+		r.ProgressPercent = ptr(b.Reading.Progress.Float64 * 100)
+		r.ContentPercent = r.ProgressPercent
+		return r
+	}
 	if kr != nil && kr.Status == status {
 		return *kr
 	}
