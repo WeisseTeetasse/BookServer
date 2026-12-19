@@ -126,8 +126,14 @@ func (s *Service) FromKobo(ctx context.Context, deviceID int64, bookID int64, ra
 }
 
 // ReplaceFromKobo stores the complete set of a book's annotations as the
-// Kobo cloud has them: anything from the Kobo that is missing is deleted
-// (into the trash).
+// Kobo cloud has them: a highlight a Kobo synced that is missing now is
+// deleted (into the trash). Two things stay, as the cloud's silence about
+// them is no deletion (owner, 2026-12-19):
+//   - highlights no Kobo ever synced (imported from a KoboReader.sqlite,
+//     device_id NULL): the cloud never had them;
+//   - everything, when the cloud has nothing at all for the book, as after a
+//     factory reset or for a book it does not know. Deleting the last
+//     highlight on a Kobo still arrives, by its id (DeletedOnKobo).
 func (s *Service) ReplaceFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
 	return s.upsert(ctx, deviceID, bookID, raws, nil, true)
 }
@@ -237,8 +243,8 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		}
 		changed++
 	}
-	if replace {
-		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL`, bookID)
+	if replace && len(seen) > 0 {
+		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL`, bookID)
 		if err != nil {
 			return 0, err
 		}

@@ -310,7 +310,10 @@ found by `x-kobo-deviceid`).
 - Store proxy on and a signed-in Kobo: every call goes on to Kobo's own
   reading services unchanged and the server keeps a copy (uploads and full
   downloads), plus a one-time copy of existing highlights per book. Kobo's
-  cloud stays what the Kobo syncs against.
+  cloud stays what the Kobo syncs against. A full download trashes only
+  highlights a Kobo synced before that are missing from it; imported ones
+  stay, and an empty download trashes nothing (a reset Kobo, or a book the
+  cloud does not know). A deletion on the Kobo arrives by the highlight's id.
 - Otherwise: uploads are kept, `checkforchanges` says "nothing changed" and
   downloads answer 401. A Kobo takes a download as the complete set for the
   book and deletes what is missing, so it is never sent one.

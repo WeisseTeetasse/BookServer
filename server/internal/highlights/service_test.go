@@ -397,6 +397,52 @@ func TestReplaceFromKobo(t *testing.T) {
 	}
 }
 
+// The Kobo cloud's silence is no deletion (real Kobo, 2026-12-19): an imported highlight it never had stays, with or without
+// other highlights in the answer, and an empty answer (a reset Kobo, a book the cloud does not know) trashes nothing at all.
+func TestReplaceFromKoboKeepsWhatTheCloudNeverHad(t *testing.T) {
+	e := hlSetup(t)
+	ctx := context.Background()
+	imported := kann{id: "imp", typ: "note", text: "imported", note: strp("n"), mod: mod1}
+	if n, err := e.s.ImportFromKobo(ctx, 1, raws(imported), map[string]time.Time{}); err != nil || n != 1 {
+		t.Fatalf("import: %d %v", n, err)
+	}
+	a := kann{id: "k1", typ: "highlight", text: "one", mod: mod1}
+	b := kann{id: "k2", typ: "highlight", text: "two", mod: mod1}
+	e.s.FromKobo(ctx, 1, 1, raws(a, b))
+	alive := func(step string, want map[string]bool) {
+		t.Helper()
+		for k, w := range want {
+			if r := e.mustRow(t, k); r.DeletedAt.Valid == w {
+				t.Errorf("%s: %s kept %v, want %v", step, k, !r.DeletedAt.Valid, w)
+			}
+		}
+	}
+
+	if n, err := e.s.ReplaceFromKobo(ctx, 1, 1, nil); err != nil || n != 0 {
+		t.Fatalf("empty answer: %d changes, %v", n, err)
+	}
+	alive("empty answer", map[string]bool{"imp": true, "k1": true, "k2": true})
+
+	if _, err := e.s.ReplaceFromKobo(ctx, 1, 1, raws(a)); err != nil {
+		t.Fatal(err)
+	}
+	alive("answer without the import", map[string]bool{"imp": true, "k1": true, "k2": false})
+
+	// Once a Kobo has sent its own newer copy, it is like any other. (The same copy changes nothing: it still counts as imported.)
+	imported.text, imported.mod = "edited on the Kobo", mod2
+	e.s.FromKobo(ctx, 1, 1, raws(imported))
+	if _, err := e.s.ReplaceFromKobo(ctx, 1, 1, raws(a)); err != nil {
+		t.Fatal(err)
+	}
+	alive("synced later, then gone", map[string]bool{"imp": false, "k1": true})
+
+	// Deleting on the Kobo itself names the highlight, and still counts, down to the last one.
+	if n, err := e.s.DeletedOnKobo(ctx, 1, []string{"k1"}); err != nil || n != 1 {
+		t.Fatalf("delete the last one: %d %v", n, err)
+	}
+	alive("deleted on the Kobo", map[string]bool{"k1": false})
+}
+
 // After 30 days in the trash, Kobo deletions are gone for good and deletions here are hidden for good but kept for the Kobo; younger ones stay restorable.
 func TestCleanTrash(t *testing.T) {
 	e := hlSetup(t)
