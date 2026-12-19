@@ -270,8 +270,9 @@ scripts/bench-safari.sh --engine webkit --runs 1 main   # a dry run without a wi
   Authors and back, then scrolls Books by 100 px in each of 200 frames, so
   every build draws the same rows however fast it is.
 - A switch is timed from the click to the first painted frame with cards of
-  the other tab. The longest frame is measured until the covers are there and
-  the page is calm.
+  the other tab, with nothing else running in the page: a frame
+  callback between React's drawing slices could slow the switch itself. The
+  longest frame therefore comes from one extra round trip, until the page is calm.
 - The table shows the median run and, in brackets, the fastest and slowest.
   `--json <file>` keeps every single value (an absolute path, or one
   relative to `web`).

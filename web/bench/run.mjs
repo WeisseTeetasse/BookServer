@@ -98,7 +98,8 @@ async function serve(dir, authors) {
       res.writeHead(200, { "Content-Type": TYPES[ext || ".html"] ?? "application/octet-stream" });
       res.end(body);
     } catch {
-      unknown.add(`GET ${url.pathname}`);
+      // Safari looks for these icons by itself; the UI does not name them.
+      if (!/^\/(apple-touch-icon|favicon\.ico)/.test(url.pathname)) unknown.add(`GET ${url.pathname}`);
       res.writeHead(404).end();
     }
   });
@@ -115,15 +116,32 @@ async function serve(dir, authors) {
 
 // ---- the browsers: `open()` gives a fresh one with { go, run, close } ----
 
+/** The Safari processes now running. The ones safaridriver starts carry --automation. */
+function safaris() {
+  return execFileSync("ps", ["-axo", "pid=,args="], { encoding: "utf8", maxBuffer: 1 << 26 })
+    .split("\n")
+    .map((l) => /^\s*(\d+)\s+\S*\/Safari\.app\/Contents\/MacOS\/Safari(\s.*)?$/.exec(l))
+    .filter(Boolean)
+    .map((m) => ({ pid: Number(m[1]), automation: /\s--automation(\s|$)/.test(m[2] ?? "") }));
+}
+
+/** safaridriver leaves its Safari running after the last session; this ends that one, never another. */
+async function closeAutomation() {
+  for (let i = 0; i < 50; i++) {
+    const left = safaris().filter((p) => p.automation);
+    if (!left.length) return;
+    if (i === 0) for (const p of left) process.kill(p.pid, "SIGTERM");
+    await sleep(100);
+  }
+  throw new Error("the automated Safari did not close");
+}
+
 async function safari() {
   if (process.platform !== "darwin") throw new Error("Safari needs a Mac");
-  let running = true;
-  try {
-    execFileSync("pgrep", ["-x", "Safari"]);
-  } catch {
-    running = false;
+  if (safaris().some((p) => !p.automation)) {
+    throw new Error("Safari is open: quit it first. The benchmark never touches a Safari someone is using.");
   }
-  if (running) throw new Error("Safari is open: quit it first. The benchmark never touches a Safari someone is using.");
+  await closeAutomation();
   const port = await new Promise((resolve) => {
     const s = createServer().listen(0, "127.0.0.1", () => {
       const p = s.address().port;
@@ -150,7 +168,14 @@ async function safari() {
   }
   return {
     async open() {
-      const s = await call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+      // Now and then Safari does not answer in time when a session opens.
+      // Nothing is timed yet, so a second try with a new Safari is fair.
+      const start = () => call("POST", "/session", { capabilities: { alwaysMatch: { browserName: "safari" } } });
+      const s = await start().catch(async (e) => {
+        console.error(`${e.message}\nopening Safari again`);
+        await closeAutomation();
+        return start();
+      });
       const at = (p) => `/session/${s.sessionId}${p}`;
       const close = () => call("DELETE", at(""));
       try {
@@ -172,7 +197,10 @@ async function safari() {
         close,
       };
     },
-    stop: () => driver.kill(),
+    async stop() {
+      driver.kill();
+      await closeAutomation();
+    },
   };
 }
 
@@ -231,12 +259,34 @@ async function measure({ trips, authors }) {
     last = t;
   }
 
-  /** Click to first painted frame of the other tab, and the longest frame until it settled. */
+  /**
+   * Click to first painted frame of the other tab. Nothing else runs
+   * meanwhile: React draws a long list in small slices, and a frame callback
+   * between the slices could make the switch itself slower.
+   */
   const switchTo = async (href, there) => {
+    const shown = new Promise((resolve, reject) => {
+      const mo = new MutationObserver(() => {
+        if (!there()) return;
+        mo.disconnect();
+        clearTimeout(late);
+        resolve();
+      });
+      const late = setTimeout(() => reject(new Error(`no ${href} after 30 s`)), 30_000);
+      mo.observe(document.body, { childList: true, subtree: true });
+    });
+    const t0 = performance.now();
+    tab(href).click();
+    await shown;
+    const ms = (await painted()) - t0;
+    await settle();
+    return { ms, elements: document.querySelectorAll("*").length };
+  };
+  /** The same switch with every frame watched (not timed): the longest frame until the page settled. */
+  const longestFrame = async (href, there) => {
     let last = performance.now();
     let longest = 0;
     let on = true;
-    const t0 = last;
     tab(href).click();
     const watch = (async () => {
       while (on) {
@@ -246,11 +296,10 @@ async function measure({ trips, authors }) {
       }
     })();
     await until(href, there);
-    const ms = (await painted()) - t0;
     await settle();
     on = false;
     await watch;
-    return { ms, longest, elements: document.querySelectorAll("*").length };
+    return longest;
   };
   const out = { idle, toAuthors: [], toBooks: [], scroll: [] };
   for (let i = 0; i < trips; i++) {
@@ -258,6 +307,9 @@ async function measure({ trips, authors }) {
     if (!document.body.textContent.includes(`${authors.toLocaleString()} authors`)) throw new Error("not all authors are there");
     out.toBooks.push(await switchTo("/library", books));
   }
+
+  out.longestToAuthors = await longestFrame("/library/authors", people);
+  out.longestToBooks = await longestFrame("/library", books);
 
   // The same distance in every frame, so every build draws the same rows
   // however fast it is. A slower build shows longer frames, not fewer rows.
@@ -306,7 +358,7 @@ try {
     }
   }
 } finally {
-  browser.stop();
+  await browser.stop();
 }
 
 const machine = `${opt.engine === "safari" ? "Safari" : "Playwright WebKit (not Safari)"} ${version}, ${os.cpus()[0].model}, ${RUNS} runs, ${TRIPS} round trips each`;
@@ -327,8 +379,8 @@ console.log(`| | Authors | ${builds.map((b) => b.name).join(" | ")} |\n|---|---|
 line("First switch to Authors, ms", (r) => r.toAuthors[0].ms);
 if (TRIPS > 1) line("Later switches to Authors, ms", (r) => of(r.toAuthors.slice(1), "ms"));
 line("Switch back to Books, ms", (r) => of(r.toBooks, "ms"));
-line("Longest frame, to Authors, ms", (r) => of(r.toAuthors, "longest"));
-line("Longest frame, to Books, ms", (r) => of(r.toBooks, "longest"));
+line("Longest frame, to Authors, ms", (r) => r.longestToAuthors);
+line("Longest frame, to Books, ms", (r) => r.longestToBooks);
 line("Elements on the Authors page", (r) => of(r.toAuthors, "elements"));
 line("Scrolling Books: median frame, ms", (r) => median(r.scroll));
 line("Scrolling Books: 95th percentile frame, ms", (r) => quantile(r.scroll, 0.95));
