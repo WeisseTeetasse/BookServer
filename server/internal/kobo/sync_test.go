@@ -329,6 +329,38 @@ func TestCollections(t *testing.T) {
 	expect(t, "after deleting", entries)
 }
 
+// A smart shelf on a Hardcover list follows that list on the Kobo: the books
+// of it in the library, and changes after the next fetch.
+func TestHardcoverListCollection(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a, b := e.addBook(bookSpec{Title: "Alpha"}), e.addBook(bookSpec{Title: "Beta"})
+	now := time.Now().UTC()
+	if _, err := e.st.W.Exec(`
+		INSERT INTO hc_books (id, title, fetched_at) VALUES (501, 'a', ?1), (502, 'b', ?1), (503, 'not owned', ?1);
+		UPDATE books SET hardcover_id = CASE id WHEN ?2 THEN 501 ELSE 502 END;
+		INSERT INTO hc_lists (id, name, own, fetched_at) VALUES (10, 'Up Next', 1, ?1);
+		INSERT INTO hc_list_books (list_id, hc_book_id, position) VALUES (10, 501, 1), (10, 503, 2);`, now, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Next", Filter: &store.ShelfFilter{HardcoverListID: 10}}, now); err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+	entries, tok, _ := e.sync(dev, "")
+	expect(t, "first sync", entries, "new Alpha", "new Beta", "newtag Next")
+	expectCollection(t, "first sync", entries, "NewTag", "Next", a)
+
+	if _, err := e.st.W.Exec(`UPDATE hc_list_books SET hc_book_id = 502 WHERE hc_book_id = 501`); err != nil {
+		t.Fatal(err)
+	}
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "list changed", entries, "changedtag Next")
+	expectCollection(t, "list changed", entries, "ChangedTag", "Next", b)
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "nothing changed", entries)
+}
+
 // A collection names only books the Kobo has: a book whose KEPUB is still
 // being made joins it, and the collection is sent again, in the sync that
 // brings the book (BS-12). Manual and smart shelves alike.

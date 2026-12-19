@@ -292,6 +292,9 @@ func filterToStore(f *ShelfFilter) *store.ShelfFilter {
 	if f.AddedWithinDays != nil {
 		out.AddedWithinDays = *f.AddedWithinDays
 	}
+	if f.HardcoverListId != nil {
+		out.HardcoverListID = *f.HardcoverListId
+	}
 	return out
 }
 
@@ -322,12 +325,15 @@ func filterFromStore(f store.ShelfFilter) *ShelfFilter {
 	if f.AddedWithinDays != 0 {
 		out.AddedWithinDays = &f.AddedWithinDays
 	}
+	if f.HardcoverListID != 0 {
+		out.HardcoverListId = &f.HardcoverListID
+	}
 	return out
 }
 
 // bookFilterParams copies the shared library filters onto a store query
 // (listBooks and getLibraryCounts take the same ones).
-func bookFilterParams(q *store.BookListQuery, shelfID *int64, minRating *float64, language *string, addedWithinDays *int) {
+func bookFilterParams(q *store.BookListQuery, shelfID *int64, minRating *float64, language *string, addedWithinDays *int, hardcoverListID *int64) {
 	if shelfID != nil {
 		q.ShelfID = *shelfID
 	}
@@ -339,6 +345,9 @@ func bookFilterParams(q *store.BookListQuery, shelfID *int64, minRating *float64
 	}
 	if addedWithinDays != nil {
 		q.AddedWithinDays = *addedWithinDays
+	}
+	if hardcoverListID != nil {
+		q.HardcoverListID = *hardcoverListID
 	}
 }
 

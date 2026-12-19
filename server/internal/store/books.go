@@ -30,6 +30,7 @@ type BookListQuery struct {
 	MinRating       float64   // 0 = any
 	Language        string    // "" = any; "en" also matches "en-US"
 	AddedWithinDays int       // 0 = any
+	HardcoverListID int64     // 0 = any; on this Hardcover list, as last fetched
 	Now             time.Time // for AddedWithinDays; zero = now
 
 	Offset int
@@ -130,6 +131,10 @@ func bookWhere(lq BookListQuery) ([]string, []any) {
 		}
 		where = append(where, "b.added_at >= ?")
 		args = append(args, now.UTC().AddDate(0, 0, -lq.AddedWithinDays))
+	}
+	if lq.HardcoverListID != 0 {
+		where = append(where, "b.hardcover_id IN (SELECT hc_book_id FROM hc_list_books WHERE list_id = ?)")
+		args = append(args, lq.HardcoverListID)
 	}
 	if lq.ShelfID != 0 || lq.shelf != nil {
 		w, a := lq.shelf.where()

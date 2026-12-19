@@ -180,7 +180,7 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	if p.SeriesId != nil {
 		q.SeriesID = *p.SeriesId
 	}
-	bookFilterParams(&q, p.ShelfId, p.MinRating, p.Language, p.AddedWithinDays)
+	bookFilterParams(&q, p.ShelfId, p.MinRating, p.Language, p.AddedWithinDays, p.HardcoverListId)
 	if p.Offset != nil {
 		q.Offset = *p.Offset
 	}

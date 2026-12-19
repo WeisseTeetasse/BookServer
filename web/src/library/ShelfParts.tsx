@@ -14,6 +14,7 @@ import {
   type ShelfRef,
   type ShelfSort,
 } from "../api/shelves";
+import { useHardcoverLists } from "../api/home";
 import { Icon } from "./icons";
 import { Cover, STATUS } from "./parts";
 import { Dialog } from "./overlay";
@@ -142,15 +143,17 @@ const ADDED = [0, 7, 30, 90, 365];
 export const addedLabel = (d: number) =>
   !d ? "Any time" : d === 7 ? "Last week" : d === 30 ? "Last month" : d === 90 ? "Last 3 months" : d === 365 ? "Last year" : `Last ${d} days`;
 
-/** The extra library filters: rating, language, when added. Shared by the library and smart shelves. */
+/** The extra library filters: rating, language, when added, on a Hardcover list. Shared by the library and smart shelves. */
 export function ExtraFilterFields({
   f,
   set,
 }: {
-  f: { minRating?: number; language?: string; addedWithinDays?: number };
-  set: (patch: { minRating?: number; language?: string; addedWithinDays?: number }) => void;
+  f: { minRating?: number; language?: string; addedWithinDays?: number; hardcoverListId?: number };
+  set: (patch: { minRating?: number; language?: string; addedWithinDays?: number; hardcoverListId?: number }) => void;
 }) {
   const langs = useLanguages();
+  const lists = useHardcoverLists();
+  const listGone = !!f.hardcoverListId && !!lists.data && !lists.data.some((l) => l.id === f.hardcoverListId);
   const langNames = useMemo(() => {
     try {
       return new Intl.DisplayNames(undefined, { type: "language" });
@@ -199,6 +202,22 @@ export function ExtraFilterFields({
           ))}
         </select>
       </label>
+      {(!!lists.data?.length || !!f.hardcoverListId) && (
+        <label className="fld">
+          <span>On Hardcover list</span>
+          <select value={f.hardcoverListId ?? 0} onChange={(e) => set({ hardcoverListId: Number(e.target.value) || undefined })}>
+            <option value={0}>Any or none</option>
+            {f.hardcoverListId && !lists.data && <option value={f.hardcoverListId}>…</option>}
+            {listGone && <option value={f.hardcoverListId}>A list that is gone</option>}
+            {lists.data?.map((l) => (
+              <option key={l.id} value={l.id}>
+                {l.name}
+                {l.own ? "" : " (followed)"}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
     </>
   );
 }

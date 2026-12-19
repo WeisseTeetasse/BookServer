@@ -38,6 +38,7 @@ export type BookFilter = {
   minRating?: number;
   language?: string;
   addedWithinDays?: number;
+  hardcoverListId?: number;
 };
 
 /** The filters of a book list without status and sort (what counts and smart shelves take). */

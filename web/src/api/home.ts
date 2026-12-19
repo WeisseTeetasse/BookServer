@@ -86,8 +86,9 @@ export function useFinishedInYear(year?: number) {
 }
 
 /** The person's Hardcover lists (own first, then followed), from the server's cache. */
-export function useHardcoverLists() {
+export function useHardcoverLists(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: homeKeys.hcLists,
     queryFn: async () => unwrap(await api.GET("/hardcover/lists")).items,
     staleTime: 5 * 60_000,

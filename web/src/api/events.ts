@@ -205,6 +205,8 @@ export function startEventStream(qc: QueryClient): () => void {
       // The sync preview compares every book: not again after each book a
       // run compared, only once the run ends (an event without books).
       if (!(ev.what === "sync" && ev.bookIds?.length)) qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
+      // Shelves and book lists can follow a Hardcover list.
+      if (ev.what === "lists") for (const k of ["list", "counts", "shelves"]) qc.invalidateQueries({ queryKey: ["books", k] });
       qc.invalidateQueries({ queryKey: ["books", "home"] }); // stats read the Hardcover journal (feat/widget-home)
       // The book page shows Hardcover's review and pages; no library event follows a Hardcover-only change (BS-53).
       if (HC_BOOK_PAGE.has(ev.what)) {

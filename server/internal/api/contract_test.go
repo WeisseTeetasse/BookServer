@@ -313,6 +313,16 @@ func TestAPIContract(t *testing.T) {
 	smart := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Reading now", "kind": "smart",
 		"filter": map[string]any{"status": "reading"}}))
 	c.call(400, "POST", "/shelves", map[string]any{"name": "", "kind": "manual"})
+	listed := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Up next", "kind": "smart",
+		"filter": map[string]any{"hardcoverListId": 999999}}))
+	if listed.Filter == nil || listed.Filter.HardcoverListId == nil || *listed.Filter.HardcoverListId != 999999 || listed.BookCount != 0 {
+		t.Errorf("shelf on an unknown Hardcover list: %+v", listed)
+	}
+	if got := decode[BookPage](t, c.call(200, "GET", "/books?hardcoverListId=999999", nil)); got.Total != 0 {
+		t.Errorf("unknown Hardcover list matches %d books", got.Total)
+	}
+	c.call(200, "GET", "/library/counts?hardcoverListId=999999", nil)
+	c.call(204, "DELETE", fmt.Sprintf("/shelves/%d", listed.Id), nil)
 	c.call(400, "POST", "/shelves", map[string]any{"name": "Beach", "kind": "manual"}) // names are unique
 	c.call(200, "GET", "/shelves", nil)
 	c.call(200, "PUT", "/shelves/order", map[string]any{"shelfIds": []int64{smart.Id, manual.Id}})

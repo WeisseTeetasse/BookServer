@@ -2822,6 +2822,11 @@ export interface components {
             minRating?: number;
             language?: string;
             addedWithinDays?: number;
+            /**
+             * Format: int64
+             * @description On this Hardcover list (as last fetched)
+             */
+            hardcoverListId?: number;
         };
         Shelf: {
             /** Format: int64 */
@@ -3617,6 +3622,8 @@ export interface operations {
                 language?: string;
                 /** @description Books added in the last N days */
                 addedWithinDays?: number;
+                /** @description Books on this Hardcover list (an id from `listHardcoverLists`), as last fetched. Unknown lists match nothing */
+                hardcoverListId?: number;
                 offset?: number;
                 limit?: number;
             };
@@ -4632,6 +4639,8 @@ export interface operations {
                 language?: string;
                 /** @description Books added in the last N days */
                 addedWithinDays?: number;
+                /** @description Books on this Hardcover list (an id from `listHardcoverLists`), as last fetched. Unknown lists match nothing */
+                hardcoverListId?: number;
             };
             header?: never;
             path?: never;

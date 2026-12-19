@@ -47,6 +47,7 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
   const minRating = num("rating");
   const language = sp.get("lang") || undefined;
   const addedWithinDays = num("added");
+  const hardcoverListId = num("hclist");
   const update = (patch: Record<string, string | undefined>) =>
     setSp(
       (prev) => {
@@ -62,7 +63,7 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
       },
       { replace: true },
     );
-  return { q, sort, order, status, minRating, language, addedWithinDays, update };
+  return { q, sort, order, status, minRating, language, addedWithinDays, hardcoverListId, update };
 }
 
 export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "shelves" }) {
@@ -77,7 +78,7 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "sh
   }, [q]);
   useEffect(() => setText((t) => (t.trim() === f.q ? t : f.q)), [f.q]);
 
-  const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays });
+  const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays, hardcoverListId: f.hardcoverListId });
   const loc = useLocation();
   const keep = loc.search; // tabs keep the search
 
@@ -136,7 +137,7 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "sh
 
 function BooksTab({ q }: { q: string }) {
   const f = useBookFilterParams();
-  const more = { minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays };
+  const more = { minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays, hardcoverListId: f.hardcoverListId };
   const counts = useLibraryCounts({ q: q || undefined, ...more });
   const seed = useShuffleSeed();
   const random = f.sort === "random";
@@ -148,7 +149,7 @@ function BooksTab({ q }: { q: string }) {
     ...more,
   };
   const sel = useSelection();
-  const filtered = !!(q || f.status || f.minRating || f.language || f.addedWithinDays);
+  const filtered = !!(q || f.status || f.minRating || f.language || f.addedWithinDays || f.hardcoverListId);
   return (
     <>
       <Toolbar
@@ -180,7 +181,7 @@ function BooksTab({ q }: { q: string }) {
               Try a shorter search or another filter.{" "}
               <button
                 className="lnk"
-                onClick={() => f.update({ q: undefined, status: undefined, rating: undefined, lang: undefined, added: undefined })}
+                onClick={() => f.update({ q: undefined, status: undefined, rating: undefined, lang: undefined, added: undefined, hclist: undefined })}
               >
                 Show everything
               </button>

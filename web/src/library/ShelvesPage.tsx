@@ -17,6 +17,7 @@ import {
   type ShelfFilter,
   type ShelfSort,
 } from "../api/shelves";
+import { useHardcoverLists } from "../api/home";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
 import { CoverGrid, dragPreview } from "./CoverGrid";
@@ -47,6 +48,7 @@ export function ShelvesTab() {
   );
   const [drag, setDrag] = useState<{ id: number; over?: number; after?: boolean } | null>(null);
   const items = data?.items ?? [];
+  const lists = useHardcoverLists(items.some((s) => s.filter?.hardcoverListId));
 
   const drop = (target: number, after: boolean) => {
     if (!drag || drag.id === target) return setDrag(null);
@@ -133,7 +135,7 @@ export function ShelvesTab() {
                 {s.bookCount} {s.bookCount === 1 ? "book" : "books"}
                 {s.readCount > 0 && ` · ${s.readCount} read`}
               </small>
-              {(s.description || s.kind === "smart") && <i>{s.description || describeFilter(s.filter)}</i>}
+              {(s.description || s.kind === "smart") && <i>{s.description || describeFilter(s.filter, { list: lists.data?.find((l) => l.id === s.filter?.hardcoverListId)?.name })}</i>}
             </span>
           </Link>
         ))}
@@ -194,7 +196,9 @@ function useFilterNames(s?: Shelf) {
     queryFn: async () => unwrap(await api.GET("/series/{seriesId}", { params: { path: { seriesId: f!.seriesId! } } })),
     enabled: !!f?.seriesId,
   });
+  const lists = useHardcoverLists(!!f?.hardcoverListId);
   return {
+    list: lists.data?.find((l) => l.id === f?.hardcoverListId)?.name,
     author: author.data?.name,
     series: series.data?.name,
     shelf: f?.shelfId ? shelves.data?.items.find((x) => x.id === f.shelfId)?.name : undefined,
@@ -481,15 +485,15 @@ function SelectionShelfPicker({ bookIds, onDone }: { bookIds: number[]; onDone: 
 }
 
 /** On the book page: the shelves the book is on, and Add to shelf. */
-/** "Filters" on the library: rating, language and when added (kept in the URL). */
+/** "Filters" on the library: rating, language, when added and Hardcover list (kept in the URL). */
 export function FiltersButton({
   f,
 }: {
-  f: { minRating?: number; language?: string; addedWithinDays?: number; update: (p: Record<string, string | undefined>) => void };
+  f: { minRating?: number; language?: string; addedWithinDays?: number; hardcoverListId?: number; update: (p: Record<string, string | undefined>) => void };
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
-  const n = [f.minRating, f.language, f.addedWithinDays].filter(Boolean).length;
+  const n = [f.minRating, f.language, f.addedWithinDays, f.hardcoverListId].filter(Boolean).length;
   return (
     <>
       <button ref={btn} type="button" className={`btn-soft ${n ? "on" : ""}`} onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -505,11 +509,12 @@ export function FiltersButton({
                 ...("minRating" in p ? { rating: p.minRating ? String(p.minRating) : undefined } : {}),
                 ...("language" in p ? { lang: p.language } : {}),
                 ...("addedWithinDays" in p ? { added: p.addedWithinDays ? String(p.addedWithinDays) : undefined } : {}),
+                ...("hardcoverListId" in p ? { hclist: p.hardcoverListId ? String(p.hardcoverListId) : undefined } : {}),
               })
             }
           />
           {n > 0 && (
-            <button type="button" className="lnk" onClick={() => f.update({ rating: undefined, lang: undefined, added: undefined })}>
+            <button type="button" className="lnk" onClick={() => f.update({ rating: undefined, lang: undefined, added: undefined, hclist: undefined })}>
               Clear filters
             </button>
           )}

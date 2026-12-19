@@ -55,6 +55,13 @@ func seedFilters(t *testing.T) *Store {
 // and escaped wildcards, added within N days) and their combination.
 func TestListBooksFilters(t *testing.T) {
 	s := seedFilters(t)
+	if _, err := s.W.Exec(`
+		INSERT INTO hc_books (id, title, fetched_at) VALUES (101, 'a', ?1), (102, 'b', ?1), (104, 'd', ?1), (900, 'not owned', ?1);
+		UPDATE books SET hardcover_id = 100 + id WHERE id IN (1, 2, 4);
+		INSERT INTO hc_lists (id, name, own, fetched_at) VALUES (10, 'Up Next', 1, ?1), (11, 'Other', 0, ?1);
+		INSERT INTO hc_list_books (list_id, hc_book_id, position) VALUES (10, 104, 1), (10, 900, 2), (10, 101, 3), (11, 102, 1);`, filterNow); err != nil {
+		t.Fatal(err)
+	}
 	sorted := func(q BookListQuery) []int64 {
 		t.Helper()
 		q.Sort, q.Now = "title", filterNow
@@ -95,6 +102,10 @@ func TestListBooksFilters(t *testing.T) {
 		{"language underscore is literal", BookListQuery{Language: "e_"}, []int64{}},
 		{"added within 30 days", BookListQuery{AddedWithinDays: 30}, []int64{3, 4, 5, 6}},
 		{"added within 1 day", BookListQuery{AddedWithinDays: 1}, []int64{5, 6}},
+		{"Hardcover list: only its books in the library", BookListQuery{HardcoverListID: 10}, []int64{1, 4}},
+		{"another Hardcover list", BookListQuery{HardcoverListID: 11}, []int64{2}},
+		{"missing Hardcover list matches nothing", BookListQuery{HardcoverListID: 999}, []int64{}},
+		{"Hardcover list and status", BookListQuery{HardcoverListID: 10, Status: "read"}, []int64{1}},
 		{"combined", BookListQuery{Status: "read", AuthorID: 2}, []int64{7}},
 		{"combined with language", BookListQuery{Language: "en", MinRating: 4, Q: "excession"}, []int64{7}},
 	} {

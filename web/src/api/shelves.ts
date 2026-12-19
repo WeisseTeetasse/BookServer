@@ -200,7 +200,7 @@ export function useShelfBooks() {
 /** Words for a smart shelf's rule, e.g. "Read · rated 4+ · added in the last 30 days". */
 export function describeFilter(
   f: ShelfFilter | undefined,
-  names: { author?: string; series?: string; shelf?: string } = {},
+  names: { author?: string; series?: string; shelf?: string; list?: string } = {},
 ): string {
   if (!f) return "";
   const parts: string[] = [];
@@ -212,5 +212,6 @@ export function describeFilter(
   if (f.minRating) parts.push(`rated ${f.minRating}+`);
   if (f.language) parts.push(f.language.toUpperCase());
   if (f.addedWithinDays) parts.push(`added in the last ${f.addedWithinDays} days`);
+  if (f.hardcoverListId) parts.push(names.list ? `on Hardcover list ${names.list}` : "on a Hardcover list");
   return parts.length ? parts.join(" · ") : "Every book";
 }

@@ -27,7 +27,7 @@ func (s *Server) GetLibraryCounts(ctx context.Context, req GetLibraryCountsReque
 		q.SeriesID = *req.Params.SeriesId
 	}
 	p := req.Params
-	bookFilterParams(&q, p.ShelfId, p.MinRating, p.Language, p.AddedWithinDays)
+	bookFilterParams(&q, p.ShelfId, p.MinRating, p.Language, p.AddedWithinDays, p.HardcoverListId)
 	by, total, err := s.Store.LibraryCounts(ctx, q)
 	if err != nil {
 		return nil, err

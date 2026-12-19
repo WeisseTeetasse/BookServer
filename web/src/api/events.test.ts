@@ -146,9 +146,9 @@ describe("what each event refreshes", () => {
     expect(invalidated()).toEqual(["review"]);
   });
 
-  it("hardcover: Hardcover data and the home widgets, but not Hardcover searches", () => {
+  it("hardcover lists: Hardcover data, the home widgets, and the book lists and shelves that can follow a list, but not searches", () => {
     es().emit("hardcover", { what: "lists" }, 5);
-    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading", "bookList", "shelves"] as Name[]).sort());
   });
 
   // BS-47 / PERF-01: a sync run sends one event per book it compared; the

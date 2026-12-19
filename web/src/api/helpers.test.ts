@@ -52,6 +52,11 @@ describe("describeFilter (a smart shelf's rule in words)", () => {
     expect(describeFilter({ authorId: 1, seriesId: 2, shelfId: 3 })).toBe("one author · one series · on another shelf");
   });
 
+  it("names the Hardcover list", () => {
+    expect(describeFilter({ hardcoverListId: 7 }, { list: "Up Next" })).toBe("on Hardcover list Up Next");
+    expect(describeFilter({ hardcoverListId: 7 })).toBe("on a Hardcover list");
+  });
+
   it("quotes the search text and writes the language in capitals", () => {
     expect(describeFilter({ q: "sea", language: "de" })).toBe("“sea” · DE");
   });

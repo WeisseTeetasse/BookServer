@@ -159,7 +159,7 @@ Two kinds, one table (`shelves`):
   (`position`, `sort=shelf`).
 - **smart**: a saved library filter (`shelves.filter`, JSON with the same
   fields as `listBooks`: `q`, `status`, `authorId`, `seriesId`, `shelfId`,
-  `minRating`, `language`, `addedWithinDays`). Always up to date; a smart
+  `minRating`, `language`, `addedWithinDays`, `hardcoverListId`). Always up to date; a smart
   shelf may refer to another shelf (loops match nothing).
 
 Every book list takes `shelfId` for either kind (`internal/store/shelves.go`
@@ -174,7 +174,9 @@ API: `GET/POST /shelves`, `PUT /shelves/order`, `GET/PATCH/DELETE
 `/books/move` (reorder), `GET /books/{id}/shelves`, `GET /library/languages`.
 `GET /shelves` also returns the four reading statuses as built-in shelves.
 Event `shelves`; the web client keeps shelf queries under `["books", ...]`,
-so `library` events refresh smart shelves as books change.
+so `library` events refresh smart shelves as books change, and `hardcover`
+events with `what: lists` those that follow a Hardcover list (`hc_list_books`,
+only the books in the library, matched by their Hardcover link).
 
 Kobo: every shelf, smart ones included (their current matches), goes to
 every Kobo as a collection, one way. A collection names only the books that

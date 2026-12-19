@@ -13,12 +13,16 @@ const counts = (p: Partial<LibraryCounts["status"]> = {}, total?: number): Libra
   return { total: total ?? Object.values(status).reduce((a, b) => a + b, 0), status };
 };
 
+const list = (id: number, name: string, own: boolean) => ({ id, name, own, booksCount: 3, ranked: false });
+
 function setup(url: string, opts: { books?: (r: Req) => Response; counts?: LibraryCounts } = {}) {
   serve({
     "GET /api/books": opts.books ?? ((r) => json(page([book({ id: 1, title: "Salt Road" })], 1, Number(r.query.get("offset") ?? 0)))),
     "GET /api/library/counts": opts.counts ?? counts(),
-    "GET /api/library/languages": { items: ["de", "en"] },
+    "GET /api/library/languages": { items: [{ language: "de", bookCount: 2 }, { language: "en", bookCount: 8 }] },
     "GET /api/shelves": { items: [], statuses: [] },
+    "POST /api/shelves": (r) => json({ id: 5, sort: "added", order: "desc", bookCount: 0, readCount: 0, covers: [], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", ...(r.body as object) }, 201),
+    "GET /api/hardcover/lists": { items: [list(7, "Up Next", true), list(8, "Best of SF", false)] },
   });
   const user = userEvent.setup();
   const view = renderAt(<LibraryPage tab="books" />, { url, path: "/library" });
@@ -39,7 +43,7 @@ describe("library filters", () => {
   });
 
   it("turns every filter in the address into the API's parameter names", async () => {
-    setup("/library?status=read&rating=4&lang=de&added=30&sort=title&q=sea");
+    setup("/library?status=read&rating=4&lang=de&added=30&hclist=7&sort=title&q=sea");
     await waitFor(() => expect(lastBooksQuery()).toBeDefined());
     expect(lastBooksQuery()).toEqual({
       q: "sea",
@@ -49,12 +53,13 @@ describe("library filters", () => {
       minRating: "4",
       language: "de",
       addedWithinDays: "30",
+      hardcoverListId: "7",
       offset: "0",
       limit: "120",
     });
     // Counts cover every status (they label the status chips), so no status and no sort.
     const c = Object.fromEntries(sent("GET", "/api/library/counts").at(-1)!.query);
-    expect(c).toEqual({ q: "sea", minRating: "4", language: "de", addedWithinDays: "30" });
+    expect(c).toEqual({ q: "sea", minRating: "4", language: "de", addedWithinDays: "30", hardcoverListId: "7" });
   });
 
   it("shows the counts the server computed on the status chips and hides empty statuses", async () => {
@@ -134,6 +139,29 @@ describe("library filters", () => {
     await waitFor(() => expect(lastBooksQuery()?.q).toBe("harbour"));
     await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("q")).toBe("harbour"));
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Results for “harbour”");
+  });
+
+  it("filters by a Hardcover list and saves that as a smart shelf", async () => {
+    const { user, router } = setup("/library");
+    await user.click(await screen.findByRole("button", { name: "Filters" }));
+    const pick = await screen.findByRole("combobox", { name: "On Hardcover list" });
+    expect(within(pick).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any or none", "Up Next", "Best of SF (followed)"]);
+    await user.selectOptions(pick, "Up Next");
+    await waitFor(() => expect(lastBooksQuery()?.hardcoverListId).toBe("7"));
+    expect(router.state.location.search).toBe("?hclist=7");
+    await user.click(screen.getByRole("button", { name: "Save as shelf" }));
+    const dlg = await screen.findByRole("dialog");
+    expect(within(dlg).getByRole("combobox", { name: "On Hardcover list" })).toHaveDisplayValue("Up Next");
+    await user.type(within(dlg).getByRole("textbox", { name: "Name" }), "Next");
+    await user.click(within(dlg).getByRole("button", { name: /Create|Make|Save/ }));
+    await waitFor(() => expect(sent("POST", "/api/shelves")[0]?.body).toMatchObject({ name: "Next", kind: "smart", filter: { hardcoverListId: 7 } }));
+  });
+
+  it("says so when the chosen Hardcover list is gone", async () => {
+    const { user } = setup("/library?hclist=99");
+    await user.click(await screen.findByRole("button", { name: /Filters/ }));
+    const pick = await screen.findByRole("combobox", { name: "On Hardcover list" });
+    await waitFor(() => expect(pick).toHaveDisplayValue("A list that is gone"));
   });
 
   it("offers to show everything when a filter matches nothing", async () => {

@@ -28,12 +28,14 @@ type ShelfFilter struct {
 	MinRating       float64 `json:"minRating,omitempty"`
 	Language        string  `json:"language,omitempty"`
 	AddedWithinDays int     `json:"addedWithinDays,omitempty"`
+	HardcoverListID int64   `json:"hardcoverListId,omitempty"`
 }
 
 func (f ShelfFilter) query() BookListQuery {
 	return BookListQuery{
 		Q: f.Q, Status: f.Status, AuthorID: f.AuthorID, SeriesID: f.SeriesID, ShelfID: f.ShelfID,
 		MinRating: f.MinRating, Language: f.Language, AddedWithinDays: f.AddedWithinDays,
+		HardcoverListID: f.HardcoverListID,
 	}
 }
 

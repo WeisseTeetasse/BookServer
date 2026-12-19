@@ -252,6 +252,11 @@ paths:
           required: false
           description: Books added in the last N days
           schema: { type: integer, minimum: 1 }
+        - name: hardcoverListId
+          in: query
+          required: false
+          description: Books on this Hardcover list (an id from `listHardcoverLists`), as last fetched. Unknown lists match nothing
+          schema: { type: integer, format: int64 }
         - name: offset
           in: query
           required: false
@@ -1234,6 +1239,11 @@ paths:
           required: false
           description: Books added in the last N days
           schema: { type: integer, minimum: 1 }
+        - name: hardcoverListId
+          in: query
+          required: false
+          description: Books on this Hardcover list (an id from `listHardcoverLists`), as last fetched. Unknown lists match nothing
+          schema: { type: integer, format: int64 }
       responses:
         "200":
           description: OK
@@ -3529,6 +3539,7 @@ components:
         minRating: { type: number, format: double, minimum: 0, maximum: 5 }
         language: { type: string }
         addedWithinDays: { type: integer, minimum: 1 }
+        hardcoverListId: { type: integer, format: int64, description: On this Hardcover list (as last fetched) }
     Shelf:
       type: object
       required: [id, name, kind, sort, order, bookCount, readCount, covers, createdAt, updatedAt]
