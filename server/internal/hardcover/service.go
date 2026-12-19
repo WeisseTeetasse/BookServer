@@ -77,7 +77,7 @@ type Service struct {
 	wakeCh       chan struct{} // nudges the sync loop
 
 	shelfMu    sync.Mutex // shelfBooks' cache (duplicates.go)
-	shelfStamp string
+	shelfStamp int64
 	shelfCache *shelfGen
 }
 

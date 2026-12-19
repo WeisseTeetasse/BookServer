@@ -195,14 +195,14 @@ func (s *Service) shelfBooks(ctx context.Context) ([]twinCand, error) {
 	return g.books, nil
 }
 
-// shelfGen returns the current generation of the cached shelves. A change to
-// the cached shelves or books starts a new one, so the twins found are
-// never older than the books they were found among.
+// shelfGen returns the current generation of the cached shelves. Every
+// committed change to what the twin search reads (shelf entries, and the
+// title, subtitle and authors of cached books) advances twin_generation
+// (migration 20261219190000), so the twins found and the misses are never
+// older than the books they were looked for among, whatever the clock did.
 func (s *Service) shelfGen(ctx context.Context) (*shelfGen, error) {
-	var stamp string
-	if err := s.Store.R.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) || '/' || coalesce(max(fetched_at), '') FROM hc_user_books) || '/' ||
-		(SELECT count(*) || '/' || coalesce(max(fetched_at), '') FROM hc_books)`).Scan(&stamp); err != nil {
+	var stamp int64
+	if err := s.Store.R.QueryRowContext(ctx, `SELECT generation FROM twin_generation WHERE id = 1`).Scan(&stamp); err != nil {
 		return nil, err
 	}
 	s.shelfMu.Lock()

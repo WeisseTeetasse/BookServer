@@ -245,3 +245,76 @@ func TestBagRatioBoundsLevRatio(t *testing.T) {
 		}
 	}
 }
+
+// Twins follow the cached books even when timestamps do not move forward
+// (a clock set back, as on a Raspberry Pi without a clock battery before it
+// reaches a time server): every change to a title, subtitle, authors or a
+// shelf entry starts a new generation, found twins and misses alike.
+func TestTwinFollowsChangesWithoutNewerTimestamps(t *testing.T) {
+	f := twinFixture(t)
+	ctx := context.Background()
+	twin := func() int64 {
+		t.Helper()
+		r, ok, err := f.svc.loadRow(ctx, 1)
+		if err != nil || !ok {
+			t.Fatalf("row: %v %v", ok, err)
+		}
+		return r.Twin
+	}
+	// An unrelated record fetched "in the future" keeps max(fetched_at) fixed.
+	future := time.Now().UTC().Add(24 * time.Hour)
+	execSQL(t, f.st, `INSERT INTO hc_books (id, title, authors, fetched_at) VALUES (900, 'Unrelated', '["Someone"]', ?)`, future)
+	past := time.Now().UTC().Add(-time.Hour)
+	if got := twin(); got != 500 {
+		t.Fatalf("twin %d, want 500", got)
+	}
+	// Renamed with an older timestamp: the found twin must go.
+	execSQL(t, f.st, `UPDATE hc_books SET title = 'A Different Book', fetched_at = ? WHERE id = 500`, past)
+	if got := twin(); got != 0 {
+		t.Errorf("twin after a rename with an older timestamp: %d, want 0", got)
+	}
+	// And back: a cached miss must not outlive the change either.
+	execSQL(t, f.st, `UPDATE hc_books SET title = 'The Lighthouse Keeper', fetched_at = ? WHERE id = 500`, past.Add(time.Second))
+	if got := twin(); got != 500 {
+		t.Errorf("twin after the title came back: %d, want 500", got)
+	}
+	// Authors and subtitle count too.
+	execSQL(t, f.st, `UPDATE hc_books SET authors = '["Somebody Else"]', fetched_at = ? WHERE id = 500`, past)
+	if got := twin(); got != 0 {
+		t.Errorf("twin after an author change: %d, want 0", got)
+	}
+	execSQL(t, f.st, `UPDATE hc_books SET authors = '["Ada Example"]', subtitle = 'A Novel', fetched_at = ? WHERE id = 500`, past)
+	execSQL(t, f.st, `UPDATE hc_books SET subtitle = NULL, fetched_at = ? WHERE id = 500`, past)
+	if got := twin(); got != 500 {
+		t.Errorf("twin after authors and subtitle came back: %d, want 500", got)
+	}
+	// A shelf entry set to ignored (same count, older timestamp) is off the shelves.
+	execSQL(t, f.st, `UPDATE hc_user_books SET status = 'ignored', fetched_at = ? WHERE hc_book_id = 500`, past)
+	if got := twin(); got != 0 {
+		t.Errorf("twin after its entry was ignored: %d, want 0", got)
+	}
+	// A fresh service agrees with the warm one.
+	f.svc.shelfMu.Lock()
+	f.svc.shelfCache = nil
+	f.svc.shelfMu.Unlock()
+	if r, _, _ := f.svc.loadRow(ctx, 1); r.Twin != 0 {
+		t.Errorf("fresh service twin %d, want 0", r.Twin)
+	}
+}
+
+// Only what twins are found by starts a new generation: a refresh that
+// writes the same values with a new timestamp keeps the twins found.
+func TestTwinGenerationIgnoresTimestampOnlyWrites(t *testing.T) {
+	f := twinFixture(t)
+	ctx := context.Background()
+	g1, err := f.svc.shelfGen(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().UTC().Add(time.Hour)
+	execSQL(t, f.st, `UPDATE hc_books SET fetched_at = ?, rating = 4.5, users_count = 12 WHERE id = 500`, later)
+	execSQL(t, f.st, `UPDATE hc_user_books SET fetched_at = ?, progress = 0.5 WHERE hc_book_id = 500`, later)
+	if g2, _ := f.svc.shelfGen(ctx); g2 != g1 {
+		t.Error("a write that changed nothing twins depend on started a new generation")
+	}
+}
