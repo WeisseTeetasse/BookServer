@@ -288,7 +288,7 @@ function ChangeRows({ items, max = 300, showTime }: { items: (SyncChange & { at?
 function Preview({ settings }: { settings: SyncSettings }) {
   // Preview under the rules as shown, sync switched on (to see what it would do).
   const rules = useMemo(() => ({ ...settings, enabled: true }), [settings]);
-  const { data, isFetching } = useSyncPreview(rules);
+  const { data, isFetching, isPending, isError, error, refetch } = useSyncPreview(rules);
   const items = data?.items ?? [];
   const count = (pred: (c: SyncChange) => boolean) => items.filter(pred).length;
   const to = count((c) => c.outcome === "planned" && c.direction === "toHardcover");
@@ -304,13 +304,27 @@ function Preview({ settings }: { settings: SyncSettings }) {
         </div>
         {isFetching && <span className="muted small">Comparing…</span>}
       </div>
-      <div className="stats">
-        <Stat n={to} label="to Hardcover" />
-        <Stat n={from} label="from Hardcover" />
-        <Stat n={conflicts} label="conflicts" tone={conflicts ? "warn" : undefined} />
-        <Stat n={skipped} label="skipped" />
-      </div>
-      {items.length === 0 ? <p className="muted">Library and Hardcover agree.</p> : <ChangeRows items={items} max={200} />}
+      {!isError && !isPending && (
+        <div className="stats">
+          <Stat n={to} label="to Hardcover" />
+          <Stat n={from} label="from Hardcover" />
+          <Stat n={conflicts} label="conflicts" tone={conflicts ? "warn" : undefined} />
+          <Stat n={skipped} label="skipped" />
+        </div>
+      )}
+      {isError ? (
+        // An answer that did not come is no agreement (BS-47).
+        <div>
+          <p className="error">Could not compare: {error.message}</p>
+          <button className="btn" disabled={isFetching} onClick={() => refetch()}>Try again</button>
+        </div>
+      ) : isPending ? (
+        <p className="muted">Comparing your library with Hardcover…</p>
+      ) : items.length === 0 ? (
+        <p className="muted">Library and Hardcover agree.</p>
+      ) : (
+        <ChangeRows items={items} max={200} />
+      )}
     </section>
   );
 }

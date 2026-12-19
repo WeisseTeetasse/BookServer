@@ -21,6 +21,10 @@ export const keys = {
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
   hcConflicts: ["hardcover", "sync-conflicts"] as const,
+  // The sync preview compares every linked book, so it is not under
+  // ["hardcover"]: a sync run sends one event per book, and the preview is
+  // asked again only when the run ends (events.ts).
+  hcSyncPreview: ["hcSyncPreview"] as const,
   kobo: ["kobo"] as const,
   koboActivity: ["kobo", "activity"] as const,
   // Server log: everything under ["logs"] refetches on `log` events.

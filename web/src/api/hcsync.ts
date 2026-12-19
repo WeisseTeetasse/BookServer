@@ -1,5 +1,7 @@
 // Hardcover two-way sync: rules, state, preview, log. Kept live by
-// `hardcover` events (events.ts invalidates keys.hardcover).
+// `hardcover` events (events.ts invalidates keys.hardcover, and the preview
+// once a sync run ends).
+import { useEffect, useState } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
@@ -17,7 +19,7 @@ export type HardcoverDuplicate = components["schemas"]["HardcoverDuplicate"];
 
 const k = {
   status: [...keys.hardcover, "sync"] as const,
-  preview: (s: SyncSettings | undefined) => [...keys.hardcover, "sync-preview", s] as const,
+  preview: (s: SyncSettings | undefined) => [...keys.hcSyncPreview, s] as const,
   log: [...keys.hardcover, "sync-log"] as const,
   conflicts: keys.hcConflicts,
   oneSided: [...keys.hardcover, "sync-one-sided"] as const,
@@ -45,13 +47,32 @@ export function useSaveSyncSettings() {
   });
 }
 
-/** What a sync would do under these rules; changes nothing. */
+/** How long rule changes settle before the preview is asked again. */
+export const PREVIEW_SETTLE_MS = 300;
+
+/**
+ * What a sync would do under these rules; changes nothing. Rules changed in
+ * quick succession are asked about once they settle, and a question no
+ * longer wanted (rules changed again, page left, a run ended) is cancelled,
+ * so at most one preview is in flight.
+ */
 export function useSyncPreview(settings: SyncSettings | undefined) {
+  const [settled, setSettled] = useState(settings);
+  useEffect(() => {
+    if (settled === undefined) {
+      setSettled(settings); // the first rules need no waiting
+      return;
+    }
+    const t = window.setTimeout(() => setSettled(settings), PREVIEW_SETTLE_MS);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only new rules restart the wait
+  }, [settings]);
   return useQuery({
-    queryKey: k.preview(settings),
-    enabled: !!settings,
-    queryFn: async () => unwrap(await api.POST("/hardcover/sync/preview", { body: settings })),
+    queryKey: k.preview(settled),
+    enabled: !!settled,
+    queryFn: async ({ signal }) => unwrap(await api.POST("/hardcover/sync/preview", { body: settled, signal })),
     placeholderData: keepPreviousData,
+    staleTime: Infinity, // kept fresh by events
   });
 }
 
@@ -122,6 +143,7 @@ export function useSetHardcoverToken() {
     onSuccess: (j) => {
       upsertJob(qc, j);
       qc.invalidateQueries({ queryKey: keys.hardcover });
+      qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
     },
   });
 }
@@ -133,6 +155,7 @@ export function useRemoveHardcoverToken() {
     onSuccess: (st) => {
       qc.setQueryData(k.connection, st);
       qc.invalidateQueries({ queryKey: keys.hardcover });
+      qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
     },
   });
 }

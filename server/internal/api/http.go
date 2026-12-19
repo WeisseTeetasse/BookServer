@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -31,6 +32,12 @@ func (s *Server) Handler() http.Handler {
 			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
 		},
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
+			if r.Context().Err() != nil && errors.Is(err, r.Context().Err()) {
+				// The client went away or cancelled (the page asks a newer
+				// question): no failure of the server, and nobody reads an answer.
+				slog.Debug(fmt.Sprintf("Request cancelled by the client: %s %s", r.Method, r.URL.Path), "code", "HTTP-901")
+				return
+			}
 			slog.Error(fmt.Sprintf("The server failed to answer %s %s", r.Method, r.URL.Path), "code", "HTTP-900", "err", err)
 			writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
 		},

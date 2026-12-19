@@ -2578,7 +2578,7 @@ export interface components {
             /** @enum {string} */
             what: "status" | "lists" | "userBooks" | "matches" | "sync" | "journal";
             listIds?: number[];
-            /** @description Library books whose match (what = matches) or synced data (what = sync) changed; empty = any book */
+            /** @description Library books whose match (what = matches) or synced data (what = sync) changed; empty = any book. A sync event without bookIds also means a sync run ended or the sync rules changed. */
             bookIds?: number[];
         };
         /** @description event: kobo. Kobo settings or devices changed (a device synced, was added, ...); refetch GET /kobo. */

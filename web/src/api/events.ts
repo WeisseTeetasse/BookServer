@@ -202,6 +202,9 @@ export function startEventStream(qc: QueryClient): () => void {
     es.addEventListener("hardcover", (e) => {
       const ev = parse<HardcoverEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" });
+      // The sync preview compares every book: not again after each book a
+      // run compared, only once the run ends (an event without books).
+      if (!(ev.what === "sync" && ev.bookIds?.length)) qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
       qc.invalidateQueries({ queryKey: ["books", "home"] }); // stats read the Hardcover journal (feat/widget-home)
       // The book page shows Hardcover's review and pages; no library event follows a Hardcover-only change (BS-53).
       if (HC_BOOK_PAGE.has(ev.what)) {

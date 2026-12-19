@@ -234,19 +234,43 @@ type waitingReview struct {
 // reviewWaiting returns the book's review that the rules let go out (ok
 // false: none). The sync and its preview both ask it.
 func (s *Service) reviewWaiting(ctx context.Context, bookID int64, st SyncSettings) (w waitingReview, ok bool, err error) {
-	if d := st.direction("rating"); d != DirBoth && d != DirTo {
+	if bookID <= 0 {
 		return w, false, nil
 	}
-	err = s.Store.R.QueryRowContext(ctx, `SELECT o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
+	ws, err := s.reviewsWaiting(ctx, bookID, st)
+	w, ok = ws[bookID]
+	return w, ok, err
+}
+
+// reviewsWaiting returns the reviews that the rules let go out, by book: one
+// book's (bookID), or with bookID 0 every book's in one query (the preview).
+func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSettings) (map[int64]waitingReview, error) {
+	out := map[int64]waitingReview{}
+	if d := st.direction("rating"); d != DirBoth && d != DirTo {
+		return out, nil
+	}
+	where, args := "", []any{}
+	if bookID != 0 {
+		where, args = " AND o.book_id = ?", []any{bookID}
+	}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT o.book_id, o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
 			COALESCE(u.user_book_id, 0), COALESCE(u.status, ''), COALESCE(u.review, '')
 		FROM own_reviews o JOIN books b ON b.id = o.book_id LEFT JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
-		WHERE o.book_id = ? AND o.state = 'pending' AND b.hardcover_id IS NOT NULL`, bookID).
-		Scan(&w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.status, &w.there)
-	if errors.Is(err, sql.ErrNoRows) {
-		return w, false, nil
+		WHERE o.state = 'pending' AND b.hardcover_id IS NOT NULL`+where, args...)
+	if err != nil {
+		return nil, err
 	}
-	w.there = cleanReview(w.there)
-	return w, err == nil, err
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var w waitingReview
+		if err := rows.Scan(&id, &w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.status, &w.there); err != nil {
+			return nil, err
+		}
+		w.there = cleanReview(w.there)
+		out[id] = w
+	}
+	return out, rows.Err()
 }
 
 // clashes tells whether Hardcover's review (there) is one the owner did not

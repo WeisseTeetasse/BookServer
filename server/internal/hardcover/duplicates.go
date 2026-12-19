@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"bookserver/internal/jobs"
@@ -53,6 +54,10 @@ func twinOf(target Book, shelf []Book) (Book, bool) {
 //     lengths to differ by at most (1 - twinTitle) of the longer one; the
 //     word overlap needs both to have the same set of words. A pair that
 //     fails both is not compared at all;
+//   - an edit distance is at least the number of letters one title has
+//     and the other lacks (counted with repeats; the "bag distance"), so
+//     a pair whose letters alone keep both edit distance ratios below
+//     twinTitle is not compared either;
 //   - the title forms of the shelved books are made once and kept with
 //     the cached shelves.
 
@@ -61,6 +66,9 @@ type twinForm struct {
 	text  string
 	runes int    // length in runes, capped as levRatio caps it
 	set   string // the sorted distinct words
+	// The letters of text and of its words in sorted order, each capped as
+	// levRatio caps it, sorted: for the bag distance.
+	bag, sortedBag []rune
 }
 
 // twinCand is a book with its title forms made ready once.
@@ -75,11 +83,13 @@ func prepareTwin(b Book) twinCand {
 		if f.cut {
 			continue
 		}
-		words := slices.Compact(slices.Sorted(slices.Values(strings.Fields(f.text))))
+		words := slices.Sorted(slices.Values(strings.Fields(f.text)))
 		c.forms = append(c.forms, twinForm{
-			text:  f.text,
-			runes: min(utf8.RuneCountInString(f.text), 300),
-			set:   strings.Join(words, " "),
+			text:      f.text,
+			runes:     min(utf8.RuneCountInString(f.text), 300),
+			set:       strings.Join(slices.Compact(slices.Clone(words)), " "),
+			bag:       runeBag(f.text),
+			sortedBag: runeBag(strings.Join(words, " ")),
 		})
 	}
 	return c
@@ -96,10 +106,46 @@ func mayBeTwinTitle(a, b twinForm) bool {
 	}
 	// The small margin keeps rounding from ever skipping a pair that
 	// would reach the threshold.
-	return float64(d) <= (1-twinTitle)*float64(max(a.runes, b.runes))+1e-9
+	if float64(d) > (1-twinTitle)*float64(max(a.runes, b.runes))+1e-9 {
+		return false
+	}
+	return bagRatio(a.bag, b.bag) >= twinTitle-1e-9 || bagRatio(a.sortedBag, b.sortedBag) >= twinTitle-1e-9
 }
 
-// twinIn is twinOf over shelved books made ready with prepareTwin.
+// runeBag is the letters of s as levRatio sees them (capped), sorted.
+func runeBag(s string) []rune {
+	r := []rune(s)
+	if len(r) > 300 {
+		r = r[:300]
+	}
+	slices.Sort(r)
+	return r
+}
+
+// bagRatio is an upper bound of levRatio for strings with these letters:
+// the edit distance is at least the longer one's length minus the letters
+// both share.
+func bagRatio(a, b []rune) float64 {
+	n := max(len(a), len(b))
+	if n == 0 {
+		return 1
+	}
+	common := 0
+	for i, j := 0, 0; i < len(a) && j < len(b); {
+		switch {
+		case a[i] == b[j]:
+			common++
+			i++
+			j++
+		case a[i] < b[j]:
+			i++
+		default:
+			j++
+		}
+	}
+	return float64(common) / float64(n)
+}
+
 func twinIn(target twinCand, shelf []twinCand) (Book, bool) {
 	var best Book
 	bestScore := 0.0
@@ -129,11 +175,30 @@ func twinIn(target twinCand, shelf []twinCand) (Book, bool) {
 	return best, bestScore > 0
 }
 
+// shelfGen is one generation of the cached shelves: the shelved books made
+// ready for the twin search, and the twins found against them so far.
+type shelfGen struct {
+	books []twinCand
+	mu    sync.Mutex
+	twins map[int64]int64 // Hardcover book id -> its shelved twin (0: none)
+}
+
 // shelfBooks are the Hardcover books on the owner's shelves (any status
 // but "ignored"), from the cache, made ready for the twin search. Kept in
 // memory until the cached shelves or books change (a sync run asks once
 // per book).
 func (s *Service) shelfBooks(ctx context.Context) ([]twinCand, error) {
+	g, err := s.shelfGen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return g.books, nil
+}
+
+// shelfGen returns the current generation of the cached shelves. A change to
+// the cached shelves or books starts a new one, so the twins found are
+// never older than the books they were found among.
+func (s *Service) shelfGen(ctx context.Context) (*shelfGen, error) {
 	var stamp string
 	if err := s.Store.R.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) || '/' || coalesce(max(fetched_at), '') FROM hc_user_books) || '/' ||
@@ -142,23 +207,23 @@ func (s *Service) shelfBooks(ctx context.Context) ([]twinCand, error) {
 	}
 	s.shelfMu.Lock()
 	if s.shelfStamp == stamp && s.shelfCache != nil {
-		b := s.shelfCache
+		g := s.shelfCache
 		s.shelfMu.Unlock()
-		return b, nil
+		return g, nil
 	}
 	s.shelfMu.Unlock()
 	loaded, err := s.loadShelfBooks(ctx)
 	if err != nil {
 		return nil, err
 	}
-	books := make([]twinCand, len(loaded))
+	g := &shelfGen{books: make([]twinCand, len(loaded)), twins: map[int64]int64{}}
 	for i, b := range loaded {
-		books[i] = prepareTwin(b)
+		g.books[i] = prepareTwin(b)
 	}
 	s.shelfMu.Lock()
-	s.shelfStamp, s.shelfCache = stamp, books
+	s.shelfStamp, s.shelfCache = stamp, g
 	s.shelfMu.Unlock()
-	return books, nil
+	return g, nil
 }
 
 func (s *Service) loadShelfBooks(ctx context.Context) ([]Book, error) {
@@ -184,20 +249,54 @@ func (s *Service) loadShelfBooks(ctx context.Context) ([]Book, error) {
 
 // shelfTwin is the shelved twin of the Hardcover book hcID (0 if none).
 // Only asked for linked books that are not on the shelves themselves.
-func (s *Service) shelfTwin(ctx context.Context, hcID int64, shelf []twinCand) (int64, error) {
-	target, err := s.cachedBooks(ctx, []int64{hcID})
-	if err != nil || len(target) == 0 {
-		return 0, err
+func (s *Service) shelfTwin(ctx context.Context, hcID int64) (int64, error) {
+	twins, err := s.shelfTwins(ctx, []int64{hcID})
+	return twins[hcID], err
+}
+
+// shelfTwins returns the shelved twin of each of the Hardcover books hcIDs
+// (0 or missing: none). Each book is searched once per generation of the
+// cached shelves: the sync preview, the sync and the duplicate list ask
+// again and again while nothing changed.
+func (s *Service) shelfTwins(ctx context.Context, hcIDs []int64) (map[int64]int64, error) {
+	g, err := s.shelfGen(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if shelf == nil {
-		if shelf, err = s.shelfBooks(ctx); err != nil {
-			return 0, err
+	out := make(map[int64]int64, len(hcIDs))
+	var todo []int64
+	g.mu.Lock()
+	for _, id := range hcIDs {
+		if twin, ok := g.twins[id]; ok {
+			out[id] = twin
+		} else {
+			todo = append(todo, id)
 		}
 	}
-	if twin, ok := twinIn(prepareTwin(target[0]), shelf); ok {
-		return twin.ID, nil
+	g.mu.Unlock()
+	if len(todo) == 0 {
+		return out, nil
 	}
-	return 0, nil
+	targets, err := s.cachedBooks(ctx, todo)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[int64]int64, len(todo))
+	for _, id := range todo {
+		found[id] = 0 // not in the cache: no twin, as before
+	}
+	for _, t := range targets {
+		if twin, ok := twinIn(prepareTwin(t), g.books); ok {
+			found[t.ID] = twin.ID
+		}
+	}
+	g.mu.Lock()
+	for id, twin := range found {
+		g.twins[id] = twin
+		out[id] = twin
+	}
+	g.mu.Unlock()
+	return out, nil
 }
 
 // Duplicate is a library book linked to a Hardcover book that is not on the
@@ -239,25 +338,31 @@ func (s *Service) Duplicates(ctx context.Context) ([]Duplicate, error) {
 	if len(cs) == 0 {
 		return out, nil
 	}
-	shelf, err := s.shelfBooks(ctx)
+	hcIDs := make([]int64, len(cs))
+	for i, c := range cs {
+		hcIDs[i] = c.hc
+	}
+	twins, err := s.shelfTwins(ctx, hcIDs)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range cs {
-		target, err := s.cachedBooks(ctx, []int64{c.hc})
+		twin := twins[c.hc]
+		if twin == 0 {
+			continue
+		}
+		pair, err := s.cachedBooks(ctx, []int64{c.hc, twin})
 		if err != nil {
 			return nil, err
 		}
-		if len(target) == 0 {
+		if len(pair) < 2 {
 			continue
 		}
-		if twin, ok := twinIn(prepareTwin(target[0]), shelf); ok {
-			v, err := s.views(ctx, []Book{target[0], twin})
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, Duplicate{BookID: c.id, Title: c.title, Linked: v[0], Shelved: v[1]})
+		v, err := s.views(ctx, pair)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, Duplicate{BookID: c.id, Title: c.title, Linked: v[0], Shelved: v[1]})
 	}
 	return out, nil
 }
@@ -313,7 +418,7 @@ func (s *Service) runRecheck(ctx context.Context, r *jobs.Run) (any, error) {
 		var on int
 		_ = s.Store.R.QueryRowContext(ctx, `SELECT count(*) FROM hc_user_books WHERE hc_book_id = ?`, hc.Int64).Scan(&on)
 		if on == 0 {
-			twin, err := s.shelfTwin(ctx, hc.Int64, nil)
+			twin, err := s.shelfTwin(ctx, hc.Int64)
 			if err != nil {
 				return nil, err
 			}

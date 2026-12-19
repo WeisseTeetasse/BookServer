@@ -165,7 +165,9 @@ func same(field, a, b string) bool {
 	return false
 }
 
-const qSyncRow = `
+// qSyncRows reads the comparison's columns of the linked books that pass
+// the filter (%s), in the preview's order.
+const qSyncRows = `
 SELECT b.id, b.title, b.hardcover_id,
        rs.status, rs.progress, rs.rating, rs.started_at, rs.finished_at,
        ub.user_book_id, ub.status, ub.rating, ub.progress, ub.started_at, ub.finished_at,
@@ -176,11 +178,129 @@ LEFT JOIN reading_states rs ON rs.book_id = b.id
 LEFT JOIN hc_user_books ub ON ub.hc_book_id = b.hardcover_id
 LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
 LEFT JOIN hc_sync_base sb ON sb.book_id = b.id
-WHERE b.id = ?`
+WHERE b.hardcover_id IS NOT NULL%s
+ORDER BY b.sort_title, b.id`
 
 // loadRow reads everything the comparison needs (ok false: book gone or
 // not linked).
 func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, error) {
+	if bookID <= 0 {
+		return syncRow{}, false, nil
+	}
+	rows, err := s.loadRows(ctx, bookID)
+	if err != nil || len(rows) == 0 {
+		return syncRow{}, false, err
+	}
+	return rows[0], true, nil
+}
+
+// loadRows reads what the comparison needs for one book (bookID) or, with
+// bookID 0, for every linked book (by title), in a fixed number of queries
+// whatever the library's size: the sync and its preview share it.
+func (s *Service) loadRows(ctx context.Context, bookID int64) ([]syncRow, error) {
+	// One book: filtered by id, so each query uses its index; all books:
+	// one pass over each table.
+	filter := func(col string) (string, []any) {
+		if bookID == 0 {
+			return "", nil
+		}
+		return " AND " + col + " = ?", []any{bookID}
+	}
+	where, args := filter("b.id")
+	q, err := s.Store.R.QueryContext(ctx, fmt.Sprintf(qSyncRows, where), args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []syncRow
+	for q.Next() {
+		r, err := scanSyncRow(q)
+		if err != nil {
+			q.Close()
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return out, nil
+	}
+	idx := make(map[int64]int, len(out))
+	for i := range out {
+		idx[out[i].BookID] = i
+	}
+
+	where, args = filter("book_id")
+	q, err = s.Store.R.QueryContext(ctx, `SELECT book_id, field, changed_at FROM reading_changes WHERE 1`+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	for q.Next() {
+		var id int64
+		var f string
+		var t time.Time
+		if err := q.Scan(&id, &f, &t); err != nil {
+			q.Close()
+			return nil, err
+		}
+		if i, ok := idx[id]; ok {
+			out[i].ChangedAt[f] = t
+		}
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+
+	q, err = s.Store.R.QueryContext(ctx, `SELECT book_id, field, coalesce(library_value, ''), coalesce(hardcover_value, '')
+		FROM hc_sync_conflicts WHERE 1`+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	for q.Next() {
+		var id int64
+		var f string
+		var v conflictValues
+		if err := q.Scan(&id, &f, &v.Library, &v.Hardcover); err != nil {
+			q.Close()
+			return nil, err
+		}
+		if i, ok := idx[id]; ok {
+			out[i].Conflicts[f] = v
+		}
+	}
+	q.Close()
+	if err := q.Err(); err != nil {
+		return nil, err
+	}
+
+	// Not on the shelves: the same book may be there under another
+	// Hardcover record (duplicates.go). Then it is not added again.
+	var missing []int64
+	for _, r := range out {
+		if !r.HasRemote {
+			missing = append(missing, r.HCBookID)
+		}
+	}
+	if len(missing) > 0 {
+		twins, err := s.shelfTwins(ctx, missing)
+		if err != nil {
+			return nil, err
+		}
+		for i := range out {
+			if !out[i].HasRemote {
+				out[i].Twin = twins[out[i].HCBookID]
+			}
+		}
+	}
+	return out, nil
+}
+
+// scanSyncRow turns one row of qSyncRows into a syncRow (changes, conflicts
+// and twin are filled in by loadRows).
+func scanSyncRow(q *sql.Rows) (syncRow, error) {
 	var (
 		r                               syncRow
 		hcID, ubID, readID, edPages, bp sql.NullInt64
@@ -194,15 +314,11 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 		bStatus, bProg, bRating, bS, bF sql.NullString
 		bRemoved                        sql.NullTime
 	)
-	err := s.Store.R.QueryRowContext(ctx, qSyncRow, bookID).Scan(&r.BookID, &r.Title, &hcID,
+	if err := q.Scan(&r.BookID, &r.Title, &hcID,
 		&lStatus, &lProg, &lRating, &lStart, &lFinish,
 		&ubID, &rStatus, &rRating, &rProg, &rStart, &rFinish, &readID, &edPages, &rAt, &bp,
-		&bHC, &bStatus, &bProg, &bRating, &bS, &bF, &bRemoved)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && !hcID.Valid) {
-		return r, false, nil
-	}
-	if err != nil {
-		return r, false, err
+		&bHC, &bStatus, &bProg, &bRating, &bS, &bF, &bRemoved); err != nil {
+		return r, err
 	}
 	r.HCBookID = hcID.Int64
 
@@ -241,15 +357,6 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 		// have no read entry at all; pushing "100 %" would make one up.
 		r.Local["progress"] = r.Remote["progress"]
 	}
-	if !r.HasRemote {
-		// Not on the shelves: the same book may be there under another
-		// Hardcover record (duplicates.go). Then it is not added again.
-		twin, err := s.shelfTwin(ctx, r.HCBookID, nil)
-		if err != nil {
-			return r, false, err
-		}
-		r.Twin = twin
-	}
 	r.Pages = edPages.Int64
 	if r.Pages <= 0 {
 		r.Pages = bp.Int64
@@ -266,40 +373,9 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 			r.RemovedAt = bRemoved.Time
 		}
 	}
-
 	r.ChangedAt = map[string]time.Time{}
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT field, changed_at FROM reading_changes WHERE book_id = ?`, bookID)
-	if err != nil {
-		return r, false, err
-	}
-	for rows.Next() {
-		var f string
-		var t time.Time
-		if err := rows.Scan(&f, &t); err != nil {
-			rows.Close()
-			return r, false, err
-		}
-		r.ChangedAt[f] = t
-	}
-	rows.Close()
-
 	r.Conflicts = map[string]conflictValues{}
-	rows, err = s.Store.R.QueryContext(ctx, `SELECT field, coalesce(library_value, ''), coalesce(hardcover_value, '')
-		FROM hc_sync_conflicts WHERE book_id = ?`, bookID)
-	if err != nil {
-		return r, false, err
-	}
-	for rows.Next() {
-		var f string
-		var v conflictValues
-		if err := rows.Scan(&f, &v.Library, &v.Hardcover); err != nil {
-			rows.Close()
-			return r, false, err
-		}
-		r.Conflicts[f] = v
-	}
-	rows.Close()
-	return r, true, rows.Err()
+	return r, nil
 }
 
 // ---- deciding ----
@@ -1551,7 +1627,8 @@ type SyncLogEntry struct {
 
 // SyncPreview compares every linked book under the current (or given)
 // rules and returns what would happen, changing nothing and asking
-// Hardcover nothing.
+// Hardcover nothing. It reads everything in a fixed number of queries,
+// whatever the library's size (PERF-01).
 func (s *Service) SyncPreview(ctx context.Context, st *SyncSettings) ([]SyncChange, error) {
 	if st == nil {
 		cur, err := s.SyncSettings(ctx)
@@ -1560,62 +1637,57 @@ func (s *Service) SyncPreview(ctx context.Context, st *SyncSettings) ([]SyncChan
 		}
 		st = &cur
 	}
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT id FROM books WHERE hardcover_id IS NOT NULL ORDER BY sort_title, id`)
+	rows, err := s.loadRows(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
+	var pv previewInputs
+	if pv.seedNow, err = s.seedsDue(ctx, 0, *st, false); err != nil {
+		return nil, err
 	}
-	rows.Close()
+	if pv.seedAfterPull, err = s.seedsDue(ctx, 0, *st, true); err != nil {
+		return nil, err
+	}
+	if pv.reviews, err = s.reviewsWaiting(ctx, 0, *st); err != nil {
+		return nil, err
+	}
 	out := []SyncChange{}
-	for _, id := range ids {
-		r, ok, err := s.loadRow(ctx, id)
-		if err != nil {
+	for _, r := range rows {
+		if err := ctx.Err(); err != nil { // the page asked again or went away
 			return nil, err
 		}
-		if !ok {
-			continue
-		}
-		cs, err := s.previewBook(ctx, r, *st)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, cs...)
+		out = append(out, previewBook(r, *st, pv)...)
 	}
 	return out, nil
+}
+
+// previewInputs is what the preview reads besides the rows, by book: the
+// progress seeds (seed.go) now and after a status pull, and the waiting
+// reviews (ownreview.go).
+type previewInputs struct {
+	seedNow, seedAfterPull map[int64]float64
+	reviews                map[int64]waitingReview
 }
 
 // previewBook lists what syncBook would do for one book: the field plan, the
 // progress seed (seed.go) before it or after a status pull, and the waiting
 // review (ownreview.go) after it.
-func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) ([]SyncChange, error) {
-	seedChange := func(p sql.NullFloat64) SyncChange {
+func previewBook(r syncRow, st SyncSettings, pv previewInputs) []SyncChange {
+	seedChange := func(p float64) SyncChange {
 		return SyncChange{BookID: r.BookID, HCBookID: r.HCBookID, Title: r.Title, Field: "progress", Direction: DirFrom,
-			To: pctStr(p), Outcome: "planned", Message: "taken over once, as a start for the Kobo"}
+			To: pctStr(sql.NullFloat64{Float64: p, Valid: true}), Outcome: "planned", Message: "taken over once, as a start for the Kobo"}
 	}
 	var out []SyncChange
-	seed, err := s.seedDue(ctx, r.BookID, st, false)
-	if err != nil {
-		return nil, err
-	}
-	if seed.Valid {
+	if seed, ok := pv.seedNow[r.BookID]; ok {
 		out = append(out, seedChange(seed))
-		r.Local["progress"] = pctStr(seed) // the plan is made after the seed
+		r.Local["progress"] = pctStr(sql.NullFloat64{Float64: seed, Valid: true}) // the plan is made after the seed
 	}
 	changes := plan(r, st).Changes
 	pullsReading := slices.ContainsFunc(changes, func(c SyncChange) bool {
 		return c.Field == "status" && c.Direction == DirFrom && c.Outcome == "planned" && c.To == "reading"
 	})
 	if pullsReading {
-		if seed, err = s.seedDue(ctx, r.BookID, st, true); err != nil {
-			return nil, err
-		}
-		if seed.Valid {
+		if seed, ok := pv.seedAfterPull[r.BookID]; ok {
 			// The sync compares again after the seed: progress agrees then.
 			changes = slices.DeleteFunc(changes, func(c SyncChange) bool { return c.Field == "progress" })
 			changes = append(changes, seedChange(seed))
@@ -1623,10 +1695,7 @@ func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) (
 	}
 	out = append(out, changes...)
 
-	w, ok, err := s.reviewWaiting(ctx, r.BookID, st)
-	if err != nil {
-		return nil, err
-	}
+	w, ok := pv.reviews[r.BookID]
 	// The review needs an entry on the shelves: one that is there, or the
 	// one the pushes before it add.
 	if ok && (w.ubID != 0 || syncPlan{Changes: changes}.has(DirTo, "planned")) {
@@ -1637,7 +1706,7 @@ func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) (
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out
 }
 
 // OneSidedBook is a book on only one side.

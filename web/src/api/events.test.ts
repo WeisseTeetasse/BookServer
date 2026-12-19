@@ -30,6 +30,7 @@ const ALL_KEYS = {
   review: [...keys.review, "all"],
   hcLists: ["hardcover", "lists"],
   hcSearch: keys.hcSearch("dune"),
+  hcPreview: [...keys.hcSyncPreview, { enabled: true }],
   kobo: keys.kobo,
   koboActivity: keys.koboActivity,
   highlights: [...keys.highlights, "widget", "quote"],
@@ -147,7 +148,20 @@ describe("what each event refreshes", () => {
 
   it("hardcover: Hardcover data and the home widgets, but not Hardcover searches", () => {
     es().emit("hardcover", { what: "lists" }, 5);
-    expect(invalidated().sort()).toEqual((["hcLists", "homeReading"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading"] as Name[]).sort());
+  });
+
+  // BS-47 / PERF-01: a sync run sends one event per book it compared; the
+  // preview, which compares every book, is asked again once the run ends.
+  it("hardcover sync: the preview only when a run ends, not after each book", () => {
+    es().emit("hardcover", { what: "sync", bookIds: [7] }, 5);
+    expect(invalidated()).not.toContain("hcPreview");
+    fill();
+    es().emit("hardcover", { what: "sync" }, 6);
+    expect(invalidated()).toContain("hcPreview");
+    fill();
+    es().emit("hardcover", { what: "matches", bookIds: [7] }, 7);
+    expect(invalidated()).toContain("hcPreview");
   });
 
   // BS-53: a Hardcover-only change (a review edited there) reaches the open book page.
@@ -158,7 +172,7 @@ describe("what each event refreshes", () => {
 
   it("hardcover change for any book: every book page's figures and review", () => {
     es().emit("hardcover", { what: "userBooks" }, 5);
-    expect(invalidated().sort()).toEqual((["hcLists", "homeReading", "stats7", "stats8", "review7"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading", "stats7", "stats8", "review7"] as Name[]).sort());
   });
 
   it("kobo: the Kobo page", () => {

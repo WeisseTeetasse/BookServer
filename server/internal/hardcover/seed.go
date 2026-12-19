@@ -2,8 +2,6 @@ package hardcover
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 	"log/slog"
 )
@@ -43,10 +41,10 @@ func seedRule(status, progress string) string {
 }
 
 const qSeedDue = `
-SELECT ub.progress FROM books b
+SELECT b.id, ub.progress FROM books b
 JOIN hc_user_books ub ON ub.hc_book_id = b.hardcover_id
 LEFT JOIN reading_states rs ON rs.book_id = b.id
-WHERE b.id = ? AND `
+WHERE %s AND `
 
 var (
 	qSeedDueNow = qSeedDue + seedRule("rs.status", "rs.progress")
@@ -55,22 +53,38 @@ var (
 	qSeedDueAfterPull = qSeedDue + seedRule("'reading'", "CASE WHEN rs.status = 'read' THEN NULL ELSE rs.progress END")
 )
 
-// seedDue returns the progress SeedProgress would take over for a book under
-// the given rules (Valid false: none), changing nothing. afterPull: once the book's status
-// has been taken over from Hardcover as "reading".
-func (s *Service) seedDue(ctx context.Context, bookID int64, st SyncSettings, afterPull bool) (p sql.NullFloat64, err error) {
+// seedsDue returns the progress SeedProgress would take over under the given
+// rules, by book: for one book (bookID), or with bookID 0 for every book in
+// one query (the preview). Books without one are left out. It changes
+// nothing. afterPull: once the book's status has been taken over from
+// Hardcover as "reading".
+func (s *Service) seedsDue(ctx context.Context, bookID int64, st SyncSettings, afterPull bool) (map[int64]float64, error) {
+	out := map[int64]float64{}
 	if !seedAllowed(st) {
-		return p, nil
+		return out, nil
 	}
 	q := qSeedDueNow
 	if afterPull {
 		q = qSeedDueAfterPull
 	}
-	err = s.Store.R.QueryRowContext(ctx, q, bookID).Scan(&p)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = nil
+	where, args := "b.hardcover_id IS NOT NULL", []any{}
+	if bookID != 0 {
+		where, args = "b.id = ?", []any{bookID}
 	}
-	return p, err
+	rows, err := s.Store.R.QueryContext(ctx, fmt.Sprintf(q, where), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var p float64
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, err
+		}
+		out[id] = p
+	}
+	return out, rows.Err()
 }
 
 // SeedProgress takes Hardcover's progress over for one book (bookID 0: every

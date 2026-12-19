@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { HardcoverSyncPage } from "./HardcoverSyncPage";
 import type { SyncChange, SyncSettings, SyncStatus } from "../api/hcsync";
-import { apiError, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
+import { apiError, deferred, fetchMock, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { job } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -45,6 +45,8 @@ type Opts = {
   sync?: (r: Req, n: number) => Response | Promise<Response>;
   put?: (r: Req) => Response | Promise<Response>;
   preview?: SyncChange[];
+  /** Answers the preview requests (n counts from 1); default: `preview`. */
+  previewAnswer?: (r: Req, n: number) => Response | Promise<Response>;
   conflicts?: boolean;
   resolve?: () => Response;
   tasks?: object[];
@@ -52,6 +54,7 @@ type Opts = {
 
 function setup(o: Opts = {}) {
   let n = 0;
+  let previews = 0;
   let saved: SyncSettings | undefined; // what a PUT stored, like the server
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
@@ -64,7 +67,7 @@ function setup(o: Opts = {}) {
         saved = r.body as SyncSettings;
         return json(saved);
       case "POST /api/hardcover/sync/preview":
-        return json({ items: o.preview ?? [] });
+        return o.previewAnswer ? o.previewAnswer(r, ++previews) : json({ items: o.preview ?? [] });
       case "GET /api/hardcover/sync/log":
         return json({ items: [] });
       case "GET /api/hardcover/sync/conflicts":
@@ -211,6 +214,51 @@ describe("Hardcover sync page", () => {
   it("the preview says both sides agree when there is nothing to do", async () => {
     setup({ preview: [] });
     expect(await screen.findByText("Library and Hardcover agree.")).toBeInTheDocument();
+  });
+
+  // BS-47: the preview said "agree" while it was still comparing, or after
+  // the comparison failed.
+  it("says it is comparing while the preview loads, not that both sides agree", async () => {
+    const never = deferred<Response>();
+    setup({ previewAnswer: () => never.promise });
+    const panel = (await screen.findByRole("heading", { name: "Preview" })).closest("section") as HTMLElement;
+    expect(await within(panel).findByText("Comparing your library with Hardcover…")).toBeInTheDocument();
+    expect(within(panel).queryByText("Library and Hardcover agree.")).toBeNull();
+    expect(within(panel).queryByText("to Hardcover")).toBeNull(); // no counts yet
+  });
+
+  it("a failed preview says so, and Try again asks again", async () => {
+    const { user } = setup({ previewAnswer: (_r, n) => (n === 1 ? apiError(500, "database is locked") : json({ items: [] })) });
+    const panel = (await screen.findByRole("heading", { name: "Preview" })).closest("section") as HTMLElement;
+    expect(await within(panel).findByText("Could not compare: database is locked")).toBeInTheDocument();
+    expect(within(panel).queryByText("Library and Hardcover agree.")).toBeNull();
+    expect(within(panel).queryByText("to Hardcover")).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Try again" }));
+    expect(await within(panel).findByText("Library and Hardcover agree.")).toBeInTheDocument();
+    expect(sent("POST", "/api/hardcover/sync/preview")).toHaveLength(2);
+  });
+
+  // PERF-01: every preview compares the whole library, so rules changed in
+  // quick succession are asked about once, and a question no longer wanted
+  // is cancelled.
+  it("rules changed in quick succession ask for one preview, and the old one is cancelled", async () => {
+    const first = deferred<Response>();
+    const { user } = setup({ previewAnswer: (_r, n) => (n === 1 ? first.promise : json({ items: [] })) });
+    const panel = (await screen.findByRole("heading", { name: "Preview" })).closest("section") as HTMLElement;
+    await waitFor(() => expect(sent("POST", "/api/hardcover/sync/preview")).toHaveLength(1));
+    const push = within(rule("Send changes to Hardcover"));
+    await user.click(push.getByRole("radio", { name: "Only on Sync now" }));
+    await user.click(push.getByRole("radio", { name: "Every 15 min" }));
+    expect(await within(panel).findByText("Library and Hardcover agree.")).toBeInTheDocument();
+    const previews = sent("POST", "/api/hardcover/sync/preview");
+    expect(previews).toHaveLength(2);
+    expect((previews[1].body as SyncSettings).push).toBe("batched");
+    // The first question was cancelled when the rules changed.
+    const firstCall = fetchMock.mock.calls.find(([input]) => input instanceof Request && input.url.endsWith("/sync/preview"));
+    expect((firstCall?.[0] as Request).signal.aborted).toBe(true);
+    // Nothing more is asked once the rules settled.
+    await new Promise((r) => setTimeout(r, 400));
+    expect(sent("POST", "/api/hardcover/sync/preview")).toHaveLength(2);
   });
 
   it.each([
