@@ -1,13 +1,15 @@
 // A suspected duplicate goes through the whole path: upload, review queue,
 // decision in the browser, and the result on the server.
-import { expect, test } from "@playwright/test";
-import { bookId, epub, jobsIdle, watchErrors } from "./helpers";
+import { expect } from "@playwright/test";
+import { addBooks, epub, getBook, importedIds, test, uploadJob, watchErrors } from "./helpers";
 
 test("a duplicate upload is reviewed and both books are kept", async ({ page, request }) => {
   const errors = watchErrors(page);
+  const [old] = await addBooks(request, "lighthouse.epub");
   await page.goto("/library");
-  await page.locator('input[type="file"][accept*="epub"]').first().setInputFiles([epub("lighthouse-again.epub")]);
-  await jobsIdle(request);
+  const input = page.locator('input[type="file"][accept*="epub"]').first();
+  const job = await uploadJob(page, () => input.setInputFiles([epub("lighthouse-again.epub")]));
+  const [again] = await importedIds(request, job, ["lighthouse-again.epub"]);
   await page.goto("/review");
   await expect(page.getByText("Is this the same book?")).toBeVisible();
   await expect(page.getByText("Both have the same ISBN.")).toBeVisible();
@@ -16,16 +18,15 @@ test("a duplicate upload is reviewed and both books are kept", async ({ page, re
   await expect
     .poll(async () => (await (await request.get("/api/review")).json()).total)
     .toBe(0);
-  const books = await (await request.get("/api/books?q=Lighthouse")).json();
-  expect(books.items.filter((b: { title: string }) => b.title === "The Lighthouse Keeper")).toHaveLength(2);
+  for (const id of [old, again]) expect((await getBook(request, id)).title).toBe("The Lighthouse Keeper");
   errors.expectNone();
 });
 
 test("a book finished on a Kobo asks for stars and a review", async ({ page, request }) => {
   const errors = watchErrors(page);
   // A pretend Kobo reports the book as finished.
-  const id = await bookId(request, "The Lighthouse Keeper");
-  const { uuid } = await (await request.get(`/api/books/${id}`)).json();
+  const [id] = await addBooks(request, "lighthouse.epub");
+  const { uuid } = await getBook(request, id);
   const dev = await (await request.post("/api/kobo/devices", { data: { name: "Test Kobo" } })).json();
   const base = new URL(dev.apiEndpoints[0]).pathname;
   await page.goto("/");
@@ -51,7 +52,5 @@ test("a book finished on a Kobo asks for stars and a review", async ({ page, req
   await page.goto(`/books/${id}`);
   await expect(page.getByText("Your rating · 4.5")).toBeVisible();
   await expect(page.getByText("Salt, fog and a light that stays on.")).toBeVisible();
-  await request.patch(`/api/books/${id}/reading`, { data: { status: "want", rating: 0 } });
-  await request.delete(`/api/kobo/devices/${dev.id}`);
   errors.expectNone();
 });

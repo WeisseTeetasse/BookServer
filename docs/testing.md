@@ -192,12 +192,20 @@ The rule each test checks is in a one-line comment above it. In short:
 writes made-up EPUBs (`server/cmd/mkepub`) and runs Playwright
 (`web/playwright.config.ts`). Playwright starts the server with an empty
 data folder under `$TMPDIR/bookserver-e2e`; no Hardcover token, no Kobo.
-The spec files run in name order, one at a time, against the one library:
-`01-import` uploads the books the later files use. On the development Mac
+The tests run one at a time against that one server, but none depends on
+another: any file runs alone (`scripts/test.sh e2e 05-live`) and in any
+order. Specs import `test` from `helpers.ts`, not from Playwright: it
+empties the library before each test and afterwards checks that every job
+the test started succeeded, with no failed file. A test adds its books with
+`addBooks` and uses the ids it returns; never look a book up by title. On the development Mac
 the WebKit build lives in `BookServer/.cache/ms-playwright` (set
 `PLAYWRIGHT_BROWSERS_PATH`; the script does when `BS_ROOT` is set).
-`helpers.ts` `watchErrors` fails a test on page errors, console errors or
-error answers (an unset pref's 404 is expected).
+`helpers.ts` `watchErrors` fails a test on page errors, console errors,
+error answers (an unset pref's 404 is expected) and requests without an
+answer (except reads cancelled by leaving the page or by newer typing in
+the search). `jobsIdle` only waits; `jobDone` and `importedIds` check the
+outcome. `06-pages` waits on every page for something that only its loaded
+data shows, so a page stuck loading fails.
 
 ## Not automated (and why)
 

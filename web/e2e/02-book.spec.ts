@@ -1,8 +1,8 @@
 // The book page against the real server: status and rating changes are
 // stored (they survive a reload), the page's own figures load, and shelves
 // made here hold the book.
-import { expect, test, type Page } from "@playwright/test";
-import { bookId, watchErrors } from "./helpers";
+import { expect, type Page } from "@playwright/test";
+import { addBooks, getBook, test, watchErrors } from "./helpers";
 
 /** The status is a pill in the banner; it opens the four statuses. */
 async function pickStatus(page: Page, name: string | RegExp) {
@@ -12,7 +12,7 @@ async function pickStatus(page: Page, name: string | RegExp) {
 
 test("status and rating are saved on the server", async ({ page, request }) => {
   const errors = watchErrors(page);
-  const id = await bookId(request, "Harbour Lights");
+  const [id] = await addBooks(request, "harbour.epub");
   await page.goto(`/books/${id}`);
   await expect(page.getByRole("heading", { level: 1, name: "Harbour Lights" })).toBeVisible();
   await pickStatus(page, "Read");
@@ -21,7 +21,7 @@ test("status and rating are saved on the server", async ({ page, request }) => {
   // Stored on the server (not only in the page's cache) ...
   await expect
     .poll(async () => {
-      const b = await (await request.get(`/api/books/${id}`)).json();
+      const b = await getBook(request, id);
       return `${b.status} ${b.rating}`;
     })
     .toBe("read 4.5");
@@ -33,12 +33,12 @@ test("status and rating are saved on the server", async ({ page, request }) => {
 });
 
 test("marking a book read puts it at 100 %", async ({ page, request }) => {
-  const id = await bookId(request, "The Orchard Year");
+  const [id] = await addBooks(request, "orchard.epub");
   await page.goto(`/books/${id}`);
   await pickStatus(page, "Read");
   await expect
     .poll(async () => {
-      const b = await (await request.get(`/api/books/${id}`)).json();
+      const b = await getBook(request, id);
       return `${b.status} ${b.progress}`;
     })
     .toBe("read 1");
@@ -46,7 +46,7 @@ test("marking a book read puts it at 100 %", async ({ page, request }) => {
 
 test("a shelf made on the book page holds the book and is listed", async ({ page, request }) => {
   const errors = watchErrors(page);
-  const id = await bookId(request, "The Lighthouse Keeper");
+  const [id] = await addBooks(request, "lighthouse.epub");
   await page.goto(`/books/${id}`);
   await page.locator(".bp-ban").getByRole("button", { name: "Shelf" }).click();
   await page.getByRole("textbox", { name: "Name of a new shelf" }).fill("Sea Books");

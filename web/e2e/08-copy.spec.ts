@@ -1,7 +1,7 @@
 // Copy buttons work as on the home network (plain http, no clipboard API):
 // the browser copies the text and the button says so.
-import { expect, test } from "@playwright/test";
-import { asOnHomeNetwork, watchErrors } from "./helpers";
+import { expect } from "@playwright/test";
+import { asOnHomeNetwork, test, watchErrors } from "./helpers";
 
 test("a log line is copied over plain http", async ({ page }) => {
   const errors = watchErrors(page);

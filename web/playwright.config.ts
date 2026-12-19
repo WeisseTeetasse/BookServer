@@ -13,8 +13,8 @@ const need = (k: string) => {
 
 export default defineConfig({
   testDir: "e2e",
-  // One server and one library for the whole run: tests run in file order,
-  // one at a time, and each uses its own books or names.
+  // One server for the whole run, so one test at a time. Each test starts
+  // with an empty library (e2e/helpers.ts) and works in any order.
   workers: 1,
   fullyParallel: false,
   forbidOnly: true,

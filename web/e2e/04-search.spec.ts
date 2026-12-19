@@ -1,11 +1,12 @@
 // The top-bar search in WebKit: ⌘K, results by name, the panel stays inside
 // the window (it ran off the right edge in Safari, commit a194c40), and
 // search inside the books finds words from the text.
-import { expect, test } from "@playwright/test";
-import { jobsIdle, watchErrors } from "./helpers";
+import { expect } from "@playwright/test";
+import { addBooks, test, watchErrors } from "./helpers";
 
-test("⌘K finds a book by name and opens it", async ({ page }) => {
+test("⌘K finds a book by name and opens it", async ({ page, request }) => {
   const errors = watchErrors(page);
+  const [id] = await addBooks(request, "orchard.epub", "harbour.epub");
   await page.goto("/");
   await page.keyboard.press("Meta+k");
   const field = page.getByRole("combobox", { name: "Search everything" });
@@ -15,11 +16,13 @@ test("⌘K finds a book by name and opens it", async ({ page }) => {
   await expect(panel.getByText("The Orchard Year").first()).toBeVisible();
   await field.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "The Orchard Year" })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/books/${id}$`));
   errors.expectNone();
 });
 
 for (const width of [1440, 1100, 900]) {
-  test(`the results panel stays inside a ${width} px window`, async ({ page }) => {
+  test(`the results panel stays inside a ${width} px window`, async ({ page, request }) => {
+    await addBooks(request, "harbour.epub");
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/library");
     // Narrow windows show only a search button in the top bar; ⌘K opens the field everywhere.
@@ -68,9 +71,16 @@ for (const width of [1440, 1100]) {
 }
 
 test("search inside the books finds words from the text", async ({ page, request }) => {
-  await jobsIdle(request); // the text index is built in the background
+  const [id] = await addBooks(request, "harbour.epub", "orchard.epub");
+  // The text index is built in the background, some seconds after the import.
+  await expect
+    .poll(async () => {
+      const found = (await (await request.get("/api/search/text?q=ferry")).json()) as { items: { book: { id: number } }[] };
+      return found.items.map((i) => i.book.id);
+    }, { timeout: 20_000 })
+    .toEqual([id]);
   await page.goto("/");
   const field = page.getByRole("combobox", { name: "Search everything" });
   await field.fill("in:ferry");
-  await expect(page.getByRole("listbox").getByText("Harbour Lights").first()).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("listbox").getByText("Harbour Lights").first()).toBeVisible();
 });

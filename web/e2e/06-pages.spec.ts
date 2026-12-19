@@ -1,32 +1,45 @@
 // Every page loads in WebKit without errors and without sideways scrolling,
 // in a large and in a small Mac window. (Phone widths are not designed for
 // yet: at 390 px the top bar is wider than the screen.)
-import { expect, test } from "@playwright/test";
-import { bookId, watchErrors } from "./helpers";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { addBooks, test, watchErrors } from "./helpers";
 
-const PAGES = [
-  "/",
-  "/library",
-  "/library/authors",
-  "/library/series",
-  "/library/shelves",
-  "/highlights",
-  "/review",
-  "/settings/kobo",
-  "/settings/hardcover",
-  "/settings/jobs",
-  "/settings/activity",
-  "/book", // not a page: the not-found page
+const heading = (name: string, level = 1) => (page: Page) => page.getByRole("heading", { level, name, exact: true });
+const text = (t: string) => (page: Page) => page.getByText(t, { exact: true }).first();
+
+/**
+ * Each page with something it shows only once its own data has arrived: what
+ * the test put there, or the page's empty state. The shell and most headings
+ * are there before that, also when the page is stuck loading.
+ */
+const PAGES: [path: string, ready: (page: Page) => Locator][] = [
+  ["/", (page) => page.locator(".lw-grid").getByText("The Lighthouse Keeper", { exact: true }).first()],
+  ["/library", text("The Lighthouse Keeper")],
+  ["/library/authors", text("Ada Example")],
+  ["/library/series", text("Coast Stories")],
+  ["/library/shelves", text("Sea Books")],
+  ["/highlights", text("No highlights yet")],
+  ["/review", heading("All caught up", 2)],
+  ["/settings/kobo", heading("No Kobo yet", 2)],
+  ["/settings/hardcover", heading("Two-way sync", 2)],
+  ["/settings/jobs", (page) => page.locator(".task-name").getByText("KEPUB conversion", { exact: true })],
+  ["/settings/activity", (page) => page.locator(".log-main").first()],
+  ["/book", text("This page does not exist.")], // not a page: the not-found page
 ];
+
+/** Placeholders shown while something is still loading (widgets have their own). */
+const loaders = (page: Page) => page.locator('[class*="-loading"]').or(page.getByText(/^Loading\b.*…$/));
 
 for (const [label, size] of [["1440 px", { width: 1440, height: 900 }], ["1024 px", { width: 1024, height: 700 }]] as const) {
   test(`every page loads cleanly (${label})`, async ({ page, request }) => {
+    const [id] = await addBooks(request, "lighthouse.epub");
+    expect((await request.post("/api/shelves", { data: { name: "Sea Books", bookIds: [id] } })).status()).toBe(201);
     await page.setViewportSize(size);
     const errors = watchErrors(page);
-    const id = await bookId(request, "The Lighthouse Keeper");
-    for (const p of [...PAGES, `/books/${id}`]) {
+    for (const [p, ready] of [...PAGES, [`/books/${id}`, heading("The Lighthouse Keeper")] as const]) {
       await page.goto(p);
-      await expect(page.locator("main, #root > *").first()).toBeVisible();
+      await expect(ready(page), `${p} shows its content`).toBeVisible();
+      await expect(loaders(page), `${p} has nothing left loading`).toHaveCount(0);
       await page.waitForLoadState("networkidle").catch(() => {}); // the event stream never idles; best effort
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${p} scrolls sideways at ${size.width} px`).toBeLessThanOrEqual(0);
