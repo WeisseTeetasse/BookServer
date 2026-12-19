@@ -157,8 +157,9 @@ func (s *Server) SendHighlightToHardcover(ctx context.Context, req SendHighlight
 		return SendHighlightToHardcover200JSONResponse(convert[Highlight](h)), nil
 	case errors.Is(err, highlights.ErrNotFound):
 		return SendHighlightToHardcover404JSONResponse{NotFoundJSONResponse(errBody("highlight %d not found", req.HighlightId))}, nil
-	case errors.Is(err, highlights.ErrNoHardcover), errors.Is(err, highlights.ErrNotLinked), errors.Is(err, highlights.ErrNotAQuote):
-		return SendHighlightToHardcover409JSONResponse(errBody("%v", err)), nil
+	case errors.Is(err, highlights.ErrNoHardcover), errors.Is(err, highlights.ErrHardcoverPending),
+		errors.Is(err, highlights.ErrNotLinked), errors.Is(err, highlights.ErrNotAQuote):
+		return SendHighlightToHardcover409JSONResponse(errBody("%v", highlights.Reason(err))), nil
 	}
 	slog.Warn("Could not send a highlight to Hardcover", "code", "HIL-212", "highlight", req.HighlightId, "err", err)
 	return SendHighlightToHardcover502JSONResponse(errBody("%s", hardcoverTrouble(err))), nil
@@ -171,8 +172,8 @@ func (s *Server) RemoveHighlightFromHardcover(ctx context.Context, req RemoveHig
 		return RemoveHighlightFromHardcover200JSONResponse(convert[Highlight](h)), nil
 	case errors.Is(err, highlights.ErrNotFound):
 		return RemoveHighlightFromHardcover404JSONResponse{NotFoundJSONResponse(errBody("highlight %d not found", req.HighlightId))}, nil
-	case errors.Is(err, highlights.ErrNoHardcover):
-		return RemoveHighlightFromHardcover409JSONResponse(errBody("%v", err)), nil
+	case errors.Is(err, highlights.ErrNoHardcover), errors.Is(err, highlights.ErrHardcoverPending):
+		return RemoveHighlightFromHardcover409JSONResponse(errBody("%v", highlights.Reason(err))), nil
 	}
 	slog.Warn("Could not remove a highlight from Hardcover", "code", "HIL-213", "highlight", req.HighlightId, "err", err)
 	return RemoveHighlightFromHardcover502JSONResponse(errBody("%s", hardcoverTrouble(err))), nil

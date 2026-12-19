@@ -158,6 +158,7 @@ func TestEveryHardcoverTableIsClassified(t *testing.T) {
 func TestNewTokenPausesSyncUntilItsShelfIsFetched(t *testing.T) {
 	f := newSyncFixture(t)
 	ctx := context.Background()
+	f.svc.updateState(ctx, func(st *syncState) { st.CacheToken = "" }) // never fetched
 	if _, ok := f.svc.canSync(ctx); ok {
 		t.Fatal("the sync runs before any full fetch")
 	}

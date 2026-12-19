@@ -198,10 +198,38 @@ func (c *Client) DoOnce(ctx context.Context, prio Priority, op, query string, va
 	return c.do(ctx, prio, op, query, vars, out, false)
 }
 
-func (c *Client) do(ctx context.Context, prio Priority, op, query string, vars map[string]any, out any, repeat bool) error {
+// pinnedToken is the token a context was bound to by Pin.
+type pinnedToken struct{}
+
+// Pin binds ctx to the token in use now: every request made with the
+// returned context uses that token, even after SetToken changed it. One
+// operation (a refresh, a comparison run, one quote) thereby talks to one
+// account from start to end; it checks Pinned against TokenFingerprint to
+// notice that the account changed meanwhile. A context pinned already keeps
+// its token. The fingerprint is "" when no token is set.
+func (c *Client) Pin(ctx context.Context) (context.Context, string) {
+	if t, ok := ctx.Value(pinnedToken{}).(string); ok {
+		return ctx, tokenFingerprint(t)
+	}
 	c.mu.RLock()
 	token := c.token
 	c.mu.RUnlock()
+	return context.WithValue(ctx, pinnedToken{}, token), tokenFingerprint(token)
+}
+
+// Pinned is the fingerprint of the token ctx was pinned to ("" if none).
+func Pinned(ctx context.Context) string {
+	t, _ := ctx.Value(pinnedToken{}).(string)
+	return tokenFingerprint(t)
+}
+
+func (c *Client) do(ctx context.Context, prio Priority, op, query string, vars map[string]any, out any, repeat bool) error {
+	token, pinned := ctx.Value(pinnedToken{}).(string)
+	if !pinned {
+		c.mu.RLock()
+		token = c.token
+		c.mu.RUnlock()
+	}
 	if token == "" {
 		return ErrNoToken
 	}

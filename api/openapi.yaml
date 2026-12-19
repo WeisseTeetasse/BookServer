@@ -2413,7 +2413,7 @@ paths:
               schema: { $ref: "#/components/schemas/Highlight" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: No Hardcover token, the book is not linked to Hardcover, or it is a bookmark or in the trash
+          description: No Hardcover token, a new token's account is still loading (until its first full sync), the book is not linked to Hardcover, or it is a bookmark or in the trash
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -2437,7 +2437,7 @@ paths:
               schema: { $ref: "#/components/schemas/Highlight" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409":
-          description: No Hardcover token is set
+          description: No Hardcover token is set, or a new token's account is still loading (until its first full sync)
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }

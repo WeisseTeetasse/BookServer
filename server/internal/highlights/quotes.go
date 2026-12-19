@@ -14,9 +14,21 @@ import (
 )
 
 // QuoteSink writes quotes to the Hardcover reading journal.
+//
+// Every quote change is one operation on one account: Begin binds a context
+// to the current account (or refuses while it is still loading), the
+// requests use that context, and the local record of what they did goes
+// through Commit, which refuses once the account changed. Journal ids and
+// choices are per account (cleared when it changes), so they are only read
+// and written inside such an operation.
 type QuoteSink interface {
 	// Ready: a Hardcover token is set.
 	Ready() bool
+	// Begin binds ctx to the current account; an error means quotes cannot
+	// be sent now (no token, or the account is not loaded yet).
+	Begin(ctx context.Context) (context.Context, error)
+	// Commit runs record only while Begin's account is still the current one.
+	Commit(ctx context.Context, record func() error) error
 	// SaveQuote adds (journalID 0) or changes a quote; page 0 = unknown.
 	SaveQuote(ctx context.Context, journalID, hcBookID int64, text string, page int, privacy int) (int64, error)
 	// FindQuotes lists the account's quotes of that book with exactly that text.
@@ -146,7 +158,21 @@ var (
 	ErrNoHardcover = errors.New("no Hardcover token is set")
 	ErrNotLinked   = errors.New("this book is not linked to a Hardcover book")
 	ErrNotAQuote   = errors.New("only highlights and notes with text, not in the trash, can be sent to Hardcover")
+	// ErrHardcoverPending: a token is set but its account is not loaded yet
+	// (or changed during the send); quotes wait for its first full sync.
+	ErrHardcoverPending = errors.New("the Hardcover account is still being loaded; quotes can be sent after its first full sync")
 )
+
+// Reason is what to tell someone about a refused send: the plain reason,
+// without the details wrapped around it for the log.
+func Reason(err error) error {
+	for _, e := range []error{ErrHardcoverPending, ErrNoHardcover, ErrNotLinked, ErrNotAQuote} {
+		if errors.Is(err, e) {
+			return e
+		}
+	}
+	return err
+}
 
 // sendTimeout bounds a send or removal someone is waiting for.
 const sendTimeout = 45 * time.Second
@@ -221,7 +247,7 @@ func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy i
 		if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
 			return err
 		}
-		if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL,
+		if err := s.commit(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL,
 			hc_sent_at = NULL WHERE id = ?`, id); err != nil {
 			return err
 		}
@@ -250,10 +276,37 @@ func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy i
 	if err != nil {
 		return err
 	}
-	_, err = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_book_id = ?, hc_choice = NULLIF(?, ''),
+	return s.commit(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_book_id = ?, hc_choice = NULLIF(?, ''),
 		hc_sent_at = CASE WHEN hc_journal_id IS NULL THEN ? ELSE hc_sent_at END WHERE id = ?`,
 		journal, r.newHash(privacy), r.hcBook, choice, time.Now().UTC(), id)
+}
+
+// commit records what a request of the current quote operation did, unless
+// the Hardcover account changed meanwhile (QuoteSink.Commit).
+func (s *Service) commit(ctx context.Context, query string, args ...any) error {
+	ran := false
+	err := s.Quotes.Commit(ctx, func() error {
+		ran = true
+		_, err := s.Store.W.ExecContext(ctx, query, args...)
+		return err
+	})
+	if err != nil && !ran {
+		return fmt.Errorf("%w (%v)", ErrHardcoverPending, err)
+	}
 	return err
+}
+
+// begin starts one quote operation (QuoteSink.Begin): the context to use,
+// or why Hardcover cannot be reached now.
+func (s *Service) begin(ctx context.Context) (context.Context, error) {
+	if s.Quotes == nil || !s.Quotes.Ready() {
+		return ctx, ErrNoHardcover
+	}
+	pinned, err := s.Quotes.Begin(ctx)
+	if err != nil {
+		return ctx, fmt.Errorf("%w (%v)", ErrHardcoverPending, err)
+	}
+	return pinned, nil
 }
 
 // removeQuote takes one quote off Hardcover and records it. The highlight
@@ -262,9 +315,8 @@ func (s *Service) removeQuote(ctx context.Context, id int64, r quoteRow, choice 
 	if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
 		return err
 	}
-	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL,
+	return s.commit(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL,
 		hc_choice = NULLIF(?, '') WHERE id = ?`, choice, id)
-	return err
 }
 
 // SendToHardcover sends one highlight to the Hardcover reading journal as a
@@ -278,10 +330,7 @@ func (s *Service) SendToHardcover(ctx context.Context, id int64) (Highlight, err
 			return false, ErrNotLinked
 		case r.journal != 0:
 			// Already there: only remember that it was asked for by hand.
-			_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_choice = ? WHERE id = ?`, choiceSend, id)
-			return r.choice != choiceSend, err
-		case s.Quotes == nil || !s.Quotes.Ready():
-			return false, ErrNoHardcover
+			return r.choice != choiceSend, s.commit(ctx, `UPDATE annotations SET hc_choice = ? WHERE id = ?`, choiceSend, id)
 		}
 		return true, s.saveQuote(ctx, id, r, privacyIDs[st.HardcoverPrivacy], choiceSend)
 	})
@@ -293,9 +342,6 @@ func (s *Service) RemoveFromHardcover(ctx context.Context, id int64) (Highlight,
 	return s.byHand(ctx, id, func(ctx context.Context, r quoteRow, _ Settings) (bool, error) {
 		if r.journal == 0 {
 			return false, nil
-		}
-		if s.Quotes == nil || !s.Quotes.Ready() {
-			return false, ErrNoHardcover
 		}
 		choice := ""
 		if r.byRule {
@@ -312,6 +358,12 @@ func (s *Service) byHand(ctx context.Context, id int64, fn func(context.Context,
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
 	defer cancel()
 	changed, err := func() (bool, error) {
+		// The highlight's journal id and choice belong to the account the
+		// operation is bound to; nothing is read before that is settled.
+		ctx, err := s.begin(ctx)
+		if err != nil {
+			return false, err
+		}
 		defer s.lockQuote(id)()
 		st, err := s.Settings(ctx)
 		if err != nil {
@@ -369,11 +421,14 @@ func (s *Service) pushQuotes(ctx context.Context) {
 	sent, removed := 0, 0
 	for _, id := range todo {
 		if ctx.Err() != nil {
-			return
+			break
 		}
-		added, gone := s.pushQuote(ctx, id)
+		added, gone, ok := s.pushQuote(ctx, id)
 		sent += added
 		removed += gone
+		if !ok {
+			break // no account to send to now; the next round tries again
+		}
 	}
 	if sent+removed > 0 {
 		slog.Info(fmt.Sprintf("Hardcover quotes updated: %d sent, %d removed.", sent, removed), "code", "HIL-110")
@@ -384,31 +439,36 @@ func (s *Service) pushQuotes(ctx context.Context) {
 }
 
 // pushQuote does what one highlight needs. It reads the highlight and the
-// settings again: either may have changed while others were sent.
-func (s *Service) pushQuote(ctx context.Context, id int64) (sent, removed int) {
+// settings again: either may have changed while others were sent. ok is
+// false when Hardcover has no account ready (the round stops).
+func (s *Service) pushQuote(ctx context.Context, id int64) (sent, removed int, ok bool) {
+	ctx, err := s.begin(ctx)
+	if err != nil {
+		return 0, 0, false
+	}
 	defer s.lockQuote(id)()
 	st, err := s.Settings(ctx)
 	if err != nil {
-		return 0, 0
+		return 0, 0, true
 	}
 	r, err := s.quoteRow(ctx, id, st)
 	if err != nil {
-		return 0, 0
+		return 0, 0, true
 	}
 	privacy := privacyIDs[st.HardcoverPrivacy]
 	switch {
 	case r.want() && (r.journal == 0 || r.hash != r.newHash(privacy)):
 		if err := s.saveQuote(ctx, id, r, privacy, r.choice); err != nil {
 			slog.Warn("Could not send a highlight to Hardcover as a quote; it is tried again later", "code", "HIL-210", "highlight", id, "err", err)
-			return 0, 0
+			return 0, 0, !errors.Is(err, ErrHardcoverPending)
 		}
-		return 1, 0
+		return 1, 0, true
 	case !r.want() && r.journal != 0:
 		if err := s.removeQuote(ctx, id, r, r.choice); err != nil {
 			slog.Warn("Could not remove a quote from Hardcover; it is tried again later", "code", "HIL-211", "highlight", id, "err", err)
-			return 0, 0
+			return 0, 0, !errors.Is(err, ErrHardcoverPending)
 		}
-		return 0, 1
+		return 0, 1, true
 	}
-	return 0, 0
+	return 0, 0, true
 }

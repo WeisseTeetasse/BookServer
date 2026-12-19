@@ -71,8 +71,41 @@ func (s *Service) currentTokenFingerprint(context.Context) string {
 // cacheReady reports whether the cache holds the current token's account,
 // fetched in full.
 func (s *Service) cacheReady(ctx context.Context) bool {
-	fp := s.currentTokenFingerprint(ctx)
+	return s.cacheReadyFor(ctx, s.currentTokenFingerprint(ctx))
+}
+
+// cacheReadyFor reports whether the cache holds the account of the token
+// with fingerprint fp, fetched in full.
+func (s *Service) cacheReadyFor(ctx context.Context, fp string) bool {
 	return fp != "" && s.state(ctx).CacheToken == fp
+}
+
+// ErrAccountChanged: the token changed while an operation was under way, so
+// what it did is not recorded against the new account.
+var ErrAccountChanged = errors.New("hardcover: the account changed meanwhile")
+
+// swapToken changes the token (fn) while no local record of a remote change
+// is being written (commitFor). It waits only for local writes, never for a
+// request, so saving or removing a token is never held up by Hardcover.
+func (s *Service) swapToken(fn func() error) error {
+	s.accountMu.Lock()
+	defer s.accountMu.Unlock()
+	return fn()
+}
+
+// commitFor runs fn, the local record of what a request pinned to an
+// account did (Client.Pin), only while that account's token is still the
+// one in use. A token change waits for fn; fn never runs after one. Since
+// the old account's data is dropped only by a refresh made with the new
+// token (switchUser), a record written here can never land after that
+// reset.
+func (s *Service) commitFor(ctx context.Context, fn func() error) error {
+	s.accountMu.RLock()
+	defer s.accountMu.RUnlock()
+	if fp := Pinned(ctx); fp == "" || fp != s.Client.TokenFingerprint() {
+		return ErrAccountChanged
+	}
+	return fn()
 }
 
 // resetAccountTx drops everything of the previous account inside the

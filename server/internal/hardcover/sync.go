@@ -1378,6 +1378,14 @@ func (s *Service) syncRound(ctx context.Context, at, lastBatch time.Time) time.T
 func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time.Time, progress func(done, total int)) (done, failed int) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
+	// One account throughout: every request goes out with the token the
+	// round started with, and the round stops at the next book once the
+	// token changed. Checked again under syncMu: a round that waited for it
+	// may find another account's (or no) fetched shelf by now.
+	ctx, fp := s.Client.Pin(ctx)
+	if !s.cacheReadyFor(ctx, fp) {
+		return
+	}
 	type item struct {
 		id int64
 		// queuedAt is the stored text, not a time.Time: the link trigger
@@ -1405,7 +1413,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 			return
 		}
 		for _, it := range items {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || s.Client.TokenFingerprint() != fp {
 				return
 			}
 			pending, err := s.syncBook(ctx, it.id, st, true)

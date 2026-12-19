@@ -5925,7 +5925,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description No Hardcover token, the book is not linked to Hardcover, or it is a bookmark or in the trash */
+            /** @description No Hardcover token, a new token's account is still loading (until its first full sync), the book is not linked to Hardcover, or it is a bookmark or in the trash */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5966,7 +5966,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description No Hardcover token is set */
+            /** @description No Hardcover token is set, or a new token's account is still loading (until its first full sync) */
             409: {
                 headers: {
                     [name: string]: unknown;

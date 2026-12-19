@@ -374,6 +374,9 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	if _, err := svc.SetSyncSettings(ctx, set); err != nil {
 		t.Fatal(err)
 	}
+	// The token's account counts as fetched in full, as after the first
+	// refresh: the sync never compares before that (account.go).
+	svc.updateState(ctx, func(st *syncState) { st.CacheToken = client.TokenFingerprint() })
 	return &syncFixture{svc: svc, st: st, shelf: shelf, gate: gate}
 }
 

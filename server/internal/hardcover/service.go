@@ -70,6 +70,11 @@ type Service struct {
 	stateMu   sync.Mutex
 	enqueueMu sync.Mutex // check-then-enqueue of one-at-a-time jobs
 
+	// accountMu orders token changes against local records of remote
+	// changes (commitFor): held exclusively only while the token is
+	// swapped, shared only around a local write. Never across a request.
+	accountMu sync.RWMutex
+
 	applyMu      sync.Mutex
 	applyPending []int64
 	applyTimer   *time.Timer
@@ -294,10 +299,15 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 	if token == "" {
 		return dbq.Job{}, errors.New("token is empty")
 	}
-	if err := s.putSetting(ctx, keyToken, token); err != nil {
+	if err := s.swapToken(func() error {
+		if err := s.putSetting(ctx, keyToken, token); err != nil {
+			return err
+		}
+		s.Client.SetToken(token)
+		return nil
+	}); err != nil {
 		return dbq.Job{}, err
 	}
-	s.Client.SetToken(token)
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
 	return s.enqueueRefresh(ctx, true, true)
 }
@@ -305,10 +315,15 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 // ClearToken forgets the token. The cache stays until another account's
 // token is set (then it is replaced).
 func (s *Service) ClearToken(ctx context.Context) error {
-	if err := s.Store.WQ.DeleteSetting(ctx, keyToken); err != nil {
+	if err := s.swapToken(func() error {
+		if err := s.Store.WQ.DeleteSetting(ctx, keyToken); err != nil {
+			return err
+		}
+		s.Client.SetToken("")
+		return nil
+	}); err != nil {
 		return err
 	}
-	s.Client.SetToken("")
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected = false })
 	return nil
 }
@@ -565,12 +580,15 @@ type refreshResult struct {
 // or update time changed and only statuses changed since the last sync. A
 // full one also checks the account and picks up deletions.
 func (s *Service) refresh(ctx context.Context, full bool, progress func(float64, string)) (refreshResult, error) {
+	// One account from start to end: a token changed meanwhile gets its own
+	// refresh (SetToken queues one), and this one marks the cache as the
+	// pinned token's (account.go).
+	ctx, fp := s.Client.Pin(ctx)
 	st := s.state(ctx)
 	var me User
 	if v, _ := s.setting(ctx, keyUser); v != "" {
 		_ = json.Unmarshal([]byte(v), &me)
 	}
-	fp := s.currentTokenFingerprint(ctx)
 	if me.ID == 0 || st.UserBooksSince == nil || st.CacheToken != fp {
 		// A new token may belong to another account: check it and fetch
 		// its whole shelf before anything is compared (account.go).

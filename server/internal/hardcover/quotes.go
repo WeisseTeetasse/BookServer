@@ -29,7 +29,32 @@ func quotePriority(ctx context.Context) Priority {
 	return Background
 }
 
+// Ready: a Hardcover token is set (its account may still be loading; Begin
+// says whether quotes can be sent now).
 func (q Quotes) Ready() bool { return q.S != nil && q.S.Client.HasToken() }
+
+// Begin starts the work on one quote: the returned context is bound to the
+// current token's account, and it is refused (ErrNoToken, ErrAccountPending)
+// until that account's shelf was fetched in full. Until then the library may
+// still hold the old account's journal ids and manual choices (account.go).
+func (q Quotes) Begin(ctx context.Context) (context.Context, error) {
+	if !q.Ready() {
+		return ctx, ErrNoToken
+	}
+	ctx, fp := q.S.Client.Pin(ctx)
+	if !q.S.cacheReadyFor(ctx, fp) {
+		return ctx, ErrAccountPending
+	}
+	return ctx, nil
+}
+
+// Commit runs record, the local note of a quote change made with Begin's
+// context, only while that account is still the current one
+// (ErrAccountChanged otherwise), so a late answer never records one
+// account's journal id against another.
+func (q Quotes) Commit(ctx context.Context, record func() error) error {
+	return q.S.commitFor(ctx, record)
+}
 
 func (q Quotes) SaveQuote(ctx context.Context, journalID, hcBookID int64, text string, page int, privacy int) (int64, error) {
 	obj := map[string]any{"entry": text, "privacy_setting_id": privacy, "event": "quote", "tags": []any{}}

@@ -28,6 +28,33 @@ type fakeQuotes struct {
 	failFind   bool
 	failDelete bool
 	slow       time.Duration
+	// pending: the account is not loaded yet (Begin refuses). switched: the
+	// account changed after Begin (Commit refuses). begun, records count calls.
+	pending, switched bool
+	begun, records    int
+}
+
+func (f *fakeQuotes) Begin(ctx context.Context) (context.Context, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.pending {
+		return ctx, errors.New("waiting for the first full sync with this account")
+	}
+	f.begun++
+	return ctx, nil
+}
+
+func (f *fakeQuotes) Commit(_ context.Context, record func() error) error {
+	f.mu.Lock()
+	switched := f.switched
+	if !switched {
+		f.records++
+	}
+	f.mu.Unlock()
+	if switched {
+		return errors.New("the account changed meanwhile")
+	}
+	return record()
 }
 
 func (f *fakeQuotes) FindQuotes(_ context.Context, _ int64, text string) ([]int64, error) {

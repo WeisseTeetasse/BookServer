@@ -209,3 +209,69 @@ func TestRemoveFromHardcover(t *testing.T) {
 		t.Fatalf("off: sent %+v removed %v", s, d)
 	}
 }
+
+// Pass-3 review, point 1: while a new Hardcover account is loading, no
+// quote is sent or removed, by hand or by the setting; the library may
+// still hold the old account's journal ids.
+func TestQuotesWaitWhileTheAccountLoads(t *testing.T) {
+	e, fq, id := sendSetup(t)
+	ctx := context.Background()
+	if _, err := e.s.SendToHardcover(ctx, id("q1")); err != nil {
+		t.Fatal(err)
+	}
+	fq.take()
+	fq.mu.Lock()
+	fq.pending = true
+	fq.mu.Unlock()
+	if _, err := e.s.SendToHardcover(ctx, id("q2")); !errors.Is(err, ErrHardcoverPending) {
+		t.Errorf("send while loading: %v, want ErrHardcoverPending", err)
+	}
+	if _, err := e.s.RemoveFromHardcover(ctx, id("q1")); !errors.Is(err, ErrHardcoverPending) {
+		t.Errorf("remove while loading: %v, want ErrHardcoverPending", err)
+	}
+	e.s.SetSettings(ctx, Settings{HardcoverQuotes: "all", HardcoverPrivacy: "private"})
+	e.s.pushQuotes(ctx)
+	if s, d := fq.take(); len(s)+len(d) != 0 {
+		t.Errorf("Hardcover changed while the account loads: sent %+v removed %v", s, d)
+	}
+	if r := e.mustRow(t, "q1"); r.Journal.Int64 != 1001 {
+		t.Errorf("q1's quote record changed: %+v", r.Journal)
+	}
+	if e.mustRow(t, "q2").Journal.Valid {
+		t.Error("q2 was recorded as sent")
+	}
+	// Loaded: the setting's quotes go.
+	fq.mu.Lock()
+	fq.pending = false
+	fq.mu.Unlock()
+	e.s.pushQuotes(ctx)
+	if !e.mustRow(t, "q2").Journal.Valid {
+		t.Error("q2 was not sent once the account was loaded")
+	}
+}
+
+// An answer that arrives after the account changed is not recorded, so no
+// journal id of one account is ever kept for another; a background round
+// stops there instead of sending more.
+func TestQuoteAnswerAfterAnAccountChangeIsNotRecorded(t *testing.T) {
+	e, fq, id := sendSetup(t)
+	ctx := context.Background()
+	fq.mu.Lock()
+	fq.switched = true
+	fq.mu.Unlock()
+	if _, err := e.s.SendToHardcover(ctx, id("q2")); !errors.Is(err, ErrHardcoverPending) {
+		t.Errorf("send across a change: %v, want ErrHardcoverPending", err)
+	}
+	if r := e.mustRow(t, "q2"); r.Journal.Valid {
+		t.Errorf("a journal id was recorded across the change: %+v", r.Journal)
+	}
+	fq.take()
+	e.s.SetSettings(ctx, Settings{HardcoverQuotes: "all", HardcoverPrivacy: "private"})
+	e.s.pushQuotes(ctx)
+	if s, _ := fq.take(); len(s) != 1 {
+		t.Errorf("the round went on after the change: %d quotes sent, want the one under way", len(s))
+	}
+	if e.mustRow(t, "q1").Journal.Valid || e.mustRow(t, "q2").Journal.Valid {
+		t.Error("a journal id was recorded across the change")
+	}
+}

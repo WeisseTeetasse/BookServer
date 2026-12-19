@@ -529,6 +529,11 @@ func TestAPIContract(t *testing.T) {
 	}
 	c.call(404, "POST", "/highlights/999999/hardcover", nil)
 	c.call(404, "DELETE", "/highlights/999999/hardcover", nil)
+	// A new token whose account was not fetched yet: quotes wait (409).
+	env.srv.Hardcover.Client.SetToken("another-token")
+	c.call(409, "POST", onHC, nil)
+	c.call(409, "DELETE", onHC, nil)
+	env.srv.Hardcover.Client.SetToken("good-token")
 	setLink := func(hcID any) {
 		if _, err := env.srv.Store.W.ExecContext(ctx, `UPDATE books SET hardcover_id = ? WHERE id = ?`, hcID, lighthouse); err != nil {
 			t.Fatal(err)
