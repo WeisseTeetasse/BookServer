@@ -71,6 +71,8 @@ type fakeUB struct {
 	ReviewedAt string
 }
 
+type fakeListBook struct{ List, Book int64 }
+
 type staleUB struct {
 	json string
 	left int
@@ -96,6 +98,9 @@ type fakeShelf struct {
 	behind map[int64]*staleUB
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
+	// lists: list entries by their id. failLists: removals answered with an error.
+	lists     map[int64]fakeListBook
+	failLists bool
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -312,6 +317,21 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			all = append(all, ub)
 		}
 		list(all...)
+	case "BookServerListBookIds":
+		var parts []string
+		for i, lb := range f.lists {
+			if lb.List == id("listId") && lb.Book == id("bookId") {
+				parts = append(parts, fmt.Sprintf(`{"id":%d}`, i))
+			}
+		}
+		fmt.Fprintf(w, `{"data":{"list_books":[%s]}}`, strings.Join(parts, ","))
+	case "BookServerDeleteListBook":
+		if f.failLists {
+			io.WriteString(w, `{"errors":[{"message":"try later"}]}`)
+			return
+		}
+		delete(f.lists, id("id"))
+		fmt.Fprintf(w, `{"data":{"delete_list_book":{"id":%d}}}`, id("id"))
 	case "BookServerMyLists":
 		io.WriteString(w, `{"data":{"me":[{"lists":[]}]}}`)
 	case "BookServerFollowedLists":

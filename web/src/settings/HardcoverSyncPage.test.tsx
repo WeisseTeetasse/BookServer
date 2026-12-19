@@ -388,4 +388,13 @@ describe("Hardcover sync page", () => {
     await waitFor(() => expect(sent("GET", "/api/hardcover/sync/conflicts").length).toBeGreaterThan(before));
     expect(screen.getByRole("button", { name: "Keep Hardcover" })).toBeEnabled();
   });
+
+  it("shows a book taken off a Hardcover list, without a link when it is not in the library", async () => {
+    const left = { field: "list", from: "Up Next", to: "", outcome: "done" as const, message: "started reading" };
+    setup({ preview: [change({ ...left, title: "Mine" }), change({ ...left, bookId: 0, title: "Audiobook" })] });
+    const row = (await screen.findByText("Audiobook")).closest("tr")!;
+    expect(row).toHaveTextContent(/List.*Up Next → none.*started reading/);
+    expect(within(row).queryByRole("link")).toBeNull();
+    expect(screen.getByRole("link", { name: "Mine" })).toHaveAttribute("href", "/books/1");
+  });
 });

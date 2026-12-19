@@ -181,6 +181,12 @@ backoff (1 min, 5 min, 30 min, 2 h, then 6 h); a rejected token or the
 daily limit stops the round. Writers that want an immediate push (Kobo)
 call `Service.PushReading(ctx, bookIDs)`.
 
+**Up next.** A book being read is taken off the user's own Hardcover lists
+called "Up next" (`upnext.go`; owner, 2026-12-19), wherever the reading
+began, also for books not in the library. It happens at the end of a queue
+round, after the status itself went out, and is not undone when the status
+changes again. The history shows it as field `list`. 2 requests per book.
+
 **Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
 change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs
 nothing (cache only). The preview (`POST /hardcover/sync/preview`) shows

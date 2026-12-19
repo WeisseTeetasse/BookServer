@@ -310,6 +310,15 @@ type KoboDeviceBook struct {
 	SyncedAt   time.Time
 }
 
+type KoboDeviceCover struct {
+	DeviceID     int64
+	BookUuid     string
+	CoverVersion int64
+	Attempt      int64
+	Fetched      int64
+	OfferedAt    time.Time
+}
+
 type KoboDeviceMinute struct {
 	BookID       int64
 	DeviceKey    int64
@@ -456,4 +465,9 @@ type ShelfBook struct {
 type Tag struct {
 	ID   int64
 	Name string
+}
+
+type TwinGeneration struct {
+	ID         int64
+	Generation int64
 }

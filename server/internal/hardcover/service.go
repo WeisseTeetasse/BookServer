@@ -81,6 +81,8 @@ type Service struct {
 	applyTimer   *time.Timer
 	syncMu       sync.Mutex    // one comparison run at a time
 	wakeCh       chan struct{} // nudges the sync loop
+	upNextRetry  time.Time     // leaveUpNext waits until then after a failure (under syncMu)
+	upNextFails  int
 
 	shelfMu    sync.Mutex // shelfBooks' cache (duplicates.go)
 	shelfStamp int64

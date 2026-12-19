@@ -76,7 +76,7 @@ function fmt(field: string, v: string, side: "library" | "hardcover"): string {
 }
 
 const FIELD_LABEL: Record<string, string> = {
-  status: "Status", progress: "Progress", rating: "Rating", started: "Started", finished: "Finished", review: "Review",
+  status: "Status", progress: "Progress", rating: "Rating", started: "Started", finished: "Finished", review: "Review", list: "List",
 };
 
 export function HardcoverSyncPage() {
@@ -266,7 +266,7 @@ function ChangeRows({ items, max = 300, showTime }: { items: (SyncChange & { at?
           {shown.map((c, i) => (
             <tr key={i} className={"out-" + c.outcome}>
               {showTime && <td className="muted nowrap">{c.at ? new Date(c.at).toLocaleString([], { dateStyle: "short", timeStyle: "short" }) : ""}</td>}
-              <td className="title"><Link to={`/books/${c.bookId}`}>{c.title}</Link></td>
+              <td className="title">{c.bookId ? <Link to={`/books/${c.bookId}`}>{c.title}</Link> : c.title}</td>
               <td className="nowrap">{FIELD_LABEL[c.field] ?? c.field}</td>
               <td className="nowrap"><Arrow dir={c.direction} /></td>
               <td className="vals">

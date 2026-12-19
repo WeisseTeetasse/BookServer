@@ -1258,8 +1258,14 @@ func logChange(ctx context.Context, c SyncChange) {
 	if field == "" {
 		field = c.Field
 	}
-	args := []any{"book", c.BookID, "hcBook", c.HCBookID, "field", c.Field}
+	args := []any{"hcBook", c.HCBookID, "field", c.Field}
+	if c.BookID != 0 { // 0: only on Hardcover
+		args = append(args, "book", c.BookID)
+	}
 	switch {
+	case c.Outcome == "done" && c.Field == "list":
+		slog.InfoContext(ctx, fmt.Sprintf("Took %q off your Hardcover list %q: %s.", c.Title, c.From, c.Message),
+			append(args, "code", "HCS-150")...)
 	case c.Outcome == "done" && c.Direction == DirTo:
 		slog.InfoContext(ctx, fmt.Sprintf("Sent the %s of %q to Hardcover: %s (Hardcover had %s).", field, c.Title, val(c.To), val(c.From)),
 			append(args, "code", "HCS-110")...)
@@ -1410,6 +1416,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 		}
 		rows.Close()
 		if len(items) == 0 {
+			s.leaveUpNext(ctx)
 			return
 		}
 		for _, it := range items {

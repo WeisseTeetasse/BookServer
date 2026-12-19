@@ -2737,7 +2737,7 @@ export interface components {
             /** @description Hardcover requests left today, if known */
             requestsLeft?: number;
         };
-        /** @description status | progress | rating | started | finished | review (its size only; no enum: its values would rename other enums' generated constants) */
+        /** @description status | progress | rating | started | finished | review (its size only) | list (a Hardcover list the book was taken off; no enum: its values would rename other enums' generated constants) */
         HardcoverSyncField: string;
         /** @description One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none. */
         HardcoverSyncChange: {
