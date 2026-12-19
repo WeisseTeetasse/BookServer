@@ -21,7 +21,7 @@ const ReasonHardcoverChanged = "hardcoverChanged"
 func (q *Queue) RateKind() Kind {
 	return Kind{
 		Actions: []string{"skip"},
-		Resolve: func(ctx context.Context, item dbq.ReviewItem, _ string, _ *int64) (int64, error) {
+		Resolve: func(ctx context.Context, item dbq.ReviewItem, _ Decision) (int64, error) {
 			_, err := q.Store.W.ExecContext(ctx, `DELETE FROM own_reviews WHERE book_id = ? AND state = 'conflict'`, item.BookID)
 			return 0, err
 		},

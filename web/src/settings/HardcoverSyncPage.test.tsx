@@ -46,6 +46,7 @@ type Opts = {
   put?: (r: Req) => Response | Promise<Response>;
   preview?: SyncChange[];
   conflicts?: boolean;
+  resolve?: () => Response;
   tasks?: object[];
 };
 
@@ -81,7 +82,7 @@ function setup(o: Opts = {}) {
           byKind: {},
         });
       case "POST /api/review/33/resolve":
-        return json({ id: 33 });
+        return o.resolve ? o.resolve() : json({ id: 33 });
       case "GET /api/jobs/tasks":
         return json({ items: o.tasks ?? [] });
       case "GET /api/hardcover/sync/one-sided":
@@ -219,6 +220,17 @@ describe("Hardcover sync page", () => {
     const keep = within(panel).getByRole("button", { name: "Keep library" });
     await waitFor(() => expect(keep).toBeEnabled());
     await user.click(keep);
-    await waitFor(() => expect(sent("POST", "/api/review/33/resolve")[0]?.body).toMatchObject({ action: "keepLibrary" }));
+    await waitFor(() => expect(sent("POST", "/api/review/33/resolve")[0]?.body).toMatchObject({ action: "keepLibrary", seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3" }] }));
+  });
+
+  it("a conflict decided on old values stays and says so", async () => {
+    const { user } = setup({ conflicts: true, resolve: () => apiError(409, "the values changed since they were shown; look at them again") });
+    const keep = await screen.findByRole("button", { name: "Keep Hardcover" });
+    await waitFor(() => expect(keep).toBeEnabled());
+    const before = sent("GET", "/api/hardcover/sync/conflicts").length;
+    await user.click(keep);
+    expect(await screen.findByRole("alert")).toHaveTextContent("nothing was done");
+    await waitFor(() => expect(sent("GET", "/api/hardcover/sync/conflicts").length).toBeGreaterThan(before));
+    expect(screen.getByRole("button", { name: "Keep Hardcover" })).toBeEnabled();
   });
 });

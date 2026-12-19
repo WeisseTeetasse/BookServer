@@ -80,12 +80,21 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 }
 
 func (s *Server) ResolveReviewItem(ctx context.Context, req ResolveReviewItemRequestObject) (ResolveReviewItemResponseObject, error) {
-	kept, err := s.Review.Resolve(ctx, req.ItemId, req.Body.Action, req.Body.Choice)
+	d := review.Decision{Action: req.Body.Action, Choice: req.Body.Choice}
+	if req.Body.Seen != nil {
+		d.Seen = make([]review.SeenValue, 0, len(*req.Body.Seen))
+		for _, v := range *req.Body.Seen {
+			d.Seen = append(d.Seen, review.SeenValue{Field: string(v.Field), Library: v.LibraryValue, Hardcover: v.HardcoverValue})
+		}
+	}
+	kept, err := s.Review.Decide(ctx, req.ItemId, d)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return ResolveReviewItem404JSONResponse{NotFoundJSONResponse(errBody("review item %d not found", req.ItemId))}, nil
 	case errors.Is(err, review.ErrBadAction):
 		return ResolveReviewItem400JSONResponse{BadRequestJSONResponse(errBody("%v", err))}, nil
+	case errors.Is(err, review.ErrStale):
+		return ResolveReviewItem409JSONResponse(errBody("%v", err)), nil
 	case err != nil:
 		return nil, err
 	}

@@ -221,8 +221,8 @@ func TestResolve(t *testing.T) {
 	var calls []call
 	failNext := false
 	e.q.Register("hardcover.match", Kind{Actions: []string{"link", "noMatch"},
-		Resolve: func(ctx context.Context, it dbq.ReviewItem, action string, choice *int64) (int64, error) {
-			calls = append(calls, call{it, action, choice})
+		Resolve: func(ctx context.Context, it dbq.ReviewItem, d Decision) (int64, error) {
+			calls = append(calls, call{it, d.Action, d.Choice})
 			if failNext {
 				return 0, errors.New("Hardcover did not answer")
 			}
@@ -286,7 +286,7 @@ func TestResolveWhenItemAlreadyGone(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	e.q.Register("duplicate", Kind{Actions: []string{"keepOld", "replaceOld", "keepBoth"},
-		Resolve: func(ctx context.Context, it dbq.ReviewItem, action string, _ *int64) (int64, error) {
+		Resolve: func(ctx context.Context, it dbq.ReviewItem, _ Decision) (int64, error) {
 			if _, err := e.st.W.ExecContext(ctx, `DELETE FROM books WHERE id = ?`, it.BookID); err != nil {
 				return 0, err
 			}
@@ -311,7 +311,7 @@ func TestNoNotify(t *testing.T) {
 	ctx := context.Background()
 	q := &Queue{Store: e.st}
 	q.Register("duplicate", Kind{Actions: []string{"keepBoth"},
-		Resolve: func(context.Context, dbq.ReviewItem, string, *int64) (int64, error) { return 0, nil }})
+		Resolve: func(context.Context, dbq.ReviewItem, Decision) (int64, error) { return 0, nil }})
 	it, err := q.Add(ctx, Item{Kind: "duplicate", BookID: 2, OtherBookID: 1})
 	if err != nil {
 		t.Fatal(err)

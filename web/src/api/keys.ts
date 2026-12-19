@@ -20,6 +20,7 @@ export const keys = {
   hcMatch: (bookId: number) => ["hardcover", "match", bookId] as const,
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
+  hcConflicts: ["hardcover", "sync-conflicts"] as const,
   kobo: ["kobo"] as const,
   koboActivity: ["kobo", "activity"] as const,
   // Server log: everything under ["logs"] refetches on `log` events.

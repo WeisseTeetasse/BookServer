@@ -535,7 +535,10 @@ paths:
         the Hardcover book id links the book (and applies Hardcover's
         details); `noMatch` says no Hardcover book fits. For `reading.rate`:
         `skip` leaves the book unrated (after `hardcoverChanged`: keeps
-        Hardcover's review and drops ours).
+        Hardcover's review and drops ours). For `hardcover.conflict`:
+        `keepLibrary` or `keepHardcover` gives both sides that side's values;
+        send the values shown as `seen`, so that a decision made on old ones
+        is refused (409).
       requestBody:
         required: true
         content:
@@ -551,6 +554,13 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The values in `seen` are no longer the current ones. Nothing was
+            decided; fetch the conflicts (and the queue) again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /prefs/{key}:
     parameters:
@@ -2973,6 +2983,21 @@ components:
           format: int64
           nullable: true
           description: Kind-specific pick, e.g. the chosen Hardcover book (null = none of them)
+        seen:
+          type: array
+          description: |
+            For `hardcover.conflict`: every conflicting field of the book with
+            the values the user was shown (`GET /hardcover/sync/conflicts`).
+            Left out, the decision applies to the current values, whatever
+            they are.
+          items: { $ref: "#/components/schemas/ReviewSeenValue" }
+    ReviewSeenValue:
+      type: object
+      required: [field, libraryValue, hardcoverValue]
+      properties:
+        field: { $ref: "#/components/schemas/HardcoverSyncField" }
+        libraryValue: { type: string }
+        hardcoverValue: { type: string }
     ReviewResolved:
       type: object
       required: [itemId]
@@ -3375,7 +3400,11 @@ components:
         push:
           type: string
           enum: [instant, batched, manual]
-          description: When library changes go to Hardcover (instant = about 15 s later, edits combined)
+          description: |
+            When library changes go to Hardcover: instant = about 15 s later,
+            edits combined; batched = every `batchMinutes`; manual = only with
+            `POST /hardcover/sync/run`. A refresh in between sends nothing in
+            the last two.
         batchMinutes: { type: integer, minimum: 5, maximum: 1440 }
         addToHardcover: { type: boolean, description: "Linked books not on a Hardcover shelf are added (as want-to-read, or with their status here)" }
         hardcoverOnly:

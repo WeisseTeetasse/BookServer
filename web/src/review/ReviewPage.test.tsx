@@ -44,7 +44,15 @@ function queue(items: ReviewItem[]) {
   return { items, total: items.length, byKind };
 }
 
-function setup(items: ReviewItem[] | "error", opts: { resolve?: (r: Req) => Response | Promise<Response>; url?: string } = {}) {
+const CONFLICTS = [
+  { bookId: 50, title: "Quiet Harbour", field: "rating", libraryValue: "4", hardcoverValue: "3.5", detectedAt: "2026-12-17T10:00:00Z" },
+  { bookId: 60, title: "Other Book", field: "status", libraryValue: "read", hardcoverValue: "", detectedAt: "2026-12-17T10:00:00Z" },
+];
+
+function setup(
+  items: ReviewItem[] | "error",
+  opts: { resolve?: (r: Req) => Response | Promise<Response>; url?: string; conflicts?: () => typeof CONFLICTS } = {},
+) {
   // Like the server, a resolved item leaves the queue for good.
   const done = new Set<number>();
   serve((r) => {
@@ -63,9 +71,7 @@ function setup(items: ReviewItem[] | "error", opts: { resolve?: (r: Req) => Resp
       return b ? json(fullBook(b)) : apiError(404, "book not found");
     }
     if (r.method === "GET" && r.path === "/api/hardcover/sync/conflicts")
-      return json({
-        items: [{ bookId: 50, title: "Quiet Harbour", field: "rating", libraryValue: "4", hardcoverValue: "3.5", detectedAt: "2026-12-17T10:00:00Z" }],
-      });
+      return json({ items: opts.conflicts?.() ?? CONFLICTS });
     if (r.method === "GET" && (m = r.path.match(/^\/api\/hardcover\/matches\/(\d+)$/)))
       return json({ bookId: Number(m[1]), state: "review", score: 0.3, method: "search", candidates: [], updatedAt: "2026-12-17T10:00:00Z" });
     return apiError(599, `test: no answer for ${r.method} ${r.path}`);
@@ -150,11 +156,45 @@ describe("review decisions", () => {
     expect(screen.getByText("3.5 ★")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Keep library" }));
     await waitFor(() => expect(resolved()).toHaveLength(1));
-    expect(resolved()[0]).toMatchObject({ path: "/api/review/5/resolve", body: { action: "keepLibrary" } });
+    expect(resolved()[0]).toMatchObject({ path: "/api/review/5/resolve", body: { action: "keepLibrary", seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3.5" }] } });
     await screen.findByRole("link", { name: "Other Book" });
     await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
     await waitFor(() => expect(resolved()).toHaveLength(2));
-    expect(resolved()[1]).toMatchObject({ path: "/api/review/6/resolve", body: { action: "keepHardcover" } });
+    expect(resolved()[1]).toMatchObject({ path: "/api/review/6/resolve", body: { action: "keepHardcover", seen: [{ field: "status", libraryValue: "read", hardcoverValue: "" }] } });
+  });
+
+  it("sync conflict: nothing can be decided before its values are on screen", async () => {
+    setup([conflict(5, "Quiet Harbour")], { conflicts: () => [] });
+    await screen.findByRole("link", { name: "Quiet Harbour" });
+    expect(screen.getByRole("button", { name: "Keep library" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Keep Hardcover" })).toBeDisabled();
+  });
+
+  // BS-09: Hardcover went from 3.5 to 5 stars while the page showed 3.5.
+  it("sync conflict: a decision on old values comes back with the current ones and says so", async () => {
+    let hardcoverValue = "3.5";
+    const { user } = setup([dup(1, "First Book", "First (old)"), conflict(5, "Quiet Harbour")], {
+      conflicts: () => [{ ...CONFLICTS[0], hardcoverValue }],
+      resolve: (r) =>
+        (r.body as { seen: { hardcoverValue: string }[] }).seen[0].hardcoverValue === hardcoverValue
+          ? json({ itemId: 5 })
+          : apiError(409, "the values changed since they were shown; look at them again"),
+    });
+    await screen.findByRole("heading", { name: "First Book" });
+    await user.click(screen.getByRole("button", { name: "Decide later" }));
+    expect(await screen.findByText("3.5 ★")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    hardcoverValue = "5";
+    await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("nothing was done");
+    expect(await screen.findByText("5 ★")).toBeInTheDocument();
+    expect(screen.queryByText("3.5 ★")).toBeNull();
+    expect(screen.getByRole("link", { name: "Quiet Harbour" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
+    await waitFor(() => expect(resolved()).toHaveLength(2));
+    expect(resolved()[1].body).toMatchObject({ seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "5" }] });
   });
 
   it("Decide later and the arrow keys move on without deciding", async () => {

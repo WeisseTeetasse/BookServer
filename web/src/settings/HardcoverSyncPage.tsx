@@ -6,6 +6,7 @@ import { useJobTasks } from "../api/hooks";
 import { useMemo, useState } from "react";
 import { Link } from "react-router";
 import {
+  seenValues,
   useHardcoverConnection,
   useOneSided,
   useRefreshHardcover,
@@ -19,7 +20,8 @@ import {
   type SyncDirection,
   type SyncSettings,
 } from "../api/hcsync";
-import { useResolveReview, useReviewQueue } from "../api/review";
+import { useResolveReview, useReviewQueue, wasStale } from "../api/review";
+import { StaleNote } from "./ConflictReview";
 import "./settings.css";
 
 type Opt<T extends string> = { value: T; label: string };
@@ -335,9 +337,10 @@ function Conflicts() {
                 {FIELD_LABEL[c.field]}: here <b>{fmt(c.field, c.libraryValue, "library")}</b>, Hardcover <b>{fmt(c.field, c.hardcoverValue, "hardcover")}</b>
               </div>
             ))}
+            {item && wasStale(resolve, item.id) && <StaleNote />}
             <div className="conflict-actions">
-              <button className="btn btn-small" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepLibrary" })}>Keep library</button>
-              <button className="btn btn-small btn-quiet" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepHardcover" })}>Keep Hardcover</button>
+              <button className="btn btn-small" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepLibrary", seen: seenValues(cs) })}>Keep library</button>
+              <button className="btn btn-small btn-quiet" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepHardcover", seen: seenValues(cs) })}>Keep Hardcover</button>
             </div>
           </div>
         );

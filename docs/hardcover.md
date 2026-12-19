@@ -144,8 +144,18 @@ Hardcover shelf was taken off there: the agreed status becomes "none"
 (`hc_sync_base.status = ''`, `removed_at` set) and the library keeps all
 its values. It is not added again, unless its status changes in the
 library after `removed_at`: the newer change wins and it goes back as on
-its first comparison (owner, 2026-12-17). Other changes (progress, rating)
-leave it off.
+its first comparison, with all its values (owner, 2026-12-17). Other
+changes (progress, rating) leave it off. The same goes for a status changed
+here before the removal was noticed, when the library wins.
+
+**Conflicts under "Ask me".** An open conflict always holds the current
+values: every comparison brings it up to date. A UI sends the values it
+showed with the decision (`seen` in `POST /review/{id}/resolve`); if they are
+not the current ones any more, the answer is 409, nothing is settled and the
+conflict is fetched again. "Keep library" for a book that was taken off
+Hardcover drops the agreement (the `hc_sync_base` row) instead of agreeing
+on "none", so the next comparison adds the book like a first one, and tries
+again if that fails. "Keep Hardcover" leaves it off.
 
 **Taking values over.** A status from Hardcover follows the library's own
 rules for it (`applyPulls`): read sets 100 %, want clears progress and
@@ -164,7 +174,9 @@ changed, every linked book on the 6-hourly full refresh.
 
 **Pushing.** The sync loop drains the queue: `instant` about 15 s after a
 change (edits in between are combined), `batched` every N minutes,
-`manual` only on `POST /hardcover/sync/run`. Failed pushes stay queued with
+`manual` only on `POST /hardcover/sync/run`. The comparison after a refresh
+takes values over in every mode but pushes only in `instant` mode; in the
+other two the edits stay queued for the next batch or "Sync now". Failed pushes stay queued with
 backoff (1 min, 5 min, 30 min, 2 h, then 6 h); a rejected token or the
 daily limit stops the round. Writers that want an immediate push (Kobo)
 call `Service.PushReading(ctx, bookIDs)`.

@@ -27,13 +27,13 @@ const (
 func (s *Service) ReviewQueueKind() review.Kind {
 	return review.Kind{
 		Actions: []string{ActionLink, ActionNoMatch},
-		Resolve: func(ctx context.Context, item dbq.ReviewItem, action string, choice *int64) (int64, error) {
-			switch action {
+		Resolve: func(ctx context.Context, item dbq.ReviewItem, d review.Decision) (int64, error) {
+			switch d.Action {
 			case ActionLink:
-				if choice == nil || *choice <= 0 {
+				if d.Choice == nil || *d.Choice <= 0 {
 					return 0, fmt.Errorf("%w: link needs the Hardcover book as choice", review.ErrBadAction)
 				}
-				_, err := s.SetMatch(ctx, item.BookID, *choice)
+				_, err := s.SetMatch(ctx, item.BookID, *d.Choice)
 				return 0, err
 			case ActionNoMatch:
 				_, err := s.SetMatch(ctx, item.BookID, 0)

@@ -8,6 +8,7 @@ import { Link, useSearchParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { absoluteUrl, api, unwrap, type Book, type BookSummary } from "../api/client";
 import { keys } from "../api/keys";
+import type { SeenValue } from "../api/hcsync";
 import { useBook } from "../api/library";
 import {
   KIND_DUPLICATE,
@@ -16,6 +17,8 @@ import {
   prefetchHardcoverMatch,
   useReviewQueue,
   useResolveReview,
+  StaleDecisionError,
+  wasStale,
   type ReviewItem,
 } from "../api/review";
 import { Icon } from "../library/icons";
@@ -52,9 +55,13 @@ export function ReviewPage() {
   const resolve = useResolveReview();
 
   // Decided: the list shrinks, so the same position shows the next item.
-  const decide = (action: string, choice?: number | null) => {
+  const decide = (action: string, choice?: number | null, seen?: SeenValue[]) => {
     if (!item) return;
-    resolve.mutate({ id: item.id, action, choice });
+    resolve.mutate(
+      { id: item.id, action, choice, seen },
+      // Refused as out of date: the item is back in its place, show it again.
+      { onError: (e) => e instanceof StaleDecisionError && setPos(at) },
+    );
     if (at >= items.length - 1) setPos(0);
   };
   const go = (d: number) => items.length && setPos((at + d + items.length) % items.length);
@@ -130,7 +137,7 @@ export function ReviewPage() {
           ) : item.kind === KIND_RATE ? (
             <RateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : item.kind === KIND_CONFLICT ? (
-            <ConflictReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+            <ConflictReview item={item} stale={wasStale(resolve, item.id)} decide={(a, seen) => decide(a, undefined, seen)} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : (
             <MatchReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           )}

@@ -39,11 +39,19 @@ export function useReviewCount() {
   return data?.total;
 }
 
+/** The decision was made on values that have changed since; nothing was done. */
+export class StaleDecisionError extends Error {}
+
+type Decision = { id: number; action: string; choice?: number | null; seen?: components["schemas"]["ReviewSeenValue"][] };
+
 export function useResolveReview() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async ({ id, action, choice }: { id: number; action: string; choice?: number | null }) =>
-      unwrap(await api.POST("/review/{itemId}/resolve", { params: { path: { itemId: id } }, body: { action, choice } })),
+    mutationFn: async ({ id, action, choice, seen }: Decision) => {
+      const res = await api.POST("/review/{itemId}/resolve", { params: { path: { itemId: id } }, body: { action, choice, seen } });
+      if (res.response.status === 409) throw new StaleDecisionError("The values changed since they were shown.");
+      return unwrap(res);
+    },
     // Optimistic: drop the item right away; the event stream confirms.
     onMutate: ({ id }) => {
       qc.setQueriesData<ReviewPage>({ queryKey: keys.review }, (old) => {
@@ -53,9 +61,16 @@ export function useResolveReview() {
         return { items: old.items.filter((i) => i.id !== id), total: Math.max(0, old.total - 1), byKind };
       });
     },
+    onError: (e) => {
+      if (e instanceof StaleDecisionError) qc.invalidateQueries({ queryKey: keys.hcConflicts });
+    },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.review }),
   });
 }
+
+/** Whether the last decision was refused as out of date, for this item. */
+export const wasStale = (m: ReturnType<typeof useResolveReview>, itemId: number | undefined) =>
+  m.error instanceof StaleDecisionError && m.variables?.id === itemId;
 
 // ---- stars and review of a finished book ----
 

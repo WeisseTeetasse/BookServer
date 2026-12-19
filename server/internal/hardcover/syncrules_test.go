@@ -169,7 +169,7 @@ func TestPlanConflictRules(t *testing.T) {
 		return row(kv{"rating": "4"}, kv{"status": "want", "rating": "2"}, kv{"status": "want", "rating": "3"})
 	}
 	open := ratingOnly()
-	open.Conflicts["rating"] = true
+	open.Conflicts["rating"] = conflictValues{"4", "2"}
 	runPlanCases(t, []planCase{
 		{"newest wins per field: rating newer here, start date newer on Hardcover",
 			withTimes(both(), t0.Add(time.Hour), map[string]time.Time{"rating": t0.Add(2 * time.Hour), "started": t0}), nil,

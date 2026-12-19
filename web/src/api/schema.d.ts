@@ -397,7 +397,10 @@ export interface paths {
          *     the Hardcover book id links the book (and applies Hardcover's
          *     details); `noMatch` says no Hardcover book fits. For `reading.rate`:
          *     `skip` leaves the book unrated (after `hardcoverChanged`: keeps
-         *     Hardcover's review and drops ours).
+         *     Hardcover's review and drops ours). For `hardcover.conflict`:
+         *     `keepLibrary` or `keepHardcover` gives both sides that side's values;
+         *     send the values shown as `seen`, so that a decision made on old ones
+         *     is refused (409).
          */
         post: operations["resolveReviewItem"];
         delete?: never;
@@ -2316,6 +2319,18 @@ export interface components {
              * @description Kind-specific pick, e.g. the chosen Hardcover book (null = none of them)
              */
             choice?: number | null;
+            /**
+             * @description For `hardcover.conflict`: every conflicting field of the book with
+             *     the values the user was shown (`GET /hardcover/sync/conflicts`).
+             *     Left out, the decision applies to the current values, whatever
+             *     they are.
+             */
+            seen?: components["schemas"]["ReviewSeenValue"][];
+        };
+        ReviewSeenValue: {
+            field: components["schemas"]["HardcoverSyncField"];
+            libraryValue: string;
+            hardcoverValue: string;
         };
         ReviewResolved: {
             /** Format: int64 */
@@ -2648,7 +2663,10 @@ export interface components {
             /** @description What wins when both sides changed a field since the last sync: newest | hardcover | library | ask */
             conflicts: string;
             /**
-             * @description When library changes go to Hardcover (instant = about 15 s later, edits combined)
+             * @description When library changes go to Hardcover: instant = about 15 s later,
+             *     edits combined; batched = every `batchMinutes`; manual = only with
+             *     `POST /hardcover/sync/run`. A refresh in between sends nothing in
+             *     the last two.
              * @enum {string}
              */
             push: "instant" | "batched" | "manual";
@@ -3836,6 +3854,18 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
+            /**
+             * @description The values in `seen` are no longer the current ones. Nothing was
+             *     decided; fetch the conflicts (and the queue) again.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getPref: {

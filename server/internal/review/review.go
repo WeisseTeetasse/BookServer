@@ -22,6 +22,22 @@ import (
 
 var ErrBadAction = errors.New("action not allowed for this item")
 
+// ErrStale refuses a decision made on values that are no longer the current
+// ones; nothing was changed.
+var ErrStale = errors.New("the values changed since they were shown; look at them again")
+
+// Decision is what the user chose for an item.
+type Decision struct {
+	Action string
+	Choice *int64 // kind-specific pick
+	// Seen holds the values the user was looking at, for kinds whose values
+	// can change while the item waits; nil: the client did not say.
+	Seen []SeenValue
+}
+
+// SeenValue is one field as both sides were shown.
+type SeenValue struct{ Field, Library, Hardcover string }
+
 // Kind describes one kind of review item.
 type Kind struct {
 	// Actions the item accepts, in the order a UI should offer them.
@@ -29,7 +45,7 @@ type Kind struct {
 	// Resolve carries out the decision. It returns the book that remains
 	// when the decision removed one (0 otherwise). The item is deleted
 	// afterwards.
-	Resolve func(ctx context.Context, item dbq.ReviewItem, action string, choice *int64) (keptBookID int64, err error)
+	Resolve func(ctx context.Context, item dbq.ReviewItem, d Decision) (keptBookID int64, err error)
 }
 
 type Queue struct {
@@ -133,8 +149,14 @@ func (q *Queue) Remove(ctx context.Context, kind string, bookID int64) error {
 // Resolved publishes items removed with RemoveTx.
 func (q *Queue) Resolved(ids ...int64) { q.notify("resolved", ids) }
 
-// Resolve carries out a decision. sql.ErrNoRows means no such item.
+// Resolve is Decide with an action and a pick only.
 func (q *Queue) Resolve(ctx context.Context, id int64, action string, choice *int64) (int64, error) {
+	return q.Decide(ctx, id, Decision{Action: action, Choice: choice})
+}
+
+// Decide carries out a decision. sql.ErrNoRows means no such item, ErrStale
+// that it was made on old values.
+func (q *Queue) Decide(ctx context.Context, id int64, d Decision) (int64, error) {
 	item, err := q.Store.RQ.GetReviewItem(ctx, id)
 	if err != nil {
 		return 0, err
@@ -142,10 +164,10 @@ func (q *Queue) Resolve(ctx context.Context, id int64, action string, choice *in
 	q.mu.RLock()
 	k, ok := q.kinds[item.Kind]
 	q.mu.RUnlock()
-	if !ok || !slices.Contains(k.Actions, action) {
-		return 0, fmt.Errorf("%w: %q (allowed: %v)", ErrBadAction, action, k.Actions)
+	if !ok || !slices.Contains(k.Actions, d.Action) {
+		return 0, fmt.Errorf("%w: %q (allowed: %v)", ErrBadAction, d.Action, k.Actions)
 	}
-	kept, err := k.Resolve(ctx, item, action, choice)
+	kept, err := k.Resolve(ctx, item, d)
 	if err != nil {
 		return 0, err
 	}
@@ -155,7 +177,7 @@ func (q *Queue) Resolve(ctx context.Context, id int64, action string, choice *in
 		return 0, err
 	}
 	q.notify("resolved", []int64{id})
-	msg := fmt.Sprintf("Review decision for book %d (%s): %s.", item.BookID, kindText(item.Kind), action)
+	msg := fmt.Sprintf("Review decision for book %d (%s): %s.", item.BookID, kindText(item.Kind), d.Action)
 	if kept != 0 && kept != item.BookID {
 		msg = strings.TrimSuffix(msg, ".") + fmt.Sprintf(", book %d stays.", kept)
 	}

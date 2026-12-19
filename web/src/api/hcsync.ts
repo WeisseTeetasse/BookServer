@@ -11,6 +11,7 @@ export type SyncStatus = components["schemas"]["HardcoverSyncStatus"];
 export type SyncChange = components["schemas"]["HardcoverSyncChange"];
 export type SyncLogEntry = components["schemas"]["HardcoverSyncLogEntry"];
 export type SyncConflict = components["schemas"]["HardcoverSyncConflict"];
+export type SeenValue = components["schemas"]["ReviewSeenValue"];
 export type SyncDirection = components["schemas"]["HardcoverSyncDirection"];
 export type HardcoverDuplicate = components["schemas"]["HardcoverDuplicate"];
 
@@ -18,7 +19,7 @@ const k = {
   status: [...keys.hardcover, "sync"] as const,
   preview: (s: SyncSettings | undefined) => [...keys.hardcover, "sync-preview", s] as const,
   log: [...keys.hardcover, "sync-log"] as const,
-  conflicts: [...keys.hardcover, "sync-conflicts"] as const,
+  conflicts: keys.hcConflicts,
   oneSided: [...keys.hardcover, "sync-one-sided"] as const,
   connection: [...keys.hardcover, "status"] as const,
   duplicates: [...keys.hardcover, "duplicates"] as const,
@@ -69,6 +70,10 @@ export function useSyncConflicts() {
     staleTime: Infinity,
   });
 }
+
+/** The values a decision is made on; the server refuses it if they are old. */
+export const seenValues = (cs: SyncConflict[]): SeenValue[] =>
+  cs.map(({ field, libraryValue, hardcoverValue }) => ({ field, libraryValue, hardcoverValue }));
 
 export function useOneSided() {
   return useQuery({

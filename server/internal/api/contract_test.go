@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -407,7 +408,26 @@ func TestAPIContract(t *testing.T) {
 	syncJob := decode[Job](t, c.call(202, "POST", "/hardcover/sync/run", nil))
 	c.waitDone(syncJob.Id, "Hardcover sync run")
 	c.call(200, "GET", "/hardcover/sync/log?limit=20", nil)
-	c.call(200, "GET", "/hardcover/sync/conflicts", nil)
+	// A conflict is decided on the values it was shown with.
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := env.srv.Store.W.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var hcID int64
+	if err := env.srv.Store.R.QueryRowContext(ctx, `SELECT coalesce(hardcover_id, 0) FROM books WHERE id = ?`, lighthouse).Scan(&hcID); err != nil || hcID == 0 {
+		t.Fatalf("the book is not linked: %d %v", hcID, err)
+	}
+	exec(`INSERT INTO hc_sync_conflicts (book_id, field, library_value, hardcover_value, detected_at) VALUES (?, 'rating', 'old', 'old', ?)`, lighthouse, time.Now().UTC())
+	exec(`INSERT INTO review_items (kind, book_id, reason, created_at) VALUES ('hardcover.conflict', ?, 'both', ?)`, lighthouse, time.Now().UTC())
+	conflicts := decode[struct{ Items []HardcoverSyncConflict }](t, c.call(200, "GET", "/hardcover/sync/conflicts", nil)).Items
+	waiting := decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review?kind=hardcover.conflict", nil)).Items
+	if len(conflicts) != 1 || len(waiting) != 1 {
+		t.Fatalf("conflicts %+v, review items %+v; want one each", conflicts, waiting)
+	}
+	c.call(409, "POST", fmt.Sprintf("/review/%d/resolve", waiting[0].Id), map[string]any{"action": "keepLibrary",
+		"seen": []map[string]any{{"field": conflicts[0].Field, "libraryValue": conflicts[0].LibraryValue, "hardcoverValue": conflicts[0].HardcoverValue}}})
 	c.call(200, "GET", "/hardcover/duplicates", nil)
 	c.waitDone(decode[Job](t, c.call(202, "POST", fmt.Sprintf("/hardcover/duplicates/%d/check", lighthouse), nil)).Id, "duplicate check")
 	c.call(404, "POST", "/hardcover/duplicates/999999/check", nil)

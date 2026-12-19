@@ -79,6 +79,7 @@
 .conflict-review { display: grid; gap: 10px; padding: 8px 4px; }
 .conflict-review h2 a { text-decoration: none; }
 .conflict-review .changes { max-width: 560px; }
+.conflict-stale { margin: 0; color: var(--bad); font-size: 14px; }
 
 /* Settings area: sections on the left, the section on the right. */
 .settings { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: clamp(20px, 2.6vw, 40px); align-items: start; }

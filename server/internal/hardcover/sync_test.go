@@ -27,7 +27,7 @@ func row(local, remote map[string]string, base map[string]string) syncRow {
 	r := syncRow{BookID: 1, HCBookID: 100, Title: "T", HasRemote: remote != nil, Pages: 200,
 		Local:  map[string]string{"status": "want", "progress": "", "rating": "", "started": "", "finished": ""},
 		Remote: map[string]string{"status": "", "progress": "", "rating": "", "started": "", "finished": ""},
-		Base:   map[string]*string{}, ChangedAt: map[string]time.Time{}, Conflicts: map[string]bool{}}
+		Base:   map[string]*string{}, ChangedAt: map[string]time.Time{}, Conflicts: map[string]conflictValues{}}
 	for k, v := range local {
 		r.Local[k] = v
 	}
@@ -560,7 +560,7 @@ func TestSyncConflictAsk(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("review items: %d", n)
 	}
-	if err := f.svc.ResolveConflict(ctx, 1, true); err != nil {
+	if err := f.svc.ResolveConflict(ctx, 1, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	f.drain(t)

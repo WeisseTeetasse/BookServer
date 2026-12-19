@@ -30,8 +30,8 @@ func (im *Importer) DuplicateKind() review.Kind {
 	}
 }
 
-func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, action string, _ *int64) (int64, error) {
-	switch action {
+func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, d review.Decision) (int64, error) {
+	switch d.Action {
 	case ActionKeepBoth:
 		return 0, nil
 	case ActionKeepOld:
@@ -48,7 +48,7 @@ func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, a
 		}
 		return item.OtherBookID.Int64, nil
 	}
-	return 0, fmt.Errorf("%w: %q", review.ErrBadAction, action)
+	return 0, fmt.Errorf("%w: %q", review.ErrBadAction, d.Action)
 }
 
 // DeleteBook removes a book: its database rows (reading state, shelves and

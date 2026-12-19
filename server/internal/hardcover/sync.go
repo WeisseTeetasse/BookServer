@@ -86,8 +86,11 @@ type syncRow struct {
 	RemovedAt time.Time          // when it was taken off Hardcover (base status "")
 	Twin      int64              // not on the shelves, but the same book is, under this Hardcover id
 	ChangedAt map[string]time.Time
-	Conflicts map[string]bool
+	Conflicts map[string]conflictValues // open ones, as last recorded
 }
+
+// conflictValues are both sides of a conflict as the user is shown them.
+type conflictValues struct{ Library, Hardcover string }
 
 // SyncChange is one field going one way, planned or done.
 type SyncChange struct {
@@ -280,18 +283,20 @@ func (s *Service) loadRow(ctx context.Context, bookID int64) (syncRow, bool, err
 	}
 	rows.Close()
 
-	r.Conflicts = map[string]bool{}
-	rows, err = s.Store.R.QueryContext(ctx, `SELECT field FROM hc_sync_conflicts WHERE book_id = ?`, bookID)
+	r.Conflicts = map[string]conflictValues{}
+	rows, err = s.Store.R.QueryContext(ctx, `SELECT field, coalesce(library_value, ''), coalesce(hardcover_value, '')
+		FROM hc_sync_conflicts WHERE book_id = ?`, bookID)
 	if err != nil {
 		return r, false, err
 	}
 	for rows.Next() {
 		var f string
-		if err := rows.Scan(&f); err != nil {
+		var v conflictValues
+		if err := rows.Scan(&f, &v.Library, &v.Hardcover); err != nil {
 			rows.Close()
 			return r, false, err
 		}
-		r.Conflicts[f] = true
+		r.Conflicts[f] = v
 	}
 	rows.Close()
 	return r, true, rows.Err()
@@ -373,7 +378,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 		case lc && rc:
 			switch {
 			case canPush && canPull:
-				if r.Conflicts[f] {
+				if _, open := r.Conflicts[f]; open {
 					add(f, "none", "conflict", "waiting for your decision")
 					continue
 				}
@@ -434,7 +439,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 // ---- doing ----
 
 // syncBook compares one book and carries out the plan. allowPush false
-// applies pulls only (manual push mode); pending reports pushes left.
+// applies pulls only (batched and manual push mode); pending reports pushes left.
 func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
 	for pass := 0; ; pass++ {
 		pending, err = s.syncBookOnce(ctx, bookID, st, allowPush)
@@ -939,7 +944,8 @@ func (s *Service) saveBase(ctx context.Context, r syncRow, agreed map[string]str
 }
 
 // recordConflicts keeps hc_sync_conflicts and the review item in step with
-// the plan: new conflicts are added, settled ones removed.
+// the plan: new conflicts are added, settled ones removed, and open ones get
+// the current values, which are the ones a decision applies.
 func (s *Service) recordConflicts(ctx context.Context, r syncRow, p syncPlan) error {
 	open := map[string]SyncChange{}
 	for _, c := range p.Changes {
@@ -947,13 +953,17 @@ func (s *Service) recordConflicts(ctx context.Context, r syncRow, p syncPlan) er
 			open[c.Field] = c
 		}
 	}
-	changed := len(open) != len(r.Conflicts)
+	changed := len(open) != len(r.Conflicts) // which fields are open
+	moved := map[string]conflictValues{}     // open before, with other values
 	for f := range open {
-		if !r.Conflicts[f] {
+		v := conflictValues{r.Local[f], r.Remote[f]}
+		if old, ok := r.Conflicts[f]; !ok {
 			changed = true
+		} else if old != v {
+			moved[f] = v
 		}
 	}
-	if !changed {
+	if !changed && len(moved) == 0 {
 		return nil
 	}
 	var added, resolved []int64
@@ -965,8 +975,18 @@ func (s *Service) recordConflicts(ctx context.Context, r syncRow, p syncPlan) er
 				}
 			}
 		}
+		for f, v := range moved {
+			// Only an update: it may have been decided meanwhile.
+			if _, err := tx.ExecContext(ctx, `UPDATE hc_sync_conflicts SET library_value = ?, hardcover_value = ?
+				WHERE book_id = ? AND field = ?`, v.Library, v.Hardcover, r.BookID, f); err != nil {
+				return err
+			}
+		}
+		if !changed {
+			return nil // the review item is there already
+		}
 		for f := range open {
-			if r.Conflicts[f] {
+			if _, ok := r.Conflicts[f]; ok {
 				continue
 			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO hc_sync_conflicts (book_id, field, library_value, hardcover_value, detected_at)
@@ -996,15 +1016,18 @@ func (s *Service) recordConflicts(ctx context.Context, r syncRow, p syncPlan) er
 func (s *Service) ConflictKind() review.Kind {
 	return review.Kind{
 		Actions: []string{"keepLibrary", "keepHardcover"},
-		Resolve: func(ctx context.Context, item dbq.ReviewItem, action string, _ *int64) (int64, error) {
-			return 0, s.ResolveConflict(ctx, item.BookID, action == "keepLibrary")
+		Resolve: func(ctx context.Context, item dbq.ReviewItem, d review.Decision) (int64, error) {
+			return 0, s.ResolveConflict(ctx, item.BookID, d.Action == "keepLibrary", d.Seen)
 		},
 	}
 }
 
 // ResolveConflict settles a book's conflicts: the chosen side's values go
-// to the other side on the next comparison (started right away).
-func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary bool) error {
+// to the other side on the next comparison (started right away). seen are
+// the values the user decided on (nil: unknown); when they are not the
+// current ones, nothing is settled, the conflict gets the current values and
+// the answer is review.ErrStale.
+func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary bool, seen []review.SeenValue) error {
 	r, ok, err := s.loadRow(ctx, bookID)
 	if err != nil {
 		return err
@@ -1012,8 +1035,29 @@ func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary
 	if !ok {
 		return nil
 	}
+	if seen != nil && !seenCurrent(r, seen) {
+		st, err := s.SyncSettings(ctx)
+		if err != nil {
+			return err
+		}
+		if err := s.recordConflicts(ctx, r, plan(r, st)); err != nil {
+			return err
+		}
+		s.publish(Event{What: "sync", BookIDs: []int64{bookID}})
+		return review.ErrStale
+	}
+	// Keeping the library's status of a book that is off the Hardcover
+	// shelves puts it back there. "None" must not become the agreed status:
+	// that is how a removal is remembered, and it would stay off. Without any
+	// agreement the next comparison adds it like a first one, and a failed
+	// try is simply made again.
+	_, statusOpen := r.Conflicts["status"]
+	restore := keepLibrary && statusOpen && r.Remote["status"] == ""
 	base := map[string]string{}
 	for f := range r.Conflicts {
+		if restore {
+			break
+		}
 		// The losing side's value becomes the agreed one, so only the
 		// winning side counts as changed.
 		if keepLibrary {
@@ -1027,6 +1071,11 @@ func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary
 	}
 	var resolved []int64
 	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if restore {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM hc_sync_base WHERE book_id = ?`, bookID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM hc_sync_conflicts WHERE book_id = ?`, bookID); err != nil {
 			return err
 		}
@@ -1045,6 +1094,19 @@ func (s *Service) ResolveConflict(ctx context.Context, bookID int64, keepLibrary
 	}
 	s.wake()
 	return nil
+}
+
+// seenCurrent reports whether seen is exactly the book's open conflicts with
+// the values both sides have now.
+func seenCurrent(r syncRow, seen []review.SeenValue) bool {
+	fields := map[string]bool{}
+	for _, v := range seen {
+		if _, open := r.Conflicts[v.Field]; !open || v.Library != r.Local[v.Field] || v.Hardcover != r.Remote[v.Field] {
+			return false
+		}
+		fields[v.Field] = true
+	}
+	return len(fields) == len(r.Conflicts)
 }
 
 // newNotes drops skip notes that were already logged with the same value.
@@ -1191,20 +1253,27 @@ func (s *Service) syncLoop(ctx context.Context) {
 		case <-t.C:
 		case <-s.wakeCh:
 		}
-		st, ok := s.canSync(ctx)
-		if !ok {
-			continue
-		}
-		switch st.Push {
-		case "instant":
-			s.drain(ctx, st, now().Add(-syncDebounce), nil)
-		case "batched":
-			if time.Since(lastBatch) >= time.Duration(st.BatchMinutes)*time.Minute {
-				lastBatch = time.Now()
-				s.drain(ctx, st, now(), nil)
-			}
+		lastBatch = s.syncRound(ctx, now(), lastBatch)
+	}
+}
+
+// syncRound is one turn of the loop at the time at: it sends what the push
+// timing lets out now, and returns when the last batch went out.
+func (s *Service) syncRound(ctx context.Context, at, lastBatch time.Time) time.Time {
+	st, ok := s.canSync(ctx)
+	if !ok {
+		return lastBatch
+	}
+	switch st.Push {
+	case "instant":
+		s.drain(ctx, st, at.Add(-syncDebounce), nil)
+	case "batched":
+		if at.Sub(lastBatch) >= time.Duration(st.BatchMinutes)*time.Minute {
+			s.drain(ctx, st, at, nil)
+			return at
 		}
 	}
+	return lastBatch
 }
 
 // drain compares and pushes queued books that are due (queued before
@@ -1287,7 +1356,8 @@ func backoff(n int) time.Duration {
 
 // syncAfterRefresh compares the books whose Hardcover entries changed (all
 // linked books after a full refresh). Pulls happen in every push mode;
-// pushes are left in the queue in manual mode.
+// pushes only in instant mode: otherwise they stay in the queue for the next
+// batch or "Sync now".
 func (s *Service) syncAfterRefresh(ctx context.Context, full bool, hcIDs []int64) {
 	st, ok := s.canSync(ctx)
 	if !ok {
@@ -1323,7 +1393,7 @@ func (s *Service) syncAfterRefresh(ctx context.Context, full bool, hcIDs []int64
 		return
 	}
 	s.syncMu.Lock()
-	allowPush := st.Push != "manual"
+	allowPush := st.Push == "instant"
 	for _, id := range ids {
 		if ctx.Err() != nil {
 			break
