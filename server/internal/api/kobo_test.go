@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"io"
 	"net/http"
@@ -329,3 +330,58 @@ func doJSON(t *testing.T, method, url, body string, v any) *http.Response {
 }
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// Finishing a book on the Kobo, over the API a UI uses: the rating prompt
+// waits in the review queue and its count, answering it takes it away, and
+// rating the book on its page settles a prompt too.
+func TestRateFinishedBook(t *testing.T) {
+	c := newContract(t, newAPIEnv(t))
+	e := c.env
+	ctx := context.Background()
+	now := time.Now().UTC()
+	for id := 1; id <= 3; id++ {
+		if _, err := e.st.W.ExecContext(ctx, `INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES (?, ?, 'B', 'B', ?, ?)`,
+			id, fmt.Sprintf("00000000-0000-4000-8000-%012d", id), now, now); err != nil {
+			t.Fatal(err)
+		}
+		if id == 3 {
+			break
+		}
+		c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", id), map[string]any{"status": "read"})
+		if _, err := e.srv.Review.Add(ctx, review.Item{Kind: review.KindRate, BookID: int64(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waiting := func(want int) ReviewPage {
+		t.Helper()
+		p := decode[ReviewPage](t, c.call(200, "GET", "/review", nil))
+		if p.Total != want || p.ByKind["reading.rate"] != want || len(p.Items) != want {
+			t.Fatalf("queue %+v, want %d to rate", p, want)
+		}
+		return p
+	}
+	if a := waiting(2).Items[0].Actions; len(a) != 1 || a[0] != "skip" {
+		t.Fatalf("actions %v", a)
+	}
+	if o := decode[OwnReview](t, c.call(200, "GET", "/books/1/review", nil)); o.State != "none" || o.Rating != nil || o.Linked {
+		t.Fatalf("empty form: %+v", o)
+	}
+	for _, body := range []map[string]any{{"text": "no stars"}, {"rating": 4.2}, {"rating": 6}} {
+		c.call(400, "PUT", "/books/1/review", body)
+	}
+	c.call(400, "PUT", "/books/3/review", map[string]any{"rating": 4}) // not read
+	c.call(404, "PUT", "/books/999999/review", map[string]any{"rating": 4})
+	c.call(404, "GET", "/books/999999/review", nil)
+	waiting(2)
+
+	o := decode[OwnReview](t, c.call(200, "PUT", "/books/1/review", map[string]any{"rating": 3.5, "text": "Good.", "spoilers": true}))
+	if o.State != "pending" || o.Text != "Good." || !o.Spoilers || o.Rating == nil || *o.Rating != 3.5 {
+		t.Fatalf("saved: %+v", o)
+	}
+	waiting(1)
+	if st := decode[BookStats](t, c.call(200, "GET", "/books/1/stats", nil)); st.Review == nil || st.Review.Text != "Good." {
+		t.Fatalf("book page: %+v", st.Review)
+	}
+	c.call(200, "PATCH", "/books/2/reading", map[string]any{"rating": 4})
+	waiting(0)
+}

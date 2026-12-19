@@ -108,6 +108,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	jm.Register("demo", jobs.Demo)
 	// Feature packages register their job kinds here.
 	srv.Review = &review.Queue{Store: st, Notify: srv.NotifyReview}
+	srv.Review.Register(review.KindRate, srv.Review.RateKind()) // finished books to rate
 	srv.Importer = &importer.Importer{Store: st, Paths: paths, Library: srv.NotifyLibrary, Review: srv.Review}
 	srv.Review.Register(importer.KindDuplicate, srv.Importer.DuplicateKind())
 	jm.Register(importer.KindImport, srv.Importer.ImportKind())
@@ -137,6 +138,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	jm.DescribeTask(importer.KindThumbnails, "", jobs.TaskInfo{Title: "Thumbnails", Description: "Rebuilds every cover thumbnail."})
 	jm.DescribeTask("demo", "", jobs.TaskInfo{Title: "Demo job", Description: "Counts slowly, to test progress."})
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
+	srv.Kobo.Review = srv.Review
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights
 	srv.Kobo.Highlights = srv.Highlights

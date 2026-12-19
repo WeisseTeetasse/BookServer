@@ -121,6 +121,15 @@ event `review`. Web: `web/src/api/review.ts`, the one-at-a-time screen at
 `/review` (`web/src/review/`), the "Review" entry with its count in the top
 bar (shown while something waits) and the `review` home widget.
 
+**Books to rate** (kind `reading.rate`, owner, 2026-12-19). A Kobo reporting
+"Finished" makes the book Read (finish date = the Kobo's time of finishing)
+and, in the same transaction, adds this item. Marking a book Read by hand or
+on Hardcover does not. It is answered with `PUT /books/{id}/review` (stars
+needed, text optional), or resolved with `skip`. `Queue.CloseRated`, called
+after every reading state change, drops it once the book was rated elsewhere
+or is no longer Read. How the review reaches Hardcover: docs/hardcover.md,
+"Reviews written here".
+
 | Kind | Reason | Actions |
 |------|--------|---------|
 | `duplicate` | `sameIsbn`, `sameTitleAuthor` | `keepOld`, `replaceOld`, `keepBoth` |

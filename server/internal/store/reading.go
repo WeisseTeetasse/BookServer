@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"math"
 	"time"
+
+	"bookserver/internal/store/dbq"
 )
 
 // ReadingUpdate changes a book's reading state; nil fields stay as they are.
@@ -12,17 +14,20 @@ type ReadingUpdate struct {
 	Status   *string  // want | reading | read | dnf
 	Progress *float64 // 0..1
 	Rating   *float64 // 0..5 in half steps; 0 clears it
+
+	// FinishedAt is when the book was finished, for Status "read" (nil: now).
+	// Times in the future, or before the book was started, are not believed.
+	FinishedAt *time.Time
 }
 
 // UpdateReadingState applies u to the book's reading state and the rules
 // that keep it consistent. Returns sql.ErrNoRows if the book does not exist.
 func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingUpdate, now time.Time) error {
-	tx, err := s.W.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+	return s.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error { return UpdateReadingStateTx(ctx, tx, bookID, u, now) })
+}
 
+// UpdateReadingStateTx is UpdateReadingState inside the caller's transaction.
+func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u ReadingUpdate, now time.Time) error {
 	var exists int
 	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM books WHERE id = ?", bookID).Scan(&exists); err != nil {
 		return err
@@ -31,7 +36,7 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 	status := "want"
 	var progress, rating sql.NullFloat64
 	var started, finished sql.NullTime
-	err = tx.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
+	err := tx.QueryRowContext(ctx, `SELECT status, progress, rating, started_at, finished_at
 		FROM reading_states WHERE book_id = ?`, bookID).Scan(&status, &progress, &rating, &started, &finished)
 	if err != nil && err != sql.ErrNoRows {
 		return err
@@ -57,8 +62,16 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 			finished = sql.NullTime{}
 		case "read":
 			progress = sql.NullFloat64{Float64: 1, Valid: true}
-			setNow(&started)
-			finished = sql.NullTime{Time: now, Valid: true}
+			at := now
+			if u.FinishedAt != nil && u.FinishedAt.Before(now) {
+				at = *u.FinishedAt
+			}
+			if !started.Valid {
+				started = sql.NullTime{Time: at, Valid: true}
+			} else if at.Before(started.Time) {
+				at = started.Time
+			}
+			finished = sql.NullTime{Time: at, Valid: true}
 		case "dnf":
 			setNow(&started)
 			finished = sql.NullTime{}
@@ -89,8 +102,5 @@ func (s *Store) UpdateReadingState(ctx context.Context, bookID int64, u ReadingU
 			rating = excluded.rating, started_at = excluded.started_at,
 			finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
 		bookID, status, progress, rating, started, finished, now)
-	if err != nil {
-		return err
-	}
-	return tx.Commit()
+	return err
 }

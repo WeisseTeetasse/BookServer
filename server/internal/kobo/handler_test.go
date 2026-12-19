@@ -6,11 +6,16 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookserver/internal/review"
+	"bookserver/internal/store"
+	"bookserver/internal/store/dbq"
 )
 
 // An unknown or deleted sync link is refused and never reaches the Kobo
@@ -492,4 +497,69 @@ func TestReadingStateFutureClock(t *testing.T) {
 	if progress() != 0.5 {
 		t.Fatalf("older report applied: %v", progress())
 	}
+}
+
+// A book finished on the Kobo is read since the moment the Kobo says, and
+// leaves one rating prompt; marking a book read elsewhere leaves none. A
+// reread asks again; reading again takes an open prompt away.
+func TestFinishedOnKoboAsksForRating(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	e.svc.Review = &review.Queue{Store: e.st}
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	b := e.addBook(bookSpec{Title: "Beta"})
+	e.exec("UPDATE books SET added_at = ?", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+	dev := e.device("Libra")
+	e.sync(dev, "")
+	put := func(status, lm, statusAt string) {
+		t.Helper()
+		putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+lm+`",
+			"StatusInfo":{"Status":"`+status+`","LastModified":"`+statusAt+`","TimesStartedReading":1}}]}`)
+	}
+	prompts := func(label string, want ...int64) {
+		t.Helper()
+		items, err := e.st.RQ.ListReviewItemsByKind(e.ctx, dbq.ListReviewItemsByKindParams{Kinds: []string{review.KindRate}, Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, it := range items {
+			got = append(got, it.BookID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: prompts for %v, want %v", label, got, want)
+		}
+	}
+	finished := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := e.st.R.QueryRowContext(e.ctx, "SELECT finished_at FROM reading_states WHERE book_id = ?", a.ID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at.UTC()
+	}
+
+	// Finished offline on the 14th, synced later.
+	put("Finished", "2026-12-15T08:00:00Z", "2026-12-14T21:30:00Z")
+	prompts("finished", a.ID)
+	if want := time.Date(2026, 12, 14, 21, 30, 0, 0, time.UTC); !finished().Equal(want) {
+		t.Fatalf("finished at %v, want %v", finished(), want)
+	}
+	put("Finished", "2026-12-15T09:00:00Z", "2026-12-14T21:30:00Z")
+	prompts("reported again", a.ID)
+
+	put("Reading", "2026-12-16T08:00:00Z", "2026-12-16T08:00:00Z")
+	prompts("reading again")
+
+	// A clock that was never set: the server's time counts.
+	put("Finished", "2026-12-17T08:00:00Z", "2000-01-01T00:00:00Z")
+	prompts("reread", a.ID)
+	if time.Since(finished()) > time.Minute {
+		t.Fatalf("finish time from an unset clock: %v", finished())
+	}
+
+	read := "read"
+	e.setReading(b.ID, store.ReadingUpdate{Status: &read})
+	e.sync(dev, "")
+	prompts("read by hand", a.ID)
 }

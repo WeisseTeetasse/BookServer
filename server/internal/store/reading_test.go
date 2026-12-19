@@ -298,3 +298,39 @@ func TestReadingLogTrigger(t *testing.T) {
 		}
 	}
 }
+
+// A finish time given with "read" is used, unless it lies in the future or
+// before the start.
+func TestReadingFinishedAt(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)
+	start := now.AddDate(0, 0, -5)
+	read, reading := "read", "reading"
+	for _, c := range []struct {
+		name        string
+		started     bool
+		at          time.Time
+		start, want time.Time
+	}{
+		{"earlier today", true, now.Add(-3 * time.Hour), start, now.Add(-3 * time.Hour)},
+		{"future", true, now.Add(time.Hour), start, now},
+		{"before the start", true, start.Add(-time.Hour), start, start},
+		{"never started here", false, now.Add(-48 * time.Hour), now.Add(-48 * time.Hour), now.Add(-48 * time.Hour)},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := readingStore(t)
+			if c.started {
+				if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &reading}, start); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &read, FinishedAt: &c.at}, now); err != nil {
+				t.Fatal(err)
+			}
+			r := readingOf(t, s, 1)
+			if !r.Finished.Time.Equal(c.want) || !r.Started.Time.Equal(c.start) {
+				t.Fatalf("started %v finished %v, want %v and %v", r.Started.Time, r.Finished.Time, c.start, c.want)
+			}
+		})
+	}
+}

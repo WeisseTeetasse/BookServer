@@ -82,6 +82,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	srv.Home = &home.Service{Store: st}
 	jm.Register("demo", jobs.Demo)
 	srv.Review = &review.Queue{Store: st, Notify: srv.NotifyReview}
+	srv.Review.Register(review.KindRate, srv.Review.RateKind()) // finished books to rate
 	srv.Importer = &importer.Importer{Store: st, Paths: paths, Library: srv.NotifyLibrary, Review: srv.Review}
 	srv.Review.Register(importer.KindDuplicate, srv.Importer.DuplicateKind())
 	jm.Register(importer.KindImport, srv.Importer.ImportKind())
@@ -107,6 +108,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	jm.Register(content.KindIndex, srv.Content.Kind())
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo,
 		ListenAddr: ":8200", StoreURL: koboStore.URL}
+	srv.Kobo.Review = srv.Review
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights,
 		Quotes: hardcover.Quotes{S: srv.Hardcover}}

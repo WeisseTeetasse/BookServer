@@ -1,5 +1,5 @@
 import { Link } from "react-router";
-import { KIND_DUPLICATE, KIND_MATCH, useReviewQueue } from "../../api/review";
+import { KIND_DUPLICATE, KIND_MATCH, KIND_RATE, useReviewQueue } from "../../api/review";
 import { defineWidget, type WidgetProps } from "../types";
 import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink, failed, WidgetError } from "../shared";
 
@@ -10,8 +10,9 @@ function ReviewQueue({ arranging }: WidgetProps) {
   if (isPending) return <WidgetLoading />;
   const dup = data?.byKind[KIND_DUPLICATE] ?? 0;
   const hc = data?.byKind[KIND_MATCH] ?? 0;
-  const total = dup + hc;
-  const next = (data?.items ?? []).filter((i) => i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH).slice(0, 8);
+  const rate = data?.byKind[KIND_RATE] ?? 0;
+  const total = rate + dup + hc;
+  const next = (data?.items ?? []).filter((i) => i.kind === KIND_RATE || i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH).slice(0, 8);
   return (
     <>
       <WidgetHeader icon="check" title="Review">
@@ -21,14 +22,14 @@ function ReviewQueue({ arranging }: WidgetProps) {
         <WidgetError onRetry={q.refetch} />
       ) : total === 0 ? (
         <WidgetEmpty icon="check" title="All caught up">
-          Duplicates and books Hardcover could not place wait here.
+          Finished books to rate, duplicates and books Hardcover could not place wait here.
         </WidgetEmpty>
       ) : (
         <Link to="/review" className="rq" tabIndex={arranging ? -1 : 0}>
           <span className="rq-n">
             <b>{total}</b>
             <small>
-              {[dup && `${dup} possible duplicate${dup === 1 ? "" : "s"}`, hc && `${hc} to match on Hardcover`]
+              {[rate && `${rate} to rate`, dup && `${dup} possible duplicate${dup === 1 ? "" : "s"}`, hc && `${hc} to match on Hardcover`]
                 .filter(Boolean)
                 .join(" · ")}
             </small>
@@ -49,7 +50,7 @@ function ReviewQueue({ arranging }: WidgetProps) {
 export default defineWidget({
   type: "review",
   name: "Review queue",
-  desc: "Duplicates and Hardcover matches waiting for you",
+  desc: "Books to rate, duplicates and Hardcover matches waiting for you",
   icon: "check",
   size: { w: 4, h: 4 },
   Component: ReviewQueue,

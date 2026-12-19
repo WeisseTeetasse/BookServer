@@ -106,20 +106,30 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 		slug, review      sql.NullString
 		reviewedAt        sql.NullTime
 		spoilers          sql.NullInt64
+		ownText           sql.NullString
+		ownAt             sql.NullTime
+		ownSpoilers       sql.NullInt64
 	)
 	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(rs.status, 'want'), rs.progress, rs.started_at, rs.finished_at, rs.updated_at,
 			COALESCE(NULLIF(b.page_count, 0), hu.edition_pages, hb.pages),
-			kr.spent_minutes, kr.remaining_minutes, hb.slug, hu.review, hu.reviewed_at, hu.review_spoilers,
+			kr.spent_minutes, kr.remaining_minutes, hb.slug,
+			hu.review, hu.reviewed_at, hu.review_spoilers, ow.body, ow.written_at, ow.spoilers,
 			(SELECT COUNT(*) FROM annotations a WHERE a.book_id = b.id AND a.kind != 'bookmark' AND a.deleted_at IS NULL)
 		FROM books b
 		LEFT JOIN reading_states rs ON rs.book_id = b.id
 		LEFT JOIN hc_user_books hu ON hu.hc_book_id = b.hardcover_id
 		LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
 		LEFT JOIN kobo_reading kr ON kr.book_id = b.id
+		LEFT JOIN own_reviews ow ON ow.book_id = b.id AND (ow.state != 'sent' OR hu.hc_book_id IS NULL)
 		WHERE b.id = ?`, bookID).Scan(&st.Status, &progress, &started, &finished, &updated, &pages,
-		&spent, &remaining, &slug, &review, &reviewedAt, &spoilers, &st.Highlights)
+		&spent, &remaining, &slug, &review, &reviewedAt, &spoilers, &ownText, &ownAt, &ownSpoilers, &st.Highlights)
 	if err != nil {
 		return st, err
+	}
+	// A review written here shows at once; once Hardcover has it,
+	// Hardcover's counts (it may be edited there).
+	if ownText.Valid {
+		review, reviewedAt, spoilers = ownText, ownAt, ownSpoilers
 	}
 	loc := s.now().Location()
 	today := midnight(s.now())

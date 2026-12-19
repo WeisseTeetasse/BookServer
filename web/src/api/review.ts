@@ -8,6 +8,7 @@ import { upsertJob } from "./events";
 import type { components } from "./schema";
 
 export type ReviewItem = components["schemas"]["ReviewItem"];
+export type OwnReview = components["schemas"]["OwnReview"];
 export type ReviewPage = components["schemas"]["ReviewPage"];
 export type HardcoverBook = components["schemas"]["HardcoverBook"];
 export type HardcoverMatch = components["schemas"]["HardcoverMatch"];
@@ -19,6 +20,8 @@ export type MetadataSource = components["schemas"]["MetadataSource"];
 /** Review kinds the UI knows how to show. */
 export const KIND_DUPLICATE = "duplicate";
 export const KIND_MATCH = "hardcover.match";
+/** A book finished on the Kobo that wants stars and a review. */
+export const KIND_RATE = "reading.rate";
 
 export function useReviewQueue(kind?: string) {
   return useQuery({
@@ -51,6 +54,41 @@ export function useResolveReview() {
       });
     },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.review }),
+  });
+}
+
+// ---- stars and review of a finished book ----
+
+/** What the rating form starts from; always fetched anew, never from the cache. */
+export function useOwnReview(bookId: number) {
+  return useQuery({
+    queryKey: keys.ownReview(bookId),
+    queryFn: async () => unwrap(await api.GET("/books/{bookId}/review", { params: { path: { bookId } } })),
+    gcTime: 0,
+  });
+}
+
+/** Saves stars and review; the server sends them to Hardcover. */
+export function useSaveOwnReview(bookId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: components["schemas"]["OwnReviewInput"]) =>
+      unwrap(await api.PUT("/books/{bookId}/review", { params: { path: { bookId } }, body })),
+    // The book leaves the queue once it is saved, not before: if saving
+    // fails, the form with the text stays on screen.
+    onSuccess: () => {
+      qc.setQueriesData<ReviewPage>({ queryKey: keys.review }, (old) => {
+        const gone = old?.items.filter((i) => i.kind === KIND_RATE && i.book.id === bookId).length;
+        if (!old || !gone) return old;
+        return {
+          items: old.items.filter((i) => !(i.kind === KIND_RATE && i.book.id === bookId)),
+          total: Math.max(0, old.total - gone),
+          byKind: { ...old.byKind, [KIND_RATE]: Math.max(0, (old.byKind[KIND_RATE] ?? gone) - gone) },
+        };
+      });
+      qc.invalidateQueries({ queryKey: keys.review });
+      qc.invalidateQueries({ queryKey: keys.books });
+    },
   });
 }
 

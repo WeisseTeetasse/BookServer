@@ -10,7 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"bookserver/internal/review"
 	"bookserver/internal/store"
+	"bookserver/internal/store/dbq"
 )
 
 // koboReadings loads the reading state Kobos last reported, by book id.
@@ -244,8 +246,36 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if lu.Status == nil && lu.Progress == nil {
 		return false, nil
 	}
-	if err := s.Store.UpdateReadingState(ctx, b.ID, lu, now); err != nil {
+	if lu.Status != nil && *lu.Status == "read" {
+		at := lm
+		if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
+			at = t
+		}
+		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
+			lu.FinishedAt = &at
+		}
+	}
+	var prompt int64
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if err := store.UpdateReadingStateTx(ctx, tx, b.ID, lu, now); err != nil {
+			return err
+		}
+		if lu.Status == nil || *lu.Status != "read" {
+			return nil
+		}
+		// Finished on the Kobo: ask for stars and a review (owner, 2026-12-19).
+		it, err := review.AddTx(ctx, q, review.Item{Kind: review.KindRate, BookID: b.ID})
+		prompt = it.ID
+		return err
+	})
+	if err != nil {
 		return false, err
+	}
+	if s.Review != nil {
+		if prompt != 0 {
+			s.Review.Added(prompt)
+		}
+		s.Review.CloseRated(ctx, b.ID)
 	}
 	var what []string
 	if lu.Status != nil {

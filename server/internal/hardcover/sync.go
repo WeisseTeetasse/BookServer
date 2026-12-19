@@ -488,6 +488,7 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 			}
 			s.writeLog(ctx, pulls)
 			s.publishLibrary([]int64{bookID})
+			s.closeRated(ctx, bookID)
 			return false, errReplan
 		}
 	}
@@ -532,11 +533,13 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 	}
 	if len(pulls) > 0 {
 		s.publishLibrary([]int64{bookID})
+		s.closeRated(ctx, bookID)
 	}
 	if pushErr != nil {
 		return pending, pushErr
 	}
-	return pending, nil
+	waits, err := s.pushReview(ctx, bookID, st, allowPush)
+	return pending || waits, err
 }
 
 // applyPulls writes Hardcover's values into the library, keeping the
@@ -999,7 +1002,7 @@ func logChange(ctx context.Context, c SyncChange) {
 		return strconv.Quote(v)
 	}
 	field := map[string]string{"status": "reading status", "progress": "progress", "rating": "rating",
-		"started": "start date", "finished": "finish date", "book": "book"}[c.Field]
+		"started": "start date", "finished": "finish date", "review": "review", "book": "book"}[c.Field]
 	if field == "" {
 		field = c.Field
 	}

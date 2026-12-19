@@ -256,6 +256,12 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("reading state after refused PATCHes: status %q rating %v", b.Status, b.Rating)
 	}
 	c.call(404, "PATCH", "/books/999999/reading", map[string]any{"status": "read"})
+	// Stars and review need a Read book; this one is being read.
+	c.call(200, "GET", fmt.Sprintf("/books/%d/review", lighthouse), nil)
+	c.call(400, "PUT", fmt.Sprintf("/books/%d/review", lighthouse), map[string]any{"rating": 4})
+	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "read"})
+	c.call(200, "PUT", fmt.Sprintf("/books/%d/review", lighthouse), map[string]any{"rating": 4.5, "text": "Bright."})
+	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading"})
 	// The book page's own data.
 	if st := decode[BookStats](t, c.call(200, "GET", fmt.Sprintf("/books/%d/stats", lighthouse), nil)); st.Status != "reading" || st.Days == nil || *st.Days != 1 {
 		t.Errorf("book stats: %+v", st)

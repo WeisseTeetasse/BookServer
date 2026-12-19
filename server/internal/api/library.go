@@ -122,6 +122,7 @@ func (s *Server) UpdateReadingState(ctx context.Context, req UpdateReadingStateR
 		return nil, err
 	}
 	s.Events.Publish("library", LibraryEvent{Action: LibraryEventActionUpdated, BookIds: []int64{req.BookId}})
+	s.Review.CloseRated(ctx, req.BookId)
 	var what []string
 	if u.Status != nil {
 		what = append(what, "status "+*u.Status)

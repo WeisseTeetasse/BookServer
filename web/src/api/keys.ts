@@ -11,6 +11,7 @@ export const keys = {
   book: (id: number) => ["books", "detail", id] as const,
   // The book page's own data (feat/bookpage); under "books" so library events refresh it.
   bookStats: (id: number) => ["books", "bookpage", "stats", id] as const,
+  ownReview: (id: number) => ["books", "bookpage", "review", id] as const,
   bookRelated: (id: number) => ["books", "bookpage", "related", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,

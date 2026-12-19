@@ -221,7 +221,8 @@ export interface paths {
          * Reading figures of one book, for its page
          * @description Everything the book page shows about reading this book, worked out on
          *     the server: pages read and left, pace, time spent and left, finish
-         *     forecast, and for a Read book the owner's Hardcover review. Fields are
+         *     forecast, and for a Read book the owner's review (the one written
+         *     here while it waits to be sent, else Hardcover's). Fields are
          *     absent when they do not apply to the book's status or cannot be known
          *     (no page count, no Kobo data). Dates are the server's local days.
          */
@@ -359,8 +360,11 @@ export interface paths {
          * @description One queue for everything that needs a manual decision, whatever
          *     produced it: `duplicate` (an imported book looks like one already in
          *     the library), `hardcover.match` (uncertain or missing Hardcover
-         *     match; `choice` is the picked Hardcover book or null for none), and kinds added
-         *     later. Each item says which `actions` it accepts. Changes arrive as
+         *     match; `choice` is the picked Hardcover book or null for none),
+         *     `reading.rate` (a book finished on a Kobo wants stars and a review:
+         *     answer with `PUT /books/{bookId}/review`, or `skip`; it goes away by
+         *     itself when the book is rated elsewhere or is no longer Read), and
+         *     kinds added later. Each item says which `actions` it accepts. Changes arrive as
          *     `review` events.
          */
         get: operations["listReviewItems"];
@@ -391,7 +395,9 @@ export interface paths {
          *     (which keeps its metadata, cover, reading state and links) and
          *     deletes the new book. For `hardcover.match`: `link` with `choice` =
          *     the Hardcover book id links the book (and applies Hardcover's
-         *     details); `noMatch` says no Hardcover book fits.
+         *     details); `noMatch` says no Hardcover book fits. For `reading.rate`:
+         *     `skip` leaves the book unrated (after `hardcoverChanged`: keeps
+         *     Hardcover's review and drops ours).
          */
         post: operations["resolveReviewItem"];
         delete?: never;
@@ -981,6 +987,42 @@ export interface paths {
          *     Publishes a `library` event (`updated`) and returns the whole book.
          */
         patch: operations["updateReadingState"];
+        trace?: never;
+    };
+    "/books/{bookId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The owner's stars and review of a book, for the rating form
+         * @description What a rating form starts from: the rating, and the review waiting to
+         *     be sent or else the one Hardcover has. With `state` `conflict` the
+         *     review changed on Hardcover before ours was sent: `text` is ours,
+         *     `hardcoverText` theirs.
+         */
+        get: operations["getOwnReview"];
+        /**
+         * Rate and review a Read book
+         * @description Stores stars and review together, removes the book's `reading.rate`
+         *     review item and sends both to Hardcover in the background (retried
+         *     while Hardcover cannot be reached; a book not linked yet waits until
+         *     it is). An empty `text` means no review, and takes one that is on
+         *     Hardcover away. Send back the `hardcoverText` the form showed: if
+         *     Hardcover has another review by then, nothing is overwritten and the
+         *     `reading.rate` item comes back with reason `hardcoverChanged`.
+         *     Only for books with status `read`. Publishes `library` and `review`.
+         */
+        put: operations["saveOwnReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/shelves": {
@@ -2023,6 +2065,45 @@ export interface components {
             /** @description The book on hardcover.app */
             url?: string;
         };
+        /** @description The owner's stars and review of a book */
+        OwnReview: {
+            /** Format: int64 */
+            bookId: number;
+            status: components["schemas"]["ReadingStatus"];
+            /**
+             * Format: double
+             * @description Half steps; absent when not rated
+             */
+            rating?: number;
+            /** @description Plain text (Markdown is understood by Hardcover); empty: no review */
+            text: string;
+            spoilers: boolean;
+            /** @description none | pending (waits to be sent) | sent (Hardcover has it) | conflict (changed on Hardcover meanwhile). No enum: its values would rename other enums' generated constants */
+            state: string;
+            /** @description The book has a Hardcover record to send to */
+            linked: boolean;
+            /** @description The review Hardcover has, as last seen; empty: none */
+            hardcoverText: string;
+            hardcoverSpoilers: boolean;
+            /** @description The book on hardcover.app */
+            hardcoverUrl?: string;
+        };
+        OwnReviewInput: {
+            /**
+             * Format: double
+             * @description Half steps
+             */
+            rating: number;
+            /**
+             * @description Empty: no review
+             * @default
+             */
+            text: string;
+            /** @default false */
+            spoilers: boolean;
+            /** @description `hardcoverText` as the form got it (left out: as last seen by the server) */
+            hardcoverText?: string;
+        };
         BookRelated: {
             series?: components["schemas"]["RelatedSeries"];
             author?: components["schemas"]["RelatedAuthor"];
@@ -2174,11 +2255,11 @@ export interface components {
         ReviewItem: {
             /** Format: int64 */
             id: number;
-            /** @description duplicate, hardcover.match, ... */
+            /** @description duplicate, hardcover.match, hardcover.conflict, reading.rate, ... */
             kind: string;
             book: components["schemas"]["BookSummary"];
             otherBook?: components["schemas"]["BookSummary"];
-            /** @description Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match */
+            /** @description Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent */
             reason?: string;
             /** @description What resolve accepts for this item, in the order to offer them */
             actions: string[];
@@ -2569,7 +2650,7 @@ export interface components {
             /** @description Hardcover requests left today, if known */
             requestsLeft?: number;
         };
-        /** @description status | progress | rating | started | finished (no enum: its values would rename other enums' generated constants) */
+        /** @description status | progress | rating | started | finished | review (its size only; no enum: its values would rename other enums' generated constants) */
         HardcoverSyncField: string;
         /** @description One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none. */
         HardcoverSyncChange: {
@@ -4512,6 +4593,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Book"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getOwnReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnReview"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    saveOwnReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OwnReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnReview"];
                 };
             };
             400: components["responses"]["BadRequest"];

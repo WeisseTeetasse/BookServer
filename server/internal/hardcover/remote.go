@@ -744,6 +744,11 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 //     page count; setting progress directly is ignored.
 //   - Changing a read bumps user_books.updated_at, so the quick sync sees it.
 //   - rating: null clears the rating.
+//
+// Reviews, checked live 2026-12-19: review_markdown sets the review (it is
+// read as Markdown; line breaks stay) and review_raw gives it back as plain
+// text. An empty or null review_markdown is ignored; only a review_slate
+// with one empty paragraph clears a review. A rating sent later keeps it.
 
 const qUserBookByID = `query BookServerUserBook($id: Int!) {
   user_books(where: {id: {_eq: $id}}) {

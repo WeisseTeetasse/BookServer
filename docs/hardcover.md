@@ -218,6 +218,28 @@ cache has no entry (2 requests for a new book).
 | `update_user_book_read` | `id: Int!, object: DatesReadInput!` | `{ id error }` |
 | `insert_list` / `insert_list_book` / `delete_list_book` | `object: ListInput!` / `{list_id, book_id, position}` / `id` | `{ id }` |
 
+## Reviews written here
+
+Stars go to Hardcover as any rating does. The text is kept in `own_reviews`
+and sent by the same sync (`ownreview.go`): same queue, retries and backoff,
+after status and rating, following the rating's direction rule. A book
+without a Hardcover record keeps its review until it is linked.
+
+- **Never overwritten unseen.** `own_reviews.hc_text` is the Hardcover review
+  the form showed. Right before sending, the entry is fetched; if its review
+  is another one, nothing is sent (`state = conflict`) and the `reading.rate`
+  item comes back with reason `hardcoverChanged`, showing both. Skipping it
+  keeps Hardcover's.
+- After sending, Hardcover's version is the one shown.
+- The sync history says how long a review was, not what it says.
+
+Checked live 2026-12-19 (`update_user_book`): `review_markdown` sets the
+review, read as Markdown, with line breaks kept; `review_raw` gives it back
+as plain text (`*` and `#` marks gone). `review_has_spoilers` and
+`reviewed_at` (a date) are stored with it. An empty or null `review_markdown`
+is ignored without an error; a review is cleared only by a `review_slate`
+holding one empty paragraph. A later rating keeps the review.
+
 ## Duplicate records and editions (feat/hc-duplicates)
 
 Matching links a library book to a Hardcover **book**, never to an

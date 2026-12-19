@@ -333,6 +333,16 @@ type NamesFt struct {
 	Name string
 }
 
+type OwnReview struct {
+	BookID    int64
+	Body      string
+	Spoilers  int64
+	HcText    string
+	State     string
+	WrittenAt time.Time
+	SentAt    sql.NullTime
+}
+
 type Pref struct {
 	Key       string
 	Value     string

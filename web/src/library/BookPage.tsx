@@ -15,6 +15,7 @@ import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { Icon } from "./icons";
 import { Popover } from "./overlay";
+import { RatingStars, Star } from "./RatingStars";
 import { Cover, Empty, STATUS, fmtIndex, statusLabel } from "./parts";
 import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
@@ -308,45 +309,13 @@ function StatCell({ c, className = "" }: { c: Cell; className?: string }) {
 function RatingHero({ b }: { b: Book }) {
   const upd = useUpdateReading(b.id);
   const value = b.rating ?? 0;
-  const [hover, setHover] = useState<number | null>(null);
-  const shown = hover ?? value;
   return (
     <div className="bp-sc bp-hero bp-rate">
-      <span className="bp-stars" onMouseLeave={() => setHover(null)} role="group" aria-label="Rating">
-        {[1, 2, 3, 4, 5].map((n) => {
-          const fill = Math.max(0, Math.min(1, shown - (n - 1)));
-          return (
-            <span key={n} className="bp-star">
-              <Star />
-              <span className="bp-star-fill" style={{ width: `${fill * 100}%` }}>
-                <Star />
-              </span>
-              {[n - 0.5, n].map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  className={r % 1 ? "half l" : "half r"}
-                  aria-label={`${r} stars`}
-                  onMouseEnter={() => setHover(r)}
-                  onFocus={() => setHover(r)}
-                  onBlur={() => setHover(null)}
-                  onClick={() => upd.mutate({ rating: r === value ? 0 : r })}
-                />
-              ))}
-            </span>
-          );
-        })}
-      </span>
+      <RatingStars value={value} onRate={(rating) => upd.mutate({ rating })} />
       <span>{value > 0 ? `Your rating · ${value}` : "Rate it"}</span>
     </div>
   );
 }
-
-const Star = () => (
-  <svg viewBox="0 0 24 24" aria-hidden>
-    <path d="M12 2.8l2.85 5.8 6.4.93-4.63 4.5 1.1 6.37L12 17.4l-5.72 3 1.1-6.37-4.63-4.5 6.4-.93z" />
-  </svg>
-);
 
 /** Static stars (the review heading). */
 function Stars({ value }: { value: number }) {

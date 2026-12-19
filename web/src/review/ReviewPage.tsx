@@ -1,5 +1,5 @@
 // /review: the shared review queue, one book at a time. Duplicates are shown
-// side by side; uncertain Hardcover matches show the book next to its
+// side by side; books finished on the Kobo ask for stars and a review; uncertain Hardcover matches show the book next to its
 // candidates and a Hardcover search. Decisions are optimistic: the next item
 // appears at once and the server confirms in the background. The next item's
 // data and covers are fetched ahead, so moving on never waits.
@@ -12,6 +12,7 @@ import { useBook } from "../api/library";
 import {
   KIND_DUPLICATE,
   KIND_MATCH,
+  KIND_RATE,
   prefetchHardcoverMatch,
   useReviewQueue,
   useResolveReview,
@@ -20,6 +21,7 @@ import {
 import { Icon } from "../library/icons";
 import { Cover, Empty, statusLabel } from "../library/parts";
 import { MatchReview } from "./MatchReview";
+import { RateReview } from "./RateReview";
 import { ConflictReview, KIND_CONFLICT } from "../settings/ConflictReview";
 import "../settings/settings.css";
 import { MetadataSettingsButton } from "./MetadataSettings";
@@ -28,12 +30,13 @@ import "./review.css";
 
 const FILTERS = [
   { key: "", label: "All" },
+  { key: KIND_RATE, label: "To rate" },
   { key: KIND_DUPLICATE, label: "Duplicates" },
   { key: KIND_MATCH, label: "Hardcover" },
   { key: KIND_CONFLICT, label: "Sync conflicts" },
 ] as const;
 
-const SHOWN: string[] = [KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
+const SHOWN: string[] = [KIND_RATE, KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
 
 export function ReviewPage() {
   const [params, setParams] = useSearchParams();
@@ -69,7 +72,7 @@ export function ReviewPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  // "All" is every kind this page shows (the same three the list holds).
+  // "All" is every kind this page shows (the same ones the list holds).
   const count = (k: string) =>
     k ? (data?.byKind[k] ?? 0) : SHOWN.reduce((n, kk) => n + (data?.byKind[kk] ?? 0), 0);
   return (
@@ -124,6 +127,8 @@ export function ReviewPage() {
         <div className="rv-card" key={item.id}>
           {item.kind === KIND_DUPLICATE ? (
             <DuplicateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+          ) : item.kind === KIND_RATE ? (
+            <RateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : item.kind === KIND_CONFLICT ? (
             <ConflictReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : (
@@ -143,7 +148,8 @@ function AllDone({ filtered }: { filtered: boolean }) {
       </span>
       <h2>{filtered ? "Nothing of this kind waiting" : "All caught up"}</h2>
       <p>
-        Suspected duplicates from uploads and books Hardcover could not place on its own show up here, one at a time.
+        Books you finished on the Kobo, suspected duplicates from uploads and books Hardcover could not place on its own
+        show up here, one at a time.
       </p>
       <Link className="lnk" to="/library">
         Back to the library

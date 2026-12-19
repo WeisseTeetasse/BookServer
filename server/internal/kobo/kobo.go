@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"bookserver/internal/config"
+	"bookserver/internal/review"
 	"bookserver/internal/store"
 )
 
@@ -65,6 +66,9 @@ type Service struct {
 	ReadingChanged func(ctx context.Context, bookIDs []int64)
 	// Highlights keeps the Kobos' highlights, notes and bookmarks. May be nil.
 	Highlights Annotations
+
+	// Review announces the rating prompts of finished books. May be nil.
+	Review *review.Queue
 
 	// ListenAddr is the server's listen address (for the sync addresses).
 	ListenAddr string

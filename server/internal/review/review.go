@@ -108,6 +108,8 @@ func kindText(kind string) string {
 		return "uncertain Hardcover match"
 	case "hardcover.conflict":
 		return "Hardcover sync conflict"
+	case KindRate:
+		return "rating and review of a finished book"
 	}
 	return kind
 }

@@ -106,15 +106,16 @@ describe("Review queue", () => {
         items: [
           { id: 1, kind: "duplicate", book: book({ id: 1 }), actions: [], createdAt: "2026-12-17T10:00:00Z" },
           { id: 2, kind: "duplicate", book: book({ id: 2 }), actions: [], createdAt: "2026-12-17T10:00:00Z" },
+          { id: 4, kind: "reading.rate", book: book({ id: 4 }), actions: ["skip"], createdAt: "2026-12-17T10:00:00Z" },
           { id: 3, kind: "hardcover.match", book: book({ id: 3 }), actions: [], createdAt: "2026-12-17T10:00:00Z" },
         ],
-        total: 3,
-        byKind: { duplicate: 2, "hardcover.match": 1 },
+        total: 4,
+        byKind: { duplicate: 2, "hardcover.match": 1, "reading.rate": 1 },
       },
     });
     show("review");
-    expect(await screen.findByText("2 possible duplicates · 1 to match on Hardcover")).toBeInTheDocument();
-    expect(screen.getByText("3")).toBeInTheDocument();
+    expect(await screen.findByText("1 to rate · 2 possible duplicates · 1 to match on Hardcover")).toBeInTheDocument();
+    expect(screen.getByText("4")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Start/ })).toHaveAttribute("href", "/review");
   });
 

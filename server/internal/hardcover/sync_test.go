@@ -63,6 +63,10 @@ type fakeUB struct {
 	Rating *float64
 	Reads  []*fakeRead
 	At     time.Time
+
+	Review     string
+	Spoilers   bool
+	ReviewedAt string
 }
 
 // fakeShelf behaves like Hardcover where the sync relies on it (checked
@@ -74,8 +78,17 @@ type fakeShelf struct {
 	nextID int64
 	calls  map[string]int
 	pages  int
+	// failReview: updates carrying a review are refused.
+	failReview bool
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
+}
+
+func orNull(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
 }
 
 func (f *fakeShelf) today() string { return time.Now().UTC().Format(time.DateOnly) }
@@ -133,6 +146,7 @@ func (f *fakeShelf) json(ub *fakeUB) string {
 		"id": ub.ID, "book_id": ub.BookID, "status_id": ub.Status, "rating": ub.Rating,
 		"updated_at": ub.At.Format(time.RFC3339Nano), "edition": map[string]int{"pages": f.pages},
 		"user_book_reads": reads,
+		"review_raw":      ub.Review, "review_has_spoilers": ub.Spoilers, "reviewed_at": orNull(ub.ReviewedAt),
 	})
 	return string(b)
 }
@@ -190,6 +204,24 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerUpdateUserBook":
 		ub := f.ubs[id("id")]
 		obj := v["object"].(map[string]any)
+		if f.failReview && (obj["review_markdown"] != nil || obj["review_slate"] != nil) {
+			io.WriteString(w, `{"data":{"update_user_book":{"id":null,"error":"try later"}}}`)
+			return
+		}
+		// Checked live 2026-12-19: an empty review_markdown is ignored, only
+		// a slate with an empty paragraph clears the review.
+		if md, _ := obj["review_markdown"].(string); strings.TrimSpace(md) != "" {
+			ub.Review = md
+		}
+		if sl, _ := json.Marshal(obj["review_slate"]); strings.Contains(string(sl), `"text":""`) {
+			ub.Review = ""
+		}
+		if sp, ok := obj["review_has_spoilers"].(bool); ok {
+			ub.Spoilers = sp
+		}
+		if at, ok := obj["reviewed_at"].(string); ok {
+			ub.ReviewedAt = at
+		}
 		if rt, ok := obj["rating"]; ok {
 			if x, ok := rt.(float64); ok {
 				ub.Rating = &x

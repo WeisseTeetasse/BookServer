@@ -211,6 +211,24 @@ func TestBookStatsRead(t *testing.T) {
 		t.Fatalf("review %+v", st.Review)
 	}
 	dayIs(t, "reviewed", st.Review.ReviewedAt, "2026-06-15") // 23:30 UTC is the next day in Vienna
+
+	// A review written here shows while it waits to be sent; once Hardcover
+	// has it, Hardcover's (which may be edited there) counts.
+	mustExec(t, s.Store, `INSERT INTO own_reviews (book_id, body, state, written_at) VALUES (4, 'Written here.', 'pending', ?)`,
+		time.Date(2026, 6, 15, 9, 0, 0, 0, time.UTC))
+	if st, err = s.BookStats(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if st.Review == nil || st.Review.Text != "Written here." || st.Review.Spoilers {
+		t.Fatalf("waiting review %+v", st.Review)
+	}
+	mustExec(t, s.Store, `UPDATE own_reviews SET state = 'sent'`)
+	if st, err = s.BookStats(ctx, 4); err != nil {
+		t.Fatal(err)
+	}
+	if st.Review == nil || st.Review.Text != "Loved it.\n\nSecond thought." {
+		t.Fatalf("sent review %+v", st.Review)
+	}
 }
 
 func TestBookStatsDNF(t *testing.T) {

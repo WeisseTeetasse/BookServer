@@ -73,7 +73,7 @@ function fmt(field: string, v: string, side: "library" | "hardcover"): string {
 }
 
 const FIELD_LABEL: Record<string, string> = {
-  status: "Status", progress: "Progress", rating: "Rating", started: "Started", finished: "Finished",
+  status: "Status", progress: "Progress", rating: "Rating", started: "Started", finished: "Finished", review: "Review",
 };
 
 export function HardcoverSyncPage() {
