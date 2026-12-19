@@ -264,6 +264,10 @@ review is not taken for lost (nor an old one for ours) and no second read
 is added. The values just
 sent go into the cache whatever it answers (`keepPushed`): an old answer
 would look like a change made on Hardcover and undo the library's.
+For the same reason a refresh does not save its answer over an entry cached
+after it asked Hardcover (a push finished meanwhile), unless Hardcover's
+`updated_at` in the answer is newer than the cached one (edited there after
+the push). Those entries are not deleted by a full refresh either.
 
 ## Duplicate records and editions (feat/hc-duplicates)
 

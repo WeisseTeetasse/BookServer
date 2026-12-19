@@ -737,10 +737,24 @@ func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64
 
 // saveUserBooks stores statuses. After a full fetch, rows not seen again
 // were removed on Hardcover and are deleted.
+//
+// The answer is Hardcover's shelf as it was when the refresh asked (started).
+// An entry cached since then, by a push that finished meanwhile, is newer and
+// is kept: the old answer would look like a change made on Hardcover and the
+// comparison would take it back into the library (BS-07). The answer still
+// wins when Hardcover's own timestamp says it is newer (an edit made there
+// after the push).
 func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started time.Time, full bool) error {
-	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	return s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		since, err := cachedSince(ctx, tx, started)
+		if err != nil {
+			return err
+		}
 		t := now()
 		for _, u := range ubs {
+			if at, ok := since[u.BookID]; ok && (u.UpdatedAt == nil || !at.Valid || !u.UpdatedAt.After(at.Time)) {
+				continue
+			}
 			if err := q.UpsertHCUserBook(ctx, userBookParams(u, t)); err != nil {
 				return err
 			}
@@ -750,6 +764,26 @@ func (s *Service) saveUserBooks(ctx context.Context, ubs []UserBook, started tim
 		}
 		return q.DeleteHCUserBooksFetchedBefore(ctx, started)
 	})
+}
+
+// cachedSince gives the entries cached at or after t, with Hardcover's
+// timestamp for each: the rows the deletion above spares.
+func cachedSince(ctx context.Context, tx *sql.Tx, t time.Time) (map[int64]sql.NullTime, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT hc_book_id, remote_updated_at FROM hc_user_books WHERE fetched_at >= ?`, t)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]sql.NullTime{}
+	for rows.Next() {
+		var id int64
+		var at sql.NullTime
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		out[id] = at
+	}
+	return out, rows.Err()
 }
 
 func userBookParams(u UserBook, t time.Time) dbq.UpsertHCUserBookParams {
