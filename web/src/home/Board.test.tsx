@@ -22,6 +22,8 @@ function setup(items = START) {
     "GET /api/hardcover/goals": loading,
     "GET /api/home/streak": loading,
     "GET /api/home/stats": loading,
+    "GET /api/home/hardcover-lists": loading,
+    "GET /api/home/hardcover-list": loading,
     "GET /api/review": loading,
   });
   const saves = vi.fn<(next: LayoutItem[], persist?: boolean) => void>();
