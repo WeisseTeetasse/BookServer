@@ -147,6 +147,14 @@ library after `removed_at`: the newer change wins and it goes back as on
 its first comparison (owner, 2026-12-17). Other changes (progress, rating)
 leave it off.
 
+**Taking values over.** A status from Hardcover follows the library's own
+rules for it (`applyPulls`): read sets 100 %, want clears progress and
+dates. Reading after read (a reread started on Hardcover) starts over as a
+reread started here does: progress is cleared, the finish date goes, and
+the start is the new read's on Hardcover, or none, never the old read's or
+a made-up one. Hardcover's progress for the new read may then be taken over
+once (see below).
+
 **Noticing changes.** Triggers on `reading_states` record when each field
 changed (`reading_changes`, for "newest wins") and queue the book in
 `hc_sync_queue`, so every writer (API, Kobo sync, ...) is covered without

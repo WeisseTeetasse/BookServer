@@ -575,6 +575,7 @@ func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange)
 			delete(vals, "status")
 		}
 		if v, ok := vals["status"]; ok {
+			prev := status
 			status = v
 			switch v {
 			case "unread", "want":
@@ -583,7 +584,12 @@ func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange)
 			// made-up date would be pushed back to Hardcover as a change
 			// (books read there without a finish date got today's date).
 			case "reading":
-				if d := day(r.Remote["started"]); d.Valid {
+				if prev == "read" {
+					// Reading again, as when it is started again here: the
+					// old read's progress and start go, and the start is
+					// Hardcover's, or none (BS-10).
+					progress, started = sql.NullFloat64{}, day(r.Remote["started"])
+				} else if d := day(r.Remote["started"]); d.Valid {
 					started = d
 				}
 				fin = sql.NullTime{}
