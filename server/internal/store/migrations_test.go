@@ -392,3 +392,35 @@ func TestMigrationHCSyncRemovedAt(t *testing.T) {
 		t.Fatalf("removed_at: %v", got)
 	}
 }
+
+// BS-30: the totals Kobos reported before minutes were counted per Kobo are
+// taken over, so the next report logs only what was read since.
+func TestMigrationKoboMinutesPerDevice(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	if err := goose.UpToContext(ctx, db, "migrations", 20261219131600, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES
+			(1, 'a', 'A', 'a', '2026-12-01', '2026-12-01'), (2, 'b', 'B', 'b', '2026-12-01', '2026-12-01'), (3, 'c', 'C', 'c', '2026-12-01', '2026-12-01')`,
+		`INSERT INTO kobo_devices (id, token, name, created_at) VALUES (7, 'tok', 'Libra', '2026-12-01')`,
+		`INSERT INTO kobo_reading (book_id, device_id, status, spent_minutes, last_modified) VALUES
+			(1, 7, 'Reading', 110, '2026-12-02'), (2, NULL, 'Reading', 30, '2026-12-02'), (3, 7, 'Reading', NULL, '2026-12-02')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := goose.UpContext(ctx, db, "migrations", goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT group_concat(book_id || ':' || device_key || ':' || spent_minutes, ' ')
+		FROM (SELECT * FROM kobo_device_minutes ORDER BY book_id)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "1:7:110 2:0:30"; got != want {
+		t.Errorf("totals %q, want %q", got, want)
+	}
+}

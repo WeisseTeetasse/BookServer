@@ -36,9 +36,15 @@ func (s *Service) koboReadings(ctx context.Context) (map[int64]*koboReading, err
 	return out, rows.Err()
 }
 
-func (s *Service) koboReading(ctx context.Context, bookID int64) (*koboReading, error) {
+// rowQuerier is a database or a transaction: applyReading reads inside its
+// write transaction, so that what it decides on cannot change before it writes.
+type rowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func koboReadingOf(ctx context.Context, q rowQuerier, bookID int64) (*koboReading, error) {
 	var id int64
-	r, err := scanReading(s.Store.R.QueryRowContext(ctx, `SELECT book_id, status, progress_percent, content_percent, location,
+	r, err := scanReading(q.QueryRowContext(ctx, `SELECT book_id, status, progress_percent, content_percent, location,
 		spent_minutes, remaining_minutes, COALESCE(times_started, 0), last_modified,
 		(SELECT progress_seed FROM reading_states rs WHERE rs.book_id = kobo_reading.book_id) FROM kobo_reading WHERE book_id = ?`, bookID), &id)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -75,7 +81,7 @@ func scanReading(sc interface{ Scan(...any) error }, id *int64) (*koboReading, e
 
 // currentReading is the state to show a Kobo that asks for it.
 func (s *Service) currentReading(ctx context.Context, b *store.BookMeta) (koboReading, error) {
-	kr, err := s.koboReading(ctx, b.ID)
+	kr, err := koboReadingOf(ctx, s.Store.R, b.ID)
 	if err != nil {
 		return koboReading{}, err
 	}
@@ -85,9 +91,9 @@ func (s *Service) currentReading(ctx context.Context, b *store.BookMeta) (koboRe
 
 // progressSeed is the progress taken over from Hardcover that still guards
 // the book against lower Kobo reports (NULL: none).
-func (s *Service) progressSeed(ctx context.Context, bookID int64) (sql.NullFloat64, error) {
+func progressSeed(ctx context.Context, q rowQuerier, bookID int64) (sql.NullFloat64, error) {
 	var seed sql.NullFloat64
-	err := s.Store.R.QueryRowContext(ctx, "SELECT progress_seed FROM reading_states WHERE book_id = ?", bookID).Scan(&seed)
+	err := q.QueryRowContext(ctx, "SELECT progress_seed FROM reading_states WHERE book_id = ?", bookID).Scan(&seed)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -112,9 +118,9 @@ func koboBehindSeed(kr *koboReading) bool {
 // or was sent ("": not known). A Finished on the way counts as sent: the Kobo
 // may report it back before its next sync confirms it. For a book still on
 // the way it is the status the book was sent with.
-func (s *Service) deviceStatus(ctx context.Context, deviceID int64, bookUUID string) (string, error) {
+func deviceStatus(ctx context.Context, q rowQuerier, deviceID int64, bookUUID string) (string, error) {
 	var st string
-	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(kobo_status, '') FROM (
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(kobo_status, '') FROM (
 			SELECT kobo_status, CASE op WHEN 'status' THEN 0 ELSE 2 END AS rank, receipt FROM kobo_sync_pending
 			WHERE device_id = ?1 AND kind = 'book' AND item = ?2 AND op IN ('put', 'status')
 			UNION ALL SELECT kobo_status, 1, 0 FROM kobo_device_books WHERE device_id = ?1 AND book_uuid = ?2
@@ -151,12 +157,100 @@ type readingUpdate struct {
 // its times are not believed.
 const clockSlack = 10 * time.Minute
 
+// readingApplied is what applyReadingTx did to the library.
+type readingApplied struct {
+	update     store.ReadingUpdate // nil fields: unchanged
+	prompt     int64               // review item asking for stars, 0: none
+	koboStatus string
+}
+
+func (a readingApplied) changed() bool { return a.update.Status != nil || a.update.Progress != nil }
+
 // applyReading stores what a Kobo reported for a book and carries it into
 // the library's reading status. It returns whether the library changed.
+//
+// Everything it decides on is read inside its write transaction (BS-29): two
+// Kobos reporting at once are applied one after the other, each against what
+// the other wrote, so the older report cannot slip past the time check. The
+// library's reading state is read there too, not taken from b (BS-28): a
+// request with several entries for the book sees what the earlier ones did.
 func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMeta, u readingUpdate) (bool, error) {
-	prev, err := s.koboReading(ctx, b.ID)
+	var res readingApplied
+	// All or nothing: if the library's part failed after the Kobo's Finished was
+	// stored, the Kobo's next try would look like a repeat and change nothing.
+	err := s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		var err error
+		res, err = s.applyReadingTx(ctx, q, tx, dev, b, u)
+		return err
+	})
 	if err != nil {
 		return false, err
+	}
+	if !res.changed() {
+		return false, nil
+	}
+	lu := res.update
+	if s.Review != nil {
+		if res.prompt != 0 {
+			s.Review.Added(res.prompt)
+		}
+		s.Review.CloseRated(ctx, b.ID)
+	}
+	var what []string
+	if lu.Status != nil {
+		what = append(what, "now "+map[string]string{"read": "read", "reading": "reading", "want": "want to read"}[*lu.Status])
+	}
+	if lu.Progress != nil {
+		what = append(what, fmt.Sprintf("at %.0f%%", *lu.Progress*100))
+	}
+	slog.Info(fmt.Sprintf("Reading on Kobo %q: %q is %s.", dev.Name, b.Title, strings.Join(what, ", ")),
+		"code", "KOB-150", "device", dev.ID, "book", b.ID, "koboStatus", res.koboStatus)
+	return true, nil
+}
+
+// libraryReading is the book's status and progress in reading_states, as
+// the transaction sees them ("want" when it has no row).
+func libraryReading(ctx context.Context, q rowQuerier, bookID int64) (store.Reading, error) {
+	r := store.Reading{Status: "want"}
+	err := q.QueryRowContext(ctx, "SELECT status, progress FROM reading_states WHERE book_id = ?", bookID).Scan(&r.Status, &r.Progress)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return r, err
+}
+
+// logMinutes writes the reading done on a Kobo since its last report to the
+// reading history. total is that Kobo's own running total for the book, so it
+// is compared with the last one from the same Kobo, never another's (BS-30).
+// The first total only sets the start: the time before it belongs to no one
+// day. A lower total (the book was reset on that Kobo) is the new start.
+func logMinutes(ctx context.Context, tx *sql.Tx, bookID, deviceID, total int64, at time.Time) error {
+	var last int64
+	err := tx.QueryRowContext(ctx, "SELECT spent_minutes FROM kobo_device_minutes WHERE book_id = ? AND device_key = ?",
+		bookID, deviceID).Scan(&last)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if err == nil && total > last {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO reading_log (source, at, book_id, minutes) VALUES ('library', ?, ?, ?)",
+			at, bookID, total-last); err != nil {
+			return err
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_minutes (book_id, device_key, spent_minutes) VALUES (?, ?, ?)
+		ON CONFLICT (book_id, device_key) DO UPDATE SET spent_minutes = excluded.spent_minutes`, bookID, deviceID, total)
+	return err
+}
+
+func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx, dev Device, b *store.BookMeta, u readingUpdate) (readingApplied, error) {
+	var none readingApplied
+	prev, err := koboReadingOf(ctx, tx, b.ID)
+	if err != nil {
+		return none, err
+	}
+	lib, err := libraryReading(ctx, tx, b.ID)
+	if err != nil {
+		return none, err
 	}
 	now := time.Now().UTC()
 	reported := u.StatusInfo != nil && u.StatusInfo.Status != ""
@@ -168,9 +262,9 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		// the one this Kobo has. (A status it does report is compared with
 		// "ReadyToRead": a Kobo that did not take the status it was sent must
 		// not turn a book being read, or read, into an unread one.)
-		st, err := s.deviceStatus(ctx, dev.ID, b.UUID)
+		st, err := deviceStatus(ctx, tx, dev.ID, b.UUID)
 		if err != nil {
-			return false, err
+			return none, err
 		}
 		if st != "" {
 			r.Status = st
@@ -191,7 +285,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	// An older report (say from a second Kobo that was offline) does not
 	// overwrite a newer one.
 	if prev != nil && lm.Before(prev.LastModified) && !prev.LastModified.After(now.Add(clockSlack)) {
-		return false, nil
+		return none, nil
 	}
 	r.LastModified = lm
 
@@ -203,9 +297,9 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		if si.Status == "Finished" {
 			// What counts is the status this Kobo had, be it from its own
 			// report or sent to it by a sync.
-			last, err := s.deviceStatus(ctx, dev.ID, b.UUID)
+			last, err := deviceStatus(ctx, tx, dev.ID, b.UUID)
 			if err != nil {
-				return false, err
+				return none, err
 			}
 			if last == "" && prev != nil {
 				last = prev.Status
@@ -257,7 +351,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	// Into the library: the Kobo is where reading happens.
 	var lu store.ReadingUpdate
 	seedPassed := false
-	cur := b.Reading.Status
+	cur := lib.Status
 	switch r.Status {
 	case "Finished":
 		// Only the change to Finished counts. A repeated or merely stored
@@ -272,9 +366,9 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		}
 		if r.ProgressPercent != nil && (cur == "reading" || lu.Status != nil) {
 			p := min(max(*r.ProgressPercent/100, 0), 1)
-			seed, err := s.progressSeed(ctx, b.ID)
+			seed, err := progressSeed(ctx, tx, b.ID)
 			if err != nil {
-				return false, err
+				return none, err
 			}
 			switch {
 			case behindSeed(*r.ProgressPercent, seed):
@@ -283,7 +377,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 				slog.Debug(fmt.Sprintf("Kobo %q is at %.0f%% in %q, behind the %.0f%% taken over from Hardcover; the library keeps %.0f%% until the Kobo passes it.",
 					dev.Name, p*100, b.Title, seed.Float64*100, seed.Float64*100),
 					"code", "KOB-151", "device", dev.ID, "book", b.ID)
-			case !b.Reading.Progress.Valid || b.Reading.Progress.Float64 != p:
+			case !lib.Progress.Valid || lib.Progress.Float64 != p:
 				lu.Progress = &p
 			}
 			if seed.Valid && !behindSeed(*r.ProgressPercent, seed) {
@@ -295,7 +389,6 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 			lu.Status = ptr("want") // marked unread on the Kobo
 		}
 	}
-	changed := lu.Status != nil || lu.Progress != nil
 	if lu.Status != nil {
 		// Start and finish are when it happened on the Kobo, not when it synced.
 		at := lm
@@ -315,75 +408,58 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 			}
 		}
 	}
-	var prompt int64
-	// All or nothing: if the library's part failed after the Kobo's Finished was
-	// stored, the Kobo's next try would look like a repeat and change nothing.
-	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, device_id, status, progress_percent,
-				content_percent, location, spent_minutes, remaining_minutes, times_started, last_modified)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (book_id) DO UPDATE SET device_id = excluded.device_id, status = excluded.status,
-				progress_percent = excluded.progress_percent, content_percent = excluded.content_percent,
-				location = excluded.location, spent_minutes = excluded.spent_minutes,
-				remaining_minutes = excluded.remaining_minutes, times_started = excluded.times_started,
-				last_modified = excluded.last_modified`,
-			b.ID, dev.ID, r.Status, pp, cp, loc, r.SpentMinutes, r.RemainMinutes, r.TimesStarted, r.LastModified); err != nil {
-			return err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, device_id, status, progress_percent,
+			content_percent, location, spent_minutes, remaining_minutes, times_started, last_modified)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET device_id = excluded.device_id, status = excluded.status,
+			progress_percent = excluded.progress_percent, content_percent = excluded.content_percent,
+			location = excluded.location, spent_minutes = excluded.spent_minutes,
+			remaining_minutes = excluded.remaining_minutes, times_started = excluded.times_started,
+			last_modified = excluded.last_modified`,
+		b.ID, dev.ID, r.Status, pp, cp, loc, r.SpentMinutes, r.RemainMinutes, r.TimesStarted, r.LastModified); err != nil {
+		return none, err
+	}
+	// Only a total this report brought: r may carry one kept from another Kobo.
+	if st := u.Statistics; st != nil && st.SpentReadingMinutes != nil {
+		if err := logMinutes(ctx, tx, b.ID, dev.ID, *st.SpentReadingMinutes, r.LastModified); err != nil {
+			return none, err
 		}
-		if reported {
-			if _, err := tx.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?`,
-				u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
-				return err
-			}
-			// It also wins over a status on the way to the Kobo.
-			if _, err := tx.ExecContext(ctx, `UPDATE kobo_sync_pending SET kobo_status = ?
-				WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'put'`, u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM kobo_sync_pending WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status'`,
-				dev.ID, b.UUID); err != nil {
-				return err
-			}
+	}
+	if reported {
+		if _, err := tx.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?`,
+			u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
+			return none, err
 		}
-		if seedPassed {
-			if _, err := tx.ExecContext(ctx, "UPDATE reading_states SET progress_seed = NULL WHERE book_id = ?", b.ID); err != nil {
-				return err
-			}
+		// It also wins over a status on the way to the Kobo.
+		if _, err := tx.ExecContext(ctx, `UPDATE kobo_sync_pending SET kobo_status = ?
+			WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'put'`, u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
+			return none, err
 		}
-		if !changed {
-			return nil
+		if _, err := tx.ExecContext(ctx, `DELETE FROM kobo_sync_pending WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status'`,
+			dev.ID, b.UUID); err != nil {
+			return none, err
 		}
-		if err := store.UpdateReadingStateTx(ctx, tx, b.ID, lu, now); err != nil {
-			return err
+	}
+	if seedPassed {
+		if _, err := tx.ExecContext(ctx, "UPDATE reading_states SET progress_seed = NULL WHERE book_id = ?", b.ID); err != nil {
+			return none, err
 		}
-		if lu.Status == nil || *lu.Status != "read" {
-			return nil
-		}
-		// Finished on the Kobo: ask for stars and a review (owner, 2026-12-19).
-		it, err := review.AddTx(ctx, q, review.Item{Kind: review.KindRate, BookID: b.ID})
-		prompt = it.ID
-		return err
-	})
+	}
+	res := readingApplied{update: lu, koboStatus: r.Status}
+	if !res.changed() {
+		return res, nil
+	}
+	if err := store.UpdateReadingStateTx(ctx, tx, b.ID, lu, now); err != nil {
+		return none, err
+	}
+	if lu.Status == nil || *lu.Status != "read" {
+		return res, nil
+	}
+	// Finished on the Kobo: ask for stars and a review (owner, 2026-12-19).
+	it, err := review.AddTx(ctx, q, review.Item{Kind: review.KindRate, BookID: b.ID})
 	if err != nil {
-		return false, err
+		return none, err
 	}
-	if !changed {
-		return false, nil
-	}
-	if s.Review != nil {
-		if prompt != 0 {
-			s.Review.Added(prompt)
-		}
-		s.Review.CloseRated(ctx, b.ID)
-	}
-	var what []string
-	if lu.Status != nil {
-		what = append(what, "now "+map[string]string{"read": "read", "reading": "reading", "want": "want to read"}[*lu.Status])
-	}
-	if lu.Progress != nil {
-		what = append(what, fmt.Sprintf("at %.0f%%", *lu.Progress*100))
-	}
-	slog.Info(fmt.Sprintf("Reading on Kobo %q: %q is %s.", dev.Name, b.Title, strings.Join(what, ", ")),
-		"code", "KOB-150", "device", dev.ID, "book", b.ID, "koboStatus", r.Status)
-	return true, nil
+	res.prompt = it.ID
+	return res, nil
 }

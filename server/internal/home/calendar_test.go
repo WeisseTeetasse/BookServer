@@ -80,10 +80,14 @@ func TestKoboReadingPerLocalDay(t *testing.T) {
 			now := utcTime(t, c.now).In(vienna(t))
 			s, st := newService(t, now)
 			addBook(t, s, 1, 100, nil)
-			for _, r := range c.reports {
+			for i, r := range c.reports {
 				mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, progress_percent, spent_minutes, last_modified)
 					VALUES (1, 'Reading', ?, ?, ?) ON CONFLICT (book_id) DO UPDATE SET progress_percent = excluded.progress_percent,
 					spent_minutes = excluded.spent_minutes, last_modified = excluded.last_modified`, r.percent, r.minutes, utcTime(t, r.at))
+				if i > 0 { // the Kobo sync logs the step to its last total; the first report only sets the start
+					mustExec(t, st, `INSERT INTO reading_log (source, at, book_id, minutes) VALUES ('library', ?, 1, ?)`,
+						utcTime(t, r.at), r.minutes-c.reports[i-1].minutes)
+				}
 			}
 			got, err := s.Stats(context.Background(), 30)
 			if err != nil {
