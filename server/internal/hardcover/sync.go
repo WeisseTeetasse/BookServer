@@ -440,7 +440,7 @@ func (s *Service) syncBook(ctx context.Context, bookID int64, st SyncSettings, a
 func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (pending bool, err error) {
 	// Hardcover's progress may be taken over once (seed.go); again after
 	// status pulls below.
-	if _, err := s.SeedProgress(ctx, bookID); err != nil {
+	if _, err := s.SeedProgress(ctx, bookID, st); err != nil {
 		return false, err
 	}
 	r, ok, err := s.loadRow(ctx, bookID)
@@ -477,7 +477,7 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 			pulls[i].Outcome = "done"
 		}
 		// A status just taken over may allow the progress seed (seed.go).
-		seeded, err := s.SeedProgress(ctx, bookID)
+		seeded, err := s.SeedProgress(ctx, bookID, st)
 		if err != nil {
 			return false, err
 		}
@@ -1513,7 +1513,7 @@ func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) (
 			To: pctStr(p), Outcome: "planned", Message: "taken over once, as a start for the Kobo"}
 	}
 	var out []SyncChange
-	seed, err := s.seedDue(ctx, r.BookID, false)
+	seed, err := s.seedDue(ctx, r.BookID, st, false)
 	if err != nil {
 		return nil, err
 	}
@@ -1526,7 +1526,7 @@ func (s *Service) previewBook(ctx context.Context, r syncRow, st SyncSettings) (
 		return c.Field == "status" && c.Direction == DirFrom && c.Outcome == "planned" && c.To == "reading"
 	})
 	if pullsReading {
-		if seed, err = s.seedDue(ctx, r.BookID, true); err != nil {
+		if seed, err = s.seedDue(ctx, r.BookID, st, true); err != nil {
 			return nil, err
 		}
 		if seed.Valid {

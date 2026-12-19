@@ -212,6 +212,10 @@ lower. Now reading and the book page ignore the Kobo's time left meanwhile. A
 status change also ends that guard. After that, progress comes only from the
 Kobo again.
 
+With the progress rule off nothing is taken over, and the preview does not
+list it (owner, 2026-12-19). Such a book stays eligible, so turning progress
+on again takes it over then.
+
 **Hardcover write behaviour (checked live 2026-12-15).** Status 2
 (reading) opens a read started today; status 3 (read) finishes the open
 read today with progress 100 %. A rating sent without a status marks the

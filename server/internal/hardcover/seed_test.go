@@ -133,7 +133,7 @@ func TestSeedOnlyOnce(t *testing.T) {
 		t.Fatalf("after status change: seed %v at %v, want cleared but still marked", s.seed, s.seededAt)
 	}
 	f.setLocal(t, 1, libState{status: "reading", started: noon(2)}, t0.Add(2*time.Hour))
-	if _, err := f.svc.SeedProgress(t.Context(), 0); err != nil {
+	if _, err := f.svc.SeedProgress(t.Context(), 0, DefaultSyncSettings()); err != nil {
 		t.Fatal(err)
 	}
 	if s := f.seedOf(t, 1); s.progress.Valid || s.seed.Valid {

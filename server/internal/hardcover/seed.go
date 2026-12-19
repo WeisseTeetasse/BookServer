@@ -15,7 +15,8 @@ import (
 // here, that no Kobo has reported progress for, takes Hardcover's progress
 // once, so a Kobo's first sync of the book opens it near that spot. The
 // value is kept as reading_states.progress_seed; the Kobo package ignores
-// lower Kobo reports until one passes it (or the status changes).
+// lower Kobo reports until one passes it (or the status changes). With the
+// progress rule set to off nothing is taken over (owner, 2026-12-19).
 var qSeedProgress = `
 UPDATE reading_states AS rs SET
   progress = ub.progress, progress_seed = ub.progress, progress_seeded_at = ?1, updated_at = ?1
@@ -24,6 +25,10 @@ WHERE b.id = rs.book_id
   AND (?2 = 0 OR rs.book_id = ?2)
   AND ` + seedRule("rs.status", "rs.progress") + `
 RETURNING book_id, progress`
+
+// seedAllowed reports whether the sync rules allow the seed, for the sync and
+// its preview alike.
+func seedAllowed(st SyncSettings) bool { return st.Progress != DirOff }
 
 // seedRule is the rule above as SQL, for the sync and its preview alike.
 // status and progress are the library's values (SQL expressions); b, rs and
@@ -50,10 +55,13 @@ var (
 	qSeedDueAfterPull = qSeedDue + seedRule("'reading'", "CASE WHEN rs.status = 'read' THEN NULL ELSE rs.progress END")
 )
 
-// seedDue returns the progress SeedProgress would take over for a book
-// (Valid false: none), changing nothing. afterPull: once the book's status
+// seedDue returns the progress SeedProgress would take over for a book under
+// the given rules (Valid false: none), changing nothing. afterPull: once the book's status
 // has been taken over from Hardcover as "reading".
-func (s *Service) seedDue(ctx context.Context, bookID int64, afterPull bool) (p sql.NullFloat64, err error) {
+func (s *Service) seedDue(ctx context.Context, bookID int64, st SyncSettings, afterPull bool) (p sql.NullFloat64, err error) {
+	if !seedAllowed(st) {
+		return p, nil
+	}
 	q := qSeedDueNow
 	if afterPull {
 		q = qSeedDueAfterPull
@@ -66,9 +74,12 @@ func (s *Service) seedDue(ctx context.Context, bookID int64, afterPull bool) (p 
 }
 
 // SeedProgress takes Hardcover's progress over for one book (bookID 0: every
-// book) where the rule above allows it. It uses the cached Hardcover shelf,
+// book) where the rule above and the sync rules allow it. It uses the cached Hardcover shelf,
 // so it costs no Hardcover requests. It returns the books it changed.
-func (s *Service) SeedProgress(ctx context.Context, bookID int64) ([]int64, error) {
+func (s *Service) SeedProgress(ctx context.Context, bookID int64, st SyncSettings) ([]int64, error) {
+	if !seedAllowed(st) {
+		return nil, nil
+	}
 	rows, err := s.Store.W.QueryContext(ctx, qSeedProgress, now(), bookID)
 	if err != nil {
 		return nil, err

@@ -197,3 +197,58 @@ func TestPreviewSeedMatchesSync(t *testing.T) {
 		})
 	}
 }
+
+// With progress off nothing is taken over from Hardcover (owner,
+// 2026-12-19): the preview does not list the seed and the sync does not do
+// it, whether it is due at once or through the status taken over in the same
+// sync. Turning progress on again makes it due again.
+func TestSeedFollowsProgressRule(t *testing.T) {
+	line := "progress fromHardcover ->40 planned"
+	off := func(s *SyncSettings) { s.Progress = DirOff }
+	cases := []struct {
+		name  string
+		setup func(f *syncFixture)
+	}{
+		{"due at once", func(f *syncFixture) {
+			f.setLocal(t, 1, libState{status: "reading"}, t0)
+			f.agreed(t, 1, 100, kv{"status": "reading", "progress": "", "rating": "", "started": "", "finished": ""})
+		}},
+		{"due after the status is taken over", func(f *syncFixture) {}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newSyncFixture(t)
+			f.linked(t, 1, 100, 200)
+			f.shelve(t, 100, hcEntry{status: 2, pages: ptr(80), at: t0.Add(time.Hour)})
+			c.setup(f)
+			// Due while progress is on, so the checks below mean something.
+			if got := f.previewed(t, 1, nil); !slices.Contains(got, line) {
+				t.Fatalf("preview with progress on: %q", got)
+			}
+			noProgress := func(what string, got []string) {
+				t.Helper()
+				if slices.ContainsFunc(got, func(l string) bool { return strings.HasPrefix(l, "progress") }) {
+					t.Errorf("%s: %q", what, got)
+				}
+			}
+			noProgress("preview of progress off", f.previewed(t, 1, off))
+			f.rules(t, off)
+			noProgress("preview with progress off", f.previewed(t, 1, nil))
+
+			f.syncNow(t, 1)
+			if r := f.lib(t, 1); r.status != "reading" || r.progress.Valid {
+				t.Errorf("after the sync: %s %v, want reading without progress", r.status, r.progress)
+			}
+			if s := f.seedOf(t, 1); s.seed.Valid || s.seededAt.Valid {
+				t.Errorf("seeded with progress off: %+v", s)
+			}
+
+			f.rules(t, func(s *SyncSettings) { s.Progress = DirTo })
+			wantLines(t, "preview with progress on again", f.previewed(t, 1, nil), line)
+			f.syncNow(t, 1)
+			if r := f.lib(t, 1); r.progress.Float64 != 0.4 {
+				t.Errorf("progress on again: %v, want 0.4", r.progress)
+			}
+		})
+	}
+}
