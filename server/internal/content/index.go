@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -108,23 +109,43 @@ type BookState struct {
 	Error   string
 }
 
-// States returns the indexed books.
-func (ix *Index) States(ctx context.Context) (map[int64]BookState, error) {
-	rows, err := ix.r.QueryContext(ctx, `SELECT book_id, sha256, version, COALESCE(error, '') FROM books`)
+// States returns what the index knows about the given books (those it has),
+// or about every indexed book when no ids are given.
+func (ix *Index) States(ctx context.Context, ids ...int64) (map[int64]BookState, error) {
+	out := map[int64]BookState{}
+	const q = `SELECT book_id, sha256, version, COALESCE(error, '') FROM books`
+	if len(ids) == 0 {
+		return out, ix.readStates(ctx, out, q)
+	}
+	for start := 0; start < len(ids); start += 500 {
+		chunk := ids[start:min(start+500, len(ids))]
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		if err := ix.readStates(ctx, out, q+" WHERE book_id IN ("+ph+")", args...); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func (ix *Index) readStates(ctx context.Context, out map[int64]BookState, q string, args ...any) error {
+	rows, err := ix.r.QueryContext(ctx, q, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	out := map[int64]BookState{}
 	for rows.Next() {
 		var id int64
 		var st BookState
 		if err := rows.Scan(&id, &st.SHA256, &st.Version, &st.Error); err != nil {
-			return nil, err
+			return err
 		}
 		out[id] = st
 	}
-	return out, rows.Err()
+	return rows.Err()
 }
 
 // Stats is the size of the index.

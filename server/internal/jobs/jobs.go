@@ -43,6 +43,11 @@ type Kind struct {
 	// Hardcover work, which shares one request allowance; two at once
 	// would only split it and keep a worker from other work. "" = none.
 	Lane string
+	// AfterDone runs once a job of this kind is saved as done, for clean-up
+	// that must not happen before that (a stop in between would queue the
+	// job again with its inputs gone). If the server stops before it runs,
+	// the job stays done and the clean-up is left to the kind's own sweep.
+	AfterDone func(params json.RawMessage)
 }
 
 // Notifier is told of every change to a job: the whole job, except that
@@ -316,9 +321,11 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 		result, err = safeRun(ctx, k.Run, r)
 	}
 
-	if parent.Err() != nil {
-		return // shutting down: stays "running", requeued on next start
+	if parent.Err() != nil && (err != nil || !ok) {
+		return // interrupted by shutting down: stays "running", requeued on next start
 	}
+	// A job that finished its work is saved as done even while the server
+	// stops, so it is never run again.
 
 	status := "done"
 	var errText sql.NullString
@@ -366,6 +373,9 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 		return
 	}
 	m.notify(fin)
+	if status == "done" && ok && k.AfterDone != nil {
+		k.AfterDone(json.RawMessage(j.Params))
+	}
 }
 
 func safeRun(ctx context.Context, h Handler, r *Run) (res any, err error) {

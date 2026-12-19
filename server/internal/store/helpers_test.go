@@ -18,7 +18,7 @@ var migrated struct {
 }
 
 // openTest opens a store on a fresh copy of the migrated database.
-func openTest(t *testing.T) *Store {
+func openTest(t testing.TB) *Store {
 	t.Helper()
 	migrated.once.Do(func() {
 		dir, err := os.MkdirTemp("", "store-template-")

@@ -57,6 +57,18 @@ type BookListItem struct {
 // bookFilter builds the FROM/WHERE part shared by ListBooks and
 // LibraryCounts. Tables: b = books, s = series, rs = reading_states.
 func bookFilter(lq BookListQuery) (string, []any) {
+	where, args := bookWhere(lq)
+	from := ` FROM books b
+		LEFT JOIN series s ON s.id = b.series_id
+		LEFT JOIN reading_states rs ON rs.book_id = b.id`
+	if len(where) > 0 {
+		from += " WHERE " + strings.Join(where, " AND ")
+	}
+	return from, args
+}
+
+// bookWhere is bookFilter's conditions, on the same tables.
+func bookWhere(lq BookListQuery) ([]string, []any) {
 	var where []string
 	var args []any
 	if q := strings.TrimSpace(lq.Q); q != "" {
@@ -124,14 +136,7 @@ func bookFilter(lq BookListQuery) (string, []any) {
 		where = append(where, w)
 		args = append(args, a...)
 	}
-
-	from := ` FROM books b
-		LEFT JOIN series s ON s.id = b.series_id
-		LEFT JOIN reading_states rs ON rs.book_id = b.id`
-	if len(where) > 0 {
-		from += " WHERE " + strings.Join(where, " AND ")
-	}
-	return from, args
+	return where, args
 }
 
 // ListBooks returns one page of books and the total number of matches.
@@ -142,36 +147,7 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 	}
 	from, args := bookFilter(lq)
 
-	dir := " ASC"
-	if lq.Desc {
-		dir = " DESC"
-	}
-	var order string
-	var oargs []any
-	switch lq.Sort {
-	case "title":
-		order = "b.sort_title COLLATE NOCASE" + dir + ", b.id" + dir
-	case "author":
-		order = `(SELECT a.sort_name FROM book_authors ba JOIN authors a ON a.id = ba.author_id
-		          WHERE ba.book_id = b.id ORDER BY ba.position LIMIT 1) COLLATE NOCASE` + dir +
-			", b.sort_title COLLATE NOCASE, b.id"
-	case "series":
-		order = "s.sort_name IS NULL, s.sort_name COLLATE NOCASE" + dir + ", b.series_index" + dir + ", b.id"
-	case "published":
-		order = "b.published_date IS NULL, b.published_date" + dir + ", b.id" + dir
-	case "random":
-		order = shuffleFunc + "(b.id, ?), b.id"
-		oargs = append(oargs, lq.Seed)
-	case "shelf":
-		if lq.shelf != nil && lq.shelf.manual != 0 {
-			order = "(SELECT sbo.position FROM shelf_books sbo WHERE sbo.shelf_id = ? AND sbo.book_id = b.id)" + dir + ", b.id"
-			oargs = append(oargs, lq.shelf.manual)
-			break
-		}
-		order = "b.added_at" + dir + ", b.id" + dir
-	default:
-		order = "b.added_at" + dir + ", b.id" + dir
-	}
+	order, oargs := bookOrder(lq)
 
 	var total int
 	if err := s.R.QueryRowContext(ctx, "SELECT COUNT(*)"+from, args...).Scan(&total); err != nil {
@@ -220,6 +196,41 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		items[i].Authors = byBook[items[i].ID]
 	}
 	return items, total, nil
+}
+
+// bookOrder is the ORDER BY of a book list (lq resolved).
+func bookOrder(lq BookListQuery) (string, []any) {
+	dir := " ASC"
+	if lq.Desc {
+		dir = " DESC"
+	}
+	var order string
+	var oargs []any
+	switch lq.Sort {
+	case "title":
+		order = "b.sort_title COLLATE NOCASE" + dir + ", b.id" + dir
+	case "author":
+		order = `(SELECT a.sort_name FROM book_authors ba JOIN authors a ON a.id = ba.author_id
+		          WHERE ba.book_id = b.id ORDER BY ba.position LIMIT 1) COLLATE NOCASE` + dir +
+			", b.sort_title COLLATE NOCASE, b.id"
+	case "series":
+		order = "s.sort_name IS NULL, s.sort_name COLLATE NOCASE" + dir + ", b.series_index" + dir + ", b.id"
+	case "published":
+		order = "b.published_date IS NULL, b.published_date" + dir + ", b.id" + dir
+	case "random":
+		order = shuffleFunc + "(b.id, ?), b.id"
+		oargs = append(oargs, lq.Seed)
+	case "shelf":
+		if lq.shelf != nil && lq.shelf.manual != 0 {
+			order = "(SELECT sbo.position FROM shelf_books sbo WHERE sbo.shelf_id = ? AND sbo.book_id = b.id)" + dir + ", b.id"
+			oargs = append(oargs, lq.shelf.manual)
+			break
+		}
+		order = "b.added_at" + dir + ", b.id" + dir
+	default:
+		order = "b.added_at" + dir + ", b.id" + dir
+	}
+	return order, oargs
 }
 
 // ftsTerm is one typed term as an FTS5 match the way the global search

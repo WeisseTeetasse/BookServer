@@ -94,10 +94,15 @@ func (sc *shelfScope) where() (string, []any) {
 	case sc == nil || sc.none:
 		return "0", nil
 	case sc.manual != 0:
-		return "EXISTS (SELECT 1 FROM shelf_books sbf WHERE sbf.shelf_id = ? AND sbf.book_id = b.id)", []any{sc.manual}
+		return "b.id IN (SELECT sbf.book_id FROM shelf_books sbf WHERE sbf.shelf_id = ?)", []any{sc.manual}
 	default:
-		from, args := bookFilter(*sc.smart)
-		return "b.id IN (SELECT b.id" + from + ")", args
+		// The smart filter's conditions apply to the same row (same tables
+		// and aliases), so no subquery over the whole library is needed.
+		where, args := bookWhere(*sc.smart)
+		if len(where) == 0 {
+			return "1", nil
+		}
+		return "(" + strings.Join(where, " AND ") + ")", args
 	}
 }
 
@@ -182,30 +187,78 @@ func defaultSort(kind string) string {
 }
 
 // ListShelves returns every shelf in the user's order, with counts and covers.
+// Manual shelves are counted in one query; each shelf's covers are one
+// light query (no totals, no authors).
 func (s *Store) ListShelves(ctx context.Context) ([]Shelf, error) {
-	rows, err := s.R.QueryContext(ctx, "SELECT "+shelfCols+" FROM shelves ORDER BY position, id")
+	out, err := s.readShelves(ctx, "SELECT "+shelfCols+" FROM shelves ORDER BY position, id")
 	if err != nil {
 		return nil, err
 	}
-	out := []Shelf{}
-	for rows.Next() {
-		sh, err := scanShelf(rows)
-		if err != nil {
-			rows.Close()
-			return nil, err
-		}
-		out = append(out, sh)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	counts, err := s.manualShelfCounts(ctx)
+	if err != nil {
 		return nil, err
 	}
 	for i := range out {
-		if err := s.fillShelf(ctx, &out[i]); err != nil {
+		sh := &out[i]
+		if sh.Kind == "manual" {
+			by := counts[sh.ID]
+			for _, n := range by {
+				sh.BookCount += n
+			}
+			sh.ReadCount = by["read"]
+			if err := s.fillCovers(ctx, sh, BookListQuery{ShelfID: sh.ID, shelf: &shelfScope{manual: sh.ID}}); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err := s.fillShelf(ctx, sh); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+func (s *Store) readShelves(ctx context.Context, q string, args ...any) ([]Shelf, error) {
+	rows, err := s.R.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Shelf{}
+	for rows.Next() {
+		sh, err := scanShelf(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sh)
+	}
+	return out, rows.Err()
+}
+
+// manualShelfCounts is the number of books per reading status on every manual shelf.
+func (s *Store) manualShelfCounts(ctx context.Context) (map[int64]map[string]int, error) {
+	rows, err := s.R.QueryContext(ctx, `SELECT sb.shelf_id, COALESCE(rs.status, 'want'), COUNT(*)
+		FROM shelf_books sb JOIN books b ON b.id = sb.book_id
+		LEFT JOIN reading_states rs ON rs.book_id = sb.book_id
+		GROUP BY 1, 2`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]map[string]int{}
+	for rows.Next() {
+		var id int64
+		var st string
+		var n int
+		if err := rows.Scan(&id, &st, &n); err != nil {
+			return nil, err
+		}
+		if out[id] == nil {
+			out[id] = map[string]int{}
+		}
+		out[id][st] = n
+	}
+	return out, rows.Err()
 }
 
 // GetShelf returns one shelf, or ErrShelfNotFound.
@@ -220,26 +273,64 @@ func (s *Store) GetShelf(ctx context.Context, id int64) (Shelf, error) {
 	return sh, s.fillShelf(ctx, &sh)
 }
 
+// shelfQuery is the book query of a shelf already read, resolved without
+// reading the shelf again.
+func (s *Store) shelfQuery(ctx context.Context, sh Shelf) (BookListQuery, error) {
+	if sh.Kind == "manual" {
+		return BookListQuery{ShelfID: sh.ID, shelf: &shelfScope{manual: sh.ID}}, nil
+	}
+	var f ShelfFilter
+	if sh.Filter != nil {
+		f = *sh.Filter
+	}
+	inner, err := s.resolveShelfSeen(ctx, f.query(), []int64{sh.ID})
+	if err != nil {
+		return BookListQuery{}, err
+	}
+	return BookListQuery{ShelfID: sh.ID, shelf: &shelfScope{smart: &inner}}, nil
+}
+
 func (s *Store) fillShelf(ctx context.Context, sh *Shelf) error {
-	by, total, err := s.LibraryCounts(ctx, BookListQuery{ShelfID: sh.ID})
+	q, err := s.shelfQuery(ctx, *sh)
+	if err != nil {
+		return err
+	}
+	by, total, err := s.LibraryCounts(ctx, q)
 	if err != nil {
 		return err
 	}
 	sh.BookCount, sh.ReadCount = total, by["read"]
-	items, _, err := s.ListBooks(ctx, BookListQuery{ShelfID: sh.ID, Sort: sh.Sort, Desc: sh.Desc, Limit: coversPerShelf})
-	if err != nil {
-		return err
-	}
-	sh.Covers = coverItems(items)
-	return nil
+	return s.fillCovers(ctx, sh, q)
 }
 
-func coverItems(items []BookListItem) []CoverItem {
-	out := make([]CoverItem, len(items))
-	for i, it := range items {
-		out[i] = CoverItem{BookID: it.ID, CoverVersion: it.CoverVersion, CoverColor: it.CoverColor}
+// fillCovers sets a shelf's first covers in its own sort; q is resolved.
+func (s *Store) fillCovers(ctx context.Context, sh *Shelf, q BookListQuery) error {
+	q.Sort, q.Desc = sh.Sort, sh.Desc
+	covers, err := s.coverPage(ctx, q, coversPerShelf)
+	sh.Covers = covers
+	return err
+}
+
+// coverPage is the first covers of a book list (lq resolved), without the
+// list's total or other fields.
+func (s *Store) coverPage(ctx context.Context, lq BookListQuery, limit int) ([]CoverItem, error) {
+	from, args := bookFilter(lq)
+	order, oargs := bookOrder(lq)
+	rows, err := s.R.QueryContext(ctx, "SELECT b.id, b.cover_version, b.cover_color"+from+" ORDER BY "+order+" LIMIT ?",
+		append(append(args, oargs...), limit)...)
+	if err != nil {
+		return nil, err
 	}
-	return out
+	defer rows.Close()
+	out := []CoverItem{}
+	for rows.Next() {
+		var c CoverItem
+		if err := rows.Scan(&c.BookID, &c.CoverVersion, &c.CoverColor); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
 }
 
 // StatusShelves returns the reading statuses as built-in shelves.
@@ -250,11 +341,11 @@ func (s *Store) StatusShelves(ctx context.Context) ([]StatusShelf, error) {
 	}
 	out := []StatusShelf{}
 	for _, st := range []string{"want", "reading", "read", "dnf"} {
-		items, _, err := s.ListBooks(ctx, BookListQuery{Status: st, Sort: "added", Desc: true, Limit: coversPerShelf})
+		covers, err := s.coverPage(ctx, BookListQuery{Status: st, Sort: "added", Desc: true}, coversPerShelf)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, StatusShelf{Status: st, BookCount: by[st], Covers: coverItems(items)})
+		out = append(out, StatusShelf{Status: st, BookCount: by[st], Covers: covers})
 	}
 	return out, nil
 }
@@ -282,33 +373,40 @@ func (s *Store) ShelfBookIDs(ctx context.Context, id int64) ([]int64, error) {
 }
 
 // BookShelves returns the manual shelves a book is on and the smart shelves
-// it matches, in the shelves' order.
+// it matches, in the shelves' order: one query for the manual ones, one
+// single-row check per smart shelf.
 func (s *Store) BookShelves(ctx context.Context, bookID int64) ([]ShelfRefItem, error) {
-	rows, err := s.R.QueryContext(ctx, "SELECT id, name, kind FROM shelves ORDER BY position, id")
+	all, err := s.readShelves(ctx, "SELECT "+shelfCols+" FROM shelves ORDER BY position, id")
 	if err != nil {
 		return nil, err
 	}
-	var all []ShelfRefItem
-	for rows.Next() {
-		var r ShelfRefItem
-		if err := rows.Scan(&r.ID, &r.Name, &r.Kind); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		all = append(all, r)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	onShelf, err := s.ids(ctx, "SELECT shelf_id FROM shelf_books WHERE book_id = ? AND EXISTS (SELECT 1 FROM books WHERE id = ?)", bookID, bookID)
+	if err != nil {
 		return nil, err
 	}
+	manual := make(map[int64]bool, len(onShelf))
+	for _, id := range onShelf {
+		manual[id] = true
+	}
 	out := []ShelfRefItem{}
-	for _, r := range all {
-		_, n, err := s.ListBooks(ctx, BookListQuery{ShelfID: r.ID, IDs: []int64{bookID}, Limit: 1})
-		if err != nil {
-			return nil, err
+	for _, sh := range all {
+		in := manual[sh.ID]
+		if sh.Kind == "smart" {
+			q, err := s.shelfQuery(ctx, sh)
+			if err != nil {
+				return nil, err
+			}
+			q.IDs = []int64{bookID}
+			from, args := bookFilter(q)
+			var one int
+			err = s.R.QueryRowContext(ctx, "SELECT 1"+from+" LIMIT 1", args...).Scan(&one)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			in = err == nil
 		}
-		if n > 0 {
-			out = append(out, r)
+		if in {
+			out = append(out, ShelfRefItem{ID: sh.ID, Name: sh.Name, Kind: sh.Kind})
 		}
 	}
 	return out, nil
@@ -450,7 +548,7 @@ func (s *Store) CreateShelf(ctx context.Context, in ShelfInput, now time.Time) (
 		return 0, err
 	}
 	if len(in.BookIDs) > 0 {
-		if err := writeShelfOrder(ctx, tx, id, dedupe(in.BookIDs), now); err != nil {
+		if _, err := writeShelfOrder(ctx, tx, id, dedupe(in.BookIDs), nil, now); err != nil {
 			return 0, err
 		}
 	}
@@ -529,44 +627,64 @@ func (s *Store) DeleteShelf(ctx context.Context, id int64) error {
 }
 
 // OrderShelves puts the given shelves first, in that order; the others follow
-// in their current order.
+// in their current order. Only shelves whose position changes are written.
 func (s *Store) OrderShelves(ctx context.Context, ids []int64) error {
 	tx, err := s.W.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, "SELECT id FROM shelves ORDER BY position, id")
+	all, pos, err := txPositions(ctx, tx, "SELECT id, position FROM shelves ORDER BY position, id")
 	if err != nil {
 		return err
 	}
-	var all []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		all = append(all, id)
-	}
-	rows.Close()
-	order := []int64{}
+	order := make([]int64, 0, len(all))
+	placed := make(map[int64]bool, len(all))
 	for _, id := range dedupe(ids) {
-		if slices.Contains(all, id) {
-			order = append(order, id)
+		if _, ok := pos[id]; ok {
+			order, placed[id] = append(order, id), true
 		}
 	}
 	for _, id := range all {
-		if !slices.Contains(order, id) {
+		if !placed[id] {
 			order = append(order, id)
 		}
 	}
+	wrote := false
 	for i, id := range order {
+		if pos[id] == i+1 {
+			continue
+		}
 		if _, err := tx.ExecContext(ctx, "UPDATE shelves SET position = ? WHERE id = ?", i+1, id); err != nil {
 			return err
 		}
+		wrote = true
+	}
+	if !wrote {
+		return nil
 	}
 	return tx.Commit()
+}
+
+// txPositions reads (id, position) rows: the ids in row order and each one's position.
+func txPositions(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]int64, map[int64]int, error) {
+	rows, err := tx.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	pos := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var p int
+		if err := rows.Scan(&id, &p); err != nil {
+			return nil, nil, err
+		}
+		ids = append(ids, id)
+		pos[id] = p
+	}
+	return ids, pos, rows.Err()
 }
 
 // ShelfBooksOp changes the books on a manual shelf.
@@ -596,11 +714,15 @@ func (s *Store) ChangeShelfBooks(ctx context.Context, id int64, op ShelfBooksOp,
 	if kind != "manual" {
 		return nil, invalid("a smart shelf shows the books matching its filter; change the filter instead")
 	}
-	cur, err := txIDs(ctx, tx, "SELECT book_id FROM shelf_books WHERE shelf_id = ? ORDER BY position, added_at, book_id", id)
+	cur, pos, err := txPositions(ctx, tx, "SELECT book_id, position FROM shelf_books WHERE shelf_id = ? ORDER BY position, added_at, book_id", id)
 	if err != nil {
 		return nil, err
 	}
 	ids := dedupe(bookIDs)
+	want := make(map[int64]bool, len(ids))
+	for _, b := range ids {
+		want[b] = true
+	}
 	var changed []int64
 	var next []int64
 	switch op {
@@ -611,23 +733,30 @@ func (s *Store) ChangeShelfBooks(ctx context.Context, id int64, op ShelfBooksOp,
 			return nil, err
 		}
 		for _, b := range ids {
-			if exist[b] && !slices.Contains(cur, b) {
+			if _, on := pos[b]; exist[b] && !on {
 				changed = append(changed, b)
 			}
+		}
+		if len(changed) == 0 {
+			return nil, nil
 		}
 		next = insertBefore(cur, changed, before)
 	case ShelfRemove:
 		for _, b := range cur {
-			if slices.Contains(ids, b) {
+			if want[b] {
 				changed = append(changed, b)
 			} else {
 				next = append(next, b)
 			}
 		}
-		if len(changed) > 0 {
-			ph := strings.TrimSuffix(strings.Repeat("?,", len(changed)), ",")
+		if len(changed) == 0 {
+			return nil, nil
+		}
+		for start := 0; start < len(changed); start += 500 {
+			chunk := changed[start:min(start+500, len(changed))]
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
 			args := []any{id}
-			for _, b := range changed {
+			for _, b := range chunk {
 				args = append(args, b)
 			}
 			if _, err := tx.ExecContext(ctx, "DELETE FROM shelf_books WHERE shelf_id = ? AND book_id IN ("+ph+")", args...); err != nil {
@@ -637,19 +766,26 @@ func (s *Store) ChangeShelfBooks(ctx context.Context, id int64, op ShelfBooksOp,
 	case ShelfMove:
 		var moving, rest []int64
 		for _, b := range ids {
-			if slices.Contains(cur, b) {
+			if _, on := pos[b]; on {
 				moving = append(moving, b)
 			}
 		}
+		if len(moving) == 0 {
+			return nil, nil
+		}
+		isMoving := make(map[int64]bool, len(moving))
+		for _, b := range moving {
+			isMoving[b] = true
+		}
 		for _, b := range cur {
-			if !slices.Contains(moving, b) {
+			if !isMoving[b] {
 				rest = append(rest, b)
 			}
 		}
-		if slices.Contains(moving, before) {
+		if isMoving[before] {
 			before = 0 // moving a book in front of itself: keep the block where the first one was
 			for _, b := range cur[slices.Index(cur, moving[0]):] {
-				if !slices.Contains(moving, b) {
+				if !isMoving[b] {
 					before = b
 					break
 				}
@@ -657,8 +793,12 @@ func (s *Store) ChangeShelfBooks(ctx context.Context, id int64, op ShelfBooksOp,
 		}
 		next = insertBefore(rest, moving, before)
 	}
-	if err := writeShelfOrder(ctx, tx, id, next, now); err != nil {
+	wrote, err := writeShelfOrder(ctx, tx, id, next, pos, now)
+	if err != nil {
 		return nil, err
+	}
+	if !wrote && op == ShelfMove {
+		return nil, nil // already in that order
 	}
 	if _, err := tx.ExecContext(ctx, "UPDATE shelves SET updated_at = ? WHERE id = ?", now, id); err != nil {
 		return nil, err
@@ -679,21 +819,31 @@ func insertBefore(list, add []int64, before int64) []int64 {
 	return append(out, list[at:]...)
 }
 
-// writeShelfOrder puts ids on the shelf at positions 1..n (adding missing ones).
-func writeShelfOrder(ctx context.Context, tx *sql.Tx, shelfID int64, ids []int64, now time.Time) error {
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO shelf_books (shelf_id, book_id, position, added_at)
-		SELECT ?, id, ?, ? FROM books WHERE id = ?
-		ON CONFLICT (shelf_id, book_id) DO UPDATE SET position = excluded.position`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+// writeShelfOrder puts ids on the shelf at positions 1..n (adding missing
+// ones). pos is the books' current positions; a book already at its place
+// is not written, so a move rewrites only the range between its old and new
+// place. Reports whether anything was written.
+func writeShelfOrder(ctx context.Context, tx *sql.Tx, shelfID int64, ids []int64, pos map[int64]int, now time.Time) (bool, error) {
+	var stmt *sql.Stmt
 	for i, b := range ids {
+		if p, on := pos[b]; on && p == i+1 {
+			continue
+		}
+		if stmt == nil {
+			var err error
+			stmt, err = tx.PrepareContext(ctx, `INSERT INTO shelf_books (shelf_id, book_id, position, added_at)
+				SELECT ?, id, ?, ? FROM books WHERE id = ?
+				ON CONFLICT (shelf_id, book_id) DO UPDATE SET position = excluded.position`)
+			if err != nil {
+				return false, err
+			}
+			defer stmt.Close()
+		}
 		if _, err := stmt.ExecContext(ctx, shelfID, i+1, now, b); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return stmt != nil, nil
 }
 
 func existingBooks(ctx context.Context, tx *sql.Tx, ids []int64) (map[int64]bool, error) {

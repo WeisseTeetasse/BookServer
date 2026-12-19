@@ -206,6 +206,11 @@ func TestIndexStatesAndStats(t *testing.T) {
 	if !reflect.DeepEqual(states, want) {
 		t.Fatalf("states %+v", states)
 	}
+	// PERF-11: only the books asked for (an unknown one is simply absent).
+	some, err := ix.States(ctx, 3, 42)
+	if err != nil || !reflect.DeepEqual(some, map[int64]BookState{3: want[3]}) {
+		t.Fatalf("states of 3 and 42: %+v %v", some, err)
+	}
 	st, err := ix.Stats(ctx)
 	if err != nil {
 		t.Fatal(err)

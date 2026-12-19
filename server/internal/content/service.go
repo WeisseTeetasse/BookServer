@@ -182,7 +182,7 @@ func (s *Service) enqueueStale(ctx context.Context, ids []int64) error {
 	if err != nil {
 		return err
 	}
-	states, err := s.Index.States(ctx)
+	states, err := s.Index.States(ctx, ids...)
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		Failed  []string `json:"failed"`
 	}
 	res := result{Failed: []string{}}
-	states, err := s.Index.States(ctx)
+	states, err := s.Index.States(ctx, p.BookIDs...)
 	if err != nil {
 		return res, err
 	}
@@ -385,7 +385,7 @@ func (s *Service) SearchBook(ctx context.Context, bookID int64, q string, limit 
 
 // Indexed reports whether a book's text is in the index.
 func (s *Service) Indexed(ctx context.Context, bookID int64) (bool, error) {
-	states, err := s.Index.States(ctx)
+	states, err := s.Index.States(ctx, bookID)
 	if err != nil {
 		return false, err
 	}

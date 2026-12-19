@@ -3,6 +3,7 @@ package content
 import (
 	"context"
 	"slices"
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -135,7 +136,7 @@ type word struct {
 }
 
 func words(text string) []word {
-	var out []word
+	out := make([]word, 0, len(text)/6+1)
 	start := -1
 	for i, r := range text {
 		in := unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r)
@@ -180,8 +181,8 @@ func (q Query) matches(ws []word) []match {
 // matchSplit: a word the index split further (e.g. "o'clock" -> "o clock")
 // still matches on its first part.
 func matchSplit(got, w string) bool {
-	f := strings.Fields(got)
-	return len(f) > 1 && f[0] == w
+	first, _, split := strings.Cut(strings.TrimSpace(got), " ")
+	return split && first == w
 }
 
 const (
@@ -203,6 +204,8 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, cou
 	}
 	type window struct{ from, to, score int }
 	wins := make([]window, len(ms))
+	all := len(q.Phrases)
+	seen := make([]int, all) // seen[p] == i+1: phrase p is in window i
 	for i, m := range ms {
 		from, to := m.a-before, m.b+after
 		if from < 0 {
@@ -211,15 +214,19 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, cou
 		if to > len(ws) {
 			to = len(ws)
 		}
-		seen := map[int]bool{}
-		for _, o := range ms {
-			if o.a >= from && o.b <= to {
-				seen[o.phrase] = true
+		score := 1
+		if all > 1 {
+			// ms is in text order: only matches starting inside the window can lie in it.
+			score = 0
+			for j := sort.Search(len(ms), func(j int) bool { return ms[j].a >= from }); j < len(ms) && ms[j].a < to; j++ {
+				if o := ms[j]; o.b <= to && seen[o.phrase] != i+1 {
+					seen[o.phrase] = i + 1
+					score++
+				}
 			}
 		}
-		wins[i] = window{from, to, len(seen)}
+		wins[i] = window{from, to, score}
 	}
-	all := len(q.Phrases)
 	var pick []window
 	if inOrder {
 		for _, w := range wins {
@@ -236,20 +243,32 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, cou
 		}
 	}
 	var taken []window
-	for _, w := range pick {
-		if !inOrder && len(taken) >= max {
-			break
-		}
-		if slices.ContainsFunc(taken, func(t window) bool { return w.from < t.to && t.from < w.to }) {
-			continue
-		}
-		taken = append(taken, w)
-	}
 	if inOrder {
+		// pick is in text order, so a window overlaps a taken one exactly
+		// when it starts before the furthest end taken so far.
+		far := -1
+		for _, w := range pick {
+			if w.from < far {
+				continue
+			}
+			taken = append(taken, w)
+			if w.to > far {
+				far = w.to
+			}
+		}
 		// Count passages, not single words: "she said" is one match.
-		slices.SortFunc(taken, func(x, y window) int { return x.from - y.from })
 		count = len(taken)
 		taken = taken[:min(max, len(taken))]
+	} else {
+		for _, w := range pick {
+			if len(taken) >= max {
+				break
+			}
+			if slices.ContainsFunc(taken, func(t window) bool { return w.from < t.to && t.from < w.to }) {
+				continue
+			}
+			taken = append(taken, w)
+		}
 	}
 	for _, w := range taken {
 		out = append(out, cut(text, ws, ms, w.from, w.to))
@@ -282,8 +301,11 @@ func cut(text string, ws []word, ms []match, from, to int) []Part {
 		end += size
 	}
 	pos := start
-	for _, m := range ms {
-		if m.b <= from || m.a >= to {
+	for _, m := range ms { // in text order
+		if m.a >= to {
+			break
+		}
+		if m.b <= from {
 			continue
 		}
 		hs, he := ws[max(m.a, from)].start, ws[min(m.b, to)-1].end

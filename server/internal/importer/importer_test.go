@@ -132,6 +132,23 @@ func (e *env) runJob(t *testing.T, p Batch) (Result, dbq.Job) {
 	return e.waitJob(t, j.ID)
 }
 
+// waitIncomingEmpty waits for the batch folders to go: they are removed
+// just after the job is saved as done.
+func (e *env) waitIncomingEmpty(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		left, _ := os.ReadDir(e.paths.Incoming)
+		if len(left) == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("incoming not emptied after the import: %d entries", len(left))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // waitJob waits for an import job to finish.
 func (e *env) waitJob(t *testing.T, id int64) (Result, dbq.Job) {
 	t.Helper()
@@ -197,9 +214,7 @@ func TestImportBook(t *testing.T) {
 	if len(files) != 1 || filepath.Base(files[0]) != "Dune.epub" {
 		t.Fatalf("book file: %v", files)
 	}
-	if left, _ := os.ReadDir(e.paths.Incoming); len(left) != 0 {
-		t.Fatalf("incoming not emptied: %d files", len(left))
-	}
+	e.waitIncomingEmpty(t)
 	authors, _ := e.st.RQ.AuthorsForBooks(context.Background(), []int64{id})
 	if len(authors) != 1 || authors[0].Name != "Frank Herbert" {
 		t.Fatalf("authors: %+v", authors)
@@ -445,9 +460,7 @@ func TestRerunIsIdempotent(t *testing.T) {
 	if len(second.Imported) != 1 || second.Imported[0].BookID != first.Imported[0].BookID || len(second.Duplicates) != 0 {
 		t.Fatalf("rerun: %+v", second)
 	}
-	if _, err := os.Stat(e.im.batchDir(p.ID)); !os.IsNotExist(err) {
-		t.Fatal("batch folder kept after the import")
-	}
+	e.waitIncomingEmpty(t)
 }
 
 // An upload without "files" parts is refused and leaves nothing in incoming/.

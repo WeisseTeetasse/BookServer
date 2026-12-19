@@ -11,6 +11,7 @@ package importer
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -152,7 +153,18 @@ func JobTitle(p Batch) string {
 }
 
 // ImportKind is the job kind to register for imports.
-func (im *Importer) ImportKind() jobs.Kind { return jobs.Kind{Title: "Import", Run: im.Run} }
+// The batch folder is removed only once the job is saved as done, so a stop
+// in between never queues an import whose files are gone.
+func (im *Importer) ImportKind() jobs.Kind {
+	return jobs.Kind{Title: "Import", Run: im.Run, AfterDone: im.afterImport}
+}
+
+func (im *Importer) afterImport(params json.RawMessage) {
+	var jp JobParams
+	if json.Unmarshal(params, &jp) == nil && jp.Batch != "" {
+		im.Unstage(Batch{ID: jp.Batch})
+	}
+}
 
 // Run is the import job.
 func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
@@ -226,8 +238,7 @@ func (im *Importer) Run(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 	}
 	r.Progress(1, summary(res))
-	im.Unstage(p)
-	return res, nil
+	return res, nil // the batch folder goes in afterImport
 }
 
 // reasonText says in words why a file counts as a duplicate.
