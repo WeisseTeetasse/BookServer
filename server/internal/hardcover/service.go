@@ -78,7 +78,7 @@ type Service struct {
 
 	shelfMu    sync.Mutex // shelfBooks' cache (duplicates.go)
 	shelfStamp string
-	shelfCache []Book
+	shelfCache []twinCand
 }
 
 // New wires the service and registers its job kinds.

@@ -13,6 +13,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"bookserver/internal/jobs"
 	"bookserver/internal/store/dbq"
@@ -31,31 +34,106 @@ const (
 // twinOf returns the shelved book that is the same book as target under
 // another Hardcover id, if any (the most similar one).
 func twinOf(target Book, shelf []Book) (Book, bool) {
-	var best Book
-	bestScore := 0.0
-	for _, b := range shelf {
-		if b.ID == target.ID || b.ID == 0 {
+	prepared := make([]twinCand, len(shelf))
+	for i, b := range shelf {
+		prepared[i] = prepareTwin(b)
+	}
+	return twinIn(prepareTwin(target), prepared)
+}
+
+// The twin search compares one book with every shelved book, and a sync
+// run asks once per linked book that is not on the shelves, so it must be
+// cheap. It gives exactly the answers of comparing with TitleSimilarity
+// (the equivalence is tested against that), but skips work that cannot
+// reach twinTitle:
+//   - a cut title form scores at most 0.93, below twinTitle, so only the
+//     uncut forms are compared;
+//   - stringSim is the best of two edit distance ratios and 0.95 x the
+//     word overlap. An edit distance ratio of twinTitle or more needs the
+//     lengths to differ by at most (1 - twinTitle) of the longer one; the
+//     word overlap needs both to have the same set of words. A pair that
+//     fails both is not compared at all;
+//   - the title forms of the shelved books are made once and kept with
+//     the cached shelves.
+
+// twinForm is one uncut title form, made ready for the twin search.
+type twinForm struct {
+	text  string
+	runes int    // length in runes, capped as levRatio caps it
+	set   string // the sorted distinct words
+}
+
+// twinCand is a book with its title forms made ready once.
+type twinCand struct {
+	b     Book
+	forms []twinForm
+}
+
+func prepareTwin(b Book) twinCand {
+	c := twinCand{b: b}
+	for _, f := range titleForms(b.Title, b.Subtitle) {
+		if f.cut {
 			continue
 		}
-		t := TitleSimilarity(target.Title, target.Subtitle, b.Title, b.Subtitle)
+		words := slices.Compact(slices.Sorted(slices.Values(strings.Fields(f.text))))
+		c.forms = append(c.forms, twinForm{
+			text:  f.text,
+			runes: min(utf8.RuneCountInString(f.text), 300),
+			set:   strings.Join(words, " "),
+		})
+	}
+	return c
+}
+
+// mayBeTwinTitle says whether stringSim(a.text, b.text) can reach twinTitle.
+func mayBeTwinTitle(a, b twinForm) bool {
+	if a.set == b.set {
+		return true
+	}
+	d := a.runes - b.runes
+	if d < 0 {
+		d = -d
+	}
+	// The small margin keeps rounding from ever skipping a pair that
+	// would reach the threshold.
+	return float64(d) <= (1-twinTitle)*float64(max(a.runes, b.runes))+1e-9
+}
+
+// twinIn is twinOf over shelved books made ready with prepareTwin.
+func twinIn(target twinCand, shelf []twinCand) (Book, bool) {
+	var best Book
+	bestScore := 0.0
+	for _, s := range shelf {
+		if s.b.ID == target.b.ID || s.b.ID == 0 {
+			continue
+		}
+		t := 0.0
+		for _, a := range target.forms {
+			for _, b := range s.forms {
+				if mayBeTwinTitle(a, b) {
+					t = max(t, stringSim(a.text, b.text))
+				}
+			}
+		}
 		if t < twinTitle {
 			continue
 		}
-		a := AuthorSimilarity(target.Authors, b.Authors)
+		a := AuthorSimilarity(target.b.Authors, s.b.Authors)
 		if a < twinAuthor {
 			continue
 		}
-		if s := t + a; s > bestScore {
-			best, bestScore = b, s
+		if sc := t + a; sc > bestScore {
+			best, bestScore = s.b, sc
 		}
 	}
 	return best, bestScore > 0
 }
 
 // shelfBooks are the Hardcover books on the owner's shelves (any status
-// but "ignored"), from the cache. Kept in memory until the cached shelves
-// or books change (a sync run asks once per book).
-func (s *Service) shelfBooks(ctx context.Context) ([]Book, error) {
+// but "ignored"), from the cache, made ready for the twin search. Kept in
+// memory until the cached shelves or books change (a sync run asks once
+// per book).
+func (s *Service) shelfBooks(ctx context.Context) ([]twinCand, error) {
 	var stamp string
 	if err := s.Store.R.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) || '/' || coalesce(max(fetched_at), '') FROM hc_user_books) || '/' ||
@@ -69,12 +147,13 @@ func (s *Service) shelfBooks(ctx context.Context) ([]Book, error) {
 		return b, nil
 	}
 	s.shelfMu.Unlock()
-	books, err := s.loadShelfBooks(ctx)
+	loaded, err := s.loadShelfBooks(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if books == nil {
-		books = []Book{}
+	books := make([]twinCand, len(loaded))
+	for i, b := range loaded {
+		books[i] = prepareTwin(b)
 	}
 	s.shelfMu.Lock()
 	s.shelfStamp, s.shelfCache = stamp, books
@@ -105,7 +184,7 @@ func (s *Service) loadShelfBooks(ctx context.Context) ([]Book, error) {
 
 // shelfTwin is the shelved twin of the Hardcover book hcID (0 if none).
 // Only asked for linked books that are not on the shelves themselves.
-func (s *Service) shelfTwin(ctx context.Context, hcID int64, shelf []Book) (int64, error) {
+func (s *Service) shelfTwin(ctx context.Context, hcID int64, shelf []twinCand) (int64, error) {
 	target, err := s.cachedBooks(ctx, []int64{hcID})
 	if err != nil || len(target) == 0 {
 		return 0, err
@@ -115,7 +194,7 @@ func (s *Service) shelfTwin(ctx context.Context, hcID int64, shelf []Book) (int6
 			return 0, err
 		}
 	}
-	if twin, ok := twinOf(target[0], shelf); ok {
+	if twin, ok := twinIn(prepareTwin(target[0]), shelf); ok {
 		return twin.ID, nil
 	}
 	return 0, nil
@@ -172,7 +251,7 @@ func (s *Service) Duplicates(ctx context.Context) ([]Duplicate, error) {
 		if len(target) == 0 {
 			continue
 		}
-		if twin, ok := twinOf(target[0], shelf); ok {
+		if twin, ok := twinIn(prepareTwin(target[0]), shelf); ok {
 			v, err := s.views(ctx, []Book{target[0], twin})
 			if err != nil {
 				return nil, err
