@@ -190,6 +190,10 @@ type syncState struct {
 	LastError      string     `json:"lastError,omitempty"`
 	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
 	TokenRejected  bool       `json:"tokenRejected,omitempty"`
+	// CacheToken is the fingerprint of the token whose account's shelf the
+	// cache holds from a full fetch (account.go). The sync runs only while
+	// it matches the stored token.
+	CacheToken string `json:"cacheToken,omitempty"`
 }
 
 func (s *Service) setting(ctx context.Context, key string) (string, error) {
@@ -416,7 +420,8 @@ func (s *Service) Start(ctx context.Context) {
 		if st.TokenRejected {
 			return
 		}
-		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery
+		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery ||
+			!s.cacheReady(ctx) // the sync waits for a full fetch with this token
 		if full || st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
 			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
 				slog.Warn("Could not schedule the regular Hardcover refresh", "code", "HC-902", "err", err)
@@ -430,11 +435,10 @@ func (s *Service) Start(ctx context.Context) {
 			slog.Warn("Could not queue Hardcover details for linked books", "code", "HC-903", "err", err)
 		}
 	}
-	// Books imported while the server was down or the token was missing.
+	// Books imported while the server was down or the token was missing
+	// (also checked after every refresh: matchNeverMatched).
 	if s.Client.HasToken() {
-		if ids, err := s.Store.RQ.BookIDsWithoutMatch(ctx); err == nil && len(ids) > 0 {
-			_, _ = s.EnqueueMatch(ctx, MatchParams{All: true})
-		}
+		s.matchNeverMatched(ctx)
 	}
 	check()
 	// Checked every minute (reading one setting), so the next run shown in
@@ -527,7 +531,25 @@ func (s *Service) runRefresh(ctx context.Context, r *jobs.Run) (any, error) {
 		s.failState(ctx, err)
 		return nil, err
 	}
+	s.matchNeverMatched(ctx)
 	return res, nil
+}
+
+// matchNeverMatched queues a match job for library books that were never
+// looked up on Hardcover: imported while no token was set or the token was
+// refused, or skipped by a failed lookup (BS-32). It runs after every
+// successful refresh, so it costs one query when there is nothing to do.
+func (s *Service) matchNeverMatched(ctx context.Context) {
+	if _, busy := s.activeJob(ctx, KindMatch, nil); busy {
+		return // a running match covers them, or picks them up next time
+	}
+	ids, err := s.Store.RQ.BookIDsWithoutMatch(ctx)
+	if err != nil || len(ids) == 0 {
+		return
+	}
+	if _, err := s.EnqueueMatch(ctx, MatchParams{All: true}); err != nil && ctx.Err() == nil {
+		slog.WarnContext(ctx, "Could not queue never-matched books for matching on Hardcover", "code", "HC-907", "err", err)
+	}
 }
 
 type refreshResult struct {
@@ -548,7 +570,10 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	if v, _ := s.setting(ctx, keyUser); v != "" {
 		_ = json.Unmarshal([]byte(v), &me)
 	}
-	if me.ID == 0 || st.UserBooksSince == nil {
+	fp := s.currentTokenFingerprint(ctx)
+	if me.ID == 0 || st.UserBooksSince == nil || st.CacheToken != fp {
+		// A new token may belong to another account: check it and fetch
+		// its whole shelf before anything is compared (account.go).
 		full = true
 	}
 	res := refreshResult{Full: full}
@@ -569,11 +594,14 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	if err != nil {
 		return res, err
 	}
+	followedOK := true
 	if followed, err := s.Client.FollowedLists(ctx, me.ID); err != nil {
 		if ctx.Err() != nil {
 			return res, ctx.Err()
 		}
-		slog.WarnContext(ctx, "Could not load the Hardcover lists you follow; your own lists still sync", "code", "HC-220", "err", err)
+		// The cached followed lists stay as they are (BS-31).
+		followedOK = false
+		slog.WarnContext(ctx, "Could not load the Hardcover lists you follow; your own lists still sync and the followed ones keep their last state", "code", "HC-220", "err", err)
 	} else {
 		lists = append(lists, followed...)
 	}
@@ -593,13 +621,16 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		}
 		entries[l.ID] = e
 	}
-	if err := s.saveLists(ctx, lists, entries); err != nil {
+	if err := s.saveLists(ctx, lists, entries, followedOK); err != nil {
 		return res, err
 	}
 	res.Lists = len(lists)
 	ids := make([]int64, 0, len(lists))
 	for _, l := range lists {
 		ids = append(ids, l.ID)
+	}
+	if !followedOK {
+		_ = s.Store.R.QueryRowContext(ctx, `SELECT count(*) FROM hc_lists`).Scan(&res.Lists)
 	}
 	s.publish(Event{What: "lists", ListIDs: ids})
 
@@ -618,6 +649,11 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	}
 	if err := s.saveUserBooks(ctx, ubs, started, full); err != nil {
 		return res, err
+	}
+	if full {
+		// The cache now holds this token's account in full: the sync may
+		// compare against it.
+		s.updateState(ctx, func(st *syncState) { st.CacheToken = fp })
 	}
 	changedHC := make([]int64, 0, len(ubs))
 	for _, u := range ubs {
@@ -666,8 +702,9 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	return res, nil
 }
 
-// switchUser records the account; when it changed, the old account's
-// cache is dropped.
+// switchUser records the account. When it is another account than the one
+// recorded, everything of the old account is dropped first (account.go), so
+// the sync starts over against the new account's shelf.
 func (s *Service) switchUser(ctx context.Context, me User) error {
 	var old User
 	if v, _ := s.setting(ctx, keyUser); v != "" {
@@ -677,22 +714,40 @@ func (s *Service) switchUser(ctx context.Context, me User) error {
 		return nil
 	}
 	if old.ID != 0 && old.ID != me.ID {
-		err := s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
-			if err := q.DeleteAllHCLists(ctx); err != nil {
+		// No comparison may run on the old account's data meanwhile. The
+		// callers (refresh, account) never hold syncMu here.
+		s.syncMu.Lock()
+		var resolved []int64
+		err := s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
+			var err error
+			resolved, err = s.resetAccountTx(ctx, tx)
+			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM hc_user_books`); err != nil {
-				return err
-			}
-			// Highlights sent as quotes are in the old account's journal.
-			if _, err := tx.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL, hc_choice = NULL`); err != nil {
-				return err
-			}
-			return s.dropJournal(ctx, tx)
+			b, _ := json.Marshal(me)
+			_, err = tx.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+				ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, keyUser, string(b), now())
+			return err
 		})
+		if err == nil {
+			s.updateState(ctx, func(st *syncState) {
+				st.CacheToken, st.UserBooksSince, st.LastFullRefreshAt = "", nil, nil
+			})
+		}
+		s.syncMu.Unlock()
 		if err != nil {
 			return err
 		}
+		if s.Review != nil {
+			s.Review.Resolved(resolved...)
+		}
+		slog.InfoContext(ctx, "The Hardcover account changed; the old account's shelf, lists and sync history were dropped and every linked book is compared again",
+			"code", "HC-140", "from", old.Username, "to", me.Username)
+		s.publish(Event{What: "lists"})
+		s.publish(Event{What: "userBooks"})
+		s.publish(Event{What: "sync"})
+		s.publish(Event{What: "status"})
+		return nil
 	}
 	b, _ := json.Marshal(me)
 	if err := s.putSetting(ctx, keyUser, string(b)); err != nil {
@@ -702,9 +757,12 @@ func (s *Service) switchUser(ctx context.Context, me User) error {
 	return nil
 }
 
-func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64][]ListEntry) error {
+// saveLists stores the fetched lists. Lists no longer there are deleted, but
+// only among the kinds that were fetched: with followedFetched false (the
+// followed lists could not be loaded) the cached followed lists stay.
+func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64][]ListEntry, followedFetched bool) error {
 	t := now()
-	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	return s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		keep := make([]int64, 0, len(lists))
 		for i, l := range lists {
 			keep = append(keep, l.ID)
@@ -727,6 +785,17 @@ func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64
 					return err
 				}
 			}
+		}
+		if !followedFetched {
+			query, args := `DELETE FROM hc_lists WHERE own = 1`, []any{}
+			if len(keep) > 0 {
+				query += ` AND id NOT IN (` + strings.TrimSuffix(strings.Repeat("?,", len(keep)), ",") + `)`
+				for _, id := range keep {
+					args = append(args, id)
+				}
+			}
+			_, err := tx.ExecContext(ctx, query, args...)
+			return err
 		}
 		if len(keep) == 0 {
 			return q.DeleteAllHCLists(ctx)
@@ -1021,10 +1090,17 @@ func (s *Service) printedISBNs(ctx context.Context, bookID int64) []string {
 // and links the book when the match is confident. Returns "" when the book
 // was skipped (user decision kept).
 func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision, bool, error) {
-	if !force {
-		if m, err := s.Store.RQ.GetHCMatch(ctx, id); err == nil && (m.State == "confirmed" || m.State == "rejected") {
-			return "", false, nil
-		}
+	// What the match looked like before the lookup: a manual decision made
+	// while Hardcover is asked (seconds, or minutes when rate limited) wins
+	// over this automatic one (BS-33).
+	before, err := s.Store.RQ.GetHCMatch(ctx, id)
+	hadMatch := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
+	}
+	manual := func(m dbq.HcMatch) bool { return m.State == "confirmed" || m.State == "rejected" }
+	if !force && hadMatch && manual(before) {
+		return "", false, nil
 	}
 	lb, row, err := s.localBook(ctx, id)
 	if err != nil {
@@ -1066,9 +1142,26 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		m.HcBookID = sql.NullInt64{Int64: ranked[0].BookID, Valid: true}
 		m.Score = ranked[0].Score
 	}
-	linked := false
+	linked, decidedMeanwhile := false, false
 	var added, removed []int64
-	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		cur, err := q.GetHCMatch(ctx, id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && manual(cur) && (!hadMatch || !cur.UpdatedAt.Equal(before.UpdatedAt)) {
+			decidedMeanwhile = true
+			return nil
+		}
+		// The link may have been set or removed by hand meanwhile too.
+		var curLink sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT hardcover_id FROM books WHERE id = ?`, id).Scan(&curLink); err != nil {
+			return err
+		}
+		if curLink != row.HardcoverID {
+			decidedMeanwhile = true
+			return nil
+		}
 		if err := q.UpsertHCMatch(ctx, m); err != nil {
 			return err
 		}
@@ -1098,6 +1191,10 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		}
 		return nil
 	})
+	if err == nil && decidedMeanwhile {
+		slog.DebugContext(ctx, fmt.Sprintf("Book %d was matched by hand while Hardcover was asked; the automatic match is dropped.", id), "code", "HC-121", "book", id)
+		return "", false, nil
+	}
 	if err == nil && s.Review != nil {
 		s.Review.Added(added...)
 		s.Review.Resolved(removed...)

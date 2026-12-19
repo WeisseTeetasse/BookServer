@@ -145,6 +145,14 @@ func (c *Client) SetToken(token string) {
 	c.mu.Unlock()
 }
 
+// TokenFingerprint identifies the token in use without revealing it ("" when
+// none is set).
+func (c *Client) TokenFingerprint() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return tokenFingerprint(c.token)
+}
+
 func (c *Client) HasToken() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

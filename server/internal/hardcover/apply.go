@@ -504,38 +504,14 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 	t := now()
 
 	// Cover first: files outside the database, then the version bump below.
+	//
+	// meta.HcCover = 1 means the cover shown is the one of meta.HcBookID.
+	// When this book's Hardcover cover cannot be used (download failed,
+	// unreadable, or worse than the file's) while another Hardcover book's
+	// cover is showing (a relink), that cover goes too: it would be kept as
+	// if it were this book's and never fetched again (BS-35).
 	var newColor *string
-	switch {
-	case d.cover == "hardcover" && paths != nil:
-		hc, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64)
-		if err != nil {
-			return err
-		}
-		if meta.HcCover == 1 && meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID {
-			break // already showing this cover
-		}
-		data, err := s.download(ctx, hc.ImageUrl.String)
-		if err != nil {
-			slog.WarnContext(ctx, fmt.Sprintf("Could not download the Hardcover cover for %q; the current cover stays", b.Title), "code", "HC-260", "book", b.ID, "err", err)
-			break // keep whatever is shown
-		}
-		if d.HadCover && !betterCover(paths, b.Uuid, meta.FileCover == 1, data) {
-			break
-		}
-		if d.HadCover && meta.FileCover == 0 {
-			if err := copyFile(paths.CoverPath(b.Uuid, "full"), paths.CoverPath(b.Uuid, "file")); err != nil {
-				return fmt.Errorf("keep the file's cover: %w", err)
-			}
-			meta.FileCover = 1
-		}
-		res, err := covers.Save(*paths, b.Uuid, data)
-		if err != nil {
-			slog.WarnContext(ctx, fmt.Sprintf("The Hardcover cover for %q could not be used; the current cover stays", b.Title), "code", "HC-261", "book", b.ID, "err", err)
-			break
-		}
-		newColor, meta.HcCover = &res.Color, 1
-	case meta.HcCover == 1 && paths != nil:
-		// Back to the file's cover (or none).
+	backToFile := func() error {
 		if meta.FileCover == 1 {
 			data, err := os.ReadFile(paths.CoverPath(b.Uuid, "file"))
 			if err != nil {
@@ -553,6 +529,59 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			newColor = &empty
 		}
 		meta.HcCover = 0
+		return nil
+	}
+	switch {
+	case d.cover == "hardcover" && paths != nil:
+		hc, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64)
+		if err != nil {
+			return err
+		}
+		showsThis := meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID
+		if meta.HcCover == 1 && showsThis {
+			break // already showing this cover
+		}
+		otherHC := meta.HcCover == 1 // another Hardcover book's cover is showing
+		data, err := s.download(ctx, hc.ImageUrl.String)
+		if err != nil {
+			slog.WarnContext(ctx, fmt.Sprintf("Could not download the Hardcover cover for %q; the current cover stays", b.Title), "code", "HC-260", "book", b.ID, "err", err)
+			if otherHC {
+				if err := backToFile(); err != nil {
+					return err
+				}
+			}
+			break // keep whatever is shown
+		}
+		if d.HadCover && !betterCover(paths, b.Uuid, meta.FileCover == 1, data) {
+			if otherHC {
+				if err := backToFile(); err != nil {
+					return err
+				}
+			}
+			break
+		}
+		if d.HadCover && meta.FileCover == 0 {
+			if err := copyFile(paths.CoverPath(b.Uuid, "full"), paths.CoverPath(b.Uuid, "file")); err != nil {
+				return fmt.Errorf("keep the file's cover: %w", err)
+			}
+			meta.FileCover = 1
+		}
+		res, err := covers.Save(*paths, b.Uuid, data)
+		if err != nil {
+			slog.WarnContext(ctx, fmt.Sprintf("The Hardcover cover for %q could not be used; the current cover stays", b.Title), "code", "HC-261", "book", b.ID, "err", err)
+			if otherHC {
+				if err := backToFile(); err != nil {
+					return err
+				}
+			}
+			break
+		}
+		newColor, meta.HcCover = &res.Color, 1
+	case meta.HcCover == 1 && paths != nil:
+		// Back to the file's cover (or none).
+		if err := backToFile(); err != nil {
+			return err
+		}
 	}
 
 	meta.HcBookID = sql.NullInt64{}

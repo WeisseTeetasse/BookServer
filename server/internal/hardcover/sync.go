@@ -894,11 +894,15 @@ func (s *Service) account(ctx context.Context) (User, error) {
 	if me.ID != 0 {
 		return me, nil
 	}
+	// Only reached before any full refresh recorded the account; the sync
+	// itself waits for one (cacheReady), so there is no old account's data
+	// to drop here. This runs under syncMu, so it must not call switchUser.
 	me, err := s.Client.Me(ctx)
 	if err != nil {
 		return me, err
 	}
-	return me, s.switchUser(ctx, me)
+	b, _ := json.Marshal(me)
+	return me, s.putSetting(ctx, keyUser, string(b))
 }
 
 // saveRemote stores Hardcover's entry after a push (nil: removed).
@@ -1235,7 +1239,7 @@ func (s *Service) wake() {
 // canSync reports whether pushes and pulls may run now.
 func (s *Service) canSync(ctx context.Context) (SyncSettings, bool) {
 	st, err := s.SyncSettings(ctx)
-	if err != nil || !st.Enabled || !s.Client.HasToken() || s.state(ctx).TokenRejected {
+	if err != nil || !st.Enabled || !s.Client.HasToken() || s.state(ctx).TokenRejected || !s.cacheReady(ctx) {
 		return st, false
 	}
 	return st, true
@@ -1444,6 +1448,10 @@ func (s *Service) runSync(ctx context.Context, r *jobs.Run) (any, error) {
 	}
 	if !st.Enabled {
 		return nil, ErrSyncOff
+	}
+	if !s.cacheReady(ctx) {
+		// A new token's account: its shelf is not fetched yet (account.go).
+		return nil, ErrAccountPending
 	}
 	if err := s.queueAllLinked(ctx); err != nil {
 		return nil, err

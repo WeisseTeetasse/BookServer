@@ -371,6 +371,7 @@ func TestRefreshLeavesEditsToTheBatch(t *testing.T) {
 			f.rules(t, func(s *SyncSettings) { s.Push, s.BatchMinutes = mode, 720 })
 			f.book(t, 1, 100)
 			f.book(t, 2, 200)
+			f.refresh(t) // a new token's account is fetched in full before Sync now may push (BS-20)
 			f.syncNowJob(t)
 			f.refresh(t)
 			batch := now() // the last batch went out

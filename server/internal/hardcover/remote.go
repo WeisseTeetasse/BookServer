@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,22 +34,28 @@ const qFollowedLists = `query BookServerFollowedLists($uid: Int!) {
   }
 }`
 
-const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $offset: Int!) {
-  list_books(where: {list_id: {_eq: $listId}}, order_by: [{position: asc}, {id: asc}], limit: $limit, offset: $offset) {
-    book_id position
+// Paged by id (keyset), not by offset: an entry added or removed while the
+// pages are fetched would shift an offset and skip or repeat another entry
+// (BS-34). The list order (position) is restored after fetching.
+const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $after: Int!) {
+  list_books(where: {list_id: {_eq: $listId}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
+    id book_id position
   }
 }`
 
-const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $offset: Int!) {
-  user_books(where: {user_id: {_eq: $uid}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
+// Paged by id (keyset), not by offset: a shelf entry removed while a full
+// refresh pages through the shelf would shift the offset, skip an entry and
+// make it look removed on Hardcover (BS-34).
+const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $after: Int!) {
+  user_books(where: {user_id: {_eq: $uid}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
     id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
 }`
 
 // Only statuses changed since a time (the quick 30-minute sync).
-const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $offset: Int!) {
-  user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}}, order_by: {id: asc}, limit: $limit, offset: $offset) {
+const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $after: Int!) {
+  user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
     id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
     user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
   }
@@ -233,25 +240,42 @@ const pageSize = 100
 
 // ListBooks returns the books on a list in list order.
 func (c *Client) ListBooks(ctx context.Context, listID int64) ([]ListEntry, error) {
-	var all []ListEntry
-	for offset := 0; ; offset += pageSize {
+	type entry struct {
+		id int64
+		ListEntry
+	}
+	var all []entry
+	for after, page := int64(0), 0; ; page++ {
 		var out struct {
 			ListBooks []struct {
+				ID       flexInt `json:"id"`
 				BookID   flexInt `json:"book_id"`
 				Position flexInt `json:"position"`
 			} `json:"list_books"`
 		}
-		vars := map[string]any{"listId": listID, "limit": pageSize, "offset": offset}
+		vars := map[string]any{"listId": listID, "limit": pageSize, "after": after}
 		if err := c.Do(ctx, Background, "BookServerListBooks", qListBooks, vars, &out); err != nil {
 			return nil, err
 		}
 		for _, lb := range out.ListBooks {
-			all = append(all, ListEntry{BookID: int64(lb.BookID), Position: int(lb.Position)})
+			all = append(all, entry{int64(lb.ID), ListEntry{BookID: int64(lb.BookID), Position: int(lb.Position)}})
+			after = max(after, int64(lb.ID))
 		}
-		if len(out.ListBooks) < pageSize || offset > 100_000 {
-			return all, nil
+		if len(out.ListBooks) < pageSize || page > 1000 {
+			break
 		}
 	}
+	sort.SliceStable(all, func(i, j int) bool {
+		if all[i].Position != all[j].Position {
+			return all[i].Position < all[j].Position
+		}
+		return all[i].id < all[j].id
+	})
+	out := make([]ListEntry, len(all))
+	for i, e := range all {
+		out[i] = e.ListEntry
+	}
+	return out, nil
 }
 
 // UserBooks returns the books on the user's Hardcover shelves: all of
@@ -259,11 +283,11 @@ func (c *Client) ListBooks(ctx context.Context, listID int64) ([]ListEntry, erro
 // is called after each page with the count so far.
 func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, progress func(n int)) ([]UserBook, error) {
 	var all []UserBook
-	for offset := 0; ; offset += pageSize {
+	for after, page := int64(0), 0; ; page++ {
 		var out struct {
 			UserBooks []rawUserBook `json:"user_books"`
 		}
-		vars := map[string]any{"uid": userID, "limit": pageSize, "offset": offset}
+		vars := map[string]any{"uid": userID, "limit": pageSize, "after": after}
 		op, q := "BookServerUserBooks", qUserBooks
 		if since != nil {
 			op, q = "BookServerUserBooksSince", qUserBooksSince
@@ -273,6 +297,7 @@ func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, 
 			return nil, err
 		}
 		for _, r := range out.UserBooks {
+			after = max(after, int64(r.ID))
 			if ub, ok := r.userBook(); ok {
 				all = append(all, ub)
 			}
@@ -280,7 +305,7 @@ func (c *Client) UserBooks(ctx context.Context, userID int64, since *time.Time, 
 		if progress != nil {
 			progress(len(all))
 		}
-		if len(out.UserBooks) < pageSize || offset > 1_000_000 {
+		if len(out.UserBooks) < pageSize || page > 10_000 {
 			return all, nil
 		}
 	}
