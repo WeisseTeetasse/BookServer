@@ -214,7 +214,7 @@ The rule each test checks is in a one-line comment above it. In short:
 | `kepub` | conversion, OPF patch, staleness, conversions of one book never overlap |
 | `covers`, `palette` | cover/thumbnail files, colours |
 | `content`, `search` | text index and query syntax (incl. FTS escaping); search by name, scores |
-| `kobo` | sync tokens, entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |
+| `kobo` | sync tokens and receipts (lost answers and rounds, old and unknown tokens, overlapping syncs; `fakekobo_test.go` is a Kobo that keeps its token), entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |
 | `kobosim` | screen and command helpers |
 | `offline` | the guard itself: local only, redirects, the run fails on a refused request |
 | `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books, own reviews (sent only once Hardcover shows them, old and lost answers, plain-text copies) |

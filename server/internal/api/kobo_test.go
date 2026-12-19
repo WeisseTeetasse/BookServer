@@ -156,8 +156,12 @@ func TestKoboEndToEnd(t *testing.T) {
 	var act KoboActivity
 	getJSON(t, ts.URL+"/api/kobo/activity", &act)
 	if len(act.RecentBooks) != 1 || act.RecentBooks[0].Title != "Kindred" || act.RecentBooks[0].DeviceName != "Libra" ||
-		act.RecentBooks[0].BookId == nil || act.RecentBooks[0].RemovedOnKobo {
+		act.RecentBooks[0].BookId == nil || act.RecentBooks[0].RemovedOnKobo || !act.RecentBooks[0].Waiting {
 		t.Fatalf("activity: %s", js(act))
+	}
+	getJSON(t, ts.URL+"/api/kobo", &status)
+	if len(status.Devices) != 1 || status.Devices[0].BookCount != 1 {
+		t.Fatalf("device before the Kobo confirmed the book: %+v", status.Devices)
 	}
 
 	// Download and cover.
@@ -178,6 +182,10 @@ func TestKoboEndToEnd(t *testing.T) {
 	entries, _, _ = koboSync(t, base, tok)
 	if len(entries) != 0 {
 		t.Fatalf("sync 2: %s", js(entries))
+	}
+	getJSON(t, ts.URL+"/api/kobo/activity", &act) // the second sync confirmed the book
+	if len(act.RecentBooks) != 1 || act.RecentBooks[0].Waiting {
+		t.Fatalf("activity after sync 2: %s", js(act))
 	}
 	storeMu.Lock()
 	last := storeSeen[len(storeSeen)-1]

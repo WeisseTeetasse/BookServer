@@ -281,14 +281,16 @@ type KepubStatus struct {
 }
 
 type KoboDevice struct {
-	ID           int64
-	Token        string
-	Name         string
-	OnlyShelves  sql.NullString
-	UserAgent    sql.NullString
-	CreatedAt    time.Time
-	LastSyncAt   sql.NullTime
-	KoboDeviceID sql.NullString
+	ID            int64
+	Token         string
+	Name          string
+	OnlyShelves   sql.NullString
+	UserAgent     sql.NullString
+	CreatedAt     time.Time
+	LastSyncAt    sql.NullTime
+	KoboDeviceID  sql.NullString
+	SyncIssued    int64
+	SyncConfirmed sql.NullInt64
 }
 
 type KoboDeviceBook struct {
@@ -317,6 +319,17 @@ type KoboReading struct {
 	RemainingMinutes sql.NullInt64
 	TimesStarted     sql.NullInt64
 	LastModified     time.Time
+}
+
+type KoboSyncPending struct {
+	DeviceID   int64
+	Receipt    int64
+	Kind       string
+	Item       string
+	Op         string
+	Version    sql.NullString
+	KoboStatus sql.NullString
+	SentAt     time.Time
 }
 
 type LogEntry struct {

@@ -243,15 +243,38 @@ the EPUB).
 `kobo_*`). It answers initialization, library sync, downloads, covers,
 reading state, removal on the device and collections (manual shelves, one
 way), and proxies everything else to `https://storeapi.kobo.com` when the
-store proxy setting is on (default). The sync token only carries the
-store's own token; what each device was sent lives in `kobo_device_books`.
-Behaviour follows Calibre-Web and Komga; no code is copied.
+store proxy setting is on (default). Behaviour follows Calibre-Web and
+Komga; no code is copied.
+
+**Sync receipts** (`receipts.go`; owner, 2026-12-19). A sync answer can get
+lost (Wi-Fi drops, the Kobo falls asleep), so nothing counts as on the Kobo
+because it was sent. The sync token (`BS1.` + JSON) carries the Kobo store's
+own token and a receipt, a number per answer (`kobo_devices.sync_issued`).
+What an answer holds waits in `kobo_sync_pending` under that receipt; the
+Kobo keeps the token of the last answer it got, so its next sync settles it:
+
+- **Confirm:** everything up to the token's receipt moves to what the Kobo has
+  (`kobo_device_books`, `kobo_device_tags`); the rest was lost and is dropped.
+  The answer is then worked out against what the Kobo has, so a lost one is
+  sent again. A few entries may arrive twice; a Kobo takes that.
+- **Adopt:** a `BS1.` token without a receipt is from before receipts: what was
+  recorded as sent then counts, nothing is sent again.
+- **Fresh start:** no BookServer token (a new, reset or signed-out Kobo, or one
+  that comes from the store; logged as KOB-111), or a receipt that cannot be
+  right (older than the last confirmed one, or never given out: a restored
+  backup; KOB-233). Every book and collection is sent again, except books
+  removed on that Kobo.
+
+What the Kobo says outside a sync wins over what is on the way: a book removed
+there stays off it, and its own reading status stays. Settings > Kobo counts
+books on the way and marks them (`KoboSentBook.waiting`).
 
 Reading state rules: a Kobo's report updates `reading_states` (and
 `kobo_reading` keeps its exact position), then calls
 `kobo.Service.ReadingChanged` (wired to the Hardcover push). "Finished" makes
 a book Read only when that Kobo's own status changes to it (compared with
-`kobo_device_books.kobo_status`: what it last reported or was sent). A
+what it last reported or was sent: `kobo_device_books.kobo_status`, or a
+status on the way). A
 repeated or merely stored "Finished" leaves the library's status alone, so a
 reread or DNF set in the library or on Hardcover stays (owner, 2026-12-19);
 the position is still saved. The server

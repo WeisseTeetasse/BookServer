@@ -104,8 +104,10 @@ func TestLibrarySyncLifecycle(t *testing.T) {
 	}
 }
 
-// One sync per device at a time: rounds that arrive together never send a
-// book twice (kobo.go Service.syncMu: "one sync per device at a time").
+// One sync per device at a time: rounds that arrive together with the same
+// token each bring every book, once, under a receipt of their own (the server
+// cannot know which answer arrives), and leave nothing recorded twice
+// (kobo.go Service.syncMu, receipts.go).
 func TestConcurrentSyncsOfOneDevice(t *testing.T) {
 	e := newEnv(t)
 	e.settings(false, true)
@@ -115,6 +117,7 @@ func TestConcurrentSyncsOfOneDevice(t *testing.T) {
 	}
 	dev := e.device("Libra")
 	results := make([][]map[string]any, 4)
+	tokens := make([]string, len(results))
 	errs := make([]error, len(results))
 	var wg sync.WaitGroup
 	for i := range results {
@@ -127,28 +130,46 @@ func TestConcurrentSyncsOfOneDevice(t *testing.T) {
 				return
 			}
 			defer res.Body.Close()
+			tokens[i] = res.Header.Get("X-Kobo-SyncToken")
 			errs[i] = json.NewDecoder(res.Body).Decode(&results[i])
 		}()
 	}
 	wg.Wait()
-	sent := map[string]int{}
+	last, receipts := 0, map[int64]bool{}
 	for i, entries := range results {
 		if errs[i] != nil {
 			t.Fatal(errs[i])
 		}
+		sent := map[string]int{}
 		for _, en := range entries {
 			if ne, ok := en["NewEntitlement"].(map[string]any); ok {
 				sent[fmt.Sprint(get(ne, "BookEntitlement", "Id"))]++
 			}
 		}
-	}
-	if len(sent) != books {
-		t.Fatalf("%d of %d books sent", len(sent), books)
-	}
-	for u, n := range sent {
-		if n != 1 {
-			t.Errorf("%s sent %d times", u, n)
+		if len(sent) != books {
+			t.Fatalf("%d of %d books sent", len(sent), books)
 		}
+		for u, n := range sent {
+			if n != 1 {
+				t.Errorf("%s sent %d times", u, n)
+			}
+		}
+		r := parseToken(tokens[i]).Receipt
+		if r == nil || receipts[*r] {
+			t.Fatalf("receipt %v missing or given out twice", r)
+		}
+		receipts[*r] = true
+		if *r > *parseToken(tokens[last]).Receipt {
+			last = i
+		}
+	}
+	if n := len(e.pending(dev)); n != books {
+		t.Fatalf("%d books on the way, want %d", n, books)
+	}
+	entries, _, _ := e.sync(dev, tokens[last])
+	expect(t, "afterwards", entries)
+	if n := len(e.confirmed(dev)); n != books || len(e.pending(dev)) != 0 {
+		t.Fatalf("%d books on the Kobo, %v on the way", n, e.pending(dev))
 	}
 }
 

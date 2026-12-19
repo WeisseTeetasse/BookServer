@@ -167,7 +167,7 @@ func (s *Server) GetKoboActivity(ctx context.Context, req GetKoboActivityRequest
 		for _, b := range sent {
 			e := KoboSentBook{
 				Title: b.Title, DeviceId: b.DeviceID, DeviceName: b.DeviceName, SyncedAt: b.SyncedAt.UTC(),
-				RemovedOnKobo: b.RemovedOnKobo, Authors: strPtr(b.Authors), CoverColor: strPtr(b.CoverColor),
+				RemovedOnKobo: b.RemovedOnKobo, Waiting: b.Waiting, Authors: strPtr(b.Authors), CoverColor: strPtr(b.CoverColor),
 			}
 			if b.BookID != 0 {
 				e.BookId = &b.BookID

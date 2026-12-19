@@ -810,7 +810,7 @@ func TestFinishedOnKoboAsksForRating(t *testing.T) {
 	b := e.addBook(bookSpec{Title: "Beta"})
 	e.exec("UPDATE books SET added_at = ?", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
 	dev := e.device("Libra")
-	e.sync(dev, "")
+	_, tok, _ := e.sync(dev, "")
 	put := func(status, lm, statusAt string) {
 		t.Helper()
 		putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+lm+`",
@@ -860,6 +860,6 @@ func TestFinishedOnKoboAsksForRating(t *testing.T) {
 
 	read := "read"
 	e.setReading(b.ID, store.ReadingUpdate{Status: &read})
-	e.sync(dev, "")
+	e.sync(dev, tok)
 	prompts("read by hand", a.ID)
 }

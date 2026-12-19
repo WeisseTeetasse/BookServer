@@ -1919,6 +1919,8 @@ export interface components {
             syncedAt: string;
             /** @description Removed on the device; not sent again */
             removedOnKobo: boolean;
+            /** @description Sent; the Kobo confirms it at its next sync */
+            waiting: boolean;
         };
         /** @enum {string} */
         JobStatus: "queued" | "running" | "done" | "failed" | "canceled";
@@ -2611,7 +2613,7 @@ export interface components {
             apiEndpoints: string[];
             /** @description As the Kobo last identified itself */
             userAgent?: string;
-            /** @description Library books on the Kobo */
+            /** @description Library books on the Kobo or on the way to it */
             bookCount: number;
             /** Format: date-time */
             createdAt: string;

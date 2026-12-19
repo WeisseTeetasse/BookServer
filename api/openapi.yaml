@@ -2536,7 +2536,7 @@ components:
 
     KoboSentBook:
       type: object
-      required: [deviceId, deviceName, title, syncedAt, removedOnKobo]
+      required: [deviceId, deviceName, title, syncedAt, removedOnKobo, waiting]
       properties:
         bookId: { type: integer, format: int64 }
         title: { type: string }
@@ -2547,6 +2547,7 @@ components:
         deviceName: { type: string }
         syncedAt: { type: string, format: date-time, description: When it was last sent (new or changed) }
         removedOnKobo: { type: boolean, description: Removed on the device; not sent again }
+        waiting: { type: boolean, description: Sent; the Kobo confirms it at its next sync }
 
     JobStatus:
       type: string
@@ -3335,7 +3336,7 @@ components:
             can read the library.
           items: { type: string }
         userAgent: { type: string, description: As the Kobo last identified itself }
-        bookCount: { type: integer, description: Library books on the Kobo }
+        bookCount: { type: integer, description: Library books on the Kobo or on the way to it }
         createdAt: { type: string, format: date-time }
         lastSyncAt: { type: string, format: date-time }
 

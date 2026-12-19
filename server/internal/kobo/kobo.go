@@ -157,7 +157,7 @@ type Device struct {
 	UserAgent  string     `json:"userAgent"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastSyncAt *time.Time `json:"lastSyncAt"`
-	BookCount  int        `json:"bookCount"` // books on the device (sent, not removed)
+	BookCount  int        `json:"bookCount"` // books on the device or on the way to it, not removed
 	// KoboDeviceID is the Kobo's own id (x-kobo-deviceid header).
 	KoboDeviceID string `json:"-"`
 }
@@ -165,7 +165,11 @@ type Device struct {
 var ErrNotFound = errors.New("not found")
 
 const deviceCols = `d.id, d.token, d.name, COALESCE(d.user_agent, ''), d.created_at, d.last_sync_at,
-	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0), COALESCE(d.kobo_device_id, '')`
+	(SELECT COUNT(*) FROM kobo_device_books db WHERE db.device_id = d.id AND db.archived = 0 AND NOT EXISTS (
+		SELECT 1 FROM kobo_sync_pending p WHERE p.device_id = d.id AND p.kind = 'book' AND p.item = db.book_uuid AND p.op = 'delete')) +
+	(SELECT COUNT(*) FROM kobo_sync_pending p WHERE p.device_id = d.id AND p.kind = 'book' AND p.op = 'put' AND NOT EXISTS (
+		SELECT 1 FROM kobo_device_books db WHERE db.device_id = d.id AND db.book_uuid = p.item)),
+	COALESCE(d.kobo_device_id, '')`
 
 func scanDevice(sc interface{ Scan(...any) error }) (Device, error) {
 	var d Device
@@ -259,8 +263,9 @@ func (s *Service) DeleteDevice(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ResetDevice forgets what the device was sent, so its next sync sends
-// every book again (with reading state), including books removed on it.
+// ResetDevice forgets what the device was sent and what is on the way, so its
+// next sync sends every book again (with reading state), including books
+// removed on it.
 func (s *Service) ResetDevice(ctx context.Context, id int64) (Device, error) {
 	if _, err := s.Device(ctx, id); err != nil {
 		return Device{}, err
@@ -270,7 +275,12 @@ func (s *Service) ResetDevice(ctx context.Context, id int64) (Device, error) {
 		return Device{}, err
 	}
 	defer tx.Rollback()
-	for _, q := range []string{"DELETE FROM kobo_device_books WHERE device_id = ?", "DELETE FROM kobo_device_tags WHERE device_id = ?"} {
+	for _, q := range []string{
+		"DELETE FROM kobo_device_books WHERE device_id = ?",
+		"DELETE FROM kobo_device_tags WHERE device_id = ?",
+		"DELETE FROM kobo_sync_pending WHERE device_id = ?",
+		"UPDATE kobo_devices SET sync_confirmed = NULL WHERE id = ?",
+	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			return Device{}, err
 		}

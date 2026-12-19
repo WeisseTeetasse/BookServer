@@ -109,11 +109,16 @@ func koboBehindSeed(kr *koboReading) bool {
 }
 
 // deviceStatus is the status the Kobo last had for the book: what it reported
-// or was sent ("": not known).
+// or was sent ("": not known). A Finished on the way counts as sent: the Kobo
+// may report it back before its next sync confirms it. For a book still on
+// the way it is the status the book was sent with.
 func (s *Service) deviceStatus(ctx context.Context, deviceID int64, bookUUID string) (string, error) {
 	var st string
-	err := s.Store.R.QueryRowContext(ctx, "SELECT COALESCE(kobo_status, '') FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?",
-		deviceID, bookUUID).Scan(&st)
+	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(kobo_status, '') FROM (
+			SELECT kobo_status, CASE op WHEN 'status' THEN 0 ELSE 2 END AS rank, receipt FROM kobo_sync_pending
+			WHERE device_id = ?1 AND kind = 'book' AND item = ?2 AND op IN ('put', 'status')
+			UNION ALL SELECT kobo_status, 1, 0 FROM kobo_device_books WHERE device_id = ?1 AND book_uuid = ?2
+		) ORDER BY rank, receipt DESC LIMIT 1`, deviceID, bookUUID).Scan(&st)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -154,6 +159,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		return false, err
 	}
 	now := time.Now().UTC()
+	reported := u.StatusInfo != nil && u.StatusInfo.Status != ""
 	r := koboReading{Status: "ReadyToRead", LastModified: now}
 	if prev != nil {
 		r = *prev
@@ -179,7 +185,6 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 
 	statusChanged := false // against what Kobos last reported for the book
 	finishedNow := false   // this Kobo went to Finished with this update
-	reported := u.StatusInfo != nil && u.StatusInfo.Status != ""
 	if reported {
 		si := u.StatusInfo
 		statusChanged = si.Status != r.Status
@@ -311,6 +316,15 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		if reported {
 			if _, err := tx.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?`,
 				u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
+				return err
+			}
+			// It also wins over a status on the way to the Kobo.
+			if _, err := tx.ExecContext(ctx, `UPDATE kobo_sync_pending SET kobo_status = ?
+				WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'put'`, u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM kobo_sync_pending WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status'`,
+				dev.ID, b.UUID); err != nil {
 				return err
 			}
 		}

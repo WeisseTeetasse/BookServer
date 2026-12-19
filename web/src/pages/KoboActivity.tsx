@@ -43,6 +43,7 @@ export function KoboActivity() {
                   {ago(b.syncedAt)}
                   {devices.length > 1 && ` · ${b.deviceName}`}
                   {b.removedOnKobo && " · removed on the Kobo"}
+                  {b.waiting && " · waiting for the Kobo to confirm"}
                 </small>
               </>
             );

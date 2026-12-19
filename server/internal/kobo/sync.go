@@ -4,10 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 	"time"
 
 	"bookserver/internal/store"
@@ -17,30 +15,6 @@ import (
 // again while the response says "continue".
 const syncBatch = 100
 
-// What each sync remembers lives in the database per device, so the sync
-// token only carries the Kobo store's own token (to pass on to the store).
-
-const tokenPrefix = "BS1."
-
-type syncToken struct {
-	Store string `json:"store,omitempty"` // the Kobo store's sync token
-}
-
-func parseToken(h string) syncToken {
-	var t syncToken
-	if strings.HasPrefix(h, tokenPrefix) {
-		if data, err := base64.RawURLEncoding.DecodeString(h[len(tokenPrefix):]); err == nil {
-			_ = json.Unmarshal(data, &t)
-		}
-	}
-	return t
-}
-
-func (t syncToken) String() string {
-	data, _ := json.Marshal(t)
-	return tokenPrefix + base64.RawURLEncoding.EncodeToString(data)
-}
-
 type deviceBook struct {
 	Version    string
 	Archived   bool
@@ -48,44 +22,47 @@ type deviceBook struct {
 }
 
 // librarySync works out what the device needs: new and changed books,
-// books to remove, "Finished" states and collections. It records them as
-// sent. more=true when there is more than one batch.
-func (s *Service) librarySync(ctx context.Context, dev Device, base string) (entries []obj, more bool, err error) {
+// books to remove, "Finished" states and collections. It records them as on
+// the way, under the receipt for this answer's token (receipts.go); tok, the
+// token the device came with, says which earlier answers arrived. more=true
+// when there is more than one batch.
+func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok syncToken) (entries []obj, receipt int64, more bool, err error) {
 	lock := s.deviceLock(dev.ID)
 	lock.Lock()
 	defer lock.Unlock()
 
+	// On its own: what the device confirmed stays true if the rest fails.
+	if err := s.resolveToken(ctx, dev, tok); err != nil {
+		return nil, 0, false, err
+	}
+
 	// Every book goes to every Kobo (owner's rule: no per-device choice).
 	ids, err := s.Store.BookIDs(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	books, err := s.Store.LoadBookMeta(ctx, ids)
 	if err != nil {
-		return nil, false, err
-	}
-	sent, err := s.deviceBooks(ctx, dev.ID)
-	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	readings, err := s.koboReadings(ctx)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 
 	now := time.Now().UTC()
 	tx, err := s.Store.W.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, false, err
+		return nil, 0, false, err
 	}
 	defer tx.Rollback()
-	put := func(bookUUID, version string, archived bool, status string) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (device_id, book_uuid) DO UPDATE SET version = excluded.version, archived = excluded.archived,
-				kobo_status = excluded.kobo_status, synced_at = excluded.synced_at`,
-			dev.ID, bookUUID, version, archived, sql.NullString{String: status, Valid: status != ""}, now)
-		return err
+	if err := tx.QueryRowContext(ctx, "SELECT sync_issued + 1 FROM kobo_devices WHERE id = ?", dev.ID).Scan(&receipt); err != nil {
+		return nil, 0, false, err
+	}
+	out := answer{tx: tx, device: dev.ID, receipt: receipt, at: now}
+	has, err := deviceBooks(ctx, tx, dev.ID)
+	if err != nil {
+		return nil, 0, false, err
 	}
 
 	n := 0
@@ -102,17 +79,22 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 	for _, b := range books {
 		wanted[b.UUID] = true
 	}
-	for u, db := range sent {
+	for u, db := range has {
 		if wanted[u] || full() {
 			continue
 		}
-		if !db.Archived {
-			entries = append(entries, obj{"ChangedEntitlement": obj{"BookEntitlement": removedEntitlement(u)}})
-			n++
+		if db.Archived {
+			// Already off the device: nothing to send, nothing to confirm.
+			if _, err := tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", dev.ID, u); err != nil {
+				return nil, 0, false, err
+			}
+			continue
 		}
-		if _, err := tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", dev.ID, u); err != nil {
-			return nil, false, err
+		entries = append(entries, obj{"ChangedEntitlement": obj{"BookEntitlement": removedEntitlement(u)}})
+		if err := out.send(ctx, "book", u, "delete", "", ""); err != nil {
+			return nil, 0, false, err
 		}
+		n++
 	}
 
 	// New and changed books.
@@ -124,7 +106,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 			continue // KEPUB not made yet; it comes with a later sync
 		}
 		v := bookVersion(b)
-		db, known := sent[b.UUID]
+		db, known := has[b.UUID]
 		switch {
 		case !known:
 			r := seedReading(b, readings[b.ID])
@@ -133,8 +115,8 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 				"BookMetadata":    metadata(b, base),
 				"ReadingState":    readingStateJSON(b, r),
 			}})
-			if err := put(b.UUID, v, false, r.Status); err != nil {
-				return nil, false, err
+			if err := out.send(ctx, "book", b.UUID, "put", v, r.Status); err != nil {
+				return nil, 0, false, err
 			}
 			n++
 		case db.Archived:
@@ -144,8 +126,8 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 				"BookEntitlement": entitlement(b, false),
 				"BookMetadata":    metadata(b, base),
 			}})
-			if err := put(b.UUID, v, false, db.KoboStatus); err != nil {
-				return nil, false, err
+			if err := out.send(ctx, "book", b.UUID, "put", v, db.KoboStatus); err != nil {
+				return nil, 0, false, err
 			}
 			n++
 		}
@@ -154,7 +136,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 	if !more {
 		// Books read elsewhere (e.g. on Hardcover) become Finished.
 		for _, b := range books {
-			db, known := sent[b.UUID]
+			db, known := has[b.UUID]
 			if !known || db.Archived || b.Reading.Status != "read" || db.KoboStatus == "Finished" {
 				continue
 			}
@@ -164,23 +146,22 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 				r.Location = kr.Location
 			}
 			entries = append(entries, obj{"ChangedReadingState": obj{"ReadingState": readingStateJSON(b, r)}})
-			if _, err := tx.ExecContext(ctx, "UPDATE kobo_device_books SET kobo_status = 'Finished' WHERE device_id = ? AND book_uuid = ?",
-				dev.ID, b.UUID); err != nil {
-				return nil, false, err
+			if err := out.send(ctx, "book", b.UUID, "status", "", r.Status); err != nil {
+				return nil, 0, false, err
 			}
 		}
 
-		tags, err := s.tagEntries(ctx, tx, dev)
+		tags, err := s.tagEntries(ctx, out)
 		if err != nil {
-			return nil, false, err
+			return nil, 0, false, err
 		}
 		entries = append(entries, tags...)
 	}
 
-	if _, err := tx.ExecContext(ctx, "UPDATE kobo_devices SET last_sync_at = ? WHERE id = ?", now, dev.ID); err != nil {
-		return nil, false, err
+	if _, err := tx.ExecContext(ctx, "UPDATE kobo_devices SET last_sync_at = ?, sync_issued = ? WHERE id = ?", now, receipt, dev.ID); err != nil {
+		return nil, 0, false, err
 	}
-	return entries, more, tx.Commit()
+	return entries, receipt, more, tx.Commit()
 }
 
 func ptr[T any](v T) *T { return &v }
@@ -234,8 +215,9 @@ func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 	return r
 }
 
-func (s *Service) deviceBooks(ctx context.Context, deviceID int64) (map[string]deviceBook, error) {
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT book_uuid, version, archived, COALESCE(kobo_status, '')
+// deviceBooks lists the books the device has, as it confirmed them.
+func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]deviceBook, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT book_uuid, version, archived, COALESCE(kobo_status, '')
 		FROM kobo_device_books WHERE device_id = ?`, deviceID)
 	if err != nil {
 		return nil, err
@@ -253,10 +235,14 @@ func (s *Service) deviceBooks(ctx context.Context, deviceID int64) (map[string]d
 	return out, rows.Err()
 }
 
-// booksOnDevice lists the books the device has, this sync's included: sent to
-// it and not removed on it. A book whose KEPUB is still being made is not one.
-func booksOnDevice(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT book_uuid FROM kobo_device_books WHERE device_id = ? AND archived = 0", deviceID)
+// booksOnDevice lists the books the device has once this answer arrives:
+// confirmed and not removed on it, plus and minus what the answer sends. A
+// book whose KEPUB is still being made is not one.
+func booksOnDevice(ctx context.Context, a answer) (map[string]bool, error) {
+	rows, err := a.tx.QueryContext(ctx, `SELECT book_uuid FROM kobo_device_books WHERE device_id = ?1 AND archived = 0
+			AND book_uuid NOT IN (SELECT item FROM kobo_sync_pending WHERE device_id = ?1 AND receipt = ?2 AND kind = 'book' AND op = 'delete')
+		UNION
+		SELECT item FROM kobo_sync_pending WHERE device_id = ?1 AND receipt = ?2 AND kind = 'book' AND op = 'put'`, a.device, a.receipt)
 	if err != nil {
 		return nil, err
 	}
@@ -276,8 +262,9 @@ func booksOnDevice(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]
 // books that are on the device (a smart shelf: the books matching it now).
 // Call it once this sync's books are recorded: a book that arrives or goes
 // changes its collections' lists, so they are sent again.
-func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj, error) {
-	onDevice, err := booksOnDevice(ctx, tx, dev.ID)
+func (s *Service) tagEntries(ctx context.Context, a answer) ([]obj, error) {
+	tx := a.tx
+	onDevice, err := booksOnDevice(ctx, a)
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +336,7 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj
 	}
 
 	sentTags := map[string]string{}
-	trows, err := tx.QueryContext(ctx, "SELECT tag_id, version FROM kobo_device_tags WHERE device_id = ?", dev.ID)
+	trows, err := tx.QueryContext(ctx, "SELECT tag_id, version FROM kobo_device_tags WHERE device_id = ?", a.device)
 	if err != nil {
 		return nil, err
 	}
@@ -362,9 +349,11 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj
 		sentTags[id] = v
 	}
 	trows.Close()
+	if err := trows.Err(); err != nil {
+		return nil, err
+	}
 
 	var out []obj
-	now := time.Now().UTC()
 	seen := map[string]bool{}
 	for _, sh := range shelves {
 		id := tagID(sh.id)
@@ -380,9 +369,8 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj
 		if known {
 			key = "ChangedTag"
 		}
-		out = append(out, obj{key: tagJSON(id, sh.name, sh.created, now, sh.books)})
-		if _, err := tx.ExecContext(ctx, `INSERT INTO kobo_device_tags (device_id, tag_id, version) VALUES (?, ?, ?)
-			ON CONFLICT (device_id, tag_id) DO UPDATE SET version = excluded.version`, dev.ID, id, v); err != nil {
+		out = append(out, obj{key: tagJSON(id, sh.name, sh.created, a.at, sh.books)})
+		if err := a.send(ctx, "tag", id, "put", v, ""); err != nil {
 			return nil, err
 		}
 	}
@@ -390,18 +378,20 @@ func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj
 		if seen[id] {
 			continue
 		}
-		out = append(out, obj{"DeletedTag": obj{"Tag": obj{"Id": id, "LastModified": ts(now)}}})
-		if _, err := tx.ExecContext(ctx, "DELETE FROM kobo_device_tags WHERE device_id = ? AND tag_id = ?", dev.ID, id); err != nil {
+		out = append(out, obj{"DeletedTag": obj{"Tag": obj{"Id": id, "LastModified": ts(a.at)}}})
+		if err := a.send(ctx, "tag", id, "delete", "", ""); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-// isOurTag reports whether a Kobo tag id belongs to one of our shelves.
+// isOurTag reports whether a Kobo tag id belongs to one of our shelves: the
+// device has the collection or it is on the way.
 func (s *Service) isOurTag(ctx context.Context, deviceID int64, id string) bool {
 	var one int
-	err := s.Store.R.QueryRowContext(ctx, "SELECT 1 FROM kobo_device_tags WHERE device_id = ? AND tag_id = ?", deviceID, id).Scan(&one)
+	err := s.Store.R.QueryRowContext(ctx, `SELECT 1 FROM kobo_device_tags WHERE device_id = ?1 AND tag_id = ?2
+		UNION ALL SELECT 1 FROM kobo_sync_pending WHERE device_id = ?1 AND kind = 'tag' AND item = ?2 AND op = 'put'`, deviceID, id).Scan(&one)
 	return err == nil
 }
 

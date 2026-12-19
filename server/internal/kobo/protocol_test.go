@@ -2,6 +2,7 @@ package kobo
 
 import (
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
@@ -49,22 +50,38 @@ func testMeta(mod func(*store.BookMeta)) *store.BookMeta {
 	return b
 }
 
-// The sync token carries only the Kobo store's own token, round trip; a
-// token that is not the server's carries nothing (sync.go doc, architecture.md "Kobo protocol").
+// The sync token carries the Kobo store's own token and the answer's receipt,
+// round trip. One from before receipts has none. A header that is no token of
+// the server's is the store's when it looks like one, else nothing.
 func TestSyncToken(t *testing.T) {
 	for _, store := range []string{"", "store-token", "eyJhbGciOi.+/=="} {
-		s := syncToken{Store: store}.String()
-		if !strings.HasPrefix(s, tokenPrefix) {
-			t.Errorf("%q: token %q", store, s)
-		}
-		if got := parseToken(s); got.Store != store {
-			t.Errorf("round trip %q -> %q -> %q", store, s, got.Store)
+		for _, receipt := range []*int64{nil, ptrTo(int64(1)), ptrTo(int64(1 << 40))} {
+			s := syncToken{Store: store, Receipt: receipt}.String()
+			if !strings.HasPrefix(s, tokenPrefix) {
+				t.Errorf("%q: token %q", store, s)
+			}
+			got := parseToken(s)
+			if !got.ours || got.Store != store || (got.Receipt == nil) != (receipt == nil) || receipt != nil && *got.Receipt != *receipt {
+				t.Errorf("round trip %q %v -> %q -> %+v", store, receipt, s, got)
+			}
 		}
 	}
-	for _, bad := range []string{"", "garbage", "BS1.", "BS1.!!!", "BS1." + "e30", "store-token-from-before"} {
-		if got := parseToken(bad); got.Store != "" {
+	// Exactly what the server gave out before receipts.
+	if got := parseToken("BS1.eyJzdG9yZSI6InMifQ"); !got.ours || got.Store != "s" || got.Receipt != nil {
+		t.Errorf("token from before receipts: %+v", got)
+	}
+	if got := parseToken("BS1." + "e30"); !got.ours || got.Store != "" || got.Receipt != nil {
+		t.Errorf("token from before receipts, no store token: %+v", got)
+	}
+	enc := func(s string) string { return tokenPrefix + base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	for _, bad := range []string{"", "garbage", "BS1.", "BS1.!!!", "store-token-from-before",
+		enc(`{"store":"s","r":0}`), enc(`{"store":"s","r":-1}`), enc(`{"store":"s","r":1e30}`), enc(`{"store":"s","r":"1"}`)} {
+		if got := parseToken(bad); got.ours || got.Store != "" || got.Receipt != nil {
 			t.Errorf("parseToken(%q) = %+v", bad, got)
 		}
+	}
+	if got := parseToken("eyJhbGciOi.store"); got.ours || got.Store != "eyJhbGciOi.store" || got.Receipt != nil {
+		t.Errorf("store token: %+v", got)
 	}
 }
 

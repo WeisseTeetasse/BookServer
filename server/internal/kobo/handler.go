@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -245,8 +246,10 @@ func (c *call) sync() {
 			slog.Warn("Could not reach the Kobo store during sync; only BookServer books were sent", "code", "KOB-230", "err", err)
 		case resp.StatusCode == http.StatusUnauthorized && c.r.Header.Get("Authorization") != "":
 			// The Kobo's store sign-in expired: tell it, so it renews it
-			// (through us) and syncs again. Nothing is recorded as sent.
+			// (through us) and syncs again. Nothing is recorded as sent, and
+			// a token from the store must not replace ours on the Kobo.
 			slog.Info(fmt.Sprintf("The Kobo store sign-in of %q expired; the Kobo renews it and syncs again.", c.dev.Name), "code", "KOB-130", "device", c.dev.ID)
+			resp.Header.Del("X-Kobo-SyncToken")
 			c.relay(resp, body)
 			return
 		case resp.StatusCode != http.StatusOK:
@@ -262,11 +265,12 @@ func (c *call) sync() {
 		}
 	}
 
-	ours, more, err := c.s.librarySync(c.ctx(), c.dev, c.base)
+	ours, receipt, more, err := c.s.librarySync(c.ctx(), c.dev, c.base, tok)
 	if err != nil {
 		c.fail(err)
 		return
 	}
+	tok.Receipt = &receipt
 	out := make([]any, 0, len(ours)+len(storeEntries))
 	for _, e := range ours {
 		out = append(out, e)
@@ -380,8 +384,13 @@ func (c *call) archive(bookUUID string) {
 		c.forward()
 		return
 	}
-	if _, err := c.s.Store.W.ExecContext(c.ctx(), `UPDATE kobo_device_books SET archived = 1 WHERE device_id = ? AND book_uuid = ?`,
-		c.dev.ID, b.UUID); err != nil {
+	// The book may still be on the way for us (the Kobo confirms it only at its
+	// next sync): it is remembered as removed all the same.
+	if _, err := c.s.Store.W.ExecContext(c.ctx(), `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at)
+		VALUES (?1, ?2, '', 1,
+			(SELECT kobo_status FROM kobo_sync_pending WHERE device_id = ?1 AND kind = 'book' AND item = ?2 AND op = 'put' ORDER BY receipt DESC LIMIT 1),
+			COALESCE((SELECT sent_at FROM kobo_sync_pending WHERE device_id = ?1 AND kind = 'book' AND item = ?2 AND op = 'put' ORDER BY receipt DESC LIMIT 1), ?3))
+		ON CONFLICT (device_id, book_uuid) DO UPDATE SET archived = 1`, c.dev.ID, b.UUID, time.Now().UTC()); err != nil {
 		c.fail(err)
 		return
 	}
