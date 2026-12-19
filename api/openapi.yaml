@@ -3231,7 +3231,13 @@ components:
         version: { type: string }
         lastEventId: { type: integer, format: int64 }
     JobEvent:
-      description: "event: job. A job was created or changed; carries the whole job."
+      description: |
+        event: job. A job was created or changed; carries the whole job,
+        except that progress events (status running, sent up to ten times a
+        second) leave `params` out so their size does not grow with the
+        job's input; GET /jobs/{jobId} has them. Snapshots of one job never
+        go back in stage (queued, running, then done/failed/canceled), so a
+        client keeps the later stage when an older snapshot arrives last.
       type: object
       required: [job]
       properties:
@@ -3279,12 +3285,12 @@ components:
       type: object
       required: [what]
       properties:
-        what: { type: string, enum: [status, lists, userBooks, matches, sync] }
+        what: { type: string, enum: [status, lists, userBooks, matches, sync, journal] }
         listIds:
           type: array
           items: { type: integer, format: int64 }
         bookIds:
-          description: Library books whose match changed (what = matches)
+          description: Library books whose match (what = matches) or synced data (what = sync) changed; empty = any book
           type: array
           items: { type: integer, format: int64 }
 

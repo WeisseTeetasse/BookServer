@@ -2533,7 +2533,14 @@ export interface components {
             /** Format: int64 */
             lastEventId: number;
         };
-        /** @description event: job. A job was created or changed; carries the whole job. */
+        /**
+         * @description event: job. A job was created or changed; carries the whole job,
+         *     except that progress events (status running, sent up to ten times a
+         *     second) leave `params` out so their size does not grow with the
+         *     job's input; GET /jobs/{jobId} has them. Snapshots of one job never
+         *     go back in stage (queued, running, then done/failed/canceled), so a
+         *     client keeps the later stage when an older snapshot arrives last.
+         */
         JobEvent: {
             job: components["schemas"]["Job"];
         };
@@ -2569,9 +2576,9 @@ export interface components {
         /** @description event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it. */
         HardcoverEvent: {
             /** @enum {string} */
-            what: "status" | "lists" | "userBooks" | "matches" | "sync";
+            what: "status" | "lists" | "userBooks" | "matches" | "sync" | "journal";
             listIds?: number[];
-            /** @description Library books whose match changed (what = matches) */
+            /** @description Library books whose match (what = matches) or synced data (what = sync) changed; empty = any book */
             bookIds?: number[];
         };
         /** @description event: kobo. Kobo settings or devices changed (a device synced, was added, ...); refetch GET /kobo. */

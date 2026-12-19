@@ -156,9 +156,9 @@ func maxTime(a, b time.Time) time.Time {
 // Event is the payload of `hardcover` events: something in the Hardcover
 // cache changed; refetch what is shown of that part.
 type Event struct {
-	What    string  `json:"what"` // status | lists | userBooks | matches | sync
+	What    string  `json:"what"` // status | lists | userBooks | matches | sync | journal
 	ListIDs []int64 `json:"listIds,omitempty"`
-	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches)
+	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches, sync); none = any book
 }
 
 func (s *Service) publish(e Event) {

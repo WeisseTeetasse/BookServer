@@ -19,6 +19,9 @@ const ALL_KEYS = {
   bookList: keys.booksList({ sort: "added" }),
   book7: keys.book(7),
   book8: keys.book(8),
+  stats7: keys.bookStats(7),
+  stats8: keys.bookStats(8),
+  review7: keys.ownReview(7),
   shelves: ["books", "shelves", "list"],
   homeReading: ["books", "home", "reading"],
   search: ["books", "search", "dune", "", 0],
@@ -103,8 +106,33 @@ describe("what each event refreshes", () => {
   it("library: every book query (lists, shelves, home, search), the changed books, Kobo counts and highlights", () => {
     es().emit("library", { action: "updated", bookIds: [7] }, 5);
     expect(invalidated().sort()).toEqual(
-      (["bookList", "book7", "book8", "shelves", "homeReading", "search", "kobo", "koboActivity", "highlights"] as Name[]).sort(),
+      (["bookList", "book7", "book8", "stats7", "stats8", "review7", "shelves", "homeReading", "search", "kobo", "koboActivity", "highlights"] as Name[]).sort(),
     );
+  });
+
+  // PERF-05: the books prefix already covers every book's detail, so a
+  // 1,000-book event is three invalidations, not 1,003.
+  it("library: one pass for any number of books, no per-book invalidation", () => {
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    es().emit("library", { action: "updated", bookIds: Array.from({ length: 1000 }, (_, i) => i + 1) }, 5);
+    expect(spy).toHaveBeenCalledTimes(3);
+  });
+
+  it("library: a burst of events is gathered into one more pass, nothing is lost", () => {
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    es().emit("library", { action: "updated", bookIds: [1] }, 5); // at once
+    expect(spy).toHaveBeenCalledTimes(3);
+    qc.getQueryCache().clear();
+    fill();
+    for (let i = 0; i < 100; i++) es().emit("library", { action: "updated", bookIds: [i + 2] }, 6 + i);
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(invalidated()).toEqual([]);
+    vi.advanceTimersByTime(events.BURST_MS);
+    expect(spy).toHaveBeenCalledTimes(6);
+    expect(invalidated()).toEqual(expect.arrayContaining(["bookList", "book7", "kobo", "highlights"]));
+    vi.advanceTimersByTime(events.BURST_MS * 4); // quiet again: the next event is at once
+    es().emit("library", { action: "added", bookIds: [500] }, 200);
+    expect(spy).toHaveBeenCalledTimes(9);
   });
 
   it("prefs: only that preference", () => {
@@ -118,8 +146,19 @@ describe("what each event refreshes", () => {
   });
 
   it("hardcover: Hardcover data and the home widgets, but not Hardcover searches", () => {
-    es().emit("hardcover", {}, 5);
+    es().emit("hardcover", { what: "lists" }, 5);
     expect(invalidated().sort()).toEqual((["hcLists", "homeReading"] as Name[]).sort());
+  });
+
+  // BS-53: a Hardcover-only change (a review edited there) reaches the open book page.
+  it("hardcover sync of one book: also that book's figures and review, not other books or lists", () => {
+    es().emit("hardcover", { what: "sync", bookIds: [7] }, 5);
+    expect(invalidated().sort()).toEqual((["hcLists", "homeReading", "stats7", "review7"] as Name[]).sort());
+  });
+
+  it("hardcover change for any book: every book page's figures and review", () => {
+    es().emit("hardcover", { what: "userBooks" }, 5);
+    expect(invalidated().sort()).toEqual((["hcLists", "homeReading", "stats7", "stats8", "review7"] as Name[]).sort());
   });
 
   it("kobo: the Kobo page", () => {
@@ -127,9 +166,33 @@ describe("what each event refreshes", () => {
     expect(invalidated().sort()).toEqual((["kobo", "koboActivity"] as Name[]).sort());
   });
 
-  it("highlights: everything under highlights", () => {
-    es().emit("highlights", {}, 5);
-    expect(invalidated()).toEqual(["highlights"]);
+  // BS-53: the book page's highlight count lives with the book's figures, under "books".
+  it("highlights for one book: everything under highlights and that book's figures", () => {
+    es().emit("highlights", { bookIds: [7] }, 5);
+    expect(invalidated().sort()).toEqual((["highlights", "stats7"] as Name[]).sort());
+  });
+
+  it("highlights for any book: every book page's figures, but no book lists", () => {
+    es().emit("highlights", { bookIds: [] }, 5);
+    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
+  });
+
+  it("highlights for many books: one pass over the figures instead of one per book", () => {
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    es().emit("highlights", { bookIds: Array.from({ length: events.PER_BOOK_MAX + 1 }, (_, i) => i + 1) }, 5);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
+  });
+
+  it("highlights: a burst gathers the books of every event", () => {
+    es().emit("highlights", { bookIds: [1] }, 5);
+    qc.getQueryCache().clear();
+    fill();
+    es().emit("highlights", { bookIds: [7] }, 6);
+    es().emit("highlights", { bookIds: [8] }, 7);
+    expect(invalidated()).toEqual([]);
+    vi.advanceTimersByTime(events.BURST_MS);
+    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("shelves: shelves and book lists (they live under books)", () => {
@@ -163,6 +226,53 @@ describe("job events", () => {
     expect(items.map((j) => j.id)).toEqual([12, 11, 10]);
     expect(items[1]).toMatchObject({ progress: 0.6, message: "3 of 5" });
     expect(qc.getQueryState(keys.jobs)!.isInvalidated).toBe(false);
+  });
+
+  // BS-38: a quick import's own events beat the upload's 202 answer.
+  it("a late queued snapshot never turns a finished job back (upload answer after the events)", () => {
+    qc.setQueryData(keys.jobs, { items: [] });
+    FakeEventSource.last.emit("job", { job: job({ id: 5, status: "running", progress: 0.5 }) }, 6);
+    FakeEventSource.last.emit("job", { job: job({ id: 5, status: "done", progress: 1, result: { failed: [{ file: "x.pdf", error: "not an EPUB" }] } }) }, 7);
+    events.upsertJob(qc, job({ id: 5, status: "queued", progress: 0 })); // the HTTP answer
+    const shown = qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items;
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ status: "done", progress: 1, result: { failed: [{ file: "x.pdf" }] } });
+  });
+
+  it("a later stage replaces an earlier one, and a finished job can still change its end", () => {
+    qc.setQueryData(keys.jobs, { items: [job({ id: 5, status: "queued" })] });
+    events.upsertJob(qc, job({ id: 5, status: "running", progress: 0.3 }));
+    expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items[0].status).toBe("running");
+    events.upsertJob(qc, job({ id: 5, status: "queued" }));
+    expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items[0].status).toBe("running");
+    events.upsertJob(qc, job({ id: 5, status: "canceled" })); // cancel shown at once
+    events.upsertJob(qc, job({ id: 5, status: "running", progress: 0.4 })); // a progress event already on its way
+    expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items[0].status).toBe("canceled");
+    events.upsertJob(qc, job({ id: 5, status: "done", progress: 1 })); // it finished before the cancel landed
+    expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items[0].status).toBe("done");
+  });
+
+  // PERF-04: progress events come without params; what the list already has stays.
+  it("keep a job's params when a progress event leaves them out", () => {
+    const run = job({ id: 30, kind: "index", status: "running", progress: 0.1, params: { ids: [1, 2, 3] } });
+    qc.setQueryData(keys.jobs, { items: [run] });
+    qc.setQueryData(keys.runningJobs, [run]);
+    const { params: _, ...progress } = { ...run, progress: 0.5 };
+    FakeEventSource.last.emit("job", { job: progress }, 6);
+    expect(qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items[0]).toMatchObject({ progress: 0.5, params: { ids: [1, 2, 3] } });
+    expect(qc.getQueryData<Job[]>(keys.runningJobs)![0]).toMatchObject({ progress: 0.5, params: { ids: [1, 2, 3] } });
+  });
+
+  it("keep at most the first fetch's number of finished jobs, but every running or queued one", () => {
+    const finished = Array.from({ length: events.JOBS_KEPT }, (_, i) => job({ id: 1000 - i, status: "done", progress: 1 }));
+    const waiting = job({ id: 1, status: "queued" });
+    qc.setQueryData(keys.jobs, { items: [...finished, waiting] });
+    FakeEventSource.last.emit("job", { job: job({ id: 2000, status: "done", progress: 1 }) }, 6);
+    const items = qc.getQueryData<{ items: Job[] }>(keys.jobs)!.items;
+    expect(items).toHaveLength(events.JOBS_KEPT + 1);
+    expect(items[0].id).toBe(2000);
+    expect(items.map((j) => j.id)).not.toContain(1000 - events.JOBS_KEPT + 1); // the oldest finished one left
+    expect(items.at(-1)).toMatchObject({ id: 1, status: "queued" });
   });
 
   it("leave the jobs list alone while it was never loaded", () => {

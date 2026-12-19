@@ -21,6 +21,8 @@ export type JobEvent = components["schemas"]["JobEvent"];
 export type LibraryEvent = components["schemas"]["LibraryEvent"];
 export type PrefsEvent = components["schemas"]["PrefsEvent"];
 export type HelloEvent = components["schemas"]["HelloEvent"];
+export type HighlightsEvent = components["schemas"]["HighlightsEvent"];
+export type HardcoverEvent = components["schemas"]["HardcoverEvent"];
 
 /** Turns an openapi-fetch result into data or a thrown Error (for TanStack Query). */
 export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }): T {

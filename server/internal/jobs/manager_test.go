@@ -403,3 +403,41 @@ func TestPruneOldRuns(t *testing.T) {
 		}
 	}
 }
+
+// PERF-04: progress events leave the params out, so their size does not
+// grow with the job's input (an index job lists every book id); the job's
+// own params stay untouched for the handler and in the database.
+func TestProgressEventsLeaveParamsOut(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	rec := &recorder{}
+	m := NewManager(s, 1, rec.notify)
+	big := `{"ids":[` + strings.Repeat("1234,", 2000) + `1]}`
+	if _, err := s.WQ.CreateJob(ctx, dbq.CreateJobParams{Kind: "index", Params: big, CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	j, err := s.WQ.ClaimNextJob(ctx, sql.NullTime{Time: time.Now().UTC(), Valid: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Run{m: m, job: j, Params: json.RawMessage(j.Params)}
+	r.Progress(0.5, "half way")
+
+	evs := rec.all()
+	if len(evs) != 1 {
+		t.Fatalf("got %d events, want 1", len(evs))
+	}
+	if evs[0].Params != "" || evs[0].Progress != 0.5 || evs[0].Message != "half way" || evs[0].Status != "running" {
+		t.Fatalf("progress event = %+v, want progress and message without params", evs[0])
+	}
+	if string(r.Params) != big || r.job.Params != big {
+		t.Fatal("the run lost its own params")
+	}
+	stored, err := s.RQ.GetJob(ctx, j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Params != big {
+		t.Fatal("the stored job lost its params")
+	}
+}

@@ -2,16 +2,41 @@
 // Components never subscribe to events themselves; they read queries, and
 // this module patches or invalidates those queries as events arrive.
 import type { QueryClient } from "@tanstack/react-query";
-import { API_ORIGIN, type HelloEvent, type Job, type JobEvent, type JobTask, type LibraryEvent, type PrefsEvent } from "./client";
+import type { QueryKey } from "@tanstack/react-query";
+import { API_ORIGIN, type HardcoverEvent, type HelloEvent, type HighlightsEvent, type Job, type JobEvent, type JobTask, type PrefsEvent } from "./client";
 import { keys } from "./keys";
 import { useConnection } from "../state/connection";
+
+/** How far a job is in its life; it only ever moves forward (a restart requeue comes with a full refetch). */
+const STAGE: Record<Job["status"], number> = { queued: 0, running: 1, done: 2, failed: 2, canceled: 2 };
+
+/**
+ * The newer of two snapshots of one job. Snapshots reach the cache by two
+ * roads, the event stream and HTTP answers (an upload's 202 carries the job
+ * as it was when queued), so an older one can arrive last: a snapshot from
+ * an earlier stage never replaces a later one (BS-38). Progress events leave
+ * the job's params out (PERF-04); the cached params are kept then.
+ */
+export function newerJob(old: Job | undefined, next: Job): Job {
+  if (!old) return next;
+  if (STAGE[next.status] < STAGE[old.status]) return old;
+  return next.params !== undefined || old.params === undefined ? next : { ...next, params: old.params };
+}
+
+/** Finished jobs the live list keeps, like the first fetch (`limit: 100`); running and queued ones always stay. */
+export const JOBS_KEPT = 100;
 
 export function upsertJob(qc: QueryClient, job: Job) {
   qc.setQueryData<{ items: Job[] }>(keys.jobs, (old) => {
     if (!old) return old; // not loaded yet; the first fetch will include it
     const i = old.items.findIndex((j) => j.id === job.id);
-    const items = i >= 0 ? old.items.with(i, job) : [job, ...old.items];
-    return { items: items.sort((a, b) => b.id - a.id) };
+    if (i >= 0) {
+      const merged = newerJob(old.items[i], job);
+      return merged === old.items[i] ? old : { items: old.items.with(i, merged) }; // same id, same place
+    }
+    const items = [job, ...old.items].sort((a, b) => b.id - a.id);
+    let finished = 0;
+    return { items: items.filter((j) => STAGE[j.status] < 2 || ++finished <= JOBS_KEPT) };
   });
 }
 
@@ -30,8 +55,8 @@ export function patchJobTasks(qc: QueryClient, job: Job) {
   // Progress of a run already on screen: patch it in place. A run the
   // running list does not have yet (it just started) makes it refetch.
   if (job.status === "running" && (r >= 0 || i >= 0)) {
-    if (running && r >= 0) qc.setQueryData<Job[]>(keys.runningJobs, running.with(r, job));
-    if (items && i >= 0) qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: job }));
+    if (running && r >= 0) qc.setQueryData<Job[]>(keys.runningJobs, running.with(r, newerJob(running[r], job)));
+    if (items && i >= 0) qc.setQueryData<JobTask[]>(keys.jobTasks, items.with(i, { ...items[i], active: newerJob(items[i].active!, job) }));
     if (r >= 0 || !running) return;
   }
   // A run that ended leaves the running list at once.
@@ -47,6 +72,62 @@ export function patchJobTasks(qc: QueryClient, job: Job) {
   }
 }
 
+/** Above this many books an event refreshes the whole part of every book page instead of one key per book. */
+export const PER_BOOK_MAX = 20;
+
+/**
+ * Refreshes one part of the book page for the books an event names: one key
+ * per book, or the part's prefix when the event names none (any book) or
+ * too many. Only book pages on screen refetch; the book lists are left alone.
+ */
+function refreshBookPages(qc: QueryClient, ids: readonly number[], part: (id: number) => QueryKey) {
+  if (ids.length === 0 || ids.length > PER_BOOK_MAX) {
+    qc.invalidateQueries({ queryKey: part(0).slice(0, -1) });
+    return;
+  }
+  for (const id of ids) qc.invalidateQueries({ queryKey: part(id) });
+}
+
+/** Hardcover changes that reach the book page (its review, pages, link); `lists` and `status` do not. */
+const HC_BOOK_PAGE = new Set<string>(["userBooks", "matches", "sync", "journal"]);
+
+/**
+ * Runs `flush` at once for the first item, then at most once per `ms` with
+ * every item that came in meanwhile, so a burst of events costs a few
+ * passes over the cache instead of one per event (PERF-05).
+ */
+function throttled<T>(ms: number, flush: (batch: T[]) => void) {
+  let pending: T[] = [];
+  let timer: number | undefined;
+  const tick = () => {
+    if (pending.length === 0) {
+      timer = undefined;
+      return;
+    }
+    const batch = pending;
+    pending = [];
+    flush(batch);
+    timer = window.setTimeout(tick, ms);
+  };
+  const push = (item: T) => {
+    if (timer !== undefined) {
+      pending.push(item);
+      return;
+    }
+    flush([item]);
+    timer = window.setTimeout(tick, ms);
+  };
+  push.cancel = () => {
+    window.clearTimeout(timer);
+    timer = undefined;
+    pending = [];
+  };
+  return push;
+}
+
+/** Time a burst of library or highlight events is gathered in before the next refresh. */
+export const BURST_MS = 250;
+
 export function startEventStream(qc: QueryClient): () => void {
   const conn = useConnection.getState();
   let es: EventSource | null = null;
@@ -58,6 +139,19 @@ export function startEventStream(qc: QueryClient): () => void {
   const STALE_MS = 50_000;
   let lastSeen = Date.now();
   let lastId = 0;
+
+  const libraryChanged = throttled<undefined>(BURST_MS, () => {
+    qc.invalidateQueries({ queryKey: keys.books });
+    qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
+    qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
+  });
+  // Highlights changed for these books (none = any book): the lists, and the
+  // count on those books' pages, which lives with the book's figures (BS-53).
+  const highlightsChanged = throttled<readonly number[]>(BURST_MS, (batch) => {
+    qc.invalidateQueries({ queryKey: keys.highlights });
+    const ids = batch.some((b) => b.length === 0) ? [] : [...new Set(batch.flat())];
+    refreshBookPages(qc, ids, keys.bookStats);
+  });
   const seen = (e: Event) => {
     lastSeen = Date.now();
     const id = Number((e as MessageEvent).lastEventId);
@@ -94,27 +188,29 @@ export function startEventStream(qc: QueryClient): () => void {
       upsertJob(qc, job);
       patchJobTasks(qc, job);
     });
+    // Books changed. The books prefix holds every book query (lists, shelves,
+    // home, search, each book's detail and page), so no per-book pass is needed.
     es.addEventListener("library", (e) => {
-      const ev = parse<LibraryEvent>(e as MessageEvent);
-      qc.invalidateQueries({ queryKey: keys.books });
-      qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
-      qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
-      ev.bookIds.forEach((id) => qc.invalidateQueries({ queryKey: keys.book(id) }));
+      seen(e);
+      libraryChanged(undefined);
     });
     es.addEventListener("prefs", (e) => {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });
     });
     es.addEventListener("review", () => qc.invalidateQueries({ queryKey: keys.review }));
     // Hardcover cache changed (matches, lists, statuses): refetch what is shown, but not searches.
-    es.addEventListener("hardcover", () => {
+    es.addEventListener("hardcover", (e) => {
+      const ev = parse<HardcoverEvent>(e as MessageEvent);
       qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" });
       qc.invalidateQueries({ queryKey: ["books", "home"] }); // stats read the Hardcover journal (feat/widget-home)
+      // The book page shows Hardcover's review and pages; no library event follows a Hardcover-only change (BS-53).
+      if (HC_BOOK_PAGE.has(ev.what)) {
+        refreshBookPages(qc, ev.bookIds ?? [], keys.bookStats);
+        refreshBookPages(qc, ev.bookIds ?? [], keys.ownReview);
+      }
     });
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
-    es.addEventListener("highlights", (e) => {
-      seen(e);
-      qc.invalidateQueries({ queryKey: keys.highlights });
-    });
+    es.addEventListener("highlights", (e) => highlightsChanged(parse<HighlightsEvent>(e as MessageEvent).bookIds ?? []));
     // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
     es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
     // New log lines (at most one event a second): refetch the log if it is on screen.
@@ -150,6 +246,8 @@ export function startEventStream(qc: QueryClient): () => void {
 
   return () => {
     closed = true;
+    libraryChanged.cancel();
+    highlightsChanged.cancel();
     window.clearTimeout(retry);
     window.clearInterval(watchdog);
     document.removeEventListener("visibilitychange", check);

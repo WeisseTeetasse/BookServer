@@ -75,18 +75,28 @@ export function useHighlightSummary() {
   });
 }
 
-/** Patches a highlight in every cached list (optimistic edits). */
+/**
+ * Patches a highlight in every cached highlight list and book list
+ * (optimistic edits); `fn` returns null to take it out. Other highlight
+ * queries (the home widget, the summary, settings) have shapes of their own
+ * and are left to the refetch that follows every edit (BS-52). A page that
+ * does not hold the highlight is kept as it is.
+ */
 function patchCached(qc: ReturnType<typeof useQueryClient>, id: number, fn: (h: Highlight) => Highlight | null) {
-  qc.setQueriesData<InfiniteData<HighlightPage> | HighlightPage>({ queryKey: [...keys.highlights] }, (old) => {
-    if (!old || typeof old !== "object") return old;
-    const fix = (p: HighlightPage): HighlightPage => {
-      const items = p.items.flatMap((h) => (h.id === id ? (fn(h) ? [fn(h)!] : []) : [h]));
-      return { items, total: p.total - (p.items.length - items.length) };
-    };
-    if ("pages" in old) return { ...old, pages: old.pages.map(fix) };
-    if ("items" in old) return fix(old);
-    return old;
-  });
+  for (const part of ["list", "book"] as const) {
+    qc.setQueriesData<InfiniteData<HighlightPage>>({ queryKey: [...keys.highlights, part] }, (old) => {
+      if (!old?.pages) return old;
+      const at = old.pages.findIndex((p) => p.items.some((h) => h.id === id));
+      if (at < 0) return old;
+      const page = old.pages[at];
+      const i = page.items.findIndex((h) => h.id === id);
+      const next = fn(page.items[i]);
+      if (next) return { ...old, pages: old.pages.with(at, { ...page, items: page.items.with(i, next) }) };
+      // Taken out: every page names the list's total, so all of them count one fewer.
+      const pages = old.pages.map((p, n) => ({ ...p, items: n === at ? p.items.toSpliced(i, 1) : p.items, total: p.total - 1 }));
+      return { ...old, pages };
+    });
+  }
 }
 
 export function useStarHighlight() {

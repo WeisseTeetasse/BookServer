@@ -45,6 +45,8 @@ type Kind struct {
 	Lane string
 }
 
+// Notifier is told of every change to a job: the whole job, except that
+// progress snapshots come without Params (they can be large).
 type Notifier func(job dbq.Job)
 
 // runningJob is a claimed job's context and the function that cancels it.
@@ -433,7 +435,12 @@ func (r *Run) Progress(fraction float64, message string) {
 	r.mu.Unlock()
 
 	if sendEvent {
-		r.m.notify(snapshot)
+		// Progress events leave the params out: an index job's params hold
+		// every book id, and these events go out up to ten times a second
+		// and stay in the replay buffer (PERF-04). GET /jobs/{id} has them.
+		ev := snapshot
+		ev.Params = ""
+		r.m.notify(ev)
 	}
 	if writeDB {
 		_ = r.m.store.WQ.UpdateJobProgress(context.Background(), dbq.UpdateJobProgressParams{
