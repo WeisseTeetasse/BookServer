@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"strings"
 )
 
@@ -133,14 +134,9 @@ func (s *Store) ListAuthors(ctx context.Context, gq GroupQuery) ([]AuthorItem, e
 		return items, nil
 	}
 
-	// A few covers per author: series order first, then newest.
-	cw, cargs := "", []any{}
-	if gq.ID != 0 {
-		cw, cargs = " WHERE ba.author_id = ?", []any{gq.ID}
-	} else if gq.IDs != nil {
-		w, a := idsIn("ba.author_id", gq.IDs)
-		cw, cargs = " WHERE "+w, a
-	}
+	// A few covers per author (only the authors found): series order
+	// first, then newest.
+	cw, cargs := groupFilter(" WHERE ", "ba.author_id", gq, items, func(it AuthorItem) int64 { return it.ID })
 	crows, err := s.R.QueryContext(ctx, `SELECT author_id, id, cover_version, cover_color FROM (
 			SELECT ba.author_id, b.id, b.cover_version, b.cover_color,
 				ROW_NUMBER() OVER (PARTITION BY ba.author_id
@@ -151,16 +147,19 @@ func (s *Store) ListAuthors(ctx context.Context, gq GroupQuery) ([]AuthorItem, e
 		return nil, err
 	}
 	defer crows.Close()
+	n := 0
 	for crows.Next() {
 		var gid int64
 		var c CoverItem
 		if err := crows.Scan(&gid, &c.BookID, &c.CoverVersion, &c.CoverColor); err != nil {
 			return nil, err
 		}
+		n++
 		if i, ok := idx[gid]; ok {
 			items[i].Covers = append(items[i].Covers, c)
 		}
 	}
+	s.traceGroupRows("author covers", n)
 	return items, crows.Err()
 }
 
@@ -222,13 +221,9 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 		return items, nil
 	}
 
-	cw, cargs := " WHERE series_id IS NOT NULL", []any{}
-	if gq.ID != 0 {
-		cw, cargs = " WHERE series_id = ?", []any{gq.ID}
-	} else if gq.IDs != nil {
-		w, a := idsIn("series_id", gq.IDs)
-		cw, cargs = " WHERE "+w, a
-	}
+	// Covers and authors only for the series found.
+	seriesID := func(it SeriesItem) int64 { return it.ID }
+	cw, cargs := groupFilter(" WHERE series_id IS NOT NULL AND ", "series_id", gq, items, seriesID)
 	crows, err := s.R.QueryContext(ctx, `SELECT series_id, id, cover_version, cover_color FROM (
 			SELECT series_id, id, cover_version, cover_color,
 				ROW_NUMBER() OVER (PARTITION BY series_id ORDER BY series_index IS NULL, series_index, added_at) AS rn
@@ -238,28 +233,25 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 		return nil, err
 	}
 	defer crows.Close()
+	n := 0
 	for crows.Next() {
 		var gid int64
 		var c CoverItem
 		if err := crows.Scan(&gid, &c.BookID, &c.CoverVersion, &c.CoverColor); err != nil {
 			return nil, err
 		}
+		n++
 		if i, ok := idx[gid]; ok {
 			items[i].Covers = append(items[i].Covers, c)
 		}
 	}
+	s.traceGroupRows("series covers", n)
 	if err := crows.Err(); err != nil {
 		return nil, err
 	}
 
 	// Authors per series, most frequent first.
-	aw, aargs := " WHERE b.series_id IS NOT NULL", []any{}
-	if gq.ID != 0 {
-		aw, aargs = " WHERE b.series_id = ?", []any{gq.ID}
-	} else if gq.IDs != nil {
-		w, a := idsIn("b.series_id", gq.IDs)
-		aw, aargs = " WHERE "+w, a
-	}
+	aw, aargs := groupFilter(" WHERE b.series_id IS NOT NULL AND ", "b.series_id", gq, items, seriesID)
 	arows, err := s.R.QueryContext(ctx, `SELECT b.series_id, a.id, a.name
 		FROM books b JOIN book_authors ba ON ba.book_id = b.id JOIN authors a ON a.id = ba.author_id`+aw+`
 		GROUP BY b.series_id, a.id ORDER BY b.series_id, COUNT(*) DESC, MIN(ba.position)`, aargs...)
@@ -267,17 +259,55 @@ func (s *Store) ListSeries(ctx context.Context, gq GroupQuery) ([]SeriesItem, er
 		return nil, err
 	}
 	defer arows.Close()
+	n = 0
 	for arows.Next() {
 		var gid int64
 		var a AuthorRefItem
 		if err := arows.Scan(&gid, &a.ID, &a.Name); err != nil {
 			return nil, err
 		}
+		n++
 		if i, ok := idx[gid]; ok {
 			items[i].Authors = append(items[i].Authors, a)
 		}
 	}
+	s.traceGroupRows("series authors", n)
 	return items, arows.Err()
+}
+
+// groupFilter limits a follow-up query (covers, authors) to the groups the
+// main query found. Without any filter every group was found, so the
+// follow-up needs no id list; with one (a single id, an id list or a search)
+// it reads only the found groups instead of the whole library. prefix is
+// " WHERE " or a WHERE clause ending in "AND ".
+func groupFilter[T any](prefix, col string, gq GroupQuery, items []T, id func(T) int64) (string, []any) {
+	switch {
+	case gq.ID != 0:
+		return prefix + col + " = ?", []any{gq.ID}
+	case gq.IDs == nil && strings.TrimSpace(gq.Q) == "":
+		if p := strings.TrimSuffix(prefix, " AND "); p != prefix {
+			return p, nil
+		}
+		return "", nil
+	}
+	// One JSON parameter instead of one per id: no limit on how many match.
+	var b strings.Builder
+	b.WriteByte('[')
+	for i, it := range items {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.FormatInt(id(it), 10))
+	}
+	b.WriteByte(']')
+	return prefix + col + " IN (SELECT value FROM json_each(?))", []any{b.String()}
+}
+
+// traceGroupRows reports how many rows a follow-up query read (tests only).
+func (s *Store) traceGroupRows(what string, n int) {
+	if s.groupRows != nil {
+		s.groupRows(what, n)
+	}
 }
 
 // idsIn is "col IN (?, ...)" for ids; an empty list matches nothing.

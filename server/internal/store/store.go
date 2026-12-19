@@ -30,6 +30,8 @@ type Store struct {
 	R  *sql.DB
 	WQ *dbq.Queries // queries on the writer
 	RQ *dbq.Queries // queries on the readers
+
+	groupRows func(what string, n int) // tests: rows read by author/series follow-up queries
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
