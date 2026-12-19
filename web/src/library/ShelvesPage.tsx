@@ -22,7 +22,7 @@ import { api, unwrap } from "../api/client";
 import { CoverGrid, dragPreview } from "./CoverGrid";
 import { Icon } from "./icons";
 import { Empty, STATUS } from "./parts";
-import { Popover } from "./overlay";
+import { Dialog, Popover } from "./overlay";
 import { Toolbar } from "./LibraryPage";
 import { ExtraFilterFields, ShelfEditor, ShelfPicker, ShelfSpread, shelfSorts } from "./ShelfParts";
 import type { Selection } from "./selection";
@@ -349,30 +349,27 @@ export function ShelfPage() {
       {s && <SelectionBar sel={sel} removeFrom={kind === "manual" ? s : undefined} />}
       {editing && s && <ShelfEditor shelf={s} onClose={() => setEditing(false)} />}
       {confirmDel && s && (
-        <div className="dlg-back" onPointerDown={(e) => e.target === e.currentTarget && setConfirmDel(false)}>
-          <div className="dlg" role="alertdialog" aria-label="Delete shelf">
-            <h2>Delete “{s.name}”?</h2>
-            <p className="muted">
-              The shelf goes away{kind === "manual" ? "; its books stay in your library" : ""}. On your Kobo the collection
-              disappears at the next sync.
-            </p>
-            <div className="dlg-actions">
-              <button type="button" className="btn-ghost" onClick={() => setConfirmDel(false)}>
-                Keep it
-              </button>
-              <button
-                type="button"
-                className="btn-dark danger"
-                onClick={() => {
-                  del.mutate(s.id);
-                  nav("/library/shelves", { replace: true });
-                }}
-              >
-                Delete shelf
-              </button>
-            </div>
+        <Dialog title={`Delete “${s.name}”?`} label="Delete shelf" role="alertdialog" onClose={() => setConfirmDel(false)}>
+          <p className="muted">
+            The shelf goes away{kind === "manual" ? "; its books stay in your library" : ""}. On your Kobo the collection
+            disappears at the next sync.
+          </p>
+          <div className="dlg-actions">
+            <button type="button" className="btn-ghost" data-autofocus onClick={() => setConfirmDel(false)}>
+              Keep it
+            </button>
+            <button
+              type="button"
+              className="btn-dark danger"
+              onClick={() => {
+                del.mutate(s.id);
+                nav("/library/shelves", { replace: true });
+              }}
+            >
+              Delete shelf
+            </button>
           </div>
-        </div>
+        </Dialog>
       )}
     </div>
   );

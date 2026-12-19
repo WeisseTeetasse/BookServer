@@ -316,3 +316,12 @@ body.home-arranging .tray { bottom: 150px; }
 .rq-covers .bc { height: 100%; }
 .rq:hover .rq-covers > span { transform: rotate(0) translateX(calc(var(--k) * 4px)); }
 @container (max-width: 260px) { .rq-covers { display: none; } .rq-n { max-width: none; } }
+
+/* A layout edit the server has not taken yet (HomePage UnsavedLayout). */
+.layout-unsaved {
+  position: fixed; left: 50%; top: calc(var(--topbar-h) + 14px); transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 16px;
+  max-width: calc(100vw - 28px); font-size: 14px; color: var(--ink); box-shadow: 0 10px 30px rgba(0, 0, 0, .12);
+}
+.layout-unsaved > span { flex: 1; min-width: 0; }
+.layout-unsaved .hbtn { height: 36px; border-radius: 11px; white-space: nowrap; }

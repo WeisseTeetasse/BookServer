@@ -1,6 +1,6 @@
 // Arranging the board (docs/widgets.md): S / M / L widths, arrow keys move a tile, Shift + left/right change its width, remove, Esc leaves, the tray adds widgets.
 import { useState } from "react";
-import { act, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Board } from "./Board";
@@ -41,11 +41,15 @@ function setup(items = START) {
         setList(next);
       },
       reset: () => {},
+      saveState: "saved",
+      retry: () => {},
+      discard: () => {},
     };
     return <Board layout={layout} arranging={arranging} setArranging={setArranging} />;
   }
-  renderAt(<Harness />);
+  const view = renderAt(<Harness />);
   return {
+    unmount: view.unmount,
     user: userEvent.setup(),
     saves,
     order: () => current.map((i) => i.id),
@@ -217,5 +221,116 @@ describe("rows on the board", () => {
       ["a", "8"],
       ["b", "4"],
     ]);
+  });
+});
+
+// BS-59: a drag the browser cancels (pointercancel: a system gesture, a call)
+// is not a drop. Nothing is removed or saved, the board goes back to how it
+// was, and only the pointer that started a gesture can move or end it.
+describe("cancelled drags", () => {
+  let under: Element | null = null;
+  beforeEach(() => {
+    under = null;
+    (document as { elementFromPoint?: unknown }).elementFromPoint = () => under;
+    Element.prototype.animate ??= (() => ({})) as unknown as Element["animate"]; // jsdom has no Web Animations
+  });
+  afterEach(() => {
+    delete (document as { elementFromPoint?: unknown }).elementFromPoint;
+  });
+
+  const tile = (id: string) => document.querySelector(`.board > [data-wid="${id}"]`) as HTMLElement;
+  const tray = () => document.querySelector(".arrange-tray") as HTMLElement;
+  const trayItem = (name: string) => within(tray()).getByText(name).closest("button") as HTMLElement;
+  const down = (el: Element, pointerId = 1) => fireEvent.pointerDown(el, { pointerId, button: 0, clientX: 100, clientY: 100 });
+  const move = (pointerId = 1, x = 140, y = 140) =>
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerId, clientX: x, clientY: y }));
+    });
+  const up = (pointerId = 1) =>
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId, clientX: 140, clientY: 140 }));
+    });
+  const cancel = (pointerId = 1) =>
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointercancel", { pointerId }));
+    });
+  const persisted = (t: ReturnType<typeof setup>) => t.saves.mock.calls.filter((c) => c[1]);
+
+  it("over the tray: the widget stays and nothing is saved", async () => {
+    const t = setup();
+    down(tile("s"));
+    under = tray();
+    await move();
+    expect(document.body).toHaveClass("home-dragging");
+    expect(tray()).toHaveClass("over");
+    await cancel();
+    expect(t.order()).toEqual(["g", "s", "r"]);
+    expect(persisted(t)).toHaveLength(0);
+    expect(document.body).not.toHaveClass("home-dragging");
+    expect(document.querySelector(".w-ghost")).toBeNull();
+  });
+
+  it("after moving over other tiles: the old order comes back, unsaved", async () => {
+    const t = setup();
+    down(tile("g"));
+    under = tile("r");
+    await move();
+    expect(t.order()).toEqual(["s", "r", "g"]); // reordered live while dragging
+    await cancel();
+    expect(t.order()).toEqual(["g", "s", "r"]);
+    expect(persisted(t)).toHaveLength(0);
+  });
+
+  it("a widget dragged up from the tray goes away again", async () => {
+    const t = setup();
+    down(trayItem("Stats"));
+    under = null;
+    await move();
+    expect(t.order()).toHaveLength(4);
+    await cancel();
+    expect(t.order()).toEqual(["g", "s", "r"]);
+    expect(persisted(t)).toHaveLength(0);
+  });
+
+  it("other pointers neither move nor end a drag; its own pointer does", async () => {
+    const t = setup();
+    down(tile("s"));
+    await move();
+    under = tray();
+    await up(2);
+    await cancel(2);
+    expect(document.body).toHaveClass("home-dragging");
+    await up(1);
+    expect(t.order()).toEqual(["g", "r"]); // dropped on the tray by the pointer that holds it
+    expect(persisted(t)).toHaveLength(1);
+  });
+
+  it("cancelled before it became a drag: no click, and a later pointer starts nothing", async () => {
+    const t = setup();
+    down(trayItem("Stats"));
+    await cancel();
+    await move(1);
+    await up(1);
+    await move(2);
+    await up(2);
+    expect(t.order()).toEqual(["g", "s", "r"]);
+    expect(t.saves).not.toHaveBeenCalled();
+    // A click still adds.
+    down(trayItem("Stats"), 3);
+    await up(4); // another pointer lets go: not this click
+    expect(t.saves).not.toHaveBeenCalled();
+    await up(3);
+    expect(t.order()).toHaveLength(4);
+  });
+
+  it("leaving the page mid-drag cleans up and saves nothing", async () => {
+    const t = setup();
+    down(tile("s"));
+    under = tray();
+    await move();
+    t.unmount();
+    expect(document.body).not.toHaveClass("home-dragging");
+    await up(1);
+    expect(persisted(t)).toHaveLength(0);
   });
 });

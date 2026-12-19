@@ -101,6 +101,16 @@ keeps its own layout under its own key. The value is:
 - Saves are debounced (300 ms) and optimistic. A `prefs` event from another
   tab replaces the layout unless there are unsaved local changes. A copy in
   localStorage paints the board before the server answers.
+- Saves go one at a time. A failed save stays on screen and in localStorage
+  (`bookserver:web.home.layout.draft`, with the server layout it was made
+  from), is retried by itself (5 s, 15 s, 30 s, then every minute, and at
+  once when the browser is back online), and Home says it is not saved yet
+  ("Save now" / "Undo my changes"). If the layout changes elsewhere
+  meanwhile, nothing is overwritten: "Keep this one" or "Use the other one".
+  After a reload, a draft is sent again when the server still has the layout
+  it was made from, forgotten when the server already has it, and asked
+  about otherwise. A drag the browser cancels (pointercancel) is not a drop:
+  the board goes back to how it was and nothing is saved.
 
 ## The widgets
 

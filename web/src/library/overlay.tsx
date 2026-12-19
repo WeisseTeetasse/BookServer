@@ -1,5 +1,5 @@
 // A popover anchored to a button, and a modal dialog. Both close on Escape
-// and (the popover) on a click outside.
+// and on a click outside.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
@@ -64,15 +64,108 @@ export function Popover({
   );
 }
 
-export function Dialog({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Open modal dialogs, newest last: only the newest handles keys (dialogs are not nested in this UI). */
+const open: HTMLElement[] = [];
+
+/**
+ * A modal dialog (BS-61): focus moves in (the element marked `data-autofocus`
+ * or `autoFocus`, else the first control), Tab and Shift+Tab stay inside,
+ * the rest of the page is inert (no focus, no clicks, hidden from assistive
+ * tech), Escape closes it, and focus goes back to where it was.
+ * `role="alertdialog"` is for a destructive decision: give the safe button
+ * `data-autofocus`.
+ */
+export function Dialog({
+  title,
+  label,
+  onClose,
+  children,
+  wide,
+  role = "dialog",
+}: {
+  title: ReactNode;
+  /** The accessible name, when the title is not plain text. */
+  label?: string;
+  onClose: () => void;
+  children: ReactNode;
+  wide?: boolean;
+  role?: "dialog" | "alertdialog";
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Where the focus was before the dialog (taken while rendering, before an autoFocus inside moves it).
+  const [opener] = useState(() => document.activeElement as HTMLElement | null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
+    const dlg = ref.current!;
+    const back = dlg.parentElement!;
+    open.push(dlg);
+
+    // Everything else on the page is inert while the dialog is open.
+    const made: HTMLElement[] = [];
+    for (const el of Array.from(document.body.children) as HTMLElement[]) {
+      if (el === back || el.hasAttribute("inert") || el.tagName === "SCRIPT") continue;
+      el.setAttribute("inert", "");
+      el.setAttribute("aria-hidden", "true");
+      made.push(el);
+    }
+
+    if (!dlg.contains(document.activeElement)) {
+      const first = dlg.querySelector<HTMLElement>("[data-autofocus]") ?? dlg.querySelector<HTMLElement>(FOCUSABLE) ?? dlg;
+      first.focus();
+    }
+
+    const onKey = (e: KeyboardEvent) => {
+      if (open.at(-1) !== dlg) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeRef.current();
+      } else if (e.key === "Tab") {
+        const items = Array.from(dlg.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((x) => !x.closest("[inert]"));
+        if (items.length === 0) {
+          e.preventDefault();
+          dlg.focus();
+          return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const at = document.activeElement;
+        if (e.shiftKey && (at === first || !dlg.contains(at))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (at === last || !dlg.contains(at))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      open.splice(open.indexOf(dlg), 1);
+      for (const el of made) {
+        el.removeAttribute("inert");
+        el.removeAttribute("aria-hidden");
+      }
+      if (opener && opener.isConnected && opener !== document.body) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
   return createPortal(
     <div className="dlg-back" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`dlg ${wide ? "dlg-wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={ref}
+        className={`dlg ${wide ? "dlg-wide" : ""}`}
+        role={role}
+        aria-modal="true"
+        aria-label={label ?? (typeof title === "string" ? title : undefined)}
+        tabIndex={-1}
+      >
         <h2>{title}</h2>
         {children}
       </div>

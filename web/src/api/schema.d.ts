@@ -3554,7 +3554,7 @@ export interface operations {
     listBooks: {
         parameters: {
             query?: {
-                /** @description Free-text search over title, author and series */
+                /** @description Free-text search. Every word in the title, subtitle, author or series, or matching the way the global search does (word prefixes in ISBN and tags, letters without accents) */
                 q?: string;
                 /**
                  * @description `shelf` is a manual shelf's own order (with `shelfId`); otherwise

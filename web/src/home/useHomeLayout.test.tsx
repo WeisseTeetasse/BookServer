@@ -177,3 +177,171 @@ describe("useHomeLayout", () => {
     await waitFor(() => expect(sent("PUT", PREF)[0].body).toEqual({ value: { version: 3, items: next } }));
   });
 });
+
+// BS-60: a save that fails is kept (on screen and as a draft that survives a
+// reload), retried by itself, never silently replaced by another tab's
+// layout, and saves go one at a time.
+describe("saves that fail", () => {
+  const DRAFT = LOCAL + ".draft";
+  const A: LayoutItem[] = [{ id: "a", type: "goals", w: 4, h: 4, opts: {} }];
+  const MINE: LayoutItem[] = [{ id: "a", type: "goals", w: 8, h: 4, opts: {} }];
+  const OTHER: LayoutItem[] = [{ id: "o", type: "streak", w: 8, h: 4, opts: {} }];
+
+  /** The prefs API, with a switch to make PUTs fail. */
+  function flakyServer(initial: unknown) {
+    let value = initial;
+    const ctl = { down: false, value: () => value, set: (v: unknown) => (value = v) };
+    serve((req) => {
+      if (req.path !== PREF) return noAnswer(req);
+      if (req.method === "GET") return json(stored(value));
+      if (req.method === "PUT") {
+        if (ctl.down) return apiError(503, "unavailable");
+        value = (req.body as { value: unknown }).value;
+        return json(stored(value));
+      }
+      return noAnswer(req);
+    });
+    return ctl;
+  }
+
+  async function ready(qcItems = ["a"]) {
+    const view = renderHookWithQuery(() => useHomeLayout());
+    await waitFor(() => expect(view.result.current.items?.map((i) => i.id)).toEqual(qcItems));
+    return view;
+  }
+
+  it("keeps the edit, says so, keeps a draft and retries by itself until it gets through", async () => {
+    const srv = flakyServer(v3(A));
+    const t = clock();
+    const { result } = await ready();
+    srv.down = true;
+    act(() => result.current.set(MINE, true));
+    await t.settle();
+    await waitFor(() => expect(result.current.saveState).toBe("failed"));
+    expect(result.current.items).toEqual(MINE);
+    expect(JSON.parse(localStorage.getItem(DRAFT)!).items).toEqual(MINE);
+    srv.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() => expect(result.current.saveState).toBe("saved"));
+    expect(srv.value()).toEqual({ version: 3, items: MINE });
+    expect(localStorage.getItem(DRAFT)).toBeNull();
+  });
+
+  it("tries again at once when the connection comes back", async () => {
+    const srv = flakyServer(v3(A));
+    const t = clock();
+    const { result } = await ready();
+    srv.down = true;
+    act(() => result.current.set(MINE, true));
+    await t.settle();
+    await waitFor(() => expect(result.current.saveState).toBe("failed"));
+    srv.down = false;
+    const before = sent("PUT", PREF).length;
+    act(() => window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(result.current.saveState).toBe("saved"));
+    expect(sent("PUT", PREF)).toHaveLength(before + 1);
+  });
+
+  it("asks instead of replacing it when another tab saves meanwhile; Keep this one saves it", async () => {
+    const srv = flakyServer(v3(A));
+    const t = clock();
+    const { result, qc } = await ready();
+    srv.down = true;
+    act(() => result.current.set(MINE, true));
+    await t.settle();
+    srv.set(v3(OTHER));
+    await act(() => qc.invalidateQueries({ queryKey: keys.pref(LAYOUT_KEY) }));
+    await waitFor(() => expect(result.current.saveState).toBe("conflict"));
+    expect(result.current.items).toEqual(MINE);
+    // No automatic retry over the other layout.
+    srv.down = false;
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(srv.value()).toEqual(v3(OTHER));
+    act(() => result.current.retry());
+    await waitFor(() => expect(result.current.saveState).toBe("saved"));
+    expect(srv.value()).toEqual({ version: 3, items: MINE });
+  });
+
+  it("Use the other one drops the edit and its draft and shows the server's layout", async () => {
+    const srv = flakyServer(v3(A));
+    const t = clock();
+    const { result, qc } = await ready();
+    srv.down = true;
+    act(() => result.current.set(MINE, true));
+    await t.settle();
+    srv.set(v3(OTHER));
+    await act(() => qc.invalidateQueries({ queryKey: keys.pref(LAYOUT_KEY) }));
+    await waitFor(() => expect(result.current.saveState).toBe("conflict"));
+    act(() => result.current.discard());
+    await waitFor(() => expect(result.current.items?.map((i) => i.id)).toEqual(["o"]));
+    expect(result.current.saveState).toBe("saved");
+    expect(localStorage.getItem(DRAFT)).toBeNull();
+  });
+
+  it("sends one save at a time and then the newest layout", async () => {
+    const first = deferred<Response>();
+    let value: unknown = v3(A);
+    const bodies: unknown[] = [];
+    serve((req) => {
+      if (req.path !== PREF) return noAnswer(req);
+      if (req.method === "GET") return json(stored(value));
+      bodies.push((req.body as { value: unknown }).value);
+      if (bodies.length === 1) return first.promise;
+      value = (req.body as { value: unknown }).value;
+      return json(stored(value));
+    });
+    const t = clock();
+    const { result } = await ready();
+    act(() => result.current.set(MINE, true));
+    await t.settle();
+    expect(bodies).toHaveLength(1);
+    act(() => result.current.set(OTHER, true));
+    await t.settle();
+    expect(bodies).toHaveLength(1); // waits for the first answer
+    first.resolve(json(stored(v3(MINE))));
+    await waitFor(() => expect(bodies).toHaveLength(2));
+    expect(bodies[1]).toEqual({ version: 3, items: OTHER });
+    await waitFor(() => expect(value).toEqual({ version: 3, items: OTHER }));
+  });
+
+  it("after a reload, sends a draft again when the server still has what it was made from", async () => {
+    const srv = flakyServer(v3(A));
+    localStorage.setItem(LOCAL, JSON.stringify(v3(MINE)));
+    localStorage.setItem(DRAFT, JSON.stringify({ items: MINE, base: A }));
+    const { result } = renderHookWithQuery(() => useHomeLayout());
+    await waitFor(() => expect(srv.value()).toEqual({ version: 3, items: MINE }));
+    expect(result.current.items).toEqual(MINE);
+    await waitFor(() => expect(localStorage.getItem(DRAFT)).toBeNull());
+  });
+
+  it("after a reload, asks when the server's layout changed since the draft was made", async () => {
+    const srv = flakyServer(v3(OTHER));
+    localStorage.setItem(LOCAL, JSON.stringify(v3(MINE)));
+    localStorage.setItem(DRAFT, JSON.stringify({ items: MINE, base: A }));
+    const { result } = renderHookWithQuery(() => useHomeLayout());
+    await waitFor(() => expect(result.current.saveState).toBe("conflict"));
+    expect(result.current.items).toEqual(MINE);
+    expect(srv.value()).toEqual(v3(OTHER));
+    expect(sent("PUT", PREF)).toHaveLength(0);
+  });
+
+  it("forgets a draft the server already has (the save sent while the page closed got through)", async () => {
+    flakyServer(v3(MINE));
+    localStorage.setItem(DRAFT, JSON.stringify({ items: MINE, base: A }));
+    const { result } = renderHookWithQuery(() => useHomeLayout());
+    await waitFor(() => expect(localStorage.getItem(DRAFT)).toBeNull());
+    expect(result.current.saveState).toBe("saved");
+    expect(sent("PUT", PREF)).toHaveLength(0);
+  });
+
+  it("a change put back before it was saved (a cancelled drag) leaves no unsaved state", async () => {
+    const srv = flakyServer(v3(A));
+    const { result, qc } = await ready();
+    act(() => result.current.set(OTHER)); // live, while dragging
+    act(() => result.current.set(A)); // cancelled: back to the start
+    srv.set(v3([{ id: "b", type: "year", w: 4, h: 4 }]));
+    await act(() => qc.invalidateQueries({ queryKey: keys.pref(LAYOUT_KEY) }));
+    await waitFor(() => expect(result.current.items?.map((i) => i.id)).toEqual(["b"]));
+    expect(sent("PUT", PREF)).toHaveLength(0);
+  });
+});

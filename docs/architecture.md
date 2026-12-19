@@ -231,6 +231,14 @@ field, it only shows once ⌘K or / opens it);
 `in:` or "quotes" go straight inside the books; when nothing matches by
 name it searches inside the books by itself; a book's page has its own
 search inside that book (`BookTextSearch.tsx`, `?find=` opens it).
+Enter acts only on rows that belong to the text in the field: pressed
+while results are still on the way, it waits for them and takes the best
+(or the one picked with the arrows). "N more" on authors, series and shelves
+asks for 50 more at a time, up to the API's 100 per kind, then says how many
+there are; "All N books in the library" opens `/library?q=`, whose search
+(`BookListQuery.QIndexed`) also takes every book `books_fts` finds for each
+word, so it never loses one of the panel's books. Smart shelf rules keep the
+plain title, subtitle, author and series match.
 
 ## KEPUB and Kobo sync (feat/kobo)
 

@@ -5,12 +5,19 @@ import (
 	"database/sql"
 	"strings"
 	"time"
+	"unicode"
 
 	"bookserver/internal/store/dbq"
 )
 
 type BookListQuery struct {
-	Q        string
+	Q string
+	// QIndexed widens Q for the library's own search field: a term also
+	// matches every book the global search finds for it (books_fts: ISBN,
+	// tags, letters without accents), so "All N books in the library" from
+	// the search panel never loses one (BS-57). Smart shelf rules keep the
+	// plain Q (words in title, subtitle, author or series).
+	QIndexed bool
 	Sort     string // added | title | author | series | published | shelf | random
 	Seed     int64  // for Sort "random": the same seed gives the same order
 	Desc     bool
@@ -53,13 +60,26 @@ func bookFilter(lq BookListQuery) (string, []any) {
 	var where []string
 	var args []any
 	if q := strings.TrimSpace(lq.Q); q != "" {
+		var terms []string
 		for _, term := range strings.Fields(q) {
 			like := "%" + escapeLike(term) + "%"
-			where = append(where, `(b.title LIKE ? ESCAPE '\' OR b.subtitle LIKE ? ESCAPE '\' OR s.name LIKE ? ESCAPE '\'
+			cond := `b.title LIKE ? ESCAPE '\' OR b.subtitle LIKE ? ESCAPE '\' OR s.name LIKE ? ESCAPE '\'
 				OR EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id
-				           WHERE ba.book_id = b.id AND a.name LIKE ? ESCAPE '\'))`)
+				           WHERE ba.book_id = b.id AND a.name LIKE ? ESCAPE '\')`
 			args = append(args, like, like, like, like)
+			if m := ftsTerm(term); lq.QIndexed && m != "" {
+				cond += ` OR b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
+				args = append(args, m)
+			}
+			terms = append(terms, "("+cond+")")
 		}
+		all := strings.Join(terms, " AND ")
+		// A typed ISBN, hyphens or spaces and all, is one search term there (internal/search Terms).
+		if d := isbnDigits(q); lq.QIndexed && d != "" {
+			all = "(" + all + `) OR b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
+			args = append(args, `"`+d+`"*`)
+		}
+		where = append(where, "("+all+")")
 	}
 	if lq.Status != "" {
 		where = append(where, "COALESCE(rs.status, 'want') = ?")
@@ -200,6 +220,38 @@ func (s *Store) ListBooks(ctx context.Context, lq BookListQuery) ([]BookListItem
 		items[i].Authors = byBook[items[i].ID]
 	}
 	return items, total, nil
+}
+
+// ftsTerm is one typed term as an FTS5 match the way the global search
+// builds it (internal/search matchExpr): every run of letters or digits as
+// a prefix, all of them required. "" when the term has none.
+func ftsTerm(term string) string {
+	words := strings.FieldsFunc(term, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for i, w := range words {
+		words[i] = `"` + w + `"*`
+	}
+	return strings.Join(words, " ")
+}
+
+// isbnDigits is q as the index stores an ISBN (digits, upper-case X), when
+// q is one: 10 or 13 of them, with only hyphens or spaces between.
+func isbnDigits(q string) string {
+	var b strings.Builder
+	for _, r := range q {
+		switch {
+		case r >= '0' && r <= '9', r == 'X':
+			b.WriteRune(r)
+		case r == 'x':
+			b.WriteRune('X')
+		case r == '-' || r == ' ':
+		default:
+			return ""
+		}
+	}
+	if n := b.Len(); n == 10 || n == 13 {
+		return b.String()
+	}
+	return ""
 }
 
 func escapeLike(s string) string {

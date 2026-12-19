@@ -37,6 +37,12 @@ const KIND_TITLE: Record<SearchKind, string> = {
 const STATUS_LABEL: Record<string, string> = STATUS_NAMES;
 const KIND_ORDER: SearchKind[] = ["book", "author", "series", "shelf", "status", "setting"];
 
+/** Most hits of one kind the server sends per request (openapi: /search limit). */
+const MORE_MAX = 100;
+const MORE_STEP = 50;
+/** Authors, series and shelves: the server looks at this many names at most, so a total of 500 means "500 or more". */
+const NAME_CAP = 500;
+
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 function useDebounced<T>(v: T, ms: number): T {
@@ -57,9 +63,12 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const loc = useLocation();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
-  const [active, setActive] = useState(0);
+  // The highlighted row, by its identity: rows that arrive later never inherit another row's place.
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  // Enter pressed before the rows for the typed text arrived: runs once they have (BS-56).
+  const [pendingEnter, setPendingEnter] = useState<string | null>(null);
   const [textOn, setTextOn] = useState(false); // asked for the search inside books
-  const [more, setMore] = useState<SearchKind | null>(null);
+  const [more, setMore] = useState<{ kind: SearchKind; limit: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -71,11 +80,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const tq = textQuery(dq); // `in:` / "quotes": straight inside the books
   const nameQ = tq === null ? dq.trim() : "";
   const res = useSearch(nameQ);
-  const moreRes = useSearch(more ? nameQ : "", { kind: more ?? undefined, limit: 50 });
+  const moreRes = useSearch(more ? nameQ : "", { kind: more?.kind, limit: more?.limit });
+  // Only "more" rows of this query and kind (a disabled query keeps the last data it had).
+  const moreGroup =
+    more && moreRes.data?.query === nameQ && moreRes.data.groups[0]?.kind === more.kind ? moreRes.data.groups[0] : undefined;
 
   // A new query starts fresh.
   useEffect(() => {
-    setActive(0);
+    setActiveKey(null);
     setTextOn(false);
     setMore(null);
   }, [nameQ, tq]);
@@ -88,6 +100,8 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   // ⌘K / Ctrl-K anywhere, "/" outside fields.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // A modal dialog owns the keyboard; the field behind it must not take the focus (BS-61).
+      if (document.querySelector('[aria-modal="true"]')) return;
       const t = e.target as HTMLElement;
       const typing = t.closest("input, textarea, select, [contenteditable=true]");
       if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || (e.key === "/" && !typing)) {
@@ -144,18 +158,29 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     if (!nameQ) return out;
     const groups = res.data?.groups ?? [];
     for (const g of groups) {
-      const shown = more === g.kind && moreRes.data?.groups[0] ? moreRes.data.groups[0] : g;
-      const rows = shown.items.map((h, i) => hitRow(h, `${g.kind}-${i}`, done));
+      const shown = more?.kind === g.kind && moreGroup && moreGroup.items.length >= g.items.length ? moreGroup : g;
+      const rows = shown.items.map((h, i) => hitRow(h, hitKey(h, g.kind, i), done));
       let footer: ReactNode;
       if (g.total > shown.items.length) {
+        const n = shown.items.length;
         footer =
           g.kind === "book" ? (
+            // The library's search finds every book this one does (same fields, BS-57).
             <button type="button" className="sr-more" onClick={() => done(`/library?q=${encodeURIComponent(nameQ)}`)}>
               All {g.total} books in the library <Icon name="right" size={13} stroke={2.4} />
             </button>
+          ) : n >= MORE_MAX ? (
+            <p className="sr-cap">
+              The first {n} of {g.total >= NAME_CAP ? `${NAME_CAP}+` : g.total}. Type more to narrow it down.
+            </p>
           ) : (
-            <button type="button" className="sr-more" onClick={() => setMore(g.kind)}>
-              {g.total - shown.items.length} more
+            <button
+              type="button"
+              className="sr-more"
+              disabled={more?.kind === g.kind && moreRes.isFetching}
+              onClick={() => setMore({ kind: g.kind, limit: Math.min(n + MORE_STEP, MORE_MAX) })}
+            >
+              {g.total >= NAME_CAP ? "More" : `${g.total - n} more`}
             </button>
           );
       }
@@ -209,7 +234,7 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
 
     out.sort((a, b) => b.best - a.best || a.order - b.order);
     return out;
-  }, [res.data, moreRes.data, more, nameQ, onHome]);
+  }, [res.data, moreGroup, moreRes.isFetching, more, nameQ, onHome]);
 
   // ---- inside the books ----
   const nameDone = nameQ !== "" && res.isSuccess && !res.isPlaceholderData && !res.isFetching;
@@ -218,7 +243,11 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const textWanted = tq !== null || textOn || nothing;
   const text = useTextSearch(textWanted ? textQ : "");
 
-  const textRows: Row[] = (text.data?.items ?? []).map((it) => textRow(it, textQ, () => done(`/books/${it.book.id}?find=${encodeURIComponent(textQ)}`)));
+  // The passage link uses the text these results were found for, which may still be the previous one.
+  const foundFor = text.data?.query ?? textQ;
+  const textRows: Row[] = (text.data?.items ?? []).map((it) =>
+    textRow(it, foundFor, () => done(`/books/${it.book.id}?find=${encodeURIComponent(foundFor)}`)),
+  );
   const offerRow: Row | null =
     dq.trim() && !textWanted
       ? {
@@ -246,23 +275,48 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
       ? textRows
       : [...nameRows, ...(offerRow ? [offerRow] : [])];
   const idx = new Map(allRows.map((r, i) => [r.key, i]));
+  const active = (activeKey !== null ? idx.get(activeKey) : undefined) ?? 0;
   const isOn = (r: Row) => idx.get(r.key) === active;
+
+  // The rows on screen belong to exactly the text in the field: no debounce
+  // waiting, no earlier query's results kept on screen while the new ones load.
+  const settled =
+    q === dq &&
+    (nameQ === "" || (res.isSuccess && !res.isPlaceholderData && res.data.query === nameQ)) &&
+    (!textWanted || textQ === "" || (text.isSuccess && !text.isPlaceholderData && text.data.query === textQ));
 
   useEffect(() => {
     list.current?.querySelector(".sr-row.on")?.scrollIntoView({ block: "nearest" });
-  }, [active]);
+  }, [active, activeKey]);
+
+  // Enter that came early: run the chosen row once the rows are this text's own; drop it when the text changes.
+  const runRef = useRef<() => void>(() => {});
+  runRef.current = () => allRows[active]?.go();
+  useEffect(() => {
+    if (pendingEnter === null) return;
+    if (pendingEnter !== q) setPendingEnter(null);
+    else if (settled) {
+      setPendingEnter(null);
+      runRef.current();
+    }
+  }, [pendingEnter, q, settled]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setOpen(true);
-      setActive((a) => Math.min(a + 1, allRows.length - 1));
+      setActiveKey(allRows[Math.min(active + 1, allRows.length - 1)]?.key ?? null);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setActive((a) => Math.max(a - 1, 0));
+      setActiveKey(allRows[Math.max(active - 1, 0)]?.key ?? null);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      allRows[active]?.go();
+      if (e.nativeEvent.isComposing) return;
+      if (settled) allRows[active]?.go();
+      else {
+        setActiveKey(null); // the rows on screen are for other text: take the best of the new ones
+        setPendingEnter(q);
+      }
     } else if (e.key === "Escape") {
       e.preventDefault();
       if (q) setQ("");
@@ -274,7 +328,7 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   };
 
   const renderRow = (r: Row) => (
-    <div key={r.key} role="option" aria-selected={isOn(r)} onMouseMove={() => setActive(idx.get(r.key) ?? 0)} onClick={r.go}>
+    <div key={r.key} role="option" aria-selected={isOn(r)} onMouseMove={() => setActiveKey(r.key)} onClick={r.go}>
       {r.node(isOn(r))}
     </div>
   );
@@ -429,6 +483,12 @@ function Thumb({ url, color }: { url?: string; color?: string }) {
       {url && <img src={absoluteUrl(url)} alt="" loading="lazy" decoding="async" />}
     </span>
   );
+}
+
+/** A row's identity: the same hit keeps its key when the results around it change. */
+function hitKey(h: SearchHit, kind: SearchKind, i: number): string {
+  const id = h.book?.id ?? h.author?.id ?? h.series?.id ?? h.shelf?.id ?? h.status?.status ?? h.setting?.key;
+  return id !== undefined ? `${kind}-${id}` : `${kind}-#${i}`;
 }
 
 function hitRow(h: SearchHit, key: string, done: (to?: string) => void): Row {

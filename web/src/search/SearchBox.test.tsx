@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SearchBox } from "./SearchBox";
 import type { SearchGroup, SearchResult, TextSearchResult } from "../api/search";
-import { apiError, json, sent, serve, type Req } from "../test/http";
+import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
 import { book } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -197,6 +197,131 @@ describe("search inside the books", () => {
     await user.click(await screen.findByText("Paper Moons"));
     await waitFor(() => expect(router.state.location.pathname).toBe("/books/3"));
     expect(new URLSearchParams(router.state.location.search).get("find")).toBe("grey sea");
+  });
+});
+
+// BS-56: rows on screen may still be the previous text's while the next
+// results load (80 ms debounce, then the request). Enter must never run one
+// of them under the new text; it waits for the new rows and takes the best.
+describe("Enter with results still on the way", () => {
+  const zalt = byName([{ kind: "book", total: 2, items: [bookHit(5, "Salt Road", 0.95), bookHit(6, "Salt Marsh", 0.9)] }]);
+
+  it("does not run the previous text's command when Enter comes before the debounce", async () => {
+    const { user, field, router } = setup({
+      "GET /api/search": (r: Req) => (r.query.get("q") === "kobo" ? byName([])(r) : zalt(r)),
+      "GET /api/search/text": inside([]),
+    });
+    await user.type(field(), "kobo");
+    const list = await screen.findByRole("listbox");
+    await within(list).findByText("Kobo");
+    await waitFor(() => expect(qOf("/api/search")).toContain("kobo"));
+    await user.clear(field());
+    await user.type(field(), "zalt{Enter}"); // well inside the 80 ms
+    expect(router.state.location.pathname).toBe("/");
+    // The new rows arrive: the early Enter takes the best of them.
+    await waitFor(() => expect(router.state.location.pathname).toBe("/books/5"));
+  });
+
+  it("waits for a slow answer and then opens the new text's best row, not the old highlighted one", async () => {
+    const slow = deferred<Response>();
+    const { user, field, router } = setup({
+      "GET /api/search": (r: Req) =>
+        r.query.get("q") === "salt"
+          ? byName([{ kind: "book", total: 2, items: [bookHit(7, "Salt Fat", 0.95), bookHit(8, "Salt Sea", 0.9)] }])(r)
+          : slow.promise,
+      "GET /api/search/text": inside([]),
+    });
+    await user.type(field(), "salt");
+    await screen.findByText("Salt Sea");
+    await user.keyboard("{ArrowDown}"); // highlight "Salt Sea"
+    await user.type(field(), "y");
+    await waitFor(() => expect(qOf("/api/search")).toContain("salty"));
+    await user.keyboard("{Enter}");
+    await new Promise((r) => setTimeout(r, 30));
+    expect(router.state.location.pathname).toBe("/"); // nothing ran under "salty"
+    slow.resolve(zalt(sent("GET", "/api/search").at(-1)!));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/books/5"));
+  });
+
+  it("forgets an early Enter when the text changes again", async () => {
+    const slow = deferred<Response>();
+    const { user, field, router } = setup({
+      "GET /api/search": (r: Req) => (r.query.get("q") === "zal" ? slow.promise : zalt(r)),
+      "GET /api/search/text": inside([]),
+    });
+    await user.type(field(), "zal");
+    await waitFor(() => expect(qOf("/api/search")).toContain("zal"));
+    await user.keyboard("{Enter}");
+    await user.type(field(), "t");
+    await screen.findByText("Salt Marsh");
+    slow.resolve(json({ query: "zal", groups: [] }));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(router.state.location.pathname).toBe("/");
+    expect(field()).toHaveValue("zalt");
+  });
+
+  it("opens a passage with the text its result was found for", async () => {
+    const slow = deferred<Response>();
+    const { user, field, router } = setup({
+      "GET /api/search": byName([]),
+      "GET /api/search/text": (r: Req) =>
+        r.query.get("q") === "grey" ? inside([{ id: 3, title: "Paper Moons", passage: "grey" }])(r) : slow.promise,
+    });
+    await user.type(field(), "in:grey");
+    await screen.findByText("Paper Moons");
+    await user.type(field(), " sea");
+    await waitFor(() => expect(qOf("/api/search/text")).toContain("grey sea"));
+    await user.click(screen.getByText("Paper Moons")); // still the result for "grey"
+    await waitFor(() => expect(router.state.location.pathname).toBe("/books/3"));
+    expect(new URLSearchParams(router.state.location.search).get("find")).toBe("grey");
+  });
+});
+
+// BS-57: "N more" pages on (up to the server's 100 per kind) and then says
+// honestly how many there are, instead of a button that does nothing.
+describe("more of one kind", () => {
+  const author = (id: number): SearchGroup["items"][number] => ({
+    kind: "author",
+    score: 0.9,
+    author: { id, name: `Zed ${id}`, sortName: `${id}, Zed`, bookCount: 1, readCount: 0, covers: [] },
+  });
+  function authors(total: number) {
+    return (r: Req): Response => {
+      const limit = Number(r.query.get("limit") ?? 6);
+      return byName([{ kind: "author", total, items: Array.from({ length: Math.min(limit, total) }, (_, i) => author(i + 1)) }])(r);
+    };
+  }
+
+  it("each click shows more until all are there", async () => {
+    const { user, field } = setup({ "GET /api/search": authors(70), "GET /api/search/text": inside([]) });
+    await user.type(field(), "zed");
+    await user.click(await screen.findByRole("button", { name: "64 more" }));
+    await user.click(await screen.findByRole("button", { name: "14 more" }));
+    await screen.findByText("Zed 70");
+    expect(screen.queryByRole("button", { name: /more/ })).not.toBeInTheDocument();
+    const limits = sent("GET", "/api/search").map((r) => r.query.get("limit"));
+    expect(limits).toEqual([null, "56", "100"]);
+    expect(sent("GET", "/api/search").every((r) => r.query.get("q") === "zed")).toBe(true);
+  });
+
+  it("stops at 100 and says how many there are", async () => {
+    const { user, field } = setup({ "GET /api/search": authors(500), "GET /api/search/text": inside([]) });
+    await user.type(field(), "zed");
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("button", { name: "More" }));
+    expect(await screen.findByText("The first 100 of 500+. Type more to narrow it down.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
+  });
+
+  it("books lead to the library with the same text", async () => {
+    const { user, field, router } = setup({
+      "GET /api/search": byName([{ kind: "book", total: 40, items: [bookHit(5, "Salt Road", 0.9)] }]),
+      "GET /api/search/text": inside([]),
+    });
+    await user.type(field(), "zalt");
+    await user.click(await screen.findByRole("button", { name: /All 40 books in the library/ }));
+    expect(router.state.location.pathname).toBe("/library");
+    expect(new URLSearchParams(router.state.location.search).get("q")).toBe("zalt");
   });
 });
 

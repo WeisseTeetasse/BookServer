@@ -68,6 +68,8 @@
   border: 0; background: none; color: var(--accent-2); font: 600 13px var(--sans); cursor: pointer;
 }
 .sr-more:hover { color: var(--accent); }
+.sr-more:disabled { color: var(--ink-3); cursor: default; }
+.sr-cap { margin: 2px 0 6px 56px; color: var(--ink-3); font-size: 13px; }
 .sr-offer { margin-top: 6px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; }
 .sr-offer .sr-ic { background: color-mix(in srgb, var(--accent-2) 14%, transparent); color: var(--accent); }
 .sr-none { margin: 6px 10px 10px; color: var(--ink-3); font-size: 14px; }

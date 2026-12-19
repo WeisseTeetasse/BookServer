@@ -29,7 +29,15 @@ type Drag = {
   overBin: boolean;
   raf: number;
   landing: boolean;
+  pointerId: number; // the pointer that started it; others are ignored
+  before: LayoutItem[]; // the layout before the drag, which a cancelled drag puts back
 };
+
+/** A widget's element on the page, in the grid (data-wid) or below it (data-wbottom). */
+export function widgetElement(id: string): HTMLElement | null {
+  const v = CSS.escape(id);
+  return document.querySelector<HTMLElement>(`[data-wid="${v}"]:not(.w-ghost), [data-wbottom="${v}"]`);
+}
 
 /** The board's columns, and their width in px, which widgets with a minWidth need to know. Follows every resize. */
 function useColumns(ref: React.RefObject<HTMLElement | null>) {
@@ -117,6 +125,9 @@ export function Board({
   const [popover, setPopover] = useState<{ id: string; anchor: DOMRect } | null>(null);
   const [entering, setEntering] = useState<string | null>(null);
   const drag = useRef<Drag | null>(null);
+  // Takes down the gesture in progress (armed or dragging) without committing anything.
+  const stopGesture = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopGesture.current?.(), []);
 
   useFlip(boardRef, null, cols);
 
@@ -222,22 +233,39 @@ export function Board({
 
   const onDragMove = (e: PointerEvent) => {
     const d = drag.current;
-    if (!d || d.landing) return;
+    if (!d || d.landing || e.pointerId !== d.pointerId) return;
     d.x = e.clientX;
     d.y = e.clientY;
     placeGhost();
     hitTest();
   };
 
-  const endDrag = () => {
-    const d = drag.current;
-    if (!d || d.landing) return;
+  const unlisten = (d: Drag) => {
     window.removeEventListener("pointermove", onDragMove);
     window.removeEventListener("pointerup", endDrag);
-    window.removeEventListener("pointercancel", endDrag);
+    window.removeEventListener("pointercancel", cancelDrag);
     cancelAnimationFrame(d.raf);
-    hitTest(); // the pointer may have jumped since the last move
     document.body.classList.remove("home-dragging");
+    stopGesture.current = null;
+  };
+
+  // The browser took the pointer away (a system gesture, a call, ...): nothing
+  // is dropped, removed or saved; the board goes back to how it was (BS-59).
+  const cancelDrag = (e?: PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.landing || (e && e.pointerId !== d.pointerId)) return;
+    unlisten(d);
+    drag.current = null;
+    live(d.before);
+    setDragId(null);
+    setOverBin(false);
+  };
+
+  const endDrag = (e: PointerEvent) => {
+    const d = drag.current;
+    if (!d || d.landing || e.pointerId !== d.pointerId) return;
+    unlisten(d);
+    hitTest(); // the pointer may have jumped since the last move
     d.landing = true;
     const g = ghostRef.current;
     const finish = () => {
@@ -261,7 +289,7 @@ export function Board({
     } else finish();
   };
 
-  const beginDrag = (id: string, x: number, y: number, fresh: boolean) => {
+  const beginDrag = (id: string, x: number, y: number, fresh: boolean, pointerId: number) => {
     const root = boardRef.current;
     if (!root || drag.current) return;
     setPopover(null);
@@ -277,7 +305,9 @@ export function Board({
       const height = it.h * m.rowH + (it.h - 1) * m.gap;
       rect = { left: x - Math.min(width / 2, 160), top: y - 28, width, height };
     }
-    drag.current = { id, ox: x - rect.left, oy: y - rect.top, x, y, ignore: null, overBin: false, raf: 0, landing: false };
+    // A widget fresh from the tray is not part of the layout until it is dropped.
+    const before = fresh ? itemsRef.current.filter((i) => i.id !== id) : itemsRef.current;
+    drag.current = { id, ox: x - rect.left, oy: y - rect.top, x, y, ignore: null, overBin: false, raf: 0, landing: false, pointerId, before };
     const g = ghostRef.current;
     ghostSize.current = { width: rect.width, height: rect.height };
     if (g) g.style.transition = "";
@@ -285,7 +315,8 @@ export function Board({
     document.body.classList.add("home-dragging");
     window.addEventListener("pointermove", onDragMove);
     window.addEventListener("pointerup", endDrag);
-    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("pointercancel", cancelDrag);
+    stopGesture.current = () => cancelDrag();
     drag.current.raf = requestAnimationFrame(autoScroll);
     hitTest();
   };
@@ -300,31 +331,42 @@ export function Board({
   const armDrag = (e: React.PointerEvent, start: (ev: PointerEvent) => void, onClick?: () => void) => {
     if (e.button !== 0) return;
     e.preventDefault();
+    stopGesture.current?.(); // one gesture at a time
+    const pid = e.pointerId;
     const sx = e.clientX;
     const sy = e.clientY;
     const mv = (m: PointerEvent) => {
+      if (m.pointerId !== pid) return;
       if (Math.abs(m.clientX - sx) + Math.abs(m.clientY - sy) > DRAG_THRESHOLD) {
         stop();
         start(m);
       }
     };
-    const up = () => {
+    const up = (m: PointerEvent) => {
+      if (m.pointerId !== pid) return;
       stop();
       onClick?.();
+    };
+    const cancel = (m: PointerEvent) => {
+      if (m.pointerId === pid) stop(); // neither a click nor a drag
     };
     const stop = () => {
       window.removeEventListener("pointermove", mv);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      stopGesture.current = null;
     };
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    stopGesture.current = stop;
   };
 
   const onTilePointerDown = (e: React.PointerEvent, id: string) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-wtool], .w-tools button:not(.w-grip)")) return;
     if (!arranging && !t.closest(".w-grip")) return;
-    armDrag(e, (m) => beginDrag(id, m.clientX, m.clientY, false));
+    armDrag(e, (m) => beginDrag(id, m.clientX, m.clientY, false, m.pointerId));
   };
 
   // ---------- keyboard: move with arrows, Shift + left/right for another width ----------
@@ -357,7 +399,7 @@ export function Board({
       const addBottom = () => {
         const it = add(type, true);
         requestAnimationFrame(() =>
-          document.querySelector(`[data-wbottom="${it.id}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }),
+          widgetElement(it.id)?.scrollIntoView({ block: "start", behavior: "smooth" }),
         );
       };
       armDrag(e, addBottom, addBottom);
@@ -371,7 +413,7 @@ export function Board({
         flushSync(() => {
           it = add(type, false);
         });
-        if (it) beginDrag(it.id, m.clientX, m.clientY, true);
+        if (it) beginDrag(it.id, m.clientX, m.clientY, true, m.pointerId);
       },
       () => {
         const it = add(type, true);

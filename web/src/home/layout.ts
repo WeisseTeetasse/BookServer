@@ -4,7 +4,9 @@
 // preference `web.home.layout` (PUT /api/prefs/web.home.layout); a copy in
 // localStorage paints the board instantly on reload.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
+import { keys } from "../api/keys";
 import { usePref, useSavePref } from "../api/hooks";
 import { widgetDefs } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
@@ -220,34 +222,180 @@ function readLocal(): HomeLayout | undefined {
   }
 }
 
-const same = (a: LayoutItem[], b: LayoutItem[]) => JSON.stringify(a) === JSON.stringify(b);
+/**
+ * A layout saved here that the server has not confirmed yet (a failed save,
+ * or one sent while the page closed), with the server layout it was made
+ * from. It survives a reload, so the edit is never lost silently.
+ */
+interface Draft {
+  items: LayoutItem[];
+  base: LayoutItem[] | null; // null: made before the server's layout was known
+}
+const DRAFT_KEY = LOCAL_KEY + ".draft";
+
+function readDraft(): Draft | undefined {
+  try {
+    const v = JSON.parse(localStorage.getItem(DRAFT_KEY) ?? "null");
+    return v && Array.isArray(v.items) ? { items: normalize(v.items), base: Array.isArray(v.base) ? normalize(v.base) : null } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeDraft(d: Draft | null) {
+  try {
+    if (d) localStorage.setItem(DRAFT_KEY, JSON.stringify(d));
+    else localStorage.removeItem(DRAFT_KEY);
+  } catch {
+    /* storage full or disabled */
+  }
+}
+
+const same = (a: LayoutItem[] | null, b: LayoutItem[] | null) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Waits before saving again after a failed save: 5 s, 15 s, 30 s, then every minute. */
+const RETRY_MS = [5_000, 15_000, 30_000, 60_000];
+
+/**
+ * - `saved`: the server has what is on screen (or a save is only waiting).
+ * - `failed`: the last save did not get through; it is retried by itself
+ *   (and at once when the connection comes back) until `retry` or `discard`.
+ * - `conflict`: while this edit was unsaved, the layout changed elsewhere;
+ *   nothing is overwritten until `retry` (keep this one) or `discard` (take
+ *   the other).
+ */
+export type LayoutSaveState = "saved" | "failed" | "conflict";
 
 /**
  * The board's working copy of the layout.
  * - `set(next)` changes it on screen; `set(next, true)` also saves (debounced).
  * - Server changes (another tab or UI) are taken over unless local edits are still unsaved.
+ * - Saves go one at a time; a failed one stays as a draft (also across a
+ *   reload) and is offered again, never dropped or replaced silently (BS-60).
  */
 export function useHomeLayout() {
   const [local] = useState(readLocal);
   const pref = usePref<HomeLayout>(LAYOUT_KEY, local);
   const save = useSavePref<HomeLayout>(LAYOUT_KEY);
+  const qc = useQueryClient();
   const [items, setItems] = useState<LayoutItem[] | null>(null);
+  const [saveState, setSaveState] = useState<LayoutSaveState>("saved");
 
   const latest = useRef<LayoutItem[] | null>(null);
+  const confirmed = useRef<LayoutItem[] | null>(null); // what the server has, as far as we know
   const dirty = useRef(false); // local changes the server has not confirmed yet
-  const timer = useRef<number | undefined>(undefined);
+  const timer = useRef<number | undefined>(undefined); // a save waiting for its debounce
+  const inFlight = useRef(false);
+  // The value our last save put into the query cache at once (optimistic): seeing it there says nothing about the server.
+  const echo = useRef<string | null>(null);
+  const failures = useRef(0);
+  const retryTimer = useRef<number | undefined>(undefined);
+  const stateRef = useRef<LayoutSaveState>("saved");
+  const [draft] = useState(readDraft); // left unconfirmed by an earlier visit
 
-  // Take over what the server (or the local copy, while it loads) has.
-  const remote = pref.data;
-  useEffect(() => {
-    if (remote === undefined || dirty.current) return;
-    const old = remote !== null && remote.version !== VERSION;
-    const next = remote === null || !(remote.version >= 2) ? defaultItems() : normalize(remote.items);
+  const setState = useCallback((st: LayoutSaveState) => {
+    stateRef.current = st;
+    setSaveState(st);
+  }, []);
+
+  const show = useCallback((next: LayoutItem[]) => {
     if (!latest.current || !same(latest.current, next)) {
       latest.current = next;
       setItems(next);
     }
-    if (old && !pref.isPlaceholderData) setRef.current?.(next, true); // store the upgrade once
+  }, []);
+
+  const flush = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    window.clearTimeout(retryTimer.current);
+    retryTimer.current = undefined;
+    const value = latest.current;
+    if (!value) return;
+    if (inFlight.current) return; // sent again when the one in flight is answered
+    inFlight.current = true;
+    const body: HomeLayout = { version: VERSION, items: value };
+    echo.current = JSON.stringify(body);
+    save.mutate(
+      body,
+      {
+        onSettled: (_d, err) => {
+          inFlight.current = false;
+          if (err) {
+            const wait = RETRY_MS[Math.min(failures.current, RETRY_MS.length - 1)];
+            failures.current++;
+            if (stateRef.current !== "conflict") {
+              setState("failed");
+              retryTimer.current = window.setTimeout(() => flushRef.current(), wait);
+            }
+            return;
+          }
+          failures.current = 0;
+          confirmed.current = value;
+          if (stateRef.current !== "saved") setState("saved");
+          if (latest.current === value && timer.current === undefined) {
+            dirty.current = false;
+            writeDraft(null);
+          } else if (timer.current === undefined && dirty.current) {
+            flushRef.current(); // changed while this one was on its way
+          }
+        },
+      },
+    );
+  }, [save, setState]);
+  const flushRef = useRef(flush);
+  flushRef.current = flush;
+
+  // Take over what the server (or the local copy, while it loads) has.
+  const remote = pref.data;
+  useEffect(() => {
+    if (remote === undefined) return;
+    if (echo.current !== null && JSON.stringify(remote) === echo.current) return; // our own optimistic copy
+    echo.current = null;
+    const old = remote !== null && remote.version !== VERSION;
+    const next = remote === null || !(remote.version >= 2) ? defaultItems() : normalize(remote.items);
+    // A draft left from last time wins over the local copy and waits for the server's answer.
+    if (draft && !confirmed.current && !dirty.current) {
+      dirty.current = true;
+      show(draft.items);
+    }
+    if (pref.isPlaceholderData) {
+      if (!dirty.current) show(next); // the local copy, for the first paint
+      return;
+    }
+    if (dirty.current) {
+      if (same(next, latest.current)) {
+        // The server has what is on screen (e.g. the page-close save got through).
+        confirmed.current = next;
+        if (!inFlight.current && timer.current === undefined) {
+          dirty.current = false;
+          writeDraft(null);
+          if (stateRef.current !== "saved") setState("saved");
+        }
+        return;
+      }
+      if (inFlight.current) return;
+      const d = draft;
+      if (d && !confirmed.current) {
+        // First answer after a reload with an unconfirmed draft: send it again
+        // if the server still has what it was made from, else ask.
+        confirmed.current = next;
+        if (d.base === null || same(d.base, next)) flushRef.current();
+        else setState("conflict");
+        return;
+      }
+      // Changed elsewhere while ours is unsaved: harmless while ours is about
+      // to be sent (it is newer), a choice once ours has failed.
+      if (stateRef.current !== "saved") {
+        confirmed.current = next;
+        window.clearTimeout(retryTimer.current);
+        setState("conflict");
+      }
+      return;
+    }
+    confirmed.current = next;
+    show(next);
+    if (old) setRef.current?.(next, true); // store the upgrade once
   }, [remote]);
 
   // Server unreachable and nothing cached: start from the defaults rather than an empty page.
@@ -258,25 +406,11 @@ export function useHomeLayout() {
     }
   }, [pref.isError]);
 
-  const flush = useCallback(() => {
-    window.clearTimeout(timer.current);
-    timer.current = undefined;
-    const value = latest.current;
-    if (!value) return;
-    save.mutate(
-      { version: VERSION, items: value },
-      {
-        onSettled: (_d, err) => {
-          if (!err && latest.current === value && timer.current === undefined) dirty.current = false;
-        },
-      },
-    );
-  }, [save]);
-
   const set = useCallback(
     (next: LayoutItem[], persist = false) => {
       latest.current = next;
-      dirty.current = true;
+      // Back to what the server has (a cancelled drag): nothing to save, server changes welcome again.
+      dirty.current = persist || timer.current !== undefined || inFlight.current || stateRef.current !== "saved" || !same(next, confirmed.current);
       setItems(next);
       if (persist) {
         try {
@@ -284,14 +418,27 @@ export function useHomeLayout() {
         } catch {
           /* storage full or disabled: the server copy is what counts */
         }
+        writeDraft({ items: next, base: confirmed.current });
+        if (stateRef.current === "conflict") setState("failed"); // a new edit here: this layout is the one wanted
         window.clearTimeout(timer.current);
         timer.current = window.setTimeout(flush, 300);
       }
     },
-    [flush],
+    [flush, setState],
   );
 
-  // Leaving the page with a save still waiting: send it anyway.
+  // The connection is back: try a failed save at once.
+  useEffect(() => {
+    const onOnline = () => {
+      if (stateRef.current === "failed") flushRef.current();
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
+
+  // Leaving the page with a save still waiting: send it anyway. Nobody hears
+  // the answer, so the draft stays in localStorage until a later visit sees
+  // the server has it.
   useEffect(() => {
     const onHide = () => {
       if (timer.current === undefined || !latest.current) return;
@@ -306,6 +453,7 @@ export function useHomeLayout() {
     window.addEventListener("pagehide", onHide);
     return () => {
       window.removeEventListener("pagehide", onHide);
+      window.clearTimeout(retryTimer.current);
       onHide(); // navigating away inside the app
     };
   }, []);
@@ -315,9 +463,29 @@ export function useHomeLayout() {
 
   const reset = useCallback(() => set(defaultItems(), true), [set]);
 
+  /** Save what is on screen now (after a failure, or over a change made elsewhere). */
+  const retry = useCallback(() => {
+    if (stateRef.current === "conflict") setState("failed");
+    failures.current = 0;
+    flushRef.current();
+  }, [setState]);
+
+  /** Drop the unsaved edit and show what the server has. */
+  const discard = useCallback(() => {
+    window.clearTimeout(timer.current);
+    timer.current = undefined;
+    window.clearTimeout(retryTimer.current);
+    failures.current = 0;
+    dirty.current = false;
+    writeDraft(null);
+    setState("saved");
+    if (confirmed.current) show(confirmed.current);
+    void qc.invalidateQueries({ queryKey: keys.pref(LAYOUT_KEY) });
+  }, [qc, setState, show]);
+
   return useMemo(
-    () => ({ items, set, reset }),
-    [items, set, reset],
+    () => ({ items, set, reset, saveState, retry, discard }),
+    [items, set, reset, saveState, retry, discard],
   );
 }
 
