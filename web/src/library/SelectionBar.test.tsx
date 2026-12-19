@@ -23,7 +23,7 @@ afterEach(() => vi.unstubAllGlobals());
 describe("SelectionBar delete", () => {
   it("deletes the picked books after a yes", async () => {
     serve({ "POST /api/books/delete": { deleted: [3, 4] } });
-    const ask = vi.fn(() => true);
+    const ask = vi.fn((_message?: string) => true);
     vi.stubGlobal("confirm", ask);
     renderAt(<Picked ids={[3, 4]} />);
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));

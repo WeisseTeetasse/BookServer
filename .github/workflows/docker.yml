@@ -1,6 +1,11 @@
 # Builds the Docker image on every push to main and publishes it to the
 # GitHub Container Registry as ghcr.io/<owner>/bookserver, for 64-bit
 # Raspberry Pi (linux/arm64) and regular PCs (linux/amd64).
+#
+# The image is only published when the offline tests pass: backend (Go with
+# the race detector), API contract and frontend (type checks and Vitest).
+# They use no secrets and never reach Hardcover or a Kobo store; see
+# docs/testing.md for which command runs which layer.
 name: Docker image
 
 on:
@@ -10,15 +15,78 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: docker-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  backend:
+    name: Backend tests (Go, race)
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      # The offline check lists tests with GOPROXY=off, so modules come first.
+      - name: Download modules
+        working-directory: server
+        run: go mod download
+      - name: No live test in a plain run
+        run: scripts/test.sh offline
+      - name: Go tests with the race detector
+        run: scripts/test.sh race
+
+  contract:
+    name: API contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Every endpoint against api/openapi.yaml
+        run: scripts/test.sh contract
+
+  frontend:
+    name: Frontend tests (tsc, Vitest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install
+        working-directory: web
+        run: npm ci --no-fund --no-audit
+      - name: Type check (app)
+        working-directory: web
+        run: npm run typecheck
+      - name: Type check (tests)
+        working-directory: web
+        run: npm run typecheck:test
+      - name: Vitest
+        working-directory: web
+        run: npx vitest run
+
+  build:
+    name: Build and publish image
+    needs: [backend, contract, frontend]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v7
 

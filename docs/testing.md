@@ -1,8 +1,9 @@
 # Testing
 
 BookServer has one test suite, designed once for all code. It is **not**
-run on every change and not in GitHub Actions: run the tests of what you
-touched, and the whole suite only when it is asked for.
+run on every change: run the tests of what you touched, and the whole suite
+only when it is asked for. GitHub Actions runs the offline layers before it
+publishes a Docker image (see [In GitHub Actions](#in-github-actions)).
 
 ## Standing rules
 
@@ -44,6 +45,35 @@ scripts/test.sh all                     # offline + race + web (not e2e, not liv
 
 Plain commands work too: `cd server && go test ./internal/kobo/`,
 `cd web && npx vitest run src/search`.
+
+### Which command runs which layer
+
+| Command | Runs | In `all` | In GitHub Actions |
+|---------|------|----------|-------------------|
+| `offline` | lists the Go tests, runs none: no live test without the tag | yes | `backend` |
+| `race` (or `go`) | every Go test: unit, integration, contract, protocol fakes | yes | `backend` (race) |
+| `contract` | only the API contract and event-stream tests (also inside `race`) | via `race` | `contract` |
+| `web` | Vitest | yes | `frontend` |
+| `npm run typecheck`, `npm run typecheck:test` (in `web`) | TypeScript for the app and for the tests | **no** | `frontend` |
+| `e2e` | WebKit end to end against the real server | **no** | **no** |
+| `live` | the real Hardcover API, read only | **no** | **no** (never) |
+| `cover` | Go and web tests with coverage | no | no |
+
+### In GitHub Actions
+
+`.github/workflows/docker.yml` runs three test jobs on every push to main,
+side by side: `backend` (`go mod download`, `offline`, `race`), `contract`
+and `frontend` (`npm ci`, both type checks, Vitest). The image is built
+and published only when all three pass. The test jobs get no secrets and
+no write permission, and the checkout keeps no token; Hardcover and the
+Kobo store are fakes, so failure logs only hold made-up test data. On a
+clean Linux runner with 4 cores `race` takes about 3 minutes, the rest
+well under a minute.
+
+The WebKit end-to-end tests are not in CI yet: Playwright's Linux WebKit
+is further from Safari than the macOS build, and the specs have only just
+been made independent of each other. Run `scripts/test.sh e2e` on the
+development Mac before a release.
 
 ## Layers
 
