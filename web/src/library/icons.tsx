@@ -78,6 +78,8 @@ const P = {
       <path d="M14 20.5h7" />
     </>
   ),
+  // one highlight to Hardcover (feat/highlight-send)
+  send: <path d="M20.5 3.5L10 14M20.5 3.5l-6.5 17-4-6.5-6.5-4z" />,
   restore: <path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4.5h4.5" />,
   trash: <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13" />,
   grip: <path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" />,

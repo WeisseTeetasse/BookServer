@@ -30,6 +30,8 @@ const hl = (id: number, p: Partial<Highlight> = {}): Highlight => ({
   deletedAt: null,
   deletedBy: null,
   onHardcover: false,
+  hardcoverLinked: true,
+  hardcoverSentAt: null,
   ...p,
 });
 
@@ -45,6 +47,7 @@ type Opts = {
   list?: (r: Req) => Response | Promise<Response> | undefined;
   patch?: (r: Req) => Response | Promise<Response>;
   del?: (r: Req) => Response | Promise<Response>;
+  hc?: (r: Req) => Response | Promise<Response>;
   settings?: HighlightSettings;
 };
 
@@ -72,6 +75,7 @@ function setup(o: Opts = {}) {
     if (r.method === "PATCH" && (m = r.path.match(/^\/api\/highlights\/(\d+)$/)))
       return o.patch ? o.patch(r) : json({ ...live.find((h) => h.id === Number(m![1])), ...(r.body as object) });
     if (r.method === "DELETE" && /^\/api\/highlights\/\d+$/.test(r.path)) return o.del ? o.del(r) : new Response(null, { status: 204 });
+    if (/^\/api\/highlights\/\d+\/hardcover$/.test(r.path) && o.hc) return o.hc(r);
     if (r.method === "POST" && /^\/api\/highlights\/\d+\/restore$/.test(r.path)) return json(TRASH[0]);
     return apiError(599, `test: no answer for ${r.method} ${r.path}`);
   });
@@ -174,11 +178,11 @@ describe("highlights page", () => {
     expect(await screen.findByText("Could not load the highlights.")).toBeInTheDocument();
   });
 
-  it("Hardcover quotes are off by default; choosing one saves it and offers who sees them", async () => {
+  it("Hardcover quotes are off by default; choosing one saves it; who sees them can always be set", async () => {
     const { user } = setup();
     const quotes = await screen.findByRole("combobox", { name: /Quotes to Hardcover/ });
     expect(quotes).toHaveValue("off");
-    expect(screen.queryByRole("combobox", { name: "Who sees them on Hardcover" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "Who sees them on Hardcover" })).toHaveValue("private");
     await user.selectOptions(quotes, "starred");
     await waitFor(() =>
       expect(sent("PUT", "/api/highlights/settings")[0]?.body).toEqual({ hardcoverQuotes: "starred", hardcoverPrivacy: "private" }),
@@ -188,5 +192,73 @@ describe("highlights page", () => {
     await waitFor(() =>
       expect(sent("PUT", "/api/highlights/settings")[1]?.body).toEqual({ hardcoverQuotes: "starred", hardcoverPrivacy: "followers" }),
     );
+  });
+
+  describe("send to Hardcover", () => {
+    const URL1 = "/api/highlights/1/hardcover";
+    const line = "Made-up line number 1";
+    const btn = (name: string) => within(card(line)).getByRole("button", { name });
+
+    it("sends one highlight once, shows it is under way, then that it is there", async () => {
+      const answer = deferred<Response>();
+      const live = [hl(1), hl(2)];
+      const { user } = setup({ live, hc: () => answer.promise });
+      await screen.findByText(line);
+      await user.click(btn("Send to Hardcover"));
+      expect(btn("Sending to Hardcover")).toHaveAttribute("aria-busy", "true");
+      await user.click(btn("Sending to Hardcover"));
+      live[0] = hl(1, { onHardcover: true, hardcoverSentAt: "2026-12-19T10:00:00Z" });
+      answer.resolve(json(live[0]));
+      await waitFor(() => expect(btn("Remove from Hardcover").title).toMatch(/^Sent to Hardcover on .*2026/));
+      expect(sent("POST", URL1)).toHaveLength(1);
+      expect(within(card("Made-up line number 2")).getByRole("button", { name: "Send to Hardcover" })).toBeInTheDocument();
+    });
+
+    it("takes it off again", async () => {
+      const live = [hl(1, { onHardcover: true })];
+      const { user } = setup({ live, hc: () => ((live[0] = hl(1)), json(live[0])) });
+      await screen.findByText(line);
+      await user.click(btn("Remove from Hardcover"));
+      await waitFor(() => expect(btn("Send to Hardcover")).toBeInTheDocument());
+      expect(sent("DELETE", URL1)).toHaveLength(1);
+    });
+
+    it("says why it failed and tries again", async () => {
+      const live = [hl(1)];
+      let down = true;
+      const { user } = setup({
+        live,
+        hc: () => {
+          if (down) return apiError(502, "Hardcover did not answer");
+          live[0] = hl(1, { onHardcover: true });
+          return json(live[0]);
+        },
+      });
+      await screen.findByText(line);
+      await user.click(btn("Send to Hardcover"));
+      expect(await screen.findByRole("alert")).toHaveTextContent("Not sent to Hardcover: Hardcover did not answer.");
+      down = false;
+      await user.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(btn("Remove from Hardcover")).toBeInTheDocument());
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("cannot send from a book that is not linked, and says so", async () => {
+      const { user } = setup({ live: [hl(1, { hardcoverLinked: false })] });
+      await screen.findByText(line);
+      expect(btn("Send to Hardcover")).toHaveAttribute("aria-disabled", "true");
+      expect(btn("Send to Hardcover")).toHaveAttribute("title", "Not linked to Hardcover");
+      await user.click(btn("Send to Hardcover"));
+      expect(screen.getByRole("status")).toHaveTextContent("not linked to Hardcover yet");
+      expect(sent("POST", URL1)).toHaveLength(0);
+    });
+
+    it("offers nothing in the trash", async () => {
+      const { user } = setup();
+      await screen.findByText(line);
+      await user.click(within(show()).getByRole("radio", { name: /Trash/ }));
+      const trashed = within((await screen.findByText("Made-up line number 4")).closest("figure") as HTMLElement);
+      expect(trashed.queryByRole("button", { name: /Hardcover/ })).toBeNull();
+    });
   });
 });

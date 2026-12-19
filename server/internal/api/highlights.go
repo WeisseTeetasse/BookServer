@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"bookserver/internal/hardcover"
 	"bookserver/internal/highlights"
 )
 
@@ -145,6 +146,50 @@ func (s *Server) RestoreHighlight(ctx context.Context, req RestoreHighlightReque
 		return nil, err
 	}
 	return RestoreHighlight200JSONResponse(convert[Highlight](h)), nil
+}
+
+// SendHighlightToHardcover and RemoveHighlightFromHardcover: one highlight
+// as a Hardcover quote, by hand (feat/highlight-send).
+func (s *Server) SendHighlightToHardcover(ctx context.Context, req SendHighlightToHardcoverRequestObject) (SendHighlightToHardcoverResponseObject, error) {
+	h, err := s.Highlights.SendToHardcover(hardcover.WithInteractive(ctx), req.HighlightId)
+	switch {
+	case err == nil:
+		return SendHighlightToHardcover200JSONResponse(convert[Highlight](h)), nil
+	case errors.Is(err, highlights.ErrNotFound):
+		return SendHighlightToHardcover404JSONResponse{NotFoundJSONResponse(errBody("highlight %d not found", req.HighlightId))}, nil
+	case errors.Is(err, highlights.ErrNoHardcover), errors.Is(err, highlights.ErrNotLinked), errors.Is(err, highlights.ErrNotAQuote):
+		return SendHighlightToHardcover409JSONResponse(errBody("%v", err)), nil
+	}
+	slog.Warn("Could not send a highlight to Hardcover", "code", "HIL-212", "highlight", req.HighlightId, "err", err)
+	return SendHighlightToHardcover502JSONResponse(errBody("%s", hardcoverTrouble(err))), nil
+}
+
+func (s *Server) RemoveHighlightFromHardcover(ctx context.Context, req RemoveHighlightFromHardcoverRequestObject) (RemoveHighlightFromHardcoverResponseObject, error) {
+	h, err := s.Highlights.RemoveFromHardcover(hardcover.WithInteractive(ctx), req.HighlightId)
+	switch {
+	case err == nil:
+		return RemoveHighlightFromHardcover200JSONResponse(convert[Highlight](h)), nil
+	case errors.Is(err, highlights.ErrNotFound):
+		return RemoveHighlightFromHardcover404JSONResponse{NotFoundJSONResponse(errBody("highlight %d not found", req.HighlightId))}, nil
+	case errors.Is(err, highlights.ErrNoHardcover):
+		return RemoveHighlightFromHardcover409JSONResponse(errBody("%v", err)), nil
+	}
+	slog.Warn("Could not remove a highlight from Hardcover", "code", "HIL-213", "highlight", req.HighlightId, "err", err)
+	return RemoveHighlightFromHardcover502JSONResponse(errBody("%s", hardcoverTrouble(err))), nil
+}
+
+// hardcoverTrouble says in plain words why Hardcover did not do it.
+func hardcoverTrouble(err error) string {
+	var ge *hardcover.GraphQLError
+	switch {
+	case errors.Is(err, hardcover.ErrUnauthorized):
+		return "Hardcover did not accept the token"
+	case errors.Is(err, hardcover.ErrRateLimited), errors.Is(err, hardcover.ErrDailyQuota):
+		return "Hardcover is taking no more requests right now; try again later"
+	case errors.As(err, &ge):
+		return "Hardcover refused it: " + strings.Join(ge.Messages, "; ")
+	}
+	return "Hardcover did not answer"
 }
 
 func (s *Server) ImportKoboHighlights(ctx context.Context, req ImportKoboHighlightsRequestObject) (ImportKoboHighlightsResponseObject, error) {

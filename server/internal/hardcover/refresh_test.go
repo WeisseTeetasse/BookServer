@@ -252,6 +252,8 @@ func TestJournalAndGoals(t *testing.T) {
 	if err := f.svc.switchUser(ctx, User{ID: 42, Username: "a"}); err != nil {
 		t.Fatal(err)
 	}
+	execSQL(t, f.st, `INSERT INTO annotations (kobo_id, book_id, kind, text, kobo_json, kobo_modified_at, created_at, updated_at, hc_journal_id, hc_hash, hc_choice, hc_sent_at)
+		VALUES ('k1', 1, 'highlight', 'Line', '{}', ?1, ?1, ?1, 7001, 'h', 'send', ?1)`, t0)
 	if err := f.svc.switchUser(ctx, User{ID: 43, Username: "b"}); err != nil {
 		t.Fatal(err)
 	}
@@ -259,5 +261,10 @@ func TestJournalAndGoals(t *testing.T) {
 	_ = f.st.R.QueryRow(`SELECT (SELECT count(*) FROM reading_log WHERE source = 'hardcover'), (SELECT count(*) FROM reading_log WHERE source = 'library')`).Scan(&hc, &lib)
 	if hc != 0 || lib != 1 || goals() != "0 goal(s), 0" || journalAt(t, f) != "" {
 		t.Errorf("after switching accounts: %d Hardcover rows, %d library rows, %s", hc, lib, goals())
+	}
+	var sent int
+	_ = f.st.R.QueryRow(`SELECT count(*) FROM annotations WHERE hc_journal_id IS NOT NULL OR hc_choice IS NOT NULL OR hc_sent_at IS NOT NULL`).Scan(&sent)
+	if sent != 0 {
+		t.Error("a highlight still counts as sent to the old account")
 	}
 }

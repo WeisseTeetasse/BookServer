@@ -180,6 +180,17 @@ const maxAttempts = 4
 
 // Do sends one GraphQL operation and decodes its "data" into out.
 func (c *Client) Do(ctx context.Context, prio Priority, op, query string, vars map[string]any, out any) error {
+	return c.do(ctx, prio, op, query, vars, out, true)
+}
+
+// DoOnce is Do for mutations that add something: when the answer is lost
+// (connection, server error) it is not sent again, since Hardcover may have
+// done it already. Requests refused by the rate limit are still retried.
+func (c *Client) DoOnce(ctx context.Context, prio Priority, op, query string, vars map[string]any, out any) error {
+	return c.do(ctx, prio, op, query, vars, out, false)
+}
+
+func (c *Client) do(ctx context.Context, prio Priority, op, query string, vars map[string]any, out any, repeat bool) error {
 	c.mu.RLock()
 	token := c.token
 	c.mu.RUnlock()
@@ -204,7 +215,7 @@ func (c *Client) Do(ctx context.Context, prio Priority, op, query string, vars m
 			return nil
 		}
 		lastErr = err
-		if retryAfter < 0 { // not retryable
+		if retryAfter < 0 || (retryAfter == 0 && !repeat) { // not retryable
 			return err
 		}
 		if retryAfter == 0 {

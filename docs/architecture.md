@@ -272,6 +272,12 @@ found by `x-kobo-deviceid`).
   estimate from the page count; `locate.go`), the 30-day trash, the
   KoboReader.sqlite import and Hardcover quotes (reading journal, off by
   default; `hardcover/quotes.go`).
+- One highlight by hand (feat/highlight-send): `POST` and `DELETE
+  /api/highlights/{id}/hardcover`, whatever the setting. `hc_choice` keeps
+  the decision (`send`: the setting's loop never removes it; `skip`: never
+  sends it), `hc_journal_id` and `hc_sent_at` what is on Hardcover. No
+  duplicates: one sender per highlight at a time, an existing entry with the
+  same text is taken over, and adding is not repeated after a lost answer.
 - API: `/api/highlights*`; live updates: the `highlights` event.
 
 

@@ -183,17 +183,17 @@ function HardcoverQuotes() {
         <option value="starred">Starred only</option>
         <option value="all">All highlights</option>
       </select>
-      {data.hardcoverQuotes !== "off" && (
-        <select
-          aria-label="Who sees them on Hardcover"
-          value={data.hardcoverPrivacy}
-          onChange={(e) => set.mutate({ ...data, hardcoverPrivacy: e.target.value as typeof data.hardcoverPrivacy })}
-        >
-          <option value="private">Private</option>
-          <option value="followers">Followers</option>
-          <option value="public">Public</option>
-        </select>
-      )}
+      {/* Also for highlights sent one by one, so shown when the setting is off too. */}
+      <select
+        aria-label="Who sees them on Hardcover"
+        title="Who sees your quotes on Hardcover"
+        value={data.hardcoverPrivacy}
+        onChange={(e) => set.mutate({ ...data, hardcoverPrivacy: e.target.value as typeof data.hardcoverPrivacy })}
+      >
+        <option value="private">Private</option>
+        <option value="followers">Followers</option>
+        <option value="public">Public</option>
+      </select>
     </label>
   );
 }

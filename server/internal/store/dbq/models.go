@@ -34,6 +34,8 @@ type Annotation struct {
 	Purged          int64
 	HcJournalID     sql.NullInt64
 	HcHash          sql.NullString
+	HcChoice        sql.NullString
+	HcSentAt        sql.NullTime
 }
 
 type AnnotationBook struct {

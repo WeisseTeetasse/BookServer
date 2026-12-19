@@ -296,6 +296,16 @@ func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":{"me":[{"goals":[]}]}}`)
 	case "BookServerJournal":
 		io.WriteString(w, `{"data":{"reading_journals":[]}}`)
+	case "FindQuotes":
+		io.WriteString(w, `{"data":{"reading_journals":[]}}`)
+	case "AddQuote":
+		if o, _ := req.Variables["o"].(map[string]any); o["book_id"] != 501.0 {
+			io.WriteString(w, `{"errors":[{"message":"no such book"}]}`)
+			return
+		}
+		io.WriteString(w, `{"data":{"res":{"id":7001,"errors":null}}}`)
+	case "DeleteQuote":
+		io.WriteString(w, `{"data":{"res":{"id":7001}}}`)
 	case "BookServerInsertUserBook":
 		io.WriteString(w, `{"data":{"insert_user_book":{"id":900,"error":null}}}`)
 	case "BookServerUpdateUserBook":

@@ -488,6 +488,34 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("highlight not back after restore: %+v", h)
 	}
 	c.call(404, "POST", "/highlights/999999/restore", nil)
+	// One highlight to Hardcover by hand, and off again.
+	onHC := fmt.Sprintf("/highlights/%d/hardcover", hid)
+	for range 2 { // the second changes nothing
+		if h := decode[Highlight](t, c.call(200, "POST", onHC, nil)); !h.OnHardcover || !h.HardcoverLinked || h.HardcoverSentAt == nil {
+			t.Errorf("after sending to Hardcover: %+v", h)
+		}
+	}
+	env.hc.mu.Lock()
+	added := env.hc.calls["AddQuote"]
+	env.hc.mu.Unlock()
+	if added != 1 {
+		t.Errorf("sent to Hardcover %d times, want once", added)
+	}
+	if h := decode[Highlight](t, c.call(200, "DELETE", onHC, nil)); h.OnHardcover || h.HardcoverSentAt != nil {
+		t.Errorf("after taking it off Hardcover: %+v", h)
+	}
+	c.call(404, "POST", "/highlights/999999/hardcover", nil)
+	c.call(404, "DELETE", "/highlights/999999/hardcover", nil)
+	setLink := func(hcID any) {
+		if _, err := env.srv.Store.W.ExecContext(ctx, `UPDATE books SET hardcover_id = ? WHERE id = ?`, hcID, lighthouse); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setLink(nil)
+	c.call(409, "POST", onHC, nil)
+	setLink(502) // the fake Hardcover refuses this one
+	c.call(502, "POST", onHC, nil)
+	setLink(501)
 	c.call(404, "DELETE", "/highlights/999999", nil)
 	koboDB := filepath.Join(t.TempDir(), "KoboReader.sqlite")
 	makeKoboDB(t, koboDB, "file:///mnt/onboard/nothing.kepub.epub")

@@ -1,11 +1,12 @@
 // One highlight as a quote card: the words, your note, and where it is from.
-import { memo } from "react";
+import { memo, useState } from "react";
 import { Link } from "react-router";
 import { Icon } from "../library/icons";
 import { Cover } from "../library/parts";
 import {
   coverUrl,
   useDeleteHighlight,
+  useHighlightOnHardcover,
   useRestoreHighlight,
   useStarHighlight,
   whereLabel,
@@ -22,6 +23,8 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
   const star = useStarHighlight();
   const del = useDeleteHighlight();
   const restore = useRestoreHighlight();
+  const hc = useHighlightOnHardcover();
+  const [unlinkedHint, setUnlinkedHint] = useState(false);
   const where = whereLabel(h);
   const inTrash = h.deletedAt != null;
   return (
@@ -54,6 +57,14 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
             </button>
           ) : (
             <>
+              <HardcoverButton
+                h={h}
+                pending={hc.isPending ? (hc.variables.send ? "sending" : "removing") : null}
+                onClick={() => {
+                  if (!h.hardcoverLinked && !h.onHardcover) setUnlinkedHint((v) => !v);
+                  else hc.mutate({ id: h.id, send: !h.onHardcover });
+                }}
+              />
               <button
                 type="button"
                 className={`hl-btn hl-star ${h.starred ? "on" : ""}`}
@@ -77,6 +88,56 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
           )}
         </span>
       </figcaption>
+      {hc.isError && !inTrash && (
+        <p className="hl-hc-msg error" role="alert">
+          <span>
+            {hc.variables.send ? "Not sent to Hardcover" : "Still on Hardcover"}: {hc.error.message}.
+          </span>
+          <button type="button" onClick={() => hc.mutate(hc.variables)}>
+            Try again
+          </button>
+        </p>
+      )}
+      {unlinkedHint && !h.hardcoverLinked && !inTrash && (
+        <p className="hl-hc-msg" role="status">
+          <span>
+            This book is not linked to Hardcover yet. <Link to={`/books/${h.bookId}`}>Open the book</Link>
+          </span>
+        </p>
+      )}
     </figure>
   );
 });
+
+/** Sends this highlight to Hardcover; once there, takes it off again. Not `disabled` when it cannot:
+    then it would not be reachable by keyboard or touch to say why. */
+function HardcoverButton({ h, pending, onClick }: { h: Highlight; pending: "sending" | "removing" | null; onClick: () => void }) {
+  const off = !h.hardcoverLinked && !h.onHardcover;
+  const label =
+    pending === "sending" ? "Sending to Hardcover" : pending ? "Removing from Hardcover" : h.onHardcover ? "Remove from Hardcover" : "Send to Hardcover";
+  const title = pending
+    ? `${label}…`
+    : h.onHardcover
+      ? `Sent to Hardcover${h.hardcoverSentAt ? ` on ${day(h.hardcoverSentAt)}` : ""}. Click to remove it there`
+      : off
+        ? "Not linked to Hardcover"
+        : "Send to Hardcover";
+  return (
+    <button
+      type="button"
+      className={`hl-btn hl-send ${h.onHardcover ? "on" : ""} ${pending ? "busy" : ""}`}
+      title={title}
+      aria-label={label}
+      aria-disabled={off || pending !== null}
+      aria-busy={pending !== null}
+      onClick={() => pending === null && onClick()}
+    >
+      {pending ? <i className="hl-spin" /> : <Icon name="send" size={16} stroke={2} />}
+      {h.onHardcover && !pending && (
+        <span className="hl-sent">
+          <Icon name="check" size={9} stroke={4} />
+        </span>
+      )}
+    </button>
+  );
+}

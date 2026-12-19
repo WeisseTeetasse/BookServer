@@ -86,6 +86,24 @@ export function useStarHighlight() {
   });
 }
 
+/** Sends one highlight to Hardcover as a quote (`send`), or takes it off again. The server never adds it twice. */
+export function useHighlightOnHardcover() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, send }: { id: number; send: boolean }) => {
+      const params = { params: { path: { highlightId: id } } };
+      return unwrap(
+        send
+          ? await api.POST("/highlights/{highlightId}/hardcover", params)
+          : await api.DELETE("/highlights/{highlightId}/hardcover", params),
+      );
+    },
+    onSuccess: (now, { id }) =>
+      patchCached(qc, id, (h) => ({ ...h, onHardcover: now.onHardcover, hardcoverSentAt: now.hardcoverSentAt })),
+    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+  });
+}
+
 export function useDeleteHighlight() {
   const qc = useQueryClient();
   return useMutation({

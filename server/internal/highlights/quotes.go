@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -18,6 +19,8 @@ type QuoteSink interface {
 	Ready() bool
 	// SaveQuote adds (journalID 0) or changes a quote; page 0 = unknown.
 	SaveQuote(ctx context.Context, journalID, hcBookID int64, text string, page int, privacy int) (int64, error)
+	// FindQuotes lists the account's quotes of that book with exactly that text.
+	FindQuotes(ctx context.Context, hcBookID int64, text string) ([]int64, error)
 	DeleteQuote(ctx context.Context, journalID int64) error
 }
 
@@ -118,16 +121,180 @@ func (s *Service) Start(ctx context.Context) {
 	}
 }
 
+// What was decided by hand for one highlight (annotations.hc_choice).
+const (
+	choiceSend = "send" // sent by hand: stays on Hardcover whatever the setting
+	choiceSkip = "skip" // taken off by hand: the setting does not send it again
+)
+
+// Why a highlight cannot be sent.
+var (
+	ErrNoHardcover = errors.New("no Hardcover token is set")
+	ErrNotLinked   = errors.New("this book is not linked to a Hardcover book")
+	ErrNotAQuote   = errors.New("only highlights and notes with text, not in the trash, can be sent to Hardcover")
+)
+
+// sendTimeout bounds a send or removal someone is waiting for.
+const sendTimeout = 45 * time.Second
+
 type quoteRow struct {
-	id, hcBook, journal int64
-	text, note          string
-	page                string
-	hash                string
-	want                bool
+	hcBook, journal int64
+	entry           string
+	page            int
+	hash, choice    string
+	isQuote         bool // a highlight or note with text, not deleted
+	byRule          bool // the setting wants it on Hardcover
 }
 
-// pushQuotes brings Hardcover in line with the setting: adds, changes and
-// removes quotes.
+func (r quoteRow) want() bool {
+	return r.isQuote && r.hcBook != 0 && (r.choice == choiceSend || (r.choice == "" && r.byRule))
+}
+
+func (r quoteRow) newHash(privacy int) string {
+	h := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%d|%d", r.hcBook, r.entry, r.page, privacy)))
+	return hex.EncodeToString(h[:12])
+}
+
+func (s *Service) quoteRow(ctx context.Context, id int64, st Settings) (quoteRow, error) {
+	var r quoteRow
+	var note, page string
+	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(b.hardcover_id, 0), COALESCE(a.hc_journal_id, 0), a.text, COALESCE(a.note, ''),
+		COALESCE(a.page_label, ''), COALESCE(a.hc_hash, ''), COALESCE(a.hc_choice, ''),
+		(a.kind != 'bookmark' AND a.deleted_at IS NULL AND a.text != ''),
+		(? = 'all' OR (? = 'starred' AND a.starred = 1))
+		FROM annotations a JOIN books b ON b.id = a.book_id WHERE a.id = ? AND a.purged = 0`,
+		st.HardcoverQuotes, st.HardcoverQuotes, id).
+		Scan(&r.hcBook, &r.journal, &r.entry, &note, &page, &r.hash, &r.choice, &r.isQuote, &r.byRule)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, ErrNotFound
+	}
+	if note != "" {
+		r.entry += "\n\n" + note
+	}
+	r.page, _ = strconv.Atoi(page) // printed roman numerals: no page
+	return r, err
+}
+
+// lockQuote makes sure only one sender works on a highlight at a time, so
+// a double click or the background loop cannot add it twice.
+func (s *Service) lockQuote(id int64) (unlock func()) {
+	m, _ := s.quoteLocks.LoadOrStore(id, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
+
+// saveQuote adds or changes one quote on Hardcover and records it. The
+// highlight must be locked.
+func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy int, choice string) error {
+	journal := r.journal
+	if journal == 0 {
+		// An earlier try may have reached Hardcover although its answer was
+		// lost: take that entry over instead of adding a second one.
+		found, err := s.Quotes.FindQuotes(ctx, r.hcBook, r.entry)
+		if err != nil {
+			return err
+		}
+		for _, j := range found {
+			var used bool
+			if err := s.Store.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM annotations WHERE hc_journal_id = ?)`, j).Scan(&used); err != nil {
+				return err
+			}
+			if !used {
+				journal = j
+				break
+			}
+		}
+	}
+	journal, err := s.Quotes.SaveQuote(ctx, journal, r.hcBook, r.entry, r.page, privacy)
+	if err != nil {
+		return err
+	}
+	_, err = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_choice = NULLIF(?, ''),
+		hc_sent_at = CASE WHEN hc_journal_id IS NULL THEN ? ELSE hc_sent_at END WHERE id = ?`,
+		journal, r.newHash(privacy), choice, time.Now().UTC(), id)
+	return err
+}
+
+// removeQuote takes one quote off Hardcover and records it. The highlight
+// must be locked.
+func (s *Service) removeQuote(ctx context.Context, id int64, r quoteRow, choice string) error {
+	if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
+		return err
+	}
+	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_sent_at = NULL,
+		hc_choice = NULLIF(?, '') WHERE id = ?`, choice, id)
+	return err
+}
+
+// SendToHardcover sends one highlight to the Hardcover reading journal as a
+// quote, whatever the setting. One that is already there is not sent again.
+func (s *Service) SendToHardcover(ctx context.Context, id int64) (Highlight, error) {
+	return s.byHand(ctx, id, func(ctx context.Context, r quoteRow, st Settings) (bool, error) {
+		switch {
+		case !r.isQuote:
+			return false, ErrNotAQuote
+		case r.hcBook == 0:
+			return false, ErrNotLinked
+		case r.journal != 0:
+			// Already there: only remember that it was asked for by hand.
+			_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_choice = ? WHERE id = ?`, choiceSend, id)
+			return r.choice != choiceSend, err
+		case s.Quotes == nil || !s.Quotes.Ready():
+			return false, ErrNoHardcover
+		}
+		return true, s.saveQuote(ctx, id, r, privacyIDs[st.HardcoverPrivacy], choiceSend)
+	})
+}
+
+// RemoveFromHardcover takes one highlight off Hardcover again. When the
+// setting would send it, it is left out from then on.
+func (s *Service) RemoveFromHardcover(ctx context.Context, id int64) (Highlight, error) {
+	return s.byHand(ctx, id, func(ctx context.Context, r quoteRow, _ Settings) (bool, error) {
+		if r.journal == 0 {
+			return false, nil
+		}
+		if s.Quotes == nil || !s.Quotes.Ready() {
+			return false, ErrNoHardcover
+		}
+		choice := ""
+		if r.byRule {
+			choice = choiceSkip
+		}
+		return true, s.removeQuote(ctx, id, r, choice)
+	})
+}
+
+// byHand runs fn on one locked highlight and returns it as it is afterwards.
+func (s *Service) byHand(ctx context.Context, id int64, fn func(context.Context, quoteRow, Settings) (changed bool, err error)) (Highlight, error) {
+	// A closed page must not stop this between Hardcover and our own note
+	// of it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sendTimeout)
+	defer cancel()
+	changed, err := func() (bool, error) {
+		defer s.lockQuote(id)()
+		st, err := s.Settings(ctx)
+		if err != nil {
+			return false, err
+		}
+		r, err := s.quoteRow(ctx, id, st)
+		if err != nil {
+			return false, err
+		}
+		return fn(ctx, r, st)
+	}()
+	if err != nil {
+		return Highlight{}, err
+	}
+	h, err := s.Get(ctx, id)
+	if err == nil && changed && s.Changed != nil {
+		s.Changed([]int64{h.BookID})
+	}
+	return h, err
+}
+
+// pushQuotes brings Hardcover in line with the setting and with what was
+// sent or taken off by hand: adds, changes and removes quotes.
 func (s *Service) pushQuotes(ctx context.Context) {
 	if s.Quotes == nil {
 		return
@@ -136,61 +303,34 @@ func (s *Service) pushQuotes(ctx context.Context) {
 	if err != nil {
 		return
 	}
-	privacy := privacyIDs[st.HardcoverPrivacy]
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT a.id, COALESCE(b.hardcover_id, 0), COALESCE(a.hc_journal_id, 0), a.text, COALESCE(a.note, ''),
-		COALESCE(a.page_label, ''), COALESCE(a.hc_hash, ''),
-		(a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL AND a.text != ''
-		 AND (? = 'all' OR (? = 'starred' AND a.starred = 1)))
-		FROM annotations a JOIN books b ON b.id = a.book_id
-		WHERE a.hc_journal_id IS NOT NULL OR (? != 'off' AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL)`,
-		st.HardcoverQuotes, st.HardcoverQuotes, st.HardcoverQuotes)
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT a.id FROM annotations a JOIN books b ON b.id = a.book_id
+		WHERE a.purged = 0 AND (a.hc_journal_id IS NOT NULL
+			OR ((? != 'off' OR a.hc_choice = 'send') AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL))`,
+		st.HardcoverQuotes)
 	if err != nil {
 		return
 	}
-	var todo []quoteRow
+	var todo []int64
 	for rows.Next() {
-		var r quoteRow
-		if err := rows.Scan(&r.id, &r.hcBook, &r.journal, &r.text, &r.note, &r.page, &r.hash, &r.want); err != nil {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
 			rows.Close()
 			return
 		}
-		todo = append(todo, r)
+		todo = append(todo, id)
 	}
 	rows.Close()
 	if len(todo) == 0 || !s.Quotes.Ready() {
 		return
 	}
-	sent, removed, failed := 0, 0, 0
-	for _, r := range todo {
+	sent, removed := 0, 0
+	for _, id := range todo {
 		if ctx.Err() != nil {
 			return
 		}
-		entry := r.text
-		if r.note != "" {
-			entry += "\n\n" + r.note
-		}
-		page, _ := strconv.Atoi(r.page) // printed roman numerals: no page
-		h := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%d|%d", r.hcBook, entry, page, privacy)))
-		hash := hex.EncodeToString(h[:12])
-		switch {
-		case r.want && (r.journal == 0 || r.hash != hash):
-			id, err := s.Quotes.SaveQuote(ctx, r.journal, r.hcBook, entry, page, privacy)
-			if err != nil {
-				failed++
-				slog.Warn("Could not send a highlight to Hardcover as a quote; it is tried again later", "code", "HIL-210", "highlight", r.id, "err", err)
-				continue
-			}
-			_, _ = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ? WHERE id = ?`, id, hash, r.id)
-			sent++
-		case !r.want && r.journal != 0:
-			if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
-				failed++
-				slog.Warn("Could not remove a quote from Hardcover; it is tried again later", "code", "HIL-211", "highlight", r.id, "err", err)
-				continue
-			}
-			_, _ = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL WHERE id = ?`, r.id)
-			removed++
-		}
+		added, gone := s.pushQuote(ctx, id)
+		sent += added
+		removed += gone
 	}
 	if sent+removed > 0 {
 		slog.Info(fmt.Sprintf("Hardcover quotes updated: %d sent, %d removed.", sent, removed), "code", "HIL-110")
@@ -198,7 +338,34 @@ func (s *Service) pushQuotes(ctx context.Context) {
 			s.Changed(nil)
 		}
 	}
-	_ = failed
 }
 
-var _ = sql.ErrNoRows
+// pushQuote does what one highlight needs. It reads the highlight and the
+// settings again: either may have changed while others were sent.
+func (s *Service) pushQuote(ctx context.Context, id int64) (sent, removed int) {
+	defer s.lockQuote(id)()
+	st, err := s.Settings(ctx)
+	if err != nil {
+		return 0, 0
+	}
+	r, err := s.quoteRow(ctx, id, st)
+	if err != nil {
+		return 0, 0
+	}
+	privacy := privacyIDs[st.HardcoverPrivacy]
+	switch {
+	case r.want() && (r.journal == 0 || r.hash != r.newHash(privacy)):
+		if err := s.saveQuote(ctx, id, r, privacy, r.choice); err != nil {
+			slog.Warn("Could not send a highlight to Hardcover as a quote; it is tried again later", "code", "HIL-210", "highlight", id, "err", err)
+			return 0, 0
+		}
+		return 1, 0
+	case !r.want() && r.journal != 0:
+		if err := s.removeQuote(ctx, id, r, r.choice); err != nil {
+			slog.Warn("Could not remove a quote from Hardcover; it is tried again later", "code", "HIL-211", "highlight", id, "err", err)
+			return 0, 0
+		}
+		return 0, 1
+	}
+	return 0, 0
+}

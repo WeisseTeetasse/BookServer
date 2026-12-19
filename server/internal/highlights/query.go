@@ -32,6 +32,9 @@ type Highlight struct {
 	DeletedAt    *time.Time `json:"deletedAt"`
 	DeletedBy    *string    `json:"deletedBy"` // kobo | user
 	OnHardcover  bool       `json:"onHardcover"`
+	// HardcoverLinked: the book is linked, so this can be sent.
+	HardcoverLinked bool       `json:"hardcoverLinked"`
+	HardcoverSentAt *time.Time `json:"hardcoverSentAt"`
 }
 
 // Query selects highlights.
@@ -48,7 +51,7 @@ type Query struct {
 
 const cols = `a.id, a.book_id, b.title, b.cover_version, COALESCE(b.cover_color, ''), a.kind, a.text, a.note, a.color,
 	a.chapter_title, a.position, a.page_label, a.page_source, a.starred, d.name, a.created_at, a.updated_at,
-	a.deleted_at, a.deleted_by, a.hc_journal_id IS NOT NULL,
+	a.deleted_at, a.deleted_by, a.hc_journal_id IS NOT NULL, b.hardcover_id IS NOT NULL, a.hc_sent_at,
 	COALESCE((SELECT json_group_array(name) FROM (SELECT au.name FROM book_authors ba JOIN authors au ON au.id = ba.author_id
 		WHERE ba.book_id = a.book_id ORDER BY ba.position)), '[]')`
 
@@ -57,15 +60,18 @@ const from = ` FROM annotations a JOIN books b ON b.id = a.book_id LEFT JOIN kob
 func scan(sc interface{ Scan(...any) error }) (Highlight, error) {
 	var h Highlight
 	var authors string
-	var deleted sql.NullTime
+	var deleted, sentAt sql.NullTime
 	err := sc.Scan(&h.ID, &h.BookID, &h.BookTitle, &h.CoverVersion, &h.CoverColor, &h.Kind, &h.Text, &h.Note, &h.Color,
 		&h.ChapterTitle, &h.Position, &h.PageLabel, &h.PageSource, &h.Starred, &h.DeviceName, &h.CreatedAt, &h.UpdatedAt,
-		&deleted, &h.DeletedBy, &h.OnHardcover, &authors)
+		&deleted, &h.DeletedBy, &h.OnHardcover, &h.HardcoverLinked, &sentAt, &authors)
 	if err != nil {
 		return h, err
 	}
 	if deleted.Valid {
 		h.DeletedAt = &deleted.Time
+	}
+	if sentAt.Valid {
+		h.HardcoverSentAt = &sentAt.Time
 	}
 	_ = json.Unmarshal([]byte(authors), &h.Authors)
 	if h.Authors == nil {

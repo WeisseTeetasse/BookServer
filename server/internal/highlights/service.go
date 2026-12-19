@@ -8,7 +8,8 @@
 //   - Page numbers: the printed page when the book has a page list, else an
 //     estimate from the page count, else none (chapter and percent).
 //   - Hardcover: nothing by default; a setting sends highlights as quotes
-//     to the book's Hardcover reading journal (starred ones or all).
+//     to the book's Hardcover reading journal (starred ones or all), and any
+//     single one can be sent or taken off by hand (feat/highlight-send).
 //   - Bookmarks show only on the book page.
 package highlights
 
@@ -51,6 +52,8 @@ type Service struct {
 	mu    sync.Mutex
 	cache map[int64]cachedIndex // book id -> located book file
 	wake  chan struct{}
+
+	quoteLocks sync.Map // highlight id -> *sync.Mutex (quotes.go)
 }
 
 type cachedIndex struct {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type savedQuote struct {
@@ -22,11 +23,26 @@ type fakeQuotes struct {
 	next    int64
 	saved   []savedQuote
 	deleted []int64
+	// there: quotes already on Hardcover, by text; failFind, failDelete: errors.
+	there      map[string][]int64
+	failFind   bool
+	failDelete bool
+	slow       time.Duration
+}
+
+func (f *fakeQuotes) FindQuotes(_ context.Context, _ int64, text string) ([]int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failFind {
+		return nil, errors.New("hardcover is down")
+	}
+	return f.there[text], nil
 }
 
 func (f *fakeQuotes) Ready() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.ready }
 
 func (f *fakeQuotes) SaveQuote(_ context.Context, journalID, hcBookID int64, text string, page int, privacy int) (int64, error) {
+	time.Sleep(f.slow)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.saved = append(f.saved, savedQuote{journalID, hcBookID, text, page, privacy})
@@ -43,6 +59,9 @@ func (f *fakeQuotes) SaveQuote(_ context.Context, journalID, hcBookID int64, tex
 func (f *fakeQuotes) DeleteQuote(_ context.Context, journalID int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failDelete {
+		return errors.New("hardcover is down")
+	}
 	f.deleted = append(f.deleted, journalID)
 	return nil
 }

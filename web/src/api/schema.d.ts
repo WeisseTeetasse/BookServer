@@ -1798,6 +1798,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/highlights/{highlightId}/hardcover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one highlight to Hardcover as a quote
+         * @description Adds the highlight (and its note) to the reading journal of the
+         *     linked Hardcover book, whatever `hardcoverQuotes` says; who sees it
+         *     is `hardcoverPrivacy`. It answers when Hardcover has it. Sending one
+         *     that is already there changes nothing. Later edits on the Kobo are
+         *     sent too; deleting the highlight takes it off Hardcover.
+         */
+        post: operations["sendHighlightToHardcover"];
+        /**
+         * Take one highlight off Hardcover again
+         * @description Deletes the quote there; the highlight stays here. When
+         *     `hardcoverQuotes` would send it, it is left out from then on.
+         */
+        delete: operations["removeHighlightFromHardcover"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3166,6 +3197,13 @@ export interface components {
             deletedBy: "kobo" | "user" | null;
             /** @description Sent to Hardcover as a quote */
             onHardcover: boolean;
+            /** @description The book is linked to a Hardcover book, so the highlight can be sent */
+            hardcoverLinked: boolean;
+            /**
+             * Format: date-time
+             * @description When it was sent (null when not on Hardcover, or sent before this was recorded)
+             */
+            hardcoverSentAt: string | null;
         };
         HighlightPage: {
             items: components["schemas"]["Highlight"][];
@@ -5724,6 +5762,88 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    sendHighlightToHardcover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is on Hardcover */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description No Hardcover token, the book is not linked to Hardcover, or it is a bookmark or in the trash */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Hardcover failed or is rate limiting; nothing was recorded, try again */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeHighlightFromHardcover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description It is not on Hardcover */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Highlight"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description No Hardcover token is set */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Hardcover failed or is rate limiting; try again */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
 }

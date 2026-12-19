@@ -54,6 +54,30 @@
 .hl-btn:hover { background: var(--l-soft); color: var(--l-ink); }
 .hl-star.on { color: #c08a1e; }
 .hl-star.on svg { fill: currentColor; }
+/* Send to Hardcover (feat/highlight-send): a check on the plane once it is there. */
+.hl-send { position: relative; }
+.hl-send.on { color: #2f7d5b; }
+.hl-send.busy { opacity: 1; cursor: progress; }
+.hl-send[aria-disabled="true"]:not(.busy) { opacity: .28; cursor: default; }
+.hl-card:hover .hl-send[aria-disabled="true"]:not(.busy) { opacity: .4; }
+.hl-sent {
+  position: absolute; right: 2px; bottom: 3px; display: grid; place-items: center; width: 13px; height: 13px;
+  border-radius: 50%; background: #2f7d5b; color: #fff; box-shadow: 0 0 0 1.5px var(--l-card, #fffdf9);
+}
+.hl-spin {
+  width: 14px; height: 14px; border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor; border-radius: 50%; animation: spin .7s linear infinite;
+}
+.hl-hc-msg {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: -4px 0 0;
+  font-size: 13px; line-height: 1.4; color: var(--l-ink2, #5d594f);
+}
+.hl-hc-msg.error { color: #a3402c; }
+.hl-hc-msg a { color: inherit; }
+.hl-hc-msg button {
+  flex: none; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: inherit;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
 @media (hover: none) { .hl-btn { opacity: 1; } }
 
 .hl-groups { display: grid; gap: 34px; }
