@@ -3,7 +3,7 @@ import { act, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { LAYOUT_KEY, useHomeLayout, type LayoutItem } from "./layout";
 import { keys } from "../api/keys";
-import { apiError, deferred, json, sent, serve } from "../test/http";
+import { apiError, deferred, json, noAnswer, sent, serve } from "../test/http";
 import { renderHookWithQuery } from "../test/render";
 
 const PREF = `/api/prefs/${LAYOUT_KEY}`;
@@ -29,13 +29,13 @@ const v3 = (items: Partial<LayoutItem>[]) => ({ version: 3, items });
 function prefsServer(initial: unknown | null) {
   let value = initial;
   serve((req) => {
-    if (req.path !== PREF) return apiError(599, "unexpected");
+    if (req.path !== PREF) return noAnswer(req);
     if (req.method === "GET") return value === null ? apiError(404, "not found") : json(stored(value));
     if (req.method === "PUT") {
       value = (req.body as { value: unknown }).value;
       return json(stored(value));
     }
-    return apiError(405);
+    return noAnswer(req);
   });
   return {
     get value() {

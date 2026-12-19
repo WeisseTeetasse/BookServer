@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { HardcoverAccount } from "./HardcoverAccount";
 import { keys } from "../api/keys";
-import { json, sent, serve } from "../test/http";
+import { json, noAnswer, sent, serve } from "../test/http";
 import { job } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -26,7 +26,7 @@ function setup(start: Conn) {
         conn = { configured: false, tokenRejected: false };
         return json({ ...conn, counts });
     }
-    return json({ error: "unexpected" }, 599);
+    return noAnswer(r);
   });
   const view = renderAt(<HardcoverAccount />);
   return { ...view, server };

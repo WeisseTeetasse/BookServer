@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { HardcoverSyncPage } from "./HardcoverSyncPage";
 import type { SyncChange, SyncSettings, SyncStatus } from "../api/hcsync";
-import { apiError, json, sent, serve, type Req } from "../test/http";
+import { apiError, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { job } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -91,7 +91,7 @@ function setup(o: Opts = {}) {
       case "POST /api/hardcover/refresh":
         return json(job({ kind: "hardcover.sync" }), 202);
     }
-    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const user = userEvent.setup();
   return { ...renderAt(<HardcoverSyncPage />, { url: "/settings/hardcover" }), user };
@@ -213,14 +213,21 @@ describe("Hardcover sync page", () => {
     expect(await screen.findByText("Library and Hardcover agree.")).toBeInTheDocument();
   });
 
-  it("a conflict can be decided here: Keep library resolves its review item", async () => {
+  it.each([
+    ["Keep library", "keepLibrary"],
+    ["Keep Hardcover", "keepHardcover"],
+  ])("a conflict can be decided here: %s resolves its review item", async (name, action) => {
     const { user } = setup({ conflicts: true });
     const panel = (await screen.findByRole("heading", { name: "Waiting for you" })).closest("section") as HTMLElement;
     expect(within(panel).getByText("Night Ferry")).toBeInTheDocument();
-    const keep = within(panel).getByRole("button", { name: "Keep library" });
+    const keep = within(panel).getByRole("button", { name });
     await waitFor(() => expect(keep).toBeEnabled());
     await user.click(keep);
-    await waitFor(() => expect(sent("POST", "/api/review/33/resolve")[0]?.body).toMatchObject({ action: "keepLibrary", seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3" }] }));
+    await waitFor(() => expect(sent("POST", "/api/review/33/resolve")).toHaveLength(1));
+    // The preview is a POST too, but changes nothing.
+    expect(writes().filter((w) => w.path !== "/api/hardcover/sync/preview")).toEqual([
+      write("POST", "/api/review/33/resolve", { action, seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3" }] }),
+    ]);
   });
 
   it("a conflict decided on old values stays and says so", async () => {

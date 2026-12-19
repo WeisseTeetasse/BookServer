@@ -55,6 +55,54 @@ export function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+// ---- requests nobody answered ----
+
+/** Requests that had no answer and were not expected to, since the last check. */
+const unmatched: string[] = [];
+/** Requests a test says it leaves unanswered on purpose. */
+const expected: { method: string; path: string | RegExp; used: boolean }[] = [];
+/** Errors thrown by a test's own handler; the app sees them as a lost connection. */
+const broken: string[] = [];
+/** Requests whose body is still being read, so not matched to a route yet. */
+const arriving = new Set<Promise<unknown>>();
+
+const matches = (path: string, want: string | RegExp) => (typeof want === "string" ? path === want : want.test(path));
+
+/**
+ * The answer for a request the test has no route for: 599, and the test fails
+ * when it ends (see checkUnmatched). Handlers written as a function end with
+ * `return noAnswer(r)`.
+ */
+export function noAnswer(req: Req): Response {
+  const hit = expected.find((e) => e.method === req.method && matches(req.path, e.path));
+  const line = `${req.method} ${req.path}${req.url.search}`;
+  if (hit) hit.used = true;
+  else unmatched.push(line);
+  return apiError(599, `test: no answer for ${line}`);
+}
+
+/**
+ * Says that this test leaves a request unanswered on purpose (it gets the
+ * 599). The request must really come, or the test fails too. To test how the
+ * app handles an error, answer with `apiError(500)` instead.
+ */
+export function expectUnmatched(method: string, path: string | RegExp) {
+  expected.push({ method, path, used: false });
+}
+
+/** Fails if a request had no answer, or an expected one never came. Run after every test by setup.ts. */
+export async function checkUnmatched() {
+  while (arriving.size) await Promise.allSettled([...arriving]);
+  const missing = unmatched.splice(0);
+  const unused = expected.splice(0).filter((e) => !e.used);
+  const problems = [
+    ...broken.splice(0).map((e) => `the fake server threw: ${e}`),
+    ...[...new Set(missing)].map((m) => `no answer for ${m} (add a route to serve())`),
+    ...unused.map((e) => `expectUnmatched: ${e.method} ${e.path} was never requested`),
+  ];
+  if (problems.length) throw new Error(`The requests of this test do not match its fake server:\n  ${problems.join("\n  ")}`);
+}
+
 /** Records the request at once (so call counts are exact), then reads its body. */
 async function toReq(input: RequestInfo | URL, init?: RequestInit): Promise<Req> {
   const r = input instanceof Request ? input : new Request(new URL(String(input), location.href), init);
@@ -75,26 +123,59 @@ async function toReq(input: RequestInfo | URL, init?: RequestInit): Promise<Req>
 /**
  * Answers requests with `handler`. Routes are matched by "METHOD /path"
  * (exact) when `routes` is an object; a value is either a Response factory
- * or a JSON body for 200. Anything not listed fails loudly with 599, so a
- * forgotten request shows up as an error instead of hanging.
+ * or a JSON body for 200. Anything not listed is answered with 599 and fails
+ * the test when it ends, even if the app copes with the error.
  */
 export function serve(routes: Record<string, Handler | Json> | Handler) {
   fetchMock.mockImplementation(async (input, init) => {
-    const req = await toReq(input as RequestInfo, init);
-    if (typeof routes === "function") return routes(req);
-    const hit = routes[`${req.method} ${req.path}`];
-    if (hit === undefined) return apiError(599, `test: no answer for ${req.method} ${req.path}`);
-    return typeof hit === "function" ? (hit as Handler)(req) : json(hit);
+    // The answer is wrapped, so a request kept in flight by the test counts as
+    // matched as soon as its route is found.
+    const routed = toReq(input as RequestInfo, init).then((req) => ({ answer: route(routes, req) }));
+    arriving.add(routed);
+    const { answer } = await routed.finally(() => arriving.delete(routed));
+    return answer;
   });
+}
+
+function route(routes: Record<string, Handler | Json> | Handler, req: Req): Answer {
+  const hit = typeof routes === "function" ? routes : routes[`${req.method} ${req.path}`];
+  if (hit === undefined) return noAnswer(req);
+  if (typeof hit !== "function") return json(hit);
+  try {
+    return (hit as Handler)(req);
+  } catch (e) {
+    // A failed expect() in a handler, say. For a lost connection, return
+    // Promise.reject(new TypeError(...)) instead.
+    broken.push(`${req.method} ${req.path}: ${e instanceof Error ? e.message : String(e)}`);
+    throw e;
+  }
 }
 
 /** Requests matching method and path (exact path, or a RegExp). */
 export function sent(method: string, path: string | RegExp): Req[] {
-  return requests.filter((r) => r.method === method && (typeof path === "string" ? r.path === path : path.test(r.path)));
+  return requests.filter((r) => r.method === method && matches(r.path, path));
 }
+
+/**
+ * Everything the app asked the server to change, oldest first: each request
+ * that is not a GET, with its query and body. Compare the whole list, so an
+ * extra or repeated write fails too. A body without a key is not the same as
+ * one with the key set to null.
+ */
+export function writes() {
+  return requests
+    .filter((r) => r.method !== "GET")
+    .map((r) => ({ method: r.method, path: r.path, query: r.url.search, body: r.body }));
+}
+
+/** One entry of writes(). */
+export const write = (method: string, path: string, body?: unknown, query = "") => ({ method, path, query, body });
 
 export function resetHttp() {
   requests.length = 0;
+  unmatched.length = 0;
+  expected.length = 0;
+  broken.length = 0;
   fetchMock.mockReset();
   serve({});
 }

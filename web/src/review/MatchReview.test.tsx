@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ReviewPage } from "./ReviewPage";
 import type { HardcoverBook, HardcoverCandidate, ReviewItem } from "../api/review";
-import { apiError, json, sent, serve } from "../test/http";
+import { json, noAnswer, sent, serve, write, writes } from "../test/http";
 import { book, fullBook } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -43,7 +43,7 @@ function setup(candidates: HardcoverCandidate[], search: HardcoverBook[] = [], i
       return json({ bookId: 70, state: "review", score: candidates[0]?.score ?? 0, method: "search", candidates, updatedAt: "2026-12-17T10:00:00Z" });
     if (r.method === "GET" && r.path === "/api/hardcover/search") return json({ items: search });
     if (r.method === "POST" && r.path === "/api/review/9/resolve") return json({ id: 9 });
-    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const user = userEvent.setup();
   renderAt(<ReviewPage />, { url: "/review", path: "/review" });
@@ -72,7 +72,7 @@ describe("Hardcover match review", () => {
     expect(linkButton()).toHaveTextContent("Link to “The Lighthouse”");
     await user.click(linkButton());
     await waitFor(() => expect(resolved()).toHaveLength(1));
-    expect(resolved()[0].body).toEqual({ action: "link", choice: 501 });
+    expect(writes()).toEqual([write("POST", "/api/review/9/resolve", { action: "link", choice: 501 })]);
   });
 
   it("picks nothing for a weak best candidate; clicking one picks it", async () => {
@@ -90,7 +90,8 @@ describe("Hardcover match review", () => {
     const { user } = setup([cand(hc(501, "Lights Out"), 0.3), cand(hc(502, "Lighthouse Keeping"), 0.2)]);
     const group = await candidates();
     await user.dblClick(within(group).getAllByRole("radio")[1]);
-    await waitFor(() => expect(resolved()[0]?.body).toEqual({ action: "link", choice: 502 }));
+    await waitFor(() => expect(resolved()).toHaveLength(1));
+    expect(writes()).toEqual([write("POST", "/api/review/9/resolve", { action: "link", choice: 502 })]); // once, not per click
   });
 
   it("Not on Hardcover sends noMatch", async () => {
@@ -98,7 +99,8 @@ describe("Hardcover match review", () => {
     await candidates();
     await user.click(screen.getByRole("button", { name: /Not on Hardcover/ }));
     await waitFor(() => expect(resolved()).toHaveLength(1));
-    expect(resolved()[0].body).toEqual({ action: "noMatch", choice: null });
+    // null is the contract's "none of them"; leaving choice out is not the same.
+    expect(writes()).toEqual([write("POST", "/api/review/9/resolve", { action: "noMatch", choice: null })]);
   });
 
   it("searches Hardcover, leaves out books already listed, and links a result", async () => {

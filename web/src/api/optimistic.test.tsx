@@ -7,7 +7,7 @@ import { useBooks, useCancelJob, useJobs, useSavePref, usePref } from "./hooks";
 import { useShelf, useShelfBooks, useShelves, useUpdateShelf, useBookShelves, type Shelf, type ShelfRef } from "./shelves";
 import { useResolveReview, useReviewQueue, type ReviewPage } from "./review";
 import { keys } from "./keys";
-import { apiError, deferred, json, sent, serve } from "../test/http";
+import { apiError, deferred, json, sent, serve, write, writes } from "../test/http";
 import { book, fullBook, job, page } from "../test/data";
 import { renderHookWithQuery } from "../test/render";
 
@@ -63,6 +63,7 @@ describe("reading status and rating (useUpdateReading)", () => {
     t.answer.resolve(json(fullBook({ id: 7, title: "Quiet Harbour", status: "read", progress: 1, rating: 3 })));
     await waitFor(() => expect(t.result.current.upd.isSuccess).toBe(true));
     expect(t.shown().one).toMatchObject({ status: "read", progress: 1 });
+    expect(writes()).toEqual([write("PATCH", "/api/books/7/reading", { status: "read" })]);
   });
 
   it("shows a new rating at once; 0 clears it", async () => {
@@ -85,6 +86,11 @@ describe("reading status and rating (useUpdateReading)", () => {
     await waitFor(() => expect(t.shown().one?.rating).toBeUndefined());
     expect(sent("PATCH", "/api/books/7/reading").at(-1)?.body).toEqual({ rating: 0 });
     second.resolve(json(fullBook({ id: 7, status: "want" })));
+    await waitFor(() => expect(t.result.current.upd.isSuccess).toBe(true));
+    expect(writes()).toEqual([
+      write("PATCH", "/api/books/7/reading", { rating: 4.5 }),
+      write("PATCH", "/api/books/7/reading", { rating: 0 }),
+    ]);
   });
 
   it("shows what the grid knows about a book while its page loads", async () => {

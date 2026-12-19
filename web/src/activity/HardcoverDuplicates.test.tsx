@@ -9,7 +9,7 @@ import { LogPage } from "./LogPage";
 import type { Job } from "../api/client";
 import type { HardcoverDuplicate } from "../api/hcsync";
 import { upsertJob } from "../api/events";
-import { apiError, json, sent, serve, type Req } from "../test/http";
+import { apiError, json, noAnswer, sent, serve, type Req } from "../test/http";
 import { job } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -36,7 +36,7 @@ function setup(o: { items?: HardcoverDuplicate[]; check?: (r: Req) => Response }
         return json(j, 202);
       }
     }
-    return apiError(404, `unexpected ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const view = renderAt(<HardcoverDuplicates />);
   return { ...view, setItems: (x: HardcoverDuplicate[]) => (items = x) };
@@ -97,9 +97,12 @@ describe("Hardcover duplicates in Activity", () => {
   });
 
   it("is part of the Activity page", async () => {
-    serve((r) => {
-      if (r.path === "/api/hardcover/duplicates") return json({ items: [DUPE] });
-      return apiError(404);
+    serve({
+      "GET /api/hardcover/duplicates": { items: [DUPE] },
+      "GET /api/jobs": { items: [] },
+      "GET /api/jobs/tasks": { items: [] },
+      "GET /api/logs": { items: [] },
+      "GET /api/logs/settings": { level: "info", keepDays: 30, forcedDebug: false },
     });
     renderAt(<LogPage />);
     expect(await screen.findByRole("heading", { name: /Hardcover duplicates/ })).toBeInTheDocument();

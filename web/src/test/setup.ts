@@ -4,7 +4,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
-import { resetHttp } from "./http";
+import { checkUnmatched, resetHttp } from "./http";
 
 class NoopObserver {
   observe() {}
@@ -52,7 +52,8 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   vi.useRealTimers();
+  await checkUnmatched();
 });

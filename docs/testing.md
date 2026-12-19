@@ -164,6 +164,15 @@ A plain `go test ./...` never talks to a real service.
   `vi.useFakeTimers()`. Assert behaviour (what the user sees, which request
   goes out, what the cache holds), not markup snapshots. `TZ` is fixed to
   `Europe/Vienna` in `web/vitest.config.ts`.
+- The web tests' fake server (`web/src/test/http.ts`) is strict. A request
+  without a route in `serve()` fails the test when it ends, even if the app
+  copes with the error; so does a handler that throws. Handlers written as a
+  function end with `return noAnswer(r)`, never with a catch-all answer.
+  A request left unanswered on purpose is declared with
+  `expectUnmatched(method, path)`, and must then really come.
+- For a change the user makes, compare the whole list of `writes()` with the
+  expected `write(method, path, body)` entries: that also catches a repeated
+  or extra request, a key sent as null instead of left out, and a wrong query.
 - Web tests are type-checked by `npm run typecheck:test`
   (`web/tsconfig.test.json`) and excluded from the app's `tsc -b`, so a test
   can never break the production build.

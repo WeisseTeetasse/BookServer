@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Board } from "./Board";
 import type { HomeLayoutApi, LayoutItem } from "./layout";
+import { serve } from "../test/http";
 import { renderAt } from "../test/render";
 
 const START: LayoutItem[] = [
@@ -13,7 +14,16 @@ const START: LayoutItem[] = [
   { id: "r", type: "review", w: 4, h: 4, opts: {} },
 ];
 
+// These tests are about the tiles, not what is in them: their data stays loading.
+const loading = () => new Promise<Response>(() => {});
+
 function setup(items = START) {
+  serve({
+    "GET /api/hardcover/goals": loading,
+    "GET /api/home/streak": loading,
+    "GET /api/home/stats": loading,
+    "GET /api/review": loading,
+  });
   const saves = vi.fn<(next: LayoutItem[], persist?: boolean) => void>();
   let current = items;
   let arrangingNow = true;

@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { BookPage, tintOf } from "./BookPage";
 import type { Book, BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, type BookRelated, type BookStats } from "../api/bookpage";
-import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
+import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { book, fullBook, page } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -44,7 +44,7 @@ function setup(b: Partial<Book> | null, opts: Opts = {}) {
       case "GET /api/books/7/text-search":
         return json({ query: r.query.get("q"), indexed: true, matches: 0, items: [] });
     }
-    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const user = userEvent.setup();
   const view = renderAt(<BookPage />, { url: opts.url ?? "/books/7", path: "/books/:bookId" });
@@ -97,6 +97,20 @@ describe("book page", () => {
     answer.resolve(json(fullBook({ id: 7, title: "Quiet Harbour", status: "reading", progress: 0 })));
     // The figures are fetched again for the new status.
     await waitFor(() => expect(sent("GET", "/api/books/7/stats").length).toBeGreaterThan(1));
+    expect(writes()).toEqual([write("PATCH", "/api/books/7/reading", { status: "reading" })]);
+  });
+
+  it.each([
+    ["Want to read", "want", "reading"],
+    ["Reading", "reading", "want"],
+    ["Read", "read", "want"],
+    ["DNF", "dnf", "want"],
+  ] as const)("picking %s sends %s once, without rating or progress", async (label, status, before) => {
+    const { user } = setup({ status: before, rating: 3, progress: before === "reading" ? 0.4 : undefined });
+    await screen.findByRole("heading", { level: 1 });
+    await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: label }));
+    await waitFor(() => expect(sent("GET", "/api/books/7/stats").length).toBeGreaterThan(1));
+    expect(writes()).toEqual([write("PATCH", "/api/books/7/reading", { status })]);
   });
 
   it("goes back to the old status and says so when the server fails", async () => {
@@ -105,13 +119,14 @@ describe("book page", () => {
     await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
     expect(await screen.findByText(/Could not save: .*database is locked/)).toBeInTheDocument();
     await waitFor(() => expect(within(banner()).getByRole("button", { name: /Want to read/ })).toBeInTheDocument());
+    expect(writes()).toHaveLength(1); // not repeated by itself
   });
 
   it("does not send anything when the current status is picked again", async () => {
     const { user } = setup({ status: "reading", progress: 0.3 });
     await screen.findByRole("heading", { level: 1 });
     await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
-    expect(sent("PATCH", "/api/books/7/reading")).toHaveLength(0);
+    expect(writes()).toEqual([]);
   });
 
   it("shows a read in progress with the server's figures and no way to edit progress", async () => {
@@ -166,6 +181,11 @@ describe("book page", () => {
     await user.click(within(banner()).getByRole("button", { name: "3.5 stars" }));
     await waitFor(() => expect(sent("PATCH", "/api/books/7/reading")[1]?.body).toEqual({ rating: 0 }));
     expect(await screen.findByText("Rate it")).toBeInTheDocument();
+    // 0 clears the rating; leaving it out or null would not.
+    expect(writes()).toEqual([
+      write("PATCH", "/api/books/7/reading", { rating: 3.5 }),
+      write("PATCH", "/api/books/7/reading", { rating: 0 }),
+    ]);
   });
 
   it("marks this book in the series, the one up next, and links the others", async () => {

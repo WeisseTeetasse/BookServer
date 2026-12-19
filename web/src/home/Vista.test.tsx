@@ -2,12 +2,15 @@
 import { screen } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { Vista } from "./Vista";
-import { apiError, json, serve } from "../test/http";
+import { apiError, serve } from "../test/http";
 import { book, page } from "../test/data";
 import { renderAt } from "../test/render";
 
 const show = (b: Parameters<typeof book>[0]) => {
-  serve((r) => (r.path === "/api/books" ? json(page([book(b)])) : apiError(404)));
+  serve({
+    "GET /api/books": page([book(b)]),
+    "GET /api/prefs/web.home.featured": () => apiError(404, "not found"), // never chosen
+  });
   renderAt(<Vista />);
 };
 

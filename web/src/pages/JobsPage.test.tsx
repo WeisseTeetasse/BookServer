@@ -7,7 +7,7 @@ import { JobsPage } from "./JobsPage";
 import type { Job, JobTask } from "../api/client";
 import { keys } from "../api/keys";
 import { patchJobTasks } from "../api/events";
-import { json, serve } from "../test/http";
+import { json, noAnswer, serve } from "../test/http";
 import { job } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -25,7 +25,7 @@ function setup(running: Job[], tasks: JobTask[]) {
       case "POST /api/jobs/12/cancel":
         return json(server.cancelAnswer ?? { ...m2, status: "canceled" });
     }
-    return json({ error: "unexpected" }, 599);
+    return noAnswer(r);
   });
   return { ...renderAt(<JobsPage />), server };
 }

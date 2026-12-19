@@ -4,17 +4,38 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "react-router";
 import { beforeAll, describe, expect, it } from "vitest";
 import { router } from "./router";
-import { apiError, json, serve, type Req } from "./test/http";
+import { apiError, json, noAnswer, serve, type Req } from "./test/http";
 import { fullBook, page } from "./test/data";
 import { testQueryClient } from "./test/render";
 
-// The shell and the pages load plenty; anything not listed answers 404, which they show as missing data.
+// The shell and the pages load plenty. These answer 404, which they show as missing data: which page opens is what counts here.
+const MISSING = [
+  "/api/books/42/related",
+  "/api/books/42/shelves",
+  "/api/books/42/stats",
+  "/api/hardcover",
+  "/api/hardcover/duplicates",
+  "/api/hardcover/sync",
+  "/api/highlights",
+  "/api/jobs/tasks",
+  "/api/kobo",
+  "/api/kobo/activity",
+  "/api/library/counts",
+  "/api/logs",
+  "/api/logs/settings",
+  "/api/prefs/web.home.featured",
+  "/api/prefs/web.home.layout",
+  "/api/shelves",
+];
+
 function answer(r: Req): Response {
+  if (r.method !== "GET") return noAnswer(r);
   if (r.path === "/api/books/42") return json(fullBook({ id: 42, title: "Quiet Harbour" }));
   if (r.path === "/api/books") return json(page([]));
   if (r.path === "/api/jobs") return json({ items: [] });
   if (r.path === "/api/review") return json({ items: [], total: 0, byKind: {} });
-  return apiError(404, "not found");
+  if (MISSING.includes(r.path)) return apiError(404, "not found");
+  return noAnswer(r);
 }
 
 beforeAll(() => {

@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ReviewPage } from "./ReviewPage";
 import type { ReviewItem } from "../api/review";
-import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
+import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { book, fullBook } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -74,7 +74,7 @@ function setup(
       return json({ items: opts.conflicts?.() ?? CONFLICTS });
     if (r.method === "GET" && (m = r.path.match(/^\/api\/hardcover\/matches\/(\d+)$/)))
       return json({ bookId: Number(m[1]), state: "review", score: 0.3, method: "search", candidates: [], updatedAt: "2026-12-17T10:00:00Z" });
-    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const user = userEvent.setup();
   return { ...renderAt(<ReviewPage />, { url: opts.url ?? "/review", path: "/review" }), user };
@@ -132,8 +132,8 @@ describe("review decisions", () => {
     await screen.findByText("Is this the same book?");
     await user.click(screen.getByRole("button", { name: new RegExp(label) }));
     await waitFor(() => expect(resolved()).toHaveLength(1));
-    expect(resolved()[0].path).toBe("/api/review/1/resolve");
-    expect(resolved()[0].body).toMatchObject({ action });
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+    expect(writes()).toEqual([write("POST", "/api/review/1/resolve", { action })]); // no choice, no seen
   });
 
   it("shows the next item at once, before the server answers", async () => {
@@ -156,11 +156,33 @@ describe("review decisions", () => {
     expect(screen.getByText("3.5 ★")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Keep library" }));
     await waitFor(() => expect(resolved()).toHaveLength(1));
-    expect(resolved()[0]).toMatchObject({ path: "/api/review/5/resolve", body: { action: "keepLibrary", seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3.5" }] } });
     await screen.findByRole("link", { name: "Other Book" });
     await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
     await waitFor(() => expect(resolved()).toHaveLength(2));
-    expect(resolved()[1]).toMatchObject({ path: "/api/review/6/resolve", body: { action: "keepHardcover", seen: [{ field: "status", libraryValue: "read", hardcoverValue: "" }] } });
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+    // One request each; an empty value is sent as "", and choice is left out (null would mean "none of them").
+    expect(writes()).toEqual([
+      write("POST", "/api/review/5/resolve", { action: "keepLibrary", seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "3.5" }] }),
+      write("POST", "/api/review/6/resolve", { action: "keepHardcover", seen: [{ field: "status", libraryValue: "read", hardcoverValue: "" }] }),
+    ]);
+  });
+
+  it("sync conflict: every conflicting field of the book is sent as seen, other books' are not", async () => {
+    const { user } = setup([conflict(5, "Quiet Harbour")], {
+      conflicts: () => [...CONFLICTS, { ...CONFLICTS[0], field: "status", libraryValue: "", hardcoverValue: "dnf" }],
+    });
+    expect(await screen.findByText("4 ★")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Keep library" }));
+    expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
+    expect(writes()).toEqual([
+      write("POST", "/api/review/5/resolve", {
+        action: "keepLibrary",
+        seen: [
+          { field: "rating", libraryValue: "4", hardcoverValue: "3.5" },
+          { field: "status", libraryValue: "", hardcoverValue: "dnf" },
+        ],
+      }),
+    ]);
   });
 
   it("sync conflict: nothing can be decided before its values are on screen", async () => {
@@ -194,7 +216,11 @@ describe("review decisions", () => {
 
     await user.click(screen.getByRole("button", { name: "Keep Hardcover" }));
     await waitFor(() => expect(resolved()).toHaveLength(2));
-    expect(resolved()[1].body).toMatchObject({ seen: [{ field: "rating", libraryValue: "4", hardcoverValue: "5" }] });
+    expect(writes()).toEqual(
+      ["3.5", "5"].map((hardcoverValue) =>
+        write("POST", "/api/review/5/resolve", { action: "keepHardcover", seen: [{ field: "rating", libraryValue: "4", hardcoverValue }] }),
+      ),
+    );
   });
 
   it("Decide later and the arrow keys move on without deciding", async () => {
@@ -207,7 +233,7 @@ describe("review decisions", () => {
     expect(await screen.findByRole("heading", { name: "First Book" })).toBeInTheDocument();
     await user.keyboard("{ArrowLeft}");
     expect(await screen.findByRole("heading", { name: "Second Book" })).toBeInTheDocument();
-    expect(resolved()).toHaveLength(0);
+    expect(writes()).toEqual([]);
   });
 
   it("an upload whose look-alike is gone can only be kept", async () => {

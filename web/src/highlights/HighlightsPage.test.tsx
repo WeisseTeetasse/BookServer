@@ -6,7 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { HighlightsPage } from "./HighlightsPage";
 import type { Highlight, HighlightSettings } from "../api/highlights";
-import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
+import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { renderAt } from "../test/render";
 
 const hl = (id: number, p: Partial<Highlight> = {}): Highlight => ({
@@ -75,9 +75,9 @@ function setup(o: Opts = {}) {
     if (r.method === "PATCH" && (m = r.path.match(/^\/api\/highlights\/(\d+)$/)))
       return o.patch ? o.patch(r) : json({ ...live.find((h) => h.id === Number(m![1])), ...(r.body as object) });
     if (r.method === "DELETE" && /^\/api\/highlights\/\d+$/.test(r.path)) return o.del ? o.del(r) : new Response(null, { status: 204 });
-    if (/^\/api\/highlights\/\d+\/hardcover$/.test(r.path) && o.hc) return o.hc(r);
+    if (/^(POST|DELETE)$/.test(r.method) && /^\/api\/highlights\/\d+\/hardcover$/.test(r.path) && o.hc) return o.hc(r);
     if (r.method === "POST" && /^\/api\/highlights\/\d+\/restore$/.test(r.path)) return json(TRASH[0]);
-    return apiError(599, `test: no answer for ${r.method} ${r.path}`);
+    return noAnswer(r);
   });
   const user = userEvent.setup();
   return { ...renderAt(<HighlightsPage />, { url: "/highlights" }), user };
@@ -210,7 +210,7 @@ describe("highlights page", () => {
       live[0] = hl(1, { onHardcover: true, hardcoverSentAt: "2026-12-19T10:00:00Z" });
       answer.resolve(json(live[0]));
       await waitFor(() => expect(btn("Remove from Hardcover").title).toMatch(/^Sent to Hardcover on .*2026/));
-      expect(sent("POST", URL1)).toHaveLength(1);
+      expect(writes()).toEqual([write("POST", URL1)]); // the contract has no body for it
       expect(within(card("Made-up line number 2")).getByRole("button", { name: "Send to Hardcover" })).toBeInTheDocument();
     });
 
@@ -220,7 +220,7 @@ describe("highlights page", () => {
       await screen.findByText(line);
       await user.click(btn("Remove from Hardcover"));
       await waitFor(() => expect(btn("Send to Hardcover")).toBeInTheDocument());
-      expect(sent("DELETE", URL1)).toHaveLength(1);
+      expect(writes()).toEqual([write("DELETE", URL1)]);
     });
 
     it("says why it failed and tries again", async () => {
@@ -237,10 +237,12 @@ describe("highlights page", () => {
       await screen.findByText(line);
       await user.click(btn("Send to Hardcover"));
       expect(await screen.findByRole("alert")).toHaveTextContent("Not sent to Hardcover: Hardcover did not answer.");
+      expect(writes()).toEqual([write("POST", URL1)]); // not repeated by itself
       down = false;
       await user.click(screen.getByRole("button", { name: "Try again" }));
       await waitFor(() => expect(btn("Remove from Hardcover")).toBeInTheDocument());
       expect(screen.queryByRole("alert")).toBeNull();
+      expect(writes()).toEqual([write("POST", URL1), write("POST", URL1)]);
     });
 
     it("cannot send from a book that is not linked, and says so", async () => {
@@ -250,7 +252,7 @@ describe("highlights page", () => {
       expect(btn("Send to Hardcover")).toHaveAttribute("title", "Not linked to Hardcover");
       await user.click(btn("Send to Hardcover"));
       expect(screen.getByRole("status")).toHaveTextContent("not linked to Hardcover yet");
-      expect(sent("POST", URL1)).toHaveLength(0);
+      expect(writes()).toEqual([]);
     });
 
     it("offers nothing in the trash", async () => {
