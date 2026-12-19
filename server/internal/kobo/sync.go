@@ -170,7 +170,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string) (ent
 			}
 		}
 
-		tags, err := s.tagEntries(ctx, tx, dev, wanted)
+		tags, err := s.tagEntries(ctx, tx, dev)
 		if err != nil {
 			return nil, false, err
 		}
@@ -241,9 +241,34 @@ func (s *Service) deviceBooks(ctx context.Context, deviceID int64) (map[string]d
 	return out, rows.Err()
 }
 
+// booksOnDevice lists the books the device has, this sync's included: sent to
+// it and not removed on it. A book whose KEPUB is still being made is not one.
+func booksOnDevice(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT book_uuid FROM kobo_device_books WHERE device_id = ? AND archived = 0", deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var u string
+		if err := rows.Scan(&u); err != nil {
+			return nil, err
+		}
+		out[u] = true
+	}
+	return out, rows.Err()
+}
+
 // tagEntries sends the device's collections: every shelf, with the shelf's
 // books that are on the device (a smart shelf: the books matching it now).
-func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device, onDevice map[string]bool) ([]obj, error) {
+// Call it once this sync's books are recorded: a book that arrives or goes
+// changes its collections' lists, so they are sent again.
+func (s *Service) tagEntries(ctx context.Context, tx *sql.Tx, dev Device) ([]obj, error) {
+	onDevice, err := booksOnDevice(ctx, tx, dev.ID)
+	if err != nil {
+		return nil, err
+	}
 	type shelf struct {
 		id                int64
 		name, kind        string

@@ -400,6 +400,28 @@ func (e *env) makeKepub(b seeded) []byte {
 	return data
 }
 
+// shelf makes a manual shelf with these books.
+func (e *env) shelf(name string, books ...seeded) int64 {
+	e.t.Helper()
+	ids := []int64{}
+	for _, b := range books {
+		ids = append(ids, b.ID)
+	}
+	id, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: name, BookIDs: ids}, time.Now().UTC())
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// removeOnKobo removes a book on the device, as its owner does there.
+func (e *env) removeOnKobo(d Device, b seeded) {
+	e.t.Helper()
+	if res, body := e.do("DELETE", e.base(d)+"/v1/library/"+b.UUID, ""); res.StatusCode != http.StatusNoContent {
+		e.t.Fatalf("remove %s on the Kobo: %d %s", b.Title, res.StatusCode, body)
+	}
+}
+
 // ---- reading sync answers ----
 
 // get walks nested JSON objects.
@@ -472,6 +494,23 @@ func entry(entries []map[string]any, kind, key string) map[string]any {
 		}
 	}
 	return nil
+}
+
+// expectCollection checks the books, in order, of a collection in a sync
+// answer; kind is "NewTag" or "ChangedTag".
+func expectCollection(t *testing.T, label string, entries []map[string]any, kind, name string, want ...seeded) {
+	t.Helper()
+	v := entry(entries, kind, name)
+	if v == nil {
+		t.Fatalf("%s: no %s %q in %q", label, kind, name, what(entries))
+	}
+	uuids := []string{}
+	for _, b := range want {
+		uuids = append(uuids, b.UUID)
+	}
+	if got := tagItems(v); !slices.Equal(got, uuids) {
+		t.Fatalf("%s: collection %q names %v, want %v", label, name, got, uuids)
+	}
 }
 
 // tagItems are the book uuids of a collection entry.

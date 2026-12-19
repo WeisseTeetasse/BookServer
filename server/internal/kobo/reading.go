@@ -248,8 +248,12 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	}
 	if lu.Status != nil && *lu.Status == "read" {
 		at := lm
-		if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
-			at = t
+		// An update without StatusInfo can get here too: the status is then the
+		// one stored from an earlier report, and the update's own time counts.
+		if u.StatusInfo != nil {
+			if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
+				at = t
+			}
 		}
 		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
 			lu.FinishedAt = &at

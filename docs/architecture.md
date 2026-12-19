@@ -168,7 +168,9 @@ Event `shelves`; the web client keeps shelf queries under `["books", ...]`,
 so `library` events refresh smart shelves as books change.
 
 Kobo: every shelf, smart ones included (their current matches), goes to
-every Kobo as a collection, one way.
+every Kobo as a collection, one way. A collection names only the books that
+Kobo has: one whose KEPUB is still being made joins when it is sent, one
+removed on the Kobo drops out.
 
 Web: `web/src/api/shelves.ts`, `web/src/library/ShelvesPage.tsx` (Shelves
 tab at `/library/shelves`, shelf page `/shelves/:id`, selection bar, the

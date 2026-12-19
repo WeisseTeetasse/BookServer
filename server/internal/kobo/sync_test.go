@@ -308,6 +308,66 @@ func TestCollections(t *testing.T) {
 	expect(t, "after deleting", entries)
 }
 
+// A collection names only books the Kobo has: a book whose KEPUB is still
+// being made joins it, and the collection is sent again, in the sync that
+// brings the book (BS-12). Manual and smart shelves alike.
+func TestCollectionWaitsForKepub(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Ready", Status: "read"})
+	p := e.addBook(bookSpec{Title: "Pending", Status: "read", Kepub: "pending"})
+	e.shelf("Fav", p, a)
+	if _, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Done", Filter: &store.ShelfFilter{Status: "read"}}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+
+	entries, tok, _ := e.sync(dev, "")
+	expect(t, "first sync", entries, "new Ready", "newtag Fav", "newtag Done")
+	expectCollection(t, "first sync", entries, "NewTag", "Fav", a)
+	expectCollection(t, "first sync", entries, "NewTag", "Done", a)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "still converting", entries)
+
+	e.makeKepub(p)
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "KEPUB ready", entries, "new Pending", "changedtag Fav", "changedtag Done")
+	expectCollection(t, "KEPUB ready", entries, "ChangedTag", "Fav", p, a)
+	if items := tagItems(entry(entries, "ChangedTag", "Done")); len(items) != 2 || !slices.Contains(items, p.UUID) || !slices.Contains(items, a.UUID) {
+		t.Fatalf("smart shelf collection: %v", items)
+	}
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "nothing changed", entries)
+}
+
+// A book removed on one Kobo leaves the collections there, stays out when the
+// shelf changes, and stays in the collections of other Kobos (BS-12).
+func TestCollectionDropsBookRemovedOnKobo(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Kept"})
+	c := e.addBook(bookSpec{Title: "Removed later"})
+	fav := e.shelf("Fav", a, c)
+	libra, clara := e.device("Libra"), e.device("Clara")
+	entries, libraTok, _ := e.sync(libra, "")
+	expectCollection(t, "Libra, first sync", entries, "NewTag", "Fav", a, c)
+	entries, claraTok, _ := e.sync(clara, "")
+	expectCollection(t, "Clara, first sync", entries, "NewTag", "Fav", a, c)
+
+	e.removeOnKobo(libra, c)
+	entries, libraTok, _ = e.sync(libra, libraTok)
+	expect(t, "after the removal", entries, "changedtag Fav")
+	expectCollection(t, "after the removal", entries, "ChangedTag", "Fav", a)
+
+	if err := e.st.UpdateShelf(e.ctx, fav, store.ShelfPatch{Name: ptrTo("Fav 2")}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	entries, _, _ = e.sync(libra, libraTok)
+	expectCollection(t, "Libra, shelf renamed", entries, "ChangedTag", "Fav 2", a)
+	entries, _, _ = e.sync(clara, claraTok)
+	expectCollection(t, "Clara, shelf renamed", entries, "ChangedTag", "Fav 2", a, c)
+}
+
 // Collections are one way: what the Kobo does to the server's collections
 // never changes a shelf; collections made on the Kobo belong to the store
 // (kobo.go: "Shelves go to the Kobo as collections, one way").

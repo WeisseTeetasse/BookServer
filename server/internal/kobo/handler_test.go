@@ -499,6 +499,83 @@ func TestReadingStateFutureClock(t *testing.T) {
 	}
 }
 
+// An update without StatusInfo (only a bookmark, say) keeps the Kobo's stored
+// status. When that is Finished and the library says otherwise, the update is
+// taken without a crash, over HTTP too, and its own time is the finish time;
+// without a usable time the server's counts (BS-05).
+func TestReadingStateWithoutStatusInfo(t *testing.T) {
+	for _, c := range []struct {
+		name, lastModified string
+		want               time.Time // zero = the server's time
+	}{
+		{"own time", `"LastModified":"2026-12-18T11:00:00Z",`, time.Date(2026, 12, 18, 11, 0, 0, 0, time.UTC)},
+		{"no time", "", time.Time{}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// setup leaves the Kobo's status Finished and the library's reading.
+			setup := func(t *testing.T) (*env, Device, seeded) {
+				e := newEnv(t)
+				e.settings(false, true)
+				b := e.addBook(bookSpec{Title: "Partial", Status: "reading", Progress: 0.5})
+				e.exec("UPDATE books SET added_at = ?", time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+				dev := e.device("Libra")
+				e.sync(dev, "")
+				putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"2026-12-18T10:00:00Z",
+					"StatusInfo":{"Status":"Finished","LastModified":"2026-12-18T10:00:00Z"}}]}`)
+				if st, _ := e.libraryReading(b.ID); st != "read" {
+					t.Fatalf("after Finished: %q", st)
+				}
+				e.setReading(b.ID, store.ReadingUpdate{Status: ptrTo("reading")})
+				// Started before the update: a finish before the start is not believed.
+				e.exec("UPDATE reading_states SET started_at = ? WHERE book_id = ?", time.Date(2026, 12, 18, 10, 30, 0, 0, time.UTC), b.ID)
+				return e, dev, b
+			}
+			body := func(b seeded) string {
+				return `{"EntitlementId":"` + b.UUID + `",` + c.lastModified + `"CurrentBookmark":{"ProgressPercent":3}}`
+			}
+			check := func(t *testing.T, e *env, b seeded) {
+				t.Helper()
+				var status string
+				var pct float64
+				if err := e.st.R.QueryRowContext(e.ctx, "SELECT status, progress_percent FROM kobo_reading WHERE book_id = ?", b.ID).Scan(&status, &pct); err != nil {
+					t.Fatal(err)
+				}
+				if status != "Finished" || pct != 3 {
+					t.Errorf("stored Kobo state %q %v, want Finished 3", status, pct)
+				}
+				var at time.Time
+				if err := e.st.R.QueryRowContext(e.ctx, "SELECT finished_at FROM reading_states WHERE book_id = ?", b.ID).Scan(&at); err != nil {
+					t.Fatal(err)
+				}
+				if c.want.IsZero() && time.Since(at).Abs() > time.Minute || !c.want.IsZero() && !at.Equal(c.want) {
+					t.Errorf("finished at %v, want %v (zero = now)", at, c.want)
+				}
+			}
+
+			t.Run("applyReading", func(t *testing.T) {
+				e, dev, b := setup(t)
+				var u readingUpdate
+				if err := json.Unmarshal([]byte(body(b)), &u); err != nil {
+					t.Fatal(err)
+				}
+				metas, err := e.st.LoadBookMeta(e.ctx, []int64{b.ID})
+				if err != nil || len(metas) != 1 {
+					t.Fatalf("load book: %v %d", err, len(metas))
+				}
+				if _, err := e.svc.applyReading(e.ctx, dev, metas[0], u); err != nil {
+					t.Fatal(err)
+				}
+				check(t, e, b)
+			})
+			t.Run("HTTP", func(t *testing.T) {
+				e, dev, b := setup(t)
+				putState(t, e, dev, b.UUID, `{"ReadingStates":[`+body(b)+`]}`) // checks for 200
+				check(t, e, b)
+			})
+		})
+	}
+}
+
 // A book finished on the Kobo is read since the moment the Kobo says, and
 // leaves one rating prompt; marking a book read elsewhere leaves none. A
 // reread asks again; reading again takes an open prompt away.
