@@ -689,3 +689,75 @@ func TestKoboSeedGuardOutgoingState(t *testing.T) {
 		}
 	}
 }
+
+// A Kobo report that does not show it passed the progress taken over from
+// Hardcover sends neither its position nor its time left to Kobos: also when
+// it names a position without saying how far into the book that is. The time
+// spent is real and stays. Once the Kobo passes the seed, all of it goes out.
+func TestKoboSeedGuardPositionOnlyAndTimeLeft(t *testing.T) {
+	for _, tc := range []struct {
+		name, status, percent string // parts of the first report
+	}{
+		{"position only", `"StatusInfo":{"Status":"Reading","LastModified":"2026-12-18T10:00:00Z"},`, ""},
+		{"position only, no status", "", ""},
+		{"lower percentage", `"StatusInfo":{"Status":"Reading","LastModified":"2026-12-18T10:00:00Z"},`, `"ProgressPercent":2,`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.settings(false, true)
+			b := e.addBook(bookSpec{Title: "Seeded", Status: "reading", Progress: 0.6})
+			e.exec(`UPDATE reading_states SET progress_seed = 0.6, progress_seeded_at = ? WHERE book_id = ?`, time.Now().UTC(), b.ID)
+			dev := e.device("Libra")
+			e.sync(dev, "")
+
+			// outgoing checks the state as a new Kobo's first sync and as an
+			// answer to GET state.
+			outgoing := func(when string, percent, spent float64, pos, left any) {
+				t.Helper()
+				check := func(what string, state any) {
+					t.Helper()
+					bm, stats := get(state, "CurrentBookmark"), get(state, "Statistics")
+					if get(state, "StatusInfo", "Status") != "Reading" || get(bm, "ProgressPercent") != percent ||
+						get(bm, "ContentSourceProgressPercent") != percent {
+						t.Errorf("%s, %s: %v, want %v %%", when, what, state, percent)
+					}
+					if got := get(bm, "Location", "Value"); got != pos {
+						t.Errorf("%s, %s: position %v, want %v", when, what, got, pos)
+					}
+					if got := get(stats, "RemainingTimeMinutes"); got != left {
+						t.Errorf("%s, %s: time left %v, want %v", when, what, got, left)
+					}
+					if got := get(stats, "SpentReadingMinutes"); got != spent {
+						t.Errorf("%s, %s: time spent %v, want %v", when, what, got, spent)
+					}
+				}
+				fresh := e.device("New " + when)
+				entries, _, _ := e.sync(fresh, "")
+				check("a new Kobo's first sync", get(entry(entries, "NewEntitlement", b.UUID), "ReadingState"))
+				res, data := e.do("GET", e.base(dev)+"/v1/library/"+b.UUID+"/state", "")
+				var states []any
+				if err := json.Unmarshal(data, &states); err != nil || res.StatusCode != 200 || len(states) != 1 {
+					t.Fatalf("%s, GET state: %d %v %s", when, res.StatusCode, err, data)
+				}
+				check("GET state", states[0])
+			}
+
+			// 35 % is the place in the chapter, not in the book.
+			putState(t, e, dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"2026-12-18T10:00:00Z",%s
+				"Statistics":{"SpentReadingMinutes":5,"RemainingTimeMinutes":600,"LastModified":"2026-12-18T10:00:00Z"},
+				"CurrentBookmark":{%s"ContentSourceProgressPercent":35,"LastModified":"2026-12-18T10:00:00Z",
+				"Location":{"Value":"kobo.2.1","Type":"KoboSpan","Source":"Text/c1.xhtml"}}}]}`, b.UUID, tc.status, tc.percent))
+			if _, p := e.libraryReading(b.ID); p.Float64 != 0.6 {
+				t.Fatalf("library progress %v, want 0.6", p)
+			}
+			outgoing("behind the seed", 60, 5, nil, nil)
+
+			putState(t, e, dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"2026-12-18T11:00:00Z",
+				"StatusInfo":{"Status":"Reading","LastModified":"2026-12-18T11:00:00Z"},
+				"Statistics":{"SpentReadingMinutes":50,"RemainingTimeMinutes":90,"LastModified":"2026-12-18T11:00:00Z"},
+				"CurrentBookmark":{"ProgressPercent":62,"ContentSourceProgressPercent":62,"LastModified":"2026-12-18T11:00:00Z",
+				"Location":{"Value":"kobo.62.1","Type":"KoboSpan","Source":"Text/c9.xhtml"}}}]}`, b.UUID))
+			outgoing("past the seed", 62, 50, "kobo.62.1", 90.0)
+		})
+	}
+}

@@ -196,7 +196,9 @@ shelf, no requests). It is stored as `reading_states.progress_seed`, and
 sends it as `ProgressPercent` and `ContentSourceProgressPercent` (no exact
 position, so the Kobo opens near that spot). Kobo reports lower than the
 seed do not change the library until the Kobo passes it, and until then
-every Kobo is sent the library's percentage, not that lower position; a
+every Kobo is sent the library's percentage, not that lower position or the
+time left from it; a report with a position but no `ProgressPercent` counts as
+lower. Now reading and the book page ignore the Kobo's time left meanwhile. A
 status change also ends that guard. After that, progress comes only from the
 Kobo again.
 

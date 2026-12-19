@@ -187,14 +187,16 @@ func ptr[T any](v T) *T { return &v }
 
 // seedReading is the state a book starts with on a device: what a Kobo last
 // reported (exact position), else the library's status and progress. A Kobo
-// position behind the progress taken over from Hardcover counts as none.
+// position behind the progress taken over from Hardcover counts as none, and so
+// does the time left from there; the time spent is real and stays.
 func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 	status := statusFor(b.Reading.Status)
-	if kr != nil && kr.ProgressPercent != nil && behindSeed(*kr.ProgressPercent, kr.Seed) && b.Reading.Progress.Valid {
+	if koboBehindSeed(kr) && b.Reading.Progress.Valid {
 		r := *kr
 		r.Status = status
 		r.TimesStarted = max(r.TimesStarted, 1)
 		r.Location = nil
+		r.RemainMinutes = nil
 		r.ProgressPercent = ptr(b.Reading.Progress.Float64 * 100)
 		r.ContentPercent = r.ProgressPercent
 		return r

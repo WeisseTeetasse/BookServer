@@ -101,6 +101,13 @@ func behindSeed(percent float64, seed sql.NullFloat64) bool {
 	return seed.Valid && min(max(percent/100, 0), 1) < seed.Float64
 }
 
+// koboBehindSeed reports whether a stored Kobo state is behind the seed. One
+// without ProgressPercent counts as behind: it cannot show it passed the seed
+// (ContentPercent is the place in the chapter, not in the book).
+func koboBehindSeed(kr *koboReading) bool {
+	return kr != nil && kr.Seed.Valid && (kr.ProgressPercent == nil || behindSeed(*kr.ProgressPercent, kr.Seed))
+}
+
 // deviceStatus is the status the Kobo last had for the book: what it reported
 // or was sent ("": not known).
 func (s *Service) deviceStatus(ctx context.Context, deviceID int64, bookUUID string) (string, error) {

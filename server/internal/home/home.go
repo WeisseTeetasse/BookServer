@@ -78,13 +78,15 @@ type CurrentRead struct {
 }
 
 // CurrentReads lists every book with status reading, most recently read first.
+// While progress taken over from Hardcover is shown (progress_seed), the Kobo is
+// behind it: its time left belongs to that lower position and is left out.
 func (s *Service) CurrentReads(ctx context.Context) ([]CurrentRead, error) {
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT rs.book_id, rs.progress, rs.started_at, rs.updated_at,
 			(SELECT rc.changed_at FROM reading_changes rc WHERE rc.book_id = rs.book_id AND rc.field = 'progress'),
 			COALESCE(b.page_count,
 			         (SELECT hu.edition_pages FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id),
 			         (SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id)),
-			(SELECT kr.remaining_minutes FROM kobo_reading kr WHERE kr.book_id = rs.book_id)
+			(SELECT kr.remaining_minutes FROM kobo_reading kr WHERE kr.book_id = rs.book_id AND rs.progress_seed IS NULL)
 		FROM reading_states rs JOIN books b ON b.id = rs.book_id
 		WHERE rs.status = 'reading'`)
 	if err != nil {

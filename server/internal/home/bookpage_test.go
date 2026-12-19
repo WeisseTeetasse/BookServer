@@ -412,3 +412,59 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+// While progress taken over from Hardcover is shown (progress_seed), the Kobo
+// is behind it and its time left belongs to the lower position: Now reading
+// shows none and the book page its pages estimate. Afterwards the Kobo's counts.
+func TestMinutesLeftWhileSeeded(t *testing.T) {
+	ctx := context.Background()
+	loc := vienna(t)
+	now := time.Date(2026, 6, 15, 20, 0, 0, 0, loc)
+	s, _ := newService(t, now)
+	addBook(t, s, 1, 300, nil) // gives the habits: 1 min/page
+	logProgress(t, s, 1, time.Date(2026, 6, 6, 21, 0, 0, 0, loc), 0, 0.1, 30)
+	logProgress(t, s, 1, time.Date(2026, 6, 10, 21, 0, 0, 0, loc), 0.1, 0.3, 60)
+	addBook(t, s, 2, 400, nil)
+	mustExec(t, s.Store, `INSERT INTO reading_states (book_id, status, progress, progress_seed, progress_seeded_at, started_at, updated_at)
+		VALUES (2, 'reading', 0.6, 0.6, ?1, ?1, ?1)`, now.UTC())
+	mustExec(t, s.Store, `INSERT INTO kobo_reading (book_id, status, progress_percent, spent_minutes, remaining_minutes, last_modified)
+		VALUES (2, 'Reading', 2, 5, 600, ?)`, now.UTC())
+
+	widget := func() *int {
+		t.Helper()
+		reads, err := s.CurrentReads(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range reads {
+			if c.BookID == 2 {
+				return c.MinutesLeft
+			}
+		}
+		t.Fatal("book 2 is not a current read")
+		return nil
+	}
+	page := func() BookStats {
+		t.Helper()
+		st, err := s.BookStats(ctx, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+
+	if m := widget(); m != nil {
+		t.Errorf("Now reading, seeded: %d minutes left, want none", *m)
+	}
+	if st := page(); st.MinutesLeft != 160 || st.MinutesSpent != 5 { // 160 pages at 1 min/page
+		t.Errorf("book page, seeded: left %d spent %d, want 160 and 5", st.MinutesLeft, st.MinutesSpent)
+	}
+
+	mustExec(t, s.Store, `UPDATE reading_states SET progress_seed = NULL WHERE book_id = 2`)
+	if m := widget(); m == nil || *m != 600 {
+		t.Errorf("Now reading, seed gone: minutes left %v, want 600", m)
+	}
+	if st := page(); st.MinutesLeft != 600 {
+		t.Errorf("book page, seed gone: %d minutes left, want 600", st.MinutesLeft)
+	}
+}
