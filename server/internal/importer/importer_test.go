@@ -58,11 +58,17 @@ func (e *env) reviewEvents() []event {
 func setup(t *testing.T) *env {
 	t.Helper()
 	e := newEnv(t)
+	e.start(t)
+	return e
+}
+
+// start runs the job manager until the test ends.
+func (e *env) start(t *testing.T) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { e.jm.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); <-done })
-	return e
 }
 
 // newEnv builds the importer, review queue and job manager without starting
@@ -103,32 +109,36 @@ type upload struct {
 	data []byte
 }
 
-// importFiles stages the files as an upload would and runs the job to the end.
+// importFiles stages the files and runs the job to the end.
 func (e *env) importFiles(t *testing.T, dup string, files ...upload) Result {
 	t.Helper()
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	for _, f := range files {
-		w, _ := mw.CreateFormFile("files", f.name)
-		w.Write(f.data)
-	}
-	mw.Close()
-	p, err := e.im.Stage(context.Background(), multipart.NewReader(&body, mw.Boundary()), dup)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return e.run(t, p)
+	return e.run(t, e.stage(t, dup, files...))
 }
 
 func (e *env) run(t *testing.T, p Batch) Result {
+	t.Helper()
+	r, _ := e.runJob(t, p)
+	return r
+}
+
+// runJob queues the batch's import job, waits for it and returns its result
+// and the finished job.
+func (e *env) runJob(t *testing.T, p Batch) (Result, dbq.Job) {
 	t.Helper()
 	j, err := e.jm.Enqueue(context.Background(), KindImport, JobTitle(p), p.JobParams())
 	if err != nil {
 		t.Fatal(err)
 	}
+	return e.waitJob(t, j.ID)
+}
+
+// waitJob waits for an import job to finish.
+func (e *env) waitJob(t *testing.T, id int64) (Result, dbq.Job) {
+	t.Helper()
+	var j dbq.Job
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		j, _ = e.st.RQ.GetJob(context.Background(), j.ID)
+		j, _ = e.st.RQ.GetJob(context.Background(), id)
 		if j.Status == "done" || j.Status == "failed" {
 			break
 		}
@@ -141,7 +151,7 @@ func (e *env) run(t *testing.T, p Batch) Result {
 	if err := json.Unmarshal([]byte(j.Result.String), &r); err != nil {
 		t.Fatal(err)
 	}
-	return r
+	return r, j
 }
 
 // duneCover is made once: drawing it pixel by pixel is slow under -race.

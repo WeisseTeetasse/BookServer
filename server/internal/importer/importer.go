@@ -4,8 +4,8 @@
 // hashed on the way), then one "import" job reads them (Run): metadata,
 // cover and thumbnail, duplicate checks, then the book is filed under
 // books/<uuid>/ and written to the database. The job is safe to run again
-// after an interruption: files already imported are recognised by their
-// hash and reported as imported, not as duplicates.
+// after an interruption: books this upload already added are recognised by
+// their UUID (see Batch.bookUUID) and reported as imported, not as duplicates.
 package importer
 
 import (
@@ -93,6 +93,13 @@ type JobParams struct {
 
 func (b Batch) JobParams() JobParams {
 	return JobParams{Batch: b.ID, Files: len(b.Files) + len(b.Rejected), Duplicates: b.Duplicates}
+}
+
+// bookUUID is the UUID of the book this batch makes from f. It depends only
+// on the batch and the file's content, so a batch that runs again recognises
+// the books it already added, and no other upload can claim them.
+func (b Batch) bookUUID(f StagedFile) string {
+	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("bookserver:import:"+b.ID+":"+f.SHA256)).String()
 }
 
 type StagedFile struct {
@@ -291,13 +298,14 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		return 0, nil
 	}
 
-	// Identical file already in the library? If it got there after this
-	// upload was staged, an earlier run of this very job added it.
+	// Identical file already in the library? If the book carries the UUID
+	// this batch gives it, an earlier run of this very job added it.
+	bookUUID := p.bookUUID(f)
 	prev, err := im.Store.RQ.FindBookBySHA256(ctx, f.SHA256)
 	switch {
 	case err == nil:
 		os.Remove(src)
-		if !prev.AddedAt.Before(p.StagedAt) {
+		if prev.Uuid == bookUUID {
 			res.Imported = append(res.Imported, Imported{File: f.Name, BookID: prev.ID, Title: prev.Title})
 		} else {
 			res.Duplicates = append(res.Duplicates, Duplicate{File: f.Name, BookID: prev.ID, Reason: ReasonSameFile})
@@ -332,7 +340,6 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		}
 	}
 
-	bookUUID := uuid.NewString()
 	var cover covers.Result
 	hasCover := false
 	if book.HasCover() {

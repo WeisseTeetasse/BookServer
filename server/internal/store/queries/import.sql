@@ -1,7 +1,7 @@
 -- Queries for the import feature (internal/importer).
 
 -- name: FindBookBySHA256 :one
-SELECT b.id, b.title, b.added_at
+SELECT b.id, b.uuid, b.title
 FROM book_files f JOIN books b ON b.id = f.book_id
 WHERE f.sha256 = ?
 ORDER BY b.id LIMIT 1;

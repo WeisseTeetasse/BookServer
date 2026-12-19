@@ -101,9 +101,11 @@ imported and queued for review unless `duplicates=add`),
 stores the cover and a 360x540 thumbnail with its dominant colour
 (`internal/covers`), files the book as `books/<uuid>/<title>.epub` and writes
 it to the database in one transaction. Added books go out as `library`
-events in batches. A rerun after a restart reports already imported files as
-imported. Leftover batches of cancelled jobs are swept after a day. The
-`thumbnails` job rebuilds every thumbnail and bumps `cover_version`.
+events in batches. A rerun after a restart reports the books this upload
+already added as imported: a book's UUID is derived from its upload and file
+hash, so another upload of the same file reports a duplicate instead. Leftover
+batches of cancelled jobs are swept after a day. The `thumbnails` job rebuilds
+every thumbnail and bumps `cover_version`.
 
 EPUB subjects are not turned into tags (Hardcover provides genres).
 

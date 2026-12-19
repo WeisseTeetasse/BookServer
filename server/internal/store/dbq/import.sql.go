@@ -157,23 +157,23 @@ func (q *Queries) FindBookByISBN(ctx context.Context, isbn sql.NullString) (int6
 
 const findBookBySHA256 = `-- name: FindBookBySHA256 :one
 
-SELECT b.id, b.title, b.added_at
+SELECT b.id, b.uuid, b.title
 FROM book_files f JOIN books b ON b.id = f.book_id
 WHERE f.sha256 = ?
 ORDER BY b.id LIMIT 1
 `
 
 type FindBookBySHA256Row struct {
-	ID      int64
-	Title   string
-	AddedAt time.Time
+	ID    int64
+	Uuid  string
+	Title string
 }
 
 // Queries for the import feature (internal/importer).
 func (q *Queries) FindBookBySHA256(ctx context.Context, sha256 string) (FindBookBySHA256Row, error) {
 	row := q.db.QueryRowContext(ctx, findBookBySHA256, sha256)
 	var i FindBookBySHA256Row
-	err := row.Scan(&i.ID, &i.Title, &i.AddedAt)
+	err := row.Scan(&i.ID, &i.Uuid, &i.Title)
 	return i, err
 }
 
