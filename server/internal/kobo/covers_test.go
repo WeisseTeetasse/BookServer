@@ -96,7 +96,9 @@ func TestMissedCoverIsOfferedAgain(t *testing.T) {
 	}
 	k.arrives("too soon", true)
 	k.get(k.ids[a.UUID], "149/223", http.StatusOK) // small covers do not count
-	k.later(coverRetry[0])
+	k.later(4 * time.Minute)
+	k.arrives("still too soon", true)
+	k.later(5 * time.Minute)
 	k.arrives("after the wait, dropped again", false, "Alpha")
 	if k.ids[a.UUID] != a.UUID+"-1-1" {
 		t.Fatalf("second id: %q", k.ids[a.UUID])

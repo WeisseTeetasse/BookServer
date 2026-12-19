@@ -25,9 +25,9 @@ import (
 //     that is missing again, as a changed book with the next id.
 
 // coverRetry is how long a Kobo gets to fetch a large cover before it is
-// offered again, per attempt. The first wait leaves time for a first sync,
-// when it fetches hundreds. After the last one the server gives up.
-var coverRetry = []time.Duration{30 * time.Minute, 2 * time.Hour, 12 * time.Hour, 24 * time.Hour, 72 * time.Hour}
+// offered again, per attempt. The first wait (5 minutes: owner, 2026-12-19) is
+// for fetches still under way. After the last one the server gives up.
+var coverRetry = []time.Duration{5 * time.Minute, 2 * time.Hour, 12 * time.Hour, 24 * time.Hour, 72 * time.Hour}
 
 // largeCover is the height from which a Kobo asks for the cover it keeps;
 // smaller ones are served from the thumbnail.

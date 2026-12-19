@@ -290,7 +290,7 @@ large cover once, when the book is new or downloaded, and keeps it under its
 anew on every page. So the id is `<uuid>-<cover version>` (a changed cover is
 fetched), `kobo_device_covers` notes which large covers each Kobo fetched, and
 a missing one is offered again as a changed book under `...-<attempt>`, after
-waits from 30 minutes to 3 days, five times at most. Books sent before this
+waits from 5 minutes to 3 days, five times at most. Books sent before this
 existed count as fetched.
 
 Reading state rules: a Kobo's report updates `reading_states` (and
