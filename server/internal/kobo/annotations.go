@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -239,31 +240,14 @@ func (c *call) backfill(body []byte) {
 		defer cancel()
 		got := 0
 		for _, b := range todo {
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v3/content/"+b.uuid+"/annotations?limit=1000", nil)
+			n, stop, err := c.s.backfillBook(ctx, h, base, dev, b)
 			if err != nil {
-				return
-			}
-			req.Header = h.Clone()
-			resp, err := c.s.client().Do(req)
-			if err != nil {
-				slog.Warn("Could not fetch existing highlights from Kobo's cloud", "code", "KOB-251", "err", err)
-				return
-			}
-			data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-			resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				slog.Debug(fmt.Sprintf("Kobo's cloud answered %s for the highlights of a book.", resp.Status), "code", "KOB-252", "book", b.bookID)
-				if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-					return
-				}
-				continue
-			}
-			n, err := c.s.storeDownload(ctx, dev, b.bookID, data, resp.Header.Get("ETag"), false)
-			if err != nil {
-				slog.Warn("Could not keep highlights fetched from Kobo's cloud", "code", "KOB-253", "err", err)
-				continue
+				slog.Warn("Could not keep highlights fetched from Kobo's cloud", "code", "KOB-253", "book", b.bookID, "err", err)
 			}
 			got += n
+			if stop {
+				break
+			}
 		}
 		if got > 0 {
 			slog.Info(fmt.Sprintf("Copied %d existing highlight(s) from Kobo's cloud.", got), "code", "KOB-160", "device", dev.ID)
@@ -271,34 +255,127 @@ func (c *call) backfill(body []byte) {
 	}()
 }
 
+// backfillMaxPages bounds how many pages of one book's highlights the
+// background copy follows.
+const backfillMaxPages = 200
+
+// backfillBook copies one book's highlights from Kobo's cloud, following
+// every page; only the whole set replaces what the book has here, and only
+// then is the book marked as copied (BS-23). stop: no use trying further
+// books now (cloud unreachable or the sign-in refused).
+func (s *Service) backfillBook(ctx context.Context, h http.Header, base string, dev Device, b bookRef) (n int, stop bool, err error) {
+	var all []json.RawMessage
+	etag, token := "", ""
+	for page := 0; ; page++ {
+		if page == backfillMaxPages {
+			// Endless paging: keep what came, but leave the book unmarked so
+			// that nothing is taken as the complete set.
+			n, err := s.Highlights.FromKobo(ctx, dev.ID, b.bookID, all)
+			return n, false, err
+		}
+		u := base + "/api/v3/content/" + b.uuid + "/annotations?limit=1000"
+		if token != "" {
+			u += "&pageOffsetToken=" + url.QueryEscape(token)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return 0, true, err
+		}
+		req.Header = h.Clone()
+		resp, err := s.client().Do(req)
+		if err != nil {
+			slog.Warn("Could not fetch existing highlights from Kobo's cloud", "code", "KOB-251", "err", err)
+			return 0, true, nil
+		}
+		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			slog.Debug(fmt.Sprintf("Kobo's cloud answered %s for the highlights of a book.", resp.Status), "code", "KOB-252", "book", b.bookID)
+			return 0, resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden, nil
+		}
+		if rerr != nil {
+			return 0, false, rerr
+		}
+		doc, err := parseAnnotationPage(data)
+		if err != nil {
+			return 0, false, err
+		}
+		if page == 0 {
+			etag = resp.Header.Get("ETag")
+		}
+		all = append(all, doc.annotations...)
+		if doc.next == "" {
+			break
+		}
+		token = doc.next
+	}
+	n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, b.bookID, all)
+	if err != nil {
+		return n, false, err
+	}
+	return n, false, s.markCopied(ctx, b.bookID, etag)
+}
+
 type bookRef struct {
 	uuid   string
 	bookID int64
 }
 
-// storeDownload keeps a book's annotations from a reading-services GET
-// answer. A complete answer (no further pages) replaces the book's set.
-func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool) (int, error) {
+// annotationPage is one reading-services GET answer.
+type annotationPage struct {
+	annotations []json.RawMessage
+	next        string // nextPageOffsetToken; "" on the last page
+}
+
+// errNoAnnotationList: the answer has no "annotations" array ({} or null).
+// It says nothing about the book's highlights, so it must never be taken
+// as an empty set (BS-19).
+var errNoAnnotationList = errors.New("the answer has no annotations list")
+
+func parseAnnotationPage(data []byte) (annotationPage, error) {
 	var doc struct {
-		Annotations         []json.RawMessage `json:"annotations"`
-		NextPageOffsetToken *string           `json:"nextPageOffsetToken"`
+		Annotations         *[]json.RawMessage `json:"annotations"`
+		NextPageOffsetToken *string            `json:"nextPageOffsetToken"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
+		return annotationPage{}, err
+	}
+	if doc.Annotations == nil {
+		return annotationPage{}, errNoAnnotationList
+	}
+	p := annotationPage{annotations: *doc.Annotations}
+	if doc.NextPageOffsetToken != nil {
+		p.next = *doc.NextPageOffsetToken
+	}
+	return p, nil
+}
+
+// storeDownload keeps a book's annotations from a reading-services GET
+// answer the Kobo asked for. Only a complete answer (the first page, with no
+// further pages) replaces the book's set; any other page only adds. The book
+// counts as copied once the last page went through.
+func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool) (int, error) {
+	doc, err := parseAnnotationPage(data)
+	if err != nil {
 		return 0, err
 	}
 	var n int
-	var err error
-	if partial || (doc.NextPageOffsetToken != nil && *doc.NextPageOffsetToken != "") {
-		n, err = s.Highlights.FromKobo(ctx, dev.ID, bookID, doc.Annotations)
+	if partial || doc.next != "" {
+		n, err = s.Highlights.FromKobo(ctx, dev.ID, bookID, doc.annotations)
 	} else {
-		n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, bookID, doc.Annotations)
+		n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, bookID, doc.annotations)
 	}
-	if err != nil {
+	if err != nil || doc.next != "" {
 		return n, err
 	}
-	_, err = s.Store.W.ExecContext(ctx, `INSERT INTO annotation_books (book_id, kobo_etag, fetched_at) VALUES (?, ?, ?)
+	return n, s.markCopied(ctx, bookID, etag)
+}
+
+// markCopied notes that the book's highlights were copied from Kobo's cloud.
+func (s *Service) markCopied(ctx context.Context, bookID int64, etag string) error {
+	_, err := s.Store.W.ExecContext(ctx, `INSERT INTO annotation_books (book_id, kobo_etag, fetched_at) VALUES (?, ?, ?)
 		ON CONFLICT (book_id) DO UPDATE SET kobo_etag = excluded.kobo_etag, fetched_at = excluded.fetched_at`, bookID, etag, time.Now().UTC())
-	return n, err
+	return err
 }
 
 func (c *call) bookID(bookUUID string) (int64, error) {

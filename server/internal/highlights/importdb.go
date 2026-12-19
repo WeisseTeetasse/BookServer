@@ -115,7 +115,10 @@ func (s *Service) ImportKoboDB(ctx context.Context, file string) (ImportResult, 
 		}
 		obj := map[string]any{
 			"id": id, "type": kind, "highlightedText": text, "location": map[string]any{"span": span},
-			"clientLastModifiedUtc": mod.Format("2006-01-02T15:04:05Z"), "attachments": map[string]any{}, "context": nil,
+			"attachments": map[string]any{}, "context": nil,
+		}
+		if !mod.IsZero() {
+			obj["clientLastModifiedUtc"] = mod.Format("2006-01-02T15:04:05Z")
 		}
 		if strings.TrimSpace(note) != "" {
 			obj["noteText"] = note

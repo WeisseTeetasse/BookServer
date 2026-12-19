@@ -225,6 +225,9 @@ func (s *Service) cleanTrash(ctx context.Context) error {
 	if _, err := s.Store.W.ExecContext(ctx, `DELETE FROM annotations WHERE deleted_by = 'kobo' AND deleted_at < ? AND hc_journal_id IS NULL`, cut); err != nil {
 		return err
 	}
-	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET purged = 1 WHERE deleted_by = 'user' AND deleted_at < ? AND purged = 0`, cut)
+	// One still on Hardcover stays until its quote is taken off (BS-25):
+	// the quote sender does not see purged highlights.
+	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET purged = 1 WHERE deleted_by = 'user' AND deleted_at < ? AND purged = 0
+		AND hc_journal_id IS NULL`, cut)
 	return err
 }

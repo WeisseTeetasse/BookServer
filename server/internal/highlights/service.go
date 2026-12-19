@@ -160,7 +160,8 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		}
 		seen[a.ID] = true
 		mod := a.modified()
-		if mod.IsZero() {
+		undated := mod.IsZero()
+		if undated && created == nil {
 			mod = now
 		}
 		var (
@@ -174,6 +175,12 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
+		}
+		if exists && undated && created != nil {
+			// An import without a date cannot tell which copy is newer:
+			// the one here stays (BS-26). A new one is kept with no date
+			// (the zero time), so any dated copy later wins.
+			continue
 		}
 		if exists && mod.Before(oldMod) {
 			continue // we have a newer copy
@@ -323,27 +330,45 @@ func (s *Service) KoboSet(ctx context.Context, bookID int64) ([]json.RawMessage,
 
 // ---- page numbers ----
 
+// bookSource is the book file highlights are located in (the KEPUB, else
+// the EPUB) and the page count estimates use.
+func (s *Service) bookSource(ctx context.Context, bookID int64) (path, sha string, pages int) {
+	var n sql.NullInt64
+	_ = s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(b.page_count, (SELECT u.edition_pages FROM hc_user_books u WHERE u.hc_book_id = b.hardcover_id),
+		(SELECT h.pages FROM hc_books h WHERE h.id = b.hardcover_id)) FROM books b WHERE b.id = ?`, bookID).Scan(&n)
+	_ = s.Store.R.QueryRowContext(ctx, `SELECT path, sha256 FROM book_files WHERE book_id = ? ORDER BY format = 'kepub' DESC LIMIT 1`, bookID).Scan(&path, &sha)
+	return path, sha, int(n.Int64)
+}
+
+// locatedKey names what positions and pages are worked out from.
+func locatedKey(sha string, pages int) string {
+	return fmt.Sprintf("%s|%d", sha, pages)
+}
+
 // index reads (or reuses) the book's KEPUB (or EPUB) to locate
 // annotations, and returns the page count for estimates.
 func (s *Service) index(ctx context.Context, bookID int64) (*bookIndex, int) {
-	var pages sql.NullInt64
-	_ = s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(b.page_count, (SELECT u.edition_pages FROM hc_user_books u WHERE u.hc_book_id = b.hardcover_id),
-		(SELECT h.pages FROM hc_books h WHERE h.id = b.hardcover_id)) FROM books b WHERE b.id = ?`, bookID).Scan(&pages)
-	var p, sha string
-	err := s.Store.R.QueryRowContext(ctx, `SELECT path, sha256 FROM book_files WHERE book_id = ? ORDER BY format = 'kepub' DESC LIMIT 1`, bookID).Scan(&p, &sha)
-	if err != nil {
-		return nil, int(pages.Int64)
+	ix, pages, _ := s.indexKey(ctx, bookID)
+	return ix, pages
+}
+
+// indexKey is index, plus the locatedKey of what it read.
+func (s *Service) indexKey(ctx context.Context, bookID int64) (*bookIndex, int, string) {
+	p, sha, pages := s.bookSource(ctx, bookID)
+	key := locatedKey(sha, pages)
+	if p == "" {
+		return nil, pages, key
 	}
 	s.mu.Lock()
 	if c, ok := s.cache[bookID]; ok && c.sha == sha {
 		s.mu.Unlock()
-		return c.ix, int(pages.Int64)
+		return c.ix, pages, key
 	}
 	s.mu.Unlock()
 	ix, err := indexBook(filepath.Join(s.Paths.Root, p))
 	if err != nil {
 		slog.Warn("Could not read a book to work out highlight page numbers", "code", "HIL-202", "book", bookID, "err", err)
-		return nil, int(pages.Int64)
+		return nil, pages, key
 	}
 	s.mu.Lock()
 	if s.cache == nil || len(s.cache) > 16 {
@@ -351,14 +376,26 @@ func (s *Service) index(ctx context.Context, bookID int64) (*bookIndex, int) {
 	}
 	s.cache[bookID] = cachedIndex{sha: sha, ix: ix}
 	s.mu.Unlock()
-	return ix, int(pages.Int64)
+	return ix, pages, key
 }
 
+// errUnreadable: the book has a file, but it cannot be read now.
+var errUnreadable = errors.New("the book's file could not be read")
+
 // Relocate works out positions and pages again (after a book's file or
-// page count changed).
+// page count changed). Only highlights whose place changed are written.
+// Without a readable file the known places stay: a file missing for a
+// moment must not clear them. An unreadable one is tried again later.
 func (s *Service) Relocate(ctx context.Context, bookID int64) error {
-	ix, pages := s.index(ctx, bookID)
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, kobo_json FROM annotations WHERE book_id = ?`, bookID)
+	ix, pages, key := s.indexKey(ctx, bookID)
+	if ix == nil {
+		if _, sha, _ := s.bookSource(ctx, bookID); sha != "" {
+			return errUnreadable
+		}
+		return s.markLocated(ctx, s.Store.W, bookID, key)
+	}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, kobo_json, position, COALESCE(page_label, ''), COALESCE(page_source, '')
+		FROM annotations WHERE book_id = ?`, bookID)
 	if err != nil {
 		return err
 	}
@@ -369,8 +406,9 @@ func (s *Service) Relocate(ctx context.Context, bookID int64) error {
 	var ups []upd
 	for rows.Next() {
 		var id int64
-		var j string
-		if err := rows.Scan(&id, &j); err != nil {
+		var j, label, source string
+		var pos sql.NullFloat64
+		if err := rows.Scan(&id, &j, &pos, &label, &source); err != nil {
 			rows.Close()
 			return err
 		}
@@ -381,21 +419,96 @@ func (s *Service) Relocate(ctx context.Context, bookID int64) error {
 		if file == "" {
 			file, _, _ = strings.Cut(sp.StartPath, "#")
 		}
-		ups = append(ups, upd{id, ix.locate(file, spanID(sp.StartPath), sp.StartChar, sp.ChapterProgress, pages)})
+		loc := ix.locate(file, spanID(sp.StartPath), sp.StartChar, sp.ChapterProgress, pages)
+		samePos := (loc.Position == nil && !pos.Valid) || (loc.Position != nil && pos.Valid && *loc.Position == pos.Float64)
+		if samePos && loc.PageLabel == label && (loc.PageLabel == "" || loc.PageSource == source) {
+			continue
+		}
+		ups = append(ups, upd{id, loc})
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	tx, err := s.Store.W.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, u := range ups {
 		var label, src any
 		if u.loc.PageLabel != "" {
 			label, src = u.loc.PageLabel, u.loc.PageSource
 		}
-		if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET position = ?, page_label = ?, page_source = ? WHERE id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE annotations SET position = ?, page_label = ?, page_source = ? WHERE id = ?`,
 			u.loc.Position, label, src, u.id); err != nil {
 			return err
 		}
 	}
-	s.changed(bookID)
+	if err := s.markLocated(ctx, tx, bookID, key); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(ups) > 0 {
+		s.changed(bookID)
+	}
 	return nil
+}
+
+// markLocated notes what the book's highlight places were worked out from.
+func (s *Service) markLocated(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, bookID int64, key string) error {
+	_, err := db.ExecContext(ctx, `INSERT INTO annotation_locations (book_id, located_key, located_at) VALUES (?, ?, ?)
+		ON CONFLICT (book_id) DO UPDATE SET located_key = excluded.located_key, located_at = excluded.located_at`, bookID, key, time.Now().UTC())
+	return err
+}
+
+// relocateStale works out positions and pages again for every book whose
+// file or page count changed since its highlights were located (BS-27).
+// It returns how many books it looked at again.
+func (s *Service) relocateStale(ctx context.Context) (int, error) {
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT DISTINCT a.book_id, COALESCE(l.located_key, '') FROM annotations a
+		LEFT JOIN annotation_locations l ON l.book_id = a.book_id WHERE a.purged = 0 ORDER BY a.book_id`)
+	if err != nil {
+		return 0, err
+	}
+	type book struct {
+		id  int64
+		key string
+	}
+	var books []book
+	for rows.Next() {
+		var b book
+		if err := rows.Scan(&b.id, &b.key); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		books = append(books, b)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, b := range books {
+		if ctx.Err() != nil {
+			return n, ctx.Err()
+		}
+		_, sha, pages := s.bookSource(ctx, b.id)
+		if b.key == locatedKey(sha, pages) {
+			continue
+		}
+		if err := s.Relocate(ctx, b.id); errors.Is(err, errUnreadable) {
+			continue // logged; tried again next time
+		} else if err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 func (s *Service) changed(bookID int64) {

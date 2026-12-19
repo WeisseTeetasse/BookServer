@@ -98,6 +98,7 @@ func (s *Service) Start(ctx context.Context) {
 	retry := time.NewTicker(30 * time.Minute)
 	defer retry.Stop()
 	_ = s.cleanTrash(ctx)
+	s.relocate(ctx)
 	s.pushQuotes(ctx)
 	for {
 		select {
@@ -108,6 +109,7 @@ func (s *Service) Start(ctx context.Context) {
 				slog.Warn("Could not empty old highlights from the trash", "code", "HIL-203", "err", err)
 			}
 		case <-retry.C:
+			s.relocate(ctx)
 			s.pushQuotes(ctx)
 		case <-wake:
 			// Edits come in bursts (a Kobo sync); send them together.
@@ -118,6 +120,17 @@ func (s *Service) Start(ctx context.Context) {
 			}
 			s.pushQuotes(ctx)
 		}
+	}
+}
+
+// relocate works out pages again where a book's file or page count changed.
+func (s *Service) relocate(ctx context.Context) {
+	n, err := s.relocateStale(ctx)
+	if err != nil && ctx.Err() == nil {
+		slog.Warn("Could not work out highlight page numbers again", "code", "HIL-204", "err", err)
+	}
+	if n > 0 {
+		slog.Debug(fmt.Sprintf("Highlight pages worked out again for %d book(s).", n), "code", "HIL-130")
 	}
 }
 
@@ -139,15 +152,31 @@ const sendTimeout = 45 * time.Second
 
 type quoteRow struct {
 	hcBook, journal int64
+	sentBook        int64 // the Hardcover book the quote was added to; 0 = unknown
 	entry           string
 	page            int
 	hash, choice    string
 	isQuote         bool // a highlight or note with text, not deleted
+	purged          bool // gone for good from the trash; only its quote may still need removing
 	byRule          bool // the setting wants it on Hardcover
 }
 
 func (r quoteRow) want() bool {
 	return r.isQuote && r.hcBook != 0 && (r.choice == choiceSend || (r.choice == "" && r.byRule))
+}
+
+// moved: the quote is on another Hardcover book than the one the library
+// book is linked to now (BS-24). An update cannot move a quote, so it is
+// taken off the old book and added to the new one. A quote of unknown book
+// (sent before that was kept) counts as moved when it is out of date.
+func (r quoteRow) moved(privacy int) bool {
+	if r.journal == 0 {
+		return false
+	}
+	if r.sentBook != 0 {
+		return r.sentBook != r.hcBook
+	}
+	return r.hash != r.newHash(privacy)
 }
 
 func (r quoteRow) newHash(privacy int) string {
@@ -158,13 +187,13 @@ func (r quoteRow) newHash(privacy int) string {
 func (s *Service) quoteRow(ctx context.Context, id int64, st Settings) (quoteRow, error) {
 	var r quoteRow
 	var note, page string
-	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(b.hardcover_id, 0), COALESCE(a.hc_journal_id, 0), a.text, COALESCE(a.note, ''),
+	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(b.hardcover_id, 0), COALESCE(a.hc_journal_id, 0), COALESCE(a.hc_book_id, 0), a.text, COALESCE(a.note, ''),
 		COALESCE(a.page_label, ''), COALESCE(a.hc_hash, ''), COALESCE(a.hc_choice, ''),
-		(a.kind != 'bookmark' AND a.deleted_at IS NULL AND a.text != ''),
+		(a.kind != 'bookmark' AND a.deleted_at IS NULL AND a.text != '' AND a.purged = 0), a.purged = 1,
 		(? = 'all' OR (? = 'starred' AND a.starred = 1))
-		FROM annotations a JOIN books b ON b.id = a.book_id WHERE a.id = ? AND a.purged = 0`,
+		FROM annotations a JOIN books b ON b.id = a.book_id WHERE a.id = ?`,
 		st.HardcoverQuotes, st.HardcoverQuotes, id).
-		Scan(&r.hcBook, &r.journal, &r.entry, &note, &page, &r.hash, &r.choice, &r.isQuote, &r.byRule)
+		Scan(&r.hcBook, &r.journal, &r.sentBook, &r.entry, &note, &page, &r.hash, &r.choice, &r.isQuote, &r.purged, &r.byRule)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -187,6 +216,16 @@ func (s *Service) lockQuote(id int64) (unlock func()) {
 // saveQuote adds or changes one quote on Hardcover and records it. The
 // highlight must be locked.
 func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy int, choice string) error {
+	if r.moved(privacy) {
+		if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
+			return err
+		}
+		if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL,
+			hc_sent_at = NULL WHERE id = ?`, id); err != nil {
+			return err
+		}
+		r.journal, r.sentBook = 0, 0
+	}
 	journal := r.journal
 	if journal == 0 {
 		// An earlier try may have reached Hardcover although its answer was
@@ -210,9 +249,9 @@ func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy i
 	if err != nil {
 		return err
 	}
-	_, err = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_choice = NULLIF(?, ''),
+	_, err = s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_book_id = ?, hc_choice = NULLIF(?, ''),
 		hc_sent_at = CASE WHEN hc_journal_id IS NULL THEN ? ELSE hc_sent_at END WHERE id = ?`,
-		journal, r.newHash(privacy), choice, time.Now().UTC(), id)
+		journal, r.newHash(privacy), r.hcBook, choice, time.Now().UTC(), id)
 	return err
 }
 
@@ -222,7 +261,7 @@ func (s *Service) removeQuote(ctx context.Context, id int64, r quoteRow, choice 
 	if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
 		return err
 	}
-	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_sent_at = NULL,
+	_, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL,
 		hc_choice = NULLIF(?, '') WHERE id = ?`, choice, id)
 	return err
 }
@@ -281,6 +320,9 @@ func (s *Service) byHand(ctx context.Context, id int64, fn func(context.Context,
 		if err != nil {
 			return false, err
 		}
+		if r.purged {
+			return false, ErrNotFound
+		}
 		return fn(ctx, r, st)
 	}()
 	if err != nil {
@@ -304,8 +346,8 @@ func (s *Service) pushQuotes(ctx context.Context) {
 		return
 	}
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT a.id FROM annotations a JOIN books b ON b.id = a.book_id
-		WHERE a.purged = 0 AND (a.hc_journal_id IS NOT NULL
-			OR ((? != 'off' OR a.hc_choice = 'send') AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL))`,
+		WHERE a.hc_journal_id IS NOT NULL
+			OR (a.purged = 0 AND (? != 'off' OR a.hc_choice = 'send') AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL)`,
 		st.HardcoverQuotes)
 	if err != nil {
 		return

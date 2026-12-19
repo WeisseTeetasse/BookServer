@@ -685,7 +685,7 @@ func (s *Service) switchUser(ctx context.Context, me User) error {
 				return err
 			}
 			// Highlights sent as quotes are in the old account's journal.
-			if _, err := tx.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_sent_at = NULL, hc_choice = NULL`); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL, hc_choice = NULL`); err != nil {
 				return err
 			}
 			return s.dropJournal(ctx, tx)
