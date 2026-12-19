@@ -250,6 +250,40 @@ the search). `jobsIdle` only waits; `jobDone` and `importedIds` check the
 outcome. `06-pages` waits on every page for something that only its loaded
 data shows, so a page stuck loading fails.
 
+## Safari benchmark
+
+`scripts/bench-safari.sh <commit>...` times the Library in **real Safari**,
+to compare commits, for example before and after a change to the grid:
+
+```sh
+scripts/bench-safari.sh d25f9e4 main
+scripts/bench-safari.sh --engine webkit --runs 1 main   # a dry run without a window
+```
+
+- It makes a production build of each commit and serves it from a small
+  local server (`web/bench/run.mjs`) with a made-up library
+  (`web/bench/library.ts`): 300 and 1,500 authors, two books each, small
+  local covers. No BookServer, no database, no network, so it times the
+  web UI only. A request it has no answer for fails the run: add the answer.
+- Each of the five runs opens a fresh Safari per build and size. The builds
+  take turns in going first. A run makes four round trips from Books to
+  Authors and back, then scrolls Books by 100 px in each of 200 frames, so
+  every build draws the same rows however fast it is.
+- A switch is timed from the click to the first painted frame with cards of
+  the other tab. The longest frame is measured until the covers are there and
+  the page is calm.
+- The table shows the median run and, in brackets, the fastest and slowest.
+  `--json <file>` keeps every single value (an absolute path, or one
+  relative to `web`).
+- It drives Safari with `safaridriver`: turn on "Allow remote automation" in
+  Safari's developer settings once, **quit Safari** (the script stops if it
+  is open, so it never touches a Safari someone is using), and leave the Mac
+  alone until it is done. A covered window or low power mode holds frames
+  back; the script checks the idle frame rate and stops then.
+- `--engine webkit` uses Playwright's headless WebKit. It shows that the
+  benchmark works; its numbers are not Safari's.
+- It is not a test: no limits, not in `all`, not in GitHub Actions.
+
 ## Not automated (and why)
 
 - **Real Safari.** The e2e tests use Playwright's WebKit, which is close to

@@ -14,7 +14,7 @@ export default mergeConfig(
   defineConfig({
     test: {
       environment: "jsdom",
-      include: ["src/**/*.test.{ts,tsx}"],
+      include: ["src/**/*.test.{ts,tsx}", "bench/**/*.test.ts"],
       setupFiles: ["./src/test/setup.ts"],
       env: { TZ: "Europe/Vienna", LC_ALL: "en_US.UTF-8" },
       restoreMocks: true,
