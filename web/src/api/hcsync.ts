@@ -35,15 +35,30 @@ export function useSyncStatus() {
   return useQuery({ queryKey: k.status, queryFn: async () => unwrap(await api.GET("/hardcover/sync")), staleTime: Infinity });
 }
 
+/**
+ * Rule saves and "Sync now" share one queue: they reach the server one at a
+ * time, in the order they were made, so a sync always runs under the rules
+ * shown when it was started, and the last rules picked are the ones kept
+ * (BS-48).
+ */
+const settingsScope = { id: "hardcover-sync-settings" };
+let lastSave = 0;
+
 /** Saves the rules; the page shows the new values right away. */
 export function useSaveSyncSettings() {
   const qc = useQueryClient();
   return useMutation({
+    scope: settingsScope,
     mutationFn: async (body: SyncSettings) => unwrap(await api.PUT("/hardcover/sync/settings", { body })),
     onMutate: (body) => {
       qc.setQueryData<SyncStatus>(k.status, (old) => (old ? { ...old, settings: body } : old));
+      return { save: ++lastSave };
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: k.status }),
+    // Only after the last save: an earlier save's answer would show older
+    // rules while newer ones still wait their turn.
+    onSettled: (_d, _e, _v, ctx) => {
+      if (ctx?.save === lastSave) return qc.invalidateQueries({ queryKey: k.status });
+    },
   });
 }
 
@@ -104,8 +119,9 @@ export function useOneSided() {
   });
 }
 
+/** Starts a sync once every rule change made before it is saved. */
 export function useRunSync() {
-  return useMutation({ mutationFn: async () => unwrap(await api.POST("/hardcover/sync/run")) });
+  return useMutation({ scope: settingsScope, mutationFn: async () => unwrap(await api.POST("/hardcover/sync/run")) });
 }
 
 export function useRefreshHardcover() {

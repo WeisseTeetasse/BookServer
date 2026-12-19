@@ -72,11 +72,12 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) (Settings, error
 		return st, fmt.Errorf("%w: hardcoverPrivacy must be private, followers or public", ErrBadSetting)
 	}
 	now := time.Now().UTC()
-	for k, v := range map[string]string{settingQuotes: st.HardcoverQuotes, settingPrivacy: st.HardcoverPrivacy} {
-		if _, err := s.Store.W.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
-			ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`, k, v, now); err != nil {
-			return st, err
-		}
+	// One statement: both values change together or not at all, so a
+	// reader never sees the new scope with the old privacy (BS-49).
+	if _, err := s.Store.W.ExecContext(ctx, `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?), (?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+		settingQuotes, st.HardcoverQuotes, now, settingPrivacy, st.HardcoverPrivacy, now); err != nil {
+		return st, err
 	}
 	s.Wake()
 	return st, nil

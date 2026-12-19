@@ -516,6 +516,21 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReviewPage" }
 
+  /review/counts:
+    get:
+      tags: [review]
+      operationId: getReviewCounts
+      summary: How many items wait, in all and per kind
+      description: |
+        The counts of `GET /review` without the items, for badges. Cheap;
+        fetch it again on `review` events.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReviewCounts" }
+
   /review/{itemId}/resolve:
     parameters:
       - name: itemId
@@ -2968,6 +2983,15 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/ReviewItem" }
+        total: { type: integer, description: Items waiting (all kinds) }
+        byKind:
+          type: object
+          additionalProperties: { type: integer }
+          description: Items waiting per kind
+    ReviewCounts:
+      type: object
+      required: [total, byKind]
+      properties:
         total: { type: integer, description: Items waiting (all kinds) }
         byKind:
           type: object

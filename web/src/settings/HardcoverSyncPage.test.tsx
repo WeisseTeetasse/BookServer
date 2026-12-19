@@ -171,6 +171,46 @@ describe("Hardcover sync page", () => {
     await waitFor(() => expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(1));
   });
 
+  it("Sync now waits for a rule change still being saved, so it runs under the rules shown (BS-48)", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup({ put: () => answer.promise });
+    await screen.findByRole("heading", { name: "Two-way sync" });
+    await user.click(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" }));
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(1));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(0);
+    answer.resolve(json({ ...SETTINGS, rating: "fromHardcover" }));
+    await waitFor(() => expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(1));
+    expect(writes().map((w) => `${w.method} ${w.path}`).filter((w) => !w.endsWith("/preview"))).toEqual(["PUT /api/hardcover/sync/settings", "POST /api/hardcover/sync/run"]);
+  });
+
+  it("rule changes are saved one after the other, and an earlier save never shows older rules (BS-48)", async () => {
+    let stored = SETTINGS;
+    const answers = [deferred<Response>(), deferred<Response>()];
+    let puts = 0;
+    const { user } = setup({
+      sync: () => json(status(stored)),
+      put: (r) => {
+        const body = r.body as SyncSettings;
+        return answers[puts++].promise.then((res) => ((stored = body), res));
+      },
+    });
+    await screen.findByRole("heading", { name: "Two-way sync" });
+    await user.click(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" }));
+    await user.click(within(rule("Start and finish dates")).getByRole("radio", { name: "Off" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(1));
+    answers[0].resolve(json({ ...SETTINGS, rating: "fromHardcover" }));
+    await waitFor(() => expect(sent("PUT", "/api/hardcover/sync/settings")).toHaveLength(2));
+    expect(lastPut()).toEqual({ ...SETTINGS, rating: "fromHardcover", dates: "off" });
+    // The first answer is in, the second save still waits: the page keeps the newest rules.
+    expect(within(rule("Start and finish dates")).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    answers[1].resolve(json({ ...SETTINGS, rating: "fromHardcover", dates: "off" }));
+    await waitFor(() => expect(sent("GET", "/api/hardcover/sync").length).toBeGreaterThan(1));
+    expect(within(rule("Start and finish dates")).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    expect(within(rule("Rating")).getByRole("radio", { name: "From Hardcover" })).toHaveAttribute("aria-checked", "true");
+  });
+
   it("shows the server's refusal when a rule cannot be saved", async () => {
     const { user } = setup({ put: () => apiError(400, "push: unknown value") });
     await screen.findByRole("heading", { name: "Two-way sync" });

@@ -33,13 +33,14 @@ const form = (p: Partial<OwnReview> = {}): OwnReview => ({
   ...p,
 });
 
-function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSave?: boolean; save?: () => Promise<Response> } = {}) {
+function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSave?: boolean; failSkip?: boolean; save?: () => Promise<Response> } = {}) {
   const gone = new Set<number>(); // book ids
   serve((r) => {
     let m: RegExpMatchArray | null;
-    if (r.method === "GET" && r.path === "/api/review") {
+    if (r.method === "GET" && (r.path === "/api/review" || r.path === "/api/review/counts")) {
       const left = items.filter((i) => !gone.has(i.book.id));
-      return json({ items: left, total: left.length, byKind: left.length ? { "reading.rate": left.length } : {} });
+      const counts = { total: left.length, byKind: left.length ? { "reading.rate": left.length } : {} };
+      return json(r.path === "/api/review" ? { items: left, ...counts } : counts);
     }
     if ((m = r.path.match(/^\/api\/books\/(\d+)\/review$/))) {
       if (r.method === "GET") return json(form({ ...own, bookId: Number(m[1]) }));
@@ -50,6 +51,7 @@ function setup(items: ReviewItem[], own: Partial<OwnReview> = {}, opts: { failSa
       return json(form({ bookId: Number(m[1]), state: "pending" }));
     }
     if (r.method === "POST" && (m = r.path.match(/^\/api\/review\/(\d+)\/resolve$/))) {
+      if (opts.failSkip) return apiError(500, "database is locked");
       gone.add(Number(m[1]) * 10);
       return json({ itemId: Number(m[1]) });
     }
@@ -144,6 +146,42 @@ describe("rating a finished book", () => {
     expect(writes()).toEqual([put({ rating: 3, text: "", spoilers: false, hardcoverText: "" })]);
   });
 
+  it("nothing can be changed while saving, so nothing typed then is lost with the saved draft (BS-45)", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup([rate(1, "Quiet Harbour")], {}, { save: () => answer.promise });
+    await user.click(await screen.findByRole("button", { name: "3 stars" }));
+    await user.type(text(), "Lovely.");
+    await user.click(ok());
+    expect(text()).toHaveAttribute("readonly");
+    await user.type(text(), " More");
+    await user.click(screen.getByRole("button", { name: "4 stars" }));
+    expect(text()).toHaveValue("Lovely.");
+    expect(screen.getByRole("checkbox", { name: "Contains spoilers" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^Skip/ })).toBeDisabled();
+    answer.resolve(json(form({ state: "pending" })));
+    await waitFor(() => expect(ok()).toHaveTextContent("OK"));
+    expect(writes()).toEqual([put({ rating: 3, text: "Lovely.", spoilers: false, hardcoverText: "" })]);
+    expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull();
+  });
+
+  it("a failed Skip keeps what was typed (BS-44)", async () => {
+    const { user } = setup([rate(1, "Quiet Harbour")], {}, { failSkip: true });
+    await user.type(await screen.findByRole("textbox", { name: /Your review/ }), "Half a thought");
+    await user.click(screen.getByRole("button", { name: /^Skip/ }));
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Quiet Harbour" })).toBeInTheDocument();
+    await waitFor(() => expect(text()).toHaveValue("Half a thought"));
+    expect(JSON.parse(localStorage.getItem("bookserver.review-draft.10") ?? "null")?.text).toBe("Half a thought");
+  });
+
+  it("the nav badge asks for the counts only, never for the items (PERF-06)", async () => {
+    setup([rate(1, "Quiet Harbour")]);
+    await screen.findByRole("heading", { name: "Quiet Harbour" });
+    await waitFor(() => expect(sent("GET", "/api/review/counts")).toHaveLength(1));
+    // The one items request is the page's own, for the kinds it shows.
+    expect(sent("GET", "/api/review").map((r) => r.query.get("kind"))).toEqual(["reading.rate,duplicate,hardcover.match,hardcover.conflict"]);
+  });
+
   it("starts from the rating and review there are", async () => {
     setup([rate(1, "Quiet Harbour")], { rating: 4.5, text: "Read it twice.", spoilers: true, state: "sent", hardcoverText: "Read it twice." });
     expect(await screen.findByRole("button", { name: "4.5 stars" })).toHaveAttribute("aria-pressed", "true");
@@ -167,11 +205,13 @@ describe("rating a finished book", () => {
     expect(screen.getByText("2 waiting")).toBeInTheDocument();
   });
 
-  it("Skip drops the question without a rating", async () => {
+  it("Skip drops the question without a rating, and the draft once the server took it", async () => {
     const { user } = setup([rate(1, "Quiet Harbour")]);
+    await user.type(await screen.findByRole("textbox", { name: /Your review/ }), "x");
     await user.click(await screen.findByRole("button", { name: /^Skip/ }));
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
     expect(writes()).toEqual([write("POST", "/api/review/1/resolve", { action: "skip" })]); // no choice, no seen
+    await waitFor(() => expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull());
   });
 
   it("keeps the form and says so when saving fails", async () => {

@@ -44,23 +44,27 @@ const SHOWN: string[] = [KIND_RATE, KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
 export function ReviewPage() {
   const [params, setParams] = useSearchParams();
   const kind = params.get("kind") ?? "";
-  const { data, isPending, isError } = useReviewQueue();
-  const items = useMemo(
-    () => (data?.items ?? []).filter((i) => (kind ? i.kind === kind : SHOWN.includes(i.kind))),
-    [data, kind],
-  );
+  // The server picks the kinds, so the first items of another kind never
+  // hide the ones asked for (BS-37). Another filter's items are not shown
+  // while this one loads.
+  const { data: page, isPending, isError, isPlaceholderData } = useReviewQueue(kind || SHOWN.join(","));
+  const data = isPlaceholderData ? undefined : page;
+  const items = useMemo(() => data?.items ?? [], [data]);
   const [pos, setPos] = useState(0);
   const at = Math.min(pos, Math.max(0, items.length - 1));
   const item = items[at];
   const resolve = useResolveReview();
 
   // Decided: the list shrinks, so the same position shows the next item.
-  const decide = (action: string, choice?: number | null, seen?: SeenValue[]) => {
+  const decide: Decide = (action, choice, seen, done) => {
     if (!item) return;
     resolve.mutate(
       { id: item.id, action, choice, seen },
-      // Refused as out of date: the item is back in its place, show it again.
-      { onError: (e) => e instanceof StaleDecisionError && setPos(at) },
+      {
+        // Refused as out of date: the item is back in its place, show it again.
+        onError: (e) => e instanceof StaleDecisionError && setPos(at),
+        onSuccess: () => done?.(),
+      },
     );
     if (at >= items.length - 1) setPos(0);
   };
@@ -126,7 +130,7 @@ export function ReviewPage() {
         <Empty icon="alert" title="The review queue could not be loaded">
           It will load again when the server answers.
         </Empty>
-      ) : isPending ? (
+      ) : isPending || !data ? (
         <div className="rv-card rv-loading" />
       ) : !item ? (
         <AllDone filtered={!!kind && count("") > 0} />
@@ -297,6 +301,9 @@ function DuplicateReview({
     </>
   );
 }
+
+/** Decides the item shown; `done` runs once the server has taken the decision. */
+export type Decide = (action: string, choice?: number | null, seen?: SeenValue[], done?: () => void) => void;
 
 export function Choice({
   icon,

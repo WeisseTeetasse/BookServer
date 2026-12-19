@@ -49,6 +49,7 @@ type Opts = {
   del?: (r: Req) => Response | Promise<Response>;
   hc?: (r: Req) => Response | Promise<Response>;
   settings?: HighlightSettings;
+  putSettings?: (r: Req) => Promise<Response>;
 };
 
 function setup(o: Opts = {}) {
@@ -69,6 +70,7 @@ function setup(o: Opts = {}) {
       return json({ highlights: live.length, books: new Set(live.map((h) => h.bookId)).size, starred: live.filter((h) => h.starred).length, trash: TRASH.length });
     if (r.method === "GET" && r.path === "/api/highlights/settings") return json(settings);
     if (r.method === "PUT" && r.path === "/api/highlights/settings") {
+      if (o.putSettings) return o.putSettings(r).then((res) => ((settings = r.body as HighlightSettings), res));
       settings = r.body as HighlightSettings;
       return json(settings);
     }
@@ -176,6 +178,20 @@ describe("highlights page", () => {
   it("says so when the list cannot be loaded", async () => {
     setup({ list: () => apiError(500, "database is locked") });
     expect(await screen.findByText("Could not load the highlights.")).toBeInTheDocument();
+  });
+
+  it("quote settings are saved one after the other, so the last pick is the one kept (BS-49)", async () => {
+    const first = deferred<Response>();
+    let puts = 0;
+    const { user } = setup({ putSettings: (r) => (++puts === 1 ? first.promise : Promise.resolve(json(r.body))) });
+    await user.selectOptions(await screen.findByRole("combobox", { name: /Quotes to Hardcover/ }), "starred");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Who sees them on Hardcover" }), "public");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(sent("PUT", "/api/highlights/settings")).toHaveLength(1);
+    first.resolve(json({ hardcoverQuotes: "starred", hardcoverPrivacy: "private" }));
+    await waitFor(() => expect(sent("PUT", "/api/highlights/settings")).toHaveLength(2));
+    expect(sent("PUT", "/api/highlights/settings")[1].body).toEqual({ hardcoverQuotes: "starred", hardcoverPrivacy: "public" });
+    expect(screen.getByRole("combobox", { name: "Who sees them on Hardcover" })).toHaveValue("public");
   });
 
   it("Hardcover quotes are off by default; choosing one saves it; who sees them can always be set", async () => {

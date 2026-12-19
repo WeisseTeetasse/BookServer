@@ -57,8 +57,15 @@ function setup(
   const done = new Set<number>();
   serve((r) => {
     let m: RegExpMatchArray | null;
-    if (r.method === "GET" && r.path === "/api/review")
-      return items === "error" ? apiError(500, "database is locked") : json(queue(items.filter((i) => !done.has(i.id))));
+    if (r.method === "GET" && r.path === "/api/review") {
+      if (items === "error") return apiError(500, "database is locked");
+      // Like the server: the asked kinds, oldest first, up to the limit; counts of the whole queue.
+      const left = items.filter((i) => !done.has(i.id));
+      const kinds = r.query.get("kind")?.split(",");
+      const page = queue(left);
+      const picked = left.filter((i) => !kinds || kinds.includes(i.kind)).slice(0, Number(r.query.get("limit") ?? 100));
+      return json({ ...page, items: picked });
+    }
     if (r.method === "POST" && (m = r.path.match(/^\/api\/review\/(\d+)\/resolve$/))) {
       if (opts.resolve) return opts.resolve(r);
       done.add(Number(m[1]));
@@ -119,6 +126,16 @@ describe("review page counts", () => {
     await user.click(tab(/^Sync conflicts/));
     expect(await screen.findByRole("link", { name: "Quiet Harbour" })).toBeInTheDocument();
     expect(screen.queryByText("Is this the same book?")).toBeNull();
+  });
+
+  it("finds a kind that waits behind more than one page of another kind (BS-37)", async () => {
+    const dups = Array.from({ length: 501 }, (_, k) => dup(k + 1, `Dup ${k + 1}`, `Old ${k + 1}`));
+    const { user } = setup([...dups, conflict(900, "Quiet Harbour")]);
+    await screen.findByText("Is this the same book?");
+    await user.click(tab(/^Sync conflicts/));
+    expect(await screen.findByRole("link", { name: "Quiet Harbour" })).toBeInTheDocument();
+    expect(tab(/^Sync conflicts/)).toHaveTextContent("1");
+    expect(sent("GET", "/api/review").at(-1)?.query.get("kind")).toBe("hardcover.conflict");
   });
 });
 

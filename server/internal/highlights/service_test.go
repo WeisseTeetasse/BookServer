@@ -653,3 +653,55 @@ func renameInto(src, dst string) error {
 	}
 	return os.Rename(src, dst)
 }
+
+// Quote scope and privacy are saved together: a reader running beside the
+// writes only ever sees a pair that was saved, never the new scope with the
+// old privacy (BS-49).
+func TestSettingsSavedAsOnePair(t *testing.T) {
+	e := hlSetup(t)
+	ctx := context.Background()
+	a := Settings{HardcoverQuotes: "starred", HardcoverPrivacy: "followers"}
+	b := Settings{HardcoverQuotes: "all", HardcoverPrivacy: "public"}
+	if _, err := e.s.SetSettings(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	done, stop := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 300; i++ {
+			next := a
+			if i%2 == 0 {
+				next = b
+			}
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if _, err := e.s.SetSettings(ctx, next); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	var mixed *Settings
+	for mixed == nil {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		st, err := e.s.Settings(ctx)
+		if err != nil {
+			close(stop)
+			<-done
+			t.Fatal(err)
+		}
+		if st != a && st != b {
+			mixed = &st
+		}
+	}
+	close(stop)
+	<-done
+	t.Fatalf("mixed pair read: %+v", *mixed)
+}

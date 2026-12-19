@@ -3,16 +3,19 @@ import { KIND_DUPLICATE, KIND_MATCH, KIND_RATE, useReviewQueue } from "../../api
 import { defineWidget, type WidgetProps } from "../types";
 import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink, failed, WidgetError } from "../shared";
 
+const WIDGET_KINDS = [KIND_RATE, KIND_DUPLICATE, KIND_MATCH].join(",");
+
 // How many decisions wait, what kind, and the covers of the next few books.
 function ReviewQueue({ arranging }: WidgetProps) {
-  const q = useReviewQueue();
+  // Only the next few covers of the kinds shown here; the counts are the whole queue's.
+  const q = useReviewQueue(WIDGET_KINDS, 8);
   const { data, isPending } = q;
   if (isPending) return <WidgetLoading />;
   const dup = data?.byKind[KIND_DUPLICATE] ?? 0;
   const hc = data?.byKind[KIND_MATCH] ?? 0;
   const rate = data?.byKind[KIND_RATE] ?? 0;
   const total = rate + dup + hc;
-  const next = (data?.items ?? []).filter((i) => i.kind === KIND_RATE || i.kind === KIND_DUPLICATE || i.kind === KIND_MATCH).slice(0, 8);
+  const next = data?.items ?? [];
   return (
     <>
       <WidgetHeader icon="check" title="Review">

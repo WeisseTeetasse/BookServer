@@ -157,12 +157,21 @@ export function useHighlightSettings() {
   });
 }
 
+let lastHighlightSave = 0;
+
+/** Saves reach the server one at a time, in order, so the last pick is the one kept (BS-49). */
 export function useSetHighlightSettings() {
   const qc = useQueryClient();
   return useMutation({
+    scope: { id: "highlight-settings" },
     mutationFn: async (s: HighlightSettings) => unwrap(await api.PUT("/highlights/settings", { body: s })),
-    onMutate: (s) => qc.setQueryData([...keys.highlights, "settings"], s),
-    onSettled: () => qc.invalidateQueries({ queryKey: [...keys.highlights, "settings"] }),
+    onMutate: (s) => {
+      qc.setQueryData([...keys.highlights, "settings"], s);
+      return { save: ++lastHighlightSave };
+    },
+    onSettled: (_d, _e, _v, ctx) => {
+      if (ctx?.save === lastHighlightSave) return qc.invalidateQueries({ queryKey: [...keys.highlights, "settings"] });
+    },
   });
 }
 

@@ -292,6 +292,9 @@ func TestAPIContract(t *testing.T) {
 		t.Fatalf("no duplicate review item: %+v", items)
 	}
 	c.call(200, "GET", "/review?kind=duplicate&limit=5", nil)
+	if n := decode[ReviewCounts](t, c.call(200, "GET", "/review/counts", nil)); n.ByKind["duplicate"] < 1 || n.Total < n.ByKind["duplicate"] {
+		t.Fatalf("review counts: %+v", n)
+	}
 	c.call(400, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "noSuchAction"})
 	c.call(200, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "keepBoth"})
 	// keepBoth: the item leaves the queue, both books stay.

@@ -376,6 +376,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/review/counts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How many items wait, in all and per kind
+         * @description The counts of `GET /review` without the items, for badges. Cheap;
+         *     fetch it again on `review` events.
+         */
+        get: operations["getReviewCounts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/review/{itemId}/resolve": {
         parameters: {
             query?: never;
@@ -2311,6 +2332,14 @@ export interface components {
                 [key: string]: number;
             };
         };
+        ReviewCounts: {
+            /** @description Items waiting (all kinds) */
+            total: number;
+            /** @description Items waiting per kind */
+            byKind: {
+                [key: string]: number;
+            };
+        };
         ReviewResolve: {
             /** @example keepBoth */
             action: string;
@@ -3831,6 +3860,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewPage"];
+                };
+            };
+        };
+    };
+    getReviewCounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewCounts"];
                 };
             };
         };

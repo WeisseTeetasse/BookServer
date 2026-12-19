@@ -23,20 +23,53 @@ export const KIND_MATCH = "hardcover.match";
 /** A book finished on the Kobo that wants stars and a review. */
 export const KIND_RATE = "reading.rate";
 
-export function useReviewQueue(kind?: string) {
+export type ReviewCounts = components["schemas"]["ReviewCounts"];
+
+/**
+ * The oldest waiting items of these kinds (comma separated; all kinds if
+ * left out), with the counts of the whole queue. The server filters, so an
+ * item behind many of another kind is found (BS-37).
+ */
+export function useReviewQueue(kinds?: string, limit = 500) {
   return useQuery({
-    queryKey: [...keys.review, kind ?? "all"],
+    queryKey: keys.reviewQueue(kinds || "all", limit),
     queryFn: async () =>
-      unwrap(await api.GET("/review", { params: { query: { limit: 500, ...(kind ? { kind } : {}) } } })),
+      unwrap(await api.GET("/review", { params: { query: { limit, ...(kinds ? { kind: kinds } : {}) } } })),
     staleTime: Infinity,
     placeholderData: keepPreviousData,
   });
 }
 
-/** How many items wait (for badges); shares the cache with the full queue. */
+/** The queue's counts only, for badges: no items are loaded (PERF-06). */
+export function useReviewCounts() {
+  return useQuery({
+    queryKey: keys.reviewCounts,
+    queryFn: async () => unwrap(await api.GET("/review/counts")),
+    staleTime: Infinity,
+  });
+}
+
+/** How many items wait (for badges). */
 export function useReviewCount() {
-  const { data } = useReviewQueue();
-  return data?.total;
+  return useReviewCounts().data?.total;
+}
+
+/** Takes items out of every cached queue page and the counts at once. */
+function dropItems(qc: QueryClient, gone: (i: ReviewItem) => boolean) {
+  const removed = new Map<number, string>();
+  for (const [, page] of qc.getQueriesData<ReviewPage>({ queryKey: keys.reviewQueues }))
+    page?.items.forEach((i) => gone(i) && removed.set(i.id, i.kind));
+  if (!removed.size) return;
+  const byKind = (old: Record<string, number>) => {
+    const out = { ...old };
+    for (const k of removed.values()) out[k] = Math.max(0, (out[k] ?? 1) - 1);
+    return out;
+  };
+  const total = (n: number) => Math.max(0, n - removed.size);
+  qc.setQueriesData<ReviewPage>({ queryKey: keys.reviewQueues }, (old) =>
+    old && { items: old.items.filter((i) => !removed.has(i.id)), total: total(old.total), byKind: byKind(old.byKind) },
+  );
+  qc.setQueryData<ReviewCounts>(keys.reviewCounts, (old) => old && { total: total(old.total), byKind: byKind(old.byKind) });
 }
 
 /** The decision was made on values that have changed since; nothing was done. */
@@ -53,14 +86,7 @@ export function useResolveReview() {
       return unwrap(res);
     },
     // Optimistic: drop the item right away; the event stream confirms.
-    onMutate: ({ id }) => {
-      qc.setQueriesData<ReviewPage>({ queryKey: keys.review }, (old) => {
-        if (!old || !old.items.some((i) => i.id === id)) return old;
-        const item = old.items.find((i) => i.id === id)!;
-        const byKind = { ...old.byKind, [item.kind]: Math.max(0, (old.byKind[item.kind] ?? 1) - 1) };
-        return { items: old.items.filter((i) => i.id !== id), total: Math.max(0, old.total - 1), byKind };
-      });
-    },
+    onMutate: ({ id }) => dropItems(qc, (i) => i.id === id),
     onError: (e) => {
       if (e instanceof StaleDecisionError) qc.invalidateQueries({ queryKey: keys.hcConflicts });
     },
@@ -92,15 +118,7 @@ export function useSaveOwnReview(bookId: number) {
     // The book leaves the queue once it is saved, not before: if saving
     // fails, the form with the text stays on screen.
     onSuccess: () => {
-      qc.setQueriesData<ReviewPage>({ queryKey: keys.review }, (old) => {
-        const gone = old?.items.filter((i) => i.kind === KIND_RATE && i.book.id === bookId).length;
-        if (!old || !gone) return old;
-        return {
-          items: old.items.filter((i) => !(i.kind === KIND_RATE && i.book.id === bookId)),
-          total: Math.max(0, old.total - gone),
-          byKind: { ...old.byKind, [KIND_RATE]: Math.max(0, (old.byKind[KIND_RATE] ?? gone) - gone) },
-        };
-      });
+      dropItems(qc, (i) => i.kind === KIND_RATE && i.book.id === bookId);
       qc.invalidateQueries({ queryKey: keys.review });
       qc.invalidateQueries({ queryKey: keys.books });
     },

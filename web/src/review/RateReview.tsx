@@ -12,7 +12,7 @@ import { fmtDay } from "../api/bookpage";
 import { RatingStars } from "../library/RatingStars";
 import { Icon } from "../library/icons";
 import { Cover, Empty, authorsText, fmtIndex } from "../library/parts";
-import { Choice } from "./ReviewPage";
+import { Choice, type Decide } from "./ReviewPage";
 
 type Form = { rating: number; text: string; spoilers: boolean };
 /** What was typed, and the Hardcover review the form showed when it was typed. */
@@ -47,7 +47,7 @@ function writeDraft(bookId: number, d: Draft | undefined) {
   }
 }
 
-type Props = { item: ReviewItem; decide: (action: string) => void; skip?: () => void };
+type Props = { item: ReviewItem; decide: Decide; skip?: () => void };
 
 export function RateReview(props: Props) {
   const { data, isError } = useOwnReview(props.item.book.id);
@@ -73,7 +73,11 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   const [form, setForm] = useState<Draft>(
     () => readDraft(b.id) ?? { rating: start.rating ?? 0, text: start.text, spoilers: start.spoilers, ...current },
   );
+  // Nothing changes while saving: what is on screen is what was sent, and
+  // nothing typed meanwhile is dropped with the saved draft (BS-45).
+  const saving = save.isPending;
   const change = (p: Partial<Draft>) => {
+    if (saving) return;
     const next = { ...form, ...p };
     setForm(next);
     writeDraft(b.id, next);
@@ -140,11 +144,12 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
             id={`rv-text-${item.id}`}
             value={form.text}
             onChange={(e) => change({ text: e.target.value })}
+            readOnly={saving}
             placeholder="What stayed with you?"
             rows={10}
           />
           <label className="rv-spoil">
-            <input type="checkbox" checked={form.spoilers} onChange={(e) => change({ spoilers: e.target.checked })} />
+            <input type="checkbox" checked={form.spoilers} disabled={saving} onChange={(e) => change({ spoilers: e.target.checked })} />
             Contains spoilers
           </label>
           {showTheirs && (
@@ -156,6 +161,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
                 <button
                   type="button"
                   className="rv-skip"
+                  disabled={saving}
                   onClick={() => change({ text: start.hardcoverText, spoilers: start.hardcoverSpoilers, ...current })}
                 >
                   Use this one
@@ -179,10 +185,10 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
         <Choice
           icon="x"
           title={changed ? "Keep Hardcover's" : "Skip"}
-          onClick={() => {
-            writeDraft(b.id, undefined);
-            decide("skip");
-          }}
+          disabled={saving}
+          // The draft goes only once the server took the skip; if it fails,
+          // the book comes back with what was typed (BS-44).
+          onClick={() => decide("skip", undefined, undefined, () => writeDraft(b.id, undefined))}
         >
           {changed ? "The review written here is dropped." : "No rating; you are not asked again."}
         </Choice>

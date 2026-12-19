@@ -34,6 +34,7 @@ function answer(r: Req): Response {
   if (r.path === "/api/books") return json(page([]));
   if (r.path === "/api/jobs") return json({ items: [] });
   if (r.path === "/api/review") return json({ items: [], total: 0, byKind: {} });
+  if (r.path === "/api/review/counts") return json({ total: 0, byKind: {} });
   if (MISSING.includes(r.path)) return apiError(404, "not found");
   return noAnswer(r);
 }

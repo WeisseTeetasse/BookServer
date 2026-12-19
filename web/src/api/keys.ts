@@ -15,6 +15,10 @@ export const keys = {
   bookRelated: (id: number) => ["books", "bookpage", "related", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,
+  // Under ["review"], so `review` events refetch both.
+  reviewQueues: ["review", "queue"] as const,
+  reviewQueue: (kinds: string, limit: number) => ["review", "queue", kinds, limit] as const,
+  reviewCounts: ["review", "counts"] as const,
   // Hardcover (feat/review): everything under ["hardcover"] refetches on `hardcover` events.
   hardcover: ["hardcover"] as const,
   hcMatch: (bookId: number) => ["hardcover", "match", bookId] as const,

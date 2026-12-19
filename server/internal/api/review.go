@@ -28,7 +28,7 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 	if err != nil {
 		return nil, err
 	}
-	counts, err := s.Store.RQ.CountReviewItems(ctx)
+	counts, err := s.reviewCounts(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -58,11 +58,7 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 		}
 	}
 
-	out := ListReviewItems200JSONResponse{Items: []ReviewItem{}, ByKind: map[string]int{}}
-	for _, c := range counts {
-		out.ByKind[c.Kind] = int(c.N)
-		out.Total += int(c.N)
-	}
+	out := ListReviewItems200JSONResponse{Items: []ReviewItem{}, ByKind: counts.ByKind, Total: counts.Total}
 	for _, r := range rows {
 		b, ok := books[r.BookID]
 		if !ok {
@@ -75,6 +71,29 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 			}
 		}
 		out.Items = append(out.Items, it)
+	}
+	return out, nil
+}
+
+// GetReviewCounts is the queue's counts without its items, for the nav
+// badge: no book summaries are loaded (PERF-06).
+func (s *Server) GetReviewCounts(ctx context.Context, _ GetReviewCountsRequestObject) (GetReviewCountsResponseObject, error) {
+	c, err := s.reviewCounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return GetReviewCounts200JSONResponse(c), nil
+}
+
+func (s *Server) reviewCounts(ctx context.Context) (ReviewCounts, error) {
+	rows, err := s.Store.RQ.CountReviewItems(ctx)
+	if err != nil {
+		return ReviewCounts{}, err
+	}
+	out := ReviewCounts{ByKind: map[string]int{}}
+	for _, c := range rows {
+		out.ByKind[c.Kind] = int(c.N)
+		out.Total += int(c.N)
 	}
 	return out, nil
 }
