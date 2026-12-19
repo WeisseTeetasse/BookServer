@@ -122,8 +122,8 @@ event `review`. Web: `web/src/api/review.ts`, the one-at-a-time screen at
 bar (shown while something waits) and the `review` home widget.
 
 **Books to rate** (kind `reading.rate`, owner, 2026-12-19). A Kobo reporting
-"Finished" makes the book Read (finish date = the Kobo's time of finishing)
-and, in the same transaction, adds this item. Marking a book Read by hand or
+a change to "Finished" makes the book Read (finish date = the Kobo's time of
+finishing) and, in the same transaction, adds this item. Marking a book Read by hand or
 on Hardcover does not. It is answered with `PUT /books/{id}/review` (stars
 needed, text optional), or resolved with `skip`. `Queue.CloseRated`, called
 after every reading state change, drops it once the book was rated elsewhere
@@ -247,7 +247,12 @@ Behaviour follows Calibre-Web and Komga; no code is copied.
 
 Reading state rules: a Kobo's report updates `reading_states` (and
 `kobo_reading` keeps its exact position), then calls
-`kobo.Service.ReadingChanged` (wired to the Hardcover push). The server
+`kobo.Service.ReadingChanged` (wired to the Hardcover push). "Finished" makes
+a book Read only when that Kobo's own status changes to it (compared with
+`kobo_device_books.kobo_status`: what it last reported or was sent). A
+repeated or merely stored "Finished" leaves the library's status alone, so a
+reread or DNF set in the library or on Hardcover stays (owner, 2026-12-19);
+the position is still saved. The server
 sends reading state to a Kobo only when it first sends a book (a new Kobo
 starts where the last one was), and afterwards only "Finished" for books
 that became read elsewhere. The web page is `/kobo`; the management API is

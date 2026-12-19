@@ -92,6 +92,18 @@ func (s *Service) progressSeed(ctx context.Context, bookID int64) (sql.NullFloat
 	return seed, err
 }
 
+// deviceStatus is the status the Kobo last had for the book: what it reported
+// or was sent ("": not known).
+func (s *Service) deviceStatus(ctx context.Context, deviceID int64, bookUUID string) (string, error) {
+	var st string
+	err := s.Store.R.QueryRowContext(ctx, "SELECT COALESCE(kobo_status, '') FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?",
+		deviceID, bookUUID).Scan(&st)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return st, err
+}
+
 // readingUpdate is one entry of a Kobo's PUT .../state.
 type readingUpdate struct {
 	EntitlementID   string `json:"EntitlementId"`
@@ -149,9 +161,24 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	}
 	r.LastModified = lm
 
-	statusChanged := false
-	if si := u.StatusInfo; si != nil && si.Status != "" {
+	statusChanged := false // against what Kobos last reported for the book
+	finishedNow := false   // this Kobo went to Finished with this update
+	reported := u.StatusInfo != nil && u.StatusInfo.Status != ""
+	if reported {
+		si := u.StatusInfo
 		statusChanged = si.Status != r.Status
+		if si.Status == "Finished" {
+			// What counts is the status this Kobo had, be it from its own
+			// report or sent to it by a sync.
+			last, err := s.deviceStatus(ctx, dev.ID, b.UUID)
+			if err != nil {
+				return false, err
+			}
+			if last == "" && prev != nil {
+				last = prev.Status
+			}
+			finishedNow = last != "Finished"
+		}
 		r.Status = si.Status
 		if si.TimesStartedReading != nil {
 			r.TimesStarted = *si.TimesStartedReading
@@ -188,28 +215,17 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if len(r.Location) > 0 {
 		loc = sql.NullString{String: string(r.Location), Valid: true}
 	}
-	if _, err := s.Store.W.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, device_id, status, progress_percent,
-			content_percent, location, spent_minutes, remaining_minutes, times_started, last_modified)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (book_id) DO UPDATE SET device_id = excluded.device_id, status = excluded.status,
-			progress_percent = excluded.progress_percent, content_percent = excluded.content_percent,
-			location = excluded.location, spent_minutes = excluded.spent_minutes,
-			remaining_minutes = excluded.remaining_minutes, times_started = excluded.times_started,
-			last_modified = excluded.last_modified`,
-		b.ID, dev.ID, r.Status, pp, cp, loc, r.SpentMinutes, r.RemainMinutes, r.TimesStarted, r.LastModified); err != nil {
-		return false, err
-	}
-	if _, err := s.Store.W.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?`,
-		r.Status, dev.ID, b.UUID); err != nil {
-		return false, err
-	}
 
 	// Into the library: the Kobo is where reading happens.
 	var lu store.ReadingUpdate
+	seedPassed := false
 	cur := b.Reading.Status
 	switch r.Status {
 	case "Finished":
-		if cur != "read" {
+		// Only the change to Finished counts. A repeated or merely stored
+		// Finished leaves a status set in the library or on Hardcover since
+		// then (a reread, DNF) alone (owner, 2026-12-19).
+		if finishedNow && cur != "read" {
 			lu.Status = ptr("read")
 		}
 	case "Reading":
@@ -233,9 +249,7 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 				lu.Progress = &p
 			}
 			if seed.Valid && p >= seed.Float64 {
-				if _, err := s.Store.W.ExecContext(ctx, "UPDATE reading_states SET progress_seed = NULL WHERE book_id = ?", b.ID); err != nil {
-					return false, err
-				}
+				seedPassed = true
 			}
 		}
 	case "ReadyToRead":
@@ -243,24 +257,45 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 			lu.Status = ptr("want") // marked unread on the Kobo
 		}
 	}
-	if lu.Status == nil && lu.Progress == nil {
-		return false, nil
-	}
+	changed := lu.Status != nil || lu.Progress != nil
 	if lu.Status != nil && *lu.Status == "read" {
 		at := lm
-		// An update without StatusInfo can get here too: the status is then the
-		// one stored from an earlier report, and the update's own time counts.
-		if u.StatusInfo != nil {
-			if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
-				at = t
-			}
+		if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
+			at = t
 		}
 		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
 			lu.FinishedAt = &at
 		}
 	}
 	var prompt int64
+	// All or nothing: if the library's part failed after the Kobo's Finished was
+	// stored, the Kobo's next try would look like a repeat and change nothing.
 	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, device_id, status, progress_percent,
+				content_percent, location, spent_minutes, remaining_minutes, times_started, last_modified)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (book_id) DO UPDATE SET device_id = excluded.device_id, status = excluded.status,
+				progress_percent = excluded.progress_percent, content_percent = excluded.content_percent,
+				location = excluded.location, spent_minutes = excluded.spent_minutes,
+				remaining_minutes = excluded.remaining_minutes, times_started = excluded.times_started,
+				last_modified = excluded.last_modified`,
+			b.ID, dev.ID, r.Status, pp, cp, loc, r.SpentMinutes, r.RemainMinutes, r.TimesStarted, r.LastModified); err != nil {
+			return err
+		}
+		if reported {
+			if _, err := tx.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?`,
+				u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
+				return err
+			}
+		}
+		if seedPassed {
+			if _, err := tx.ExecContext(ctx, "UPDATE reading_states SET progress_seed = NULL WHERE book_id = ?", b.ID); err != nil {
+				return err
+			}
+		}
+		if !changed {
+			return nil
+		}
 		if err := store.UpdateReadingStateTx(ctx, tx, b.ID, lu, now); err != nil {
 			return err
 		}
@@ -274,6 +309,9 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	})
 	if err != nil {
 		return false, err
+	}
+	if !changed {
+		return false, nil
 	}
 	if s.Review != nil {
 		if prompt != 0 {
