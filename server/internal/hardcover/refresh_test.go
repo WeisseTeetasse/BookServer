@@ -2,6 +2,7 @@ package hardcover
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -255,6 +256,9 @@ func TestJournalAndGoals(t *testing.T) {
 	}
 	execSQL(t, f.st, `INSERT INTO annotations (kobo_id, book_id, kind, text, kobo_json, kobo_modified_at, created_at, updated_at, hc_journal_id, hc_hash, hc_choice, hc_sent_at)
 		VALUES ('k1', 1, 'highlight', 'Line', '{}', ?1, ?1, ?1, 7001, 'h', 'send', ?1)`, t0)
+	// Taken off by hand: stays off on any account (owner's decision, 19 Dec 2026).
+	execSQL(t, f.st, `INSERT INTO annotations (kobo_id, book_id, kind, text, kobo_json, kobo_modified_at, created_at, updated_at, hc_choice)
+		VALUES ('k2', 1, 'highlight', 'Not this one', '{}', ?1, ?1, ?1, 'skip')`, t0)
 	if err := f.svc.switchUser(ctx, User{ID: 43, Username: "b"}); err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +269,12 @@ func TestJournalAndGoals(t *testing.T) {
 	}
 	var sent int
 	_ = f.st.R.QueryRow(`SELECT count(*) FROM annotations WHERE hc_journal_id IS NOT NULL OR hc_choice IS NOT NULL OR hc_sent_at IS NOT NULL`).Scan(&sent)
-	if sent != 0 {
-		t.Error("a highlight still counts as sent to the old account")
+	if sent != 1 {
+		t.Errorf("%d highlights keep a mark of the old account, want only the one skipped by hand", sent)
+	}
+	var choice sql.NullString
+	_ = f.st.R.QueryRow(`SELECT hc_choice FROM annotations WHERE kobo_id = 'k2'`).Scan(&choice)
+	if choice.String != "skip" {
+		t.Errorf("the highlight taken off by hand lost its mark: %q", choice.String)
 	}
 }

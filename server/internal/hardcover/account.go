@@ -134,8 +134,13 @@ func (s *Service) resetAccountTx(ctx context.Context, tx *sql.Tx) ([]int64, erro
 			return nil, err
 		}
 	}
-	// Highlights sent as quotes are in the old account's journal.
-	if _, err := tx.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL, hc_choice = NULL`); err != nil {
+	// Highlights sent as quotes are in the old account's journal. A highlight
+	// taken off by hand ("skip") stays off: that is the owner's choice about
+	// the highlight, kept by the library whatever the account (owner's
+	// decision, 19 Dec 2026). A send by hand was about the old account's
+	// journal and goes.
+	if _, err := tx.ExecContext(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL, hc_sent_at = NULL,
+		hc_choice = CASE WHEN hc_choice = 'skip' THEN 'skip' END`); err != nil {
 		return nil, err
 	}
 	if err := s.dropJournal(ctx, tx); err != nil {
