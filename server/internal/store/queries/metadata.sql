@@ -33,7 +33,10 @@ WHERE id = ?;
 DELETE FROM book_authors WHERE book_id = ?;
 
 -- name: SetBookCover :exec
-UPDATE books SET cover_version = cover_version + 1, cover_color = ?, updated_at = ? WHERE id = ?;
+-- A new version the book never had (cover_serial survives a removal), so
+-- the immutable cover URL never points at an older picture.
+UPDATE books SET cover_version = MAX(cover_version, cover_serial) + 1, cover_serial = MAX(cover_version, cover_serial) + 1,
+  cover_color = ?, updated_at = ? WHERE id = ?;
 
 -- name: BooksNeedingMetadata :many
 -- Linked books whose Hardcover details were never applied (or belong to
@@ -47,4 +50,4 @@ ORDER BY b.id;
 SELECT id FROM books WHERE hardcover_id IS NOT NULL ORDER BY id;
 
 -- name: RemoveBookCover :exec
-UPDATE books SET cover_version = 0, cover_color = NULL, updated_at = ? WHERE id = ?;
+UPDATE books SET cover_serial = MAX(cover_version, cover_serial), cover_version = 0, cover_color = NULL, updated_at = ? WHERE id = ?;

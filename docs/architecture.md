@@ -84,6 +84,13 @@ src/<area>`); the full suite only on demand. Rules and layout:
 `-- +goose Up` / `-- +goose Down`. Queries go in `internal/store/queries/*.sql`,
 then `scripts/gen.sh`.
 
+**Stable ids.** Tables whose ids leave the server (books, authors, series,
+shelves, review items, Kobo devices, highlights, jobs) use `INTEGER PRIMARY
+KEY AUTOINCREMENT`, so a deleted id never comes back and a late action on it
+cannot hit a new row; do the same for new tables of that kind.
+`books.cover_serial` keeps the highest cover version a book ever had, so
+cover versions (and their immutable URLs) stay unique per book.
+
 **Web.** Components read data through hooks in `web/src/api/hooks.ts`
 (TanStack Query). The event stream (`web/src/api/events.ts`) patches or
 invalidates the cache. No business rules in the UI: if a screen needs a

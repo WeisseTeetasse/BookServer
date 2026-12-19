@@ -155,7 +155,7 @@ func (q *Queries) LinkedBookIDs(ctx context.Context) ([]int64, error) {
 }
 
 const removeBookCover = `-- name: RemoveBookCover :exec
-UPDATE books SET cover_version = 0, cover_color = NULL, updated_at = ? WHERE id = ?
+UPDATE books SET cover_serial = MAX(cover_version, cover_serial), cover_version = 0, cover_color = NULL, updated_at = ? WHERE id = ?
 `
 
 type RemoveBookCoverParams struct {
@@ -180,7 +180,8 @@ func (q *Queries) SeriesName(ctx context.Context, id int64) (string, error) {
 }
 
 const setBookCover = `-- name: SetBookCover :exec
-UPDATE books SET cover_version = cover_version + 1, cover_color = ?, updated_at = ? WHERE id = ?
+UPDATE books SET cover_version = MAX(cover_version, cover_serial) + 1, cover_serial = MAX(cover_version, cover_serial) + 1,
+  cover_color = ?, updated_at = ? WHERE id = ?
 `
 
 type SetBookCoverParams struct {
@@ -189,6 +190,8 @@ type SetBookCoverParams struct {
 	ID         int64
 }
 
+// A new version the book never had (cover_serial survives a removal), so
+// the immutable cover URL never points at an older picture.
 func (q *Queries) SetBookCover(ctx context.Context, arg SetBookCoverParams) error {
 	_, err := q.db.ExecContext(ctx, setBookCover, arg.CoverColor, arg.UpdatedAt, arg.ID)
 	return err

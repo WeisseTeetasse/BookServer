@@ -93,7 +93,7 @@ func (q *Queries) FilesForBook(ctx context.Context, bookID int64) ([]FilesForBoo
 
 const getBook = `-- name: GetBook :one
 
-SELECT b.id, b.uuid, b.title, b.sort_title, b.subtitle, b.description, b.language, b.publisher, b.published_date, b.isbn, b.page_count, b.hardcover_id, b.series_id, b.series_index, b.cover_version, b.cover_color, b.added_at, b.updated_at,
+SELECT b.id, b.uuid, b.title, b.sort_title, b.subtitle, b.description, b.language, b.publisher, b.published_date, b.isbn, b.page_count, b.hardcover_id, b.series_id, b.series_index, b.cover_version, b.cover_color, b.added_at, b.updated_at, b.cover_serial,
        s.name AS series_name,
        rs.status AS reading_status, rs.progress, rs.rating, rs.started_at, rs.finished_at
 FROM books b
@@ -121,6 +121,7 @@ type GetBookRow struct {
 	CoverColor    sql.NullString
 	AddedAt       time.Time
 	UpdatedAt     time.Time
+	CoverSerial   int64
 	SeriesName    sql.NullString
 	ReadingStatus sql.NullString
 	Progress      sql.NullFloat64
@@ -153,6 +154,7 @@ func (q *Queries) GetBook(ctx context.Context, id int64) (GetBookRow, error) {
 		&i.CoverColor,
 		&i.AddedAt,
 		&i.UpdatedAt,
+		&i.CoverSerial,
 		&i.SeriesName,
 		&i.ReadingStatus,
 		&i.Progress,

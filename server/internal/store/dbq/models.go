@@ -36,12 +36,19 @@ type Annotation struct {
 	HcHash          sql.NullString
 	HcChoice        sql.NullString
 	HcSentAt        sql.NullTime
+	HcBookID        sql.NullInt64
 }
 
 type AnnotationBook struct {
 	BookID    int64
 	KoboEtag  sql.NullString
 	FetchedAt time.Time
+}
+
+type AnnotationLocation struct {
+	BookID     int64
+	LocatedKey string
+	LocatedAt  time.Time
 }
 
 type Author struct {
@@ -70,6 +77,7 @@ type Book struct {
 	CoverColor    sql.NullString
 	AddedAt       time.Time
 	UpdatedAt     time.Time
+	CoverSerial   int64
 }
 
 type BookAuthor struct {
@@ -300,6 +308,12 @@ type KoboDeviceBook struct {
 	Archived   int64
 	KoboStatus sql.NullString
 	SyncedAt   time.Time
+}
+
+type KoboDeviceMinute struct {
+	BookID       int64
+	DeviceKey    int64
+	SpentMinutes int64
 }
 
 type KoboDeviceTag struct {

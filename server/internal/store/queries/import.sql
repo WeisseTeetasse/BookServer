@@ -54,7 +54,8 @@ SELECT id, uuid FROM books WHERE cover_version > 0 ORDER BY id;
 
 -- name: CoverRebuilt :exec
 -- A new thumbnail: bump cover_version so cached images are refetched.
-UPDATE books SET cover_color = ?, cover_version = cover_version + 1 WHERE id = ? AND cover_version > 0;
+UPDATE books SET cover_color = ?, cover_version = MAX(cover_version, cover_serial) + 1, cover_serial = MAX(cover_version, cover_serial) + 1
+WHERE id = ? AND cover_version > 0;
 
 -- name: ImportJobParams :many
 -- Params of import jobs that will still run (to keep their staged files).

@@ -75,7 +75,8 @@ func (q *Queries) BookFilePaths(ctx context.Context, bookID int64) ([]BookFilePa
 }
 
 const coverRebuilt = `-- name: CoverRebuilt :exec
-UPDATE books SET cover_color = ?, cover_version = cover_version + 1 WHERE id = ? AND cover_version > 0
+UPDATE books SET cover_color = ?, cover_version = MAX(cover_version, cover_serial) + 1, cover_serial = MAX(cover_version, cover_serial) + 1
+WHERE id = ? AND cover_version > 0
 `
 
 type CoverRebuiltParams struct {
