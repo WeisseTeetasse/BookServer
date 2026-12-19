@@ -517,6 +517,7 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 			}
 		}
 		if pushErr == nil {
+			keepPushed(final, r, pushes)
 			if err := s.saveRemote(ctx, r.HCBookID, final); err != nil {
 				return pending, err
 			}
@@ -706,7 +707,12 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		// A status just sent as reading or read makes Hardcover open a read,
 		// which may not be there at once. Adding one then would leave two.
 		opens := refetch && readFields && (status == "reading" || status == "read")
-		ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool { return !opens || ub.ReadID != 0 })
+		ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool {
+			if !readFields {
+				return showsPushed(ub, r, pushes)
+			}
+			return !opens || ub.ReadID != 0
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -768,7 +774,7 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			return nil, err
 		}
 	}
-	ub, found, err := s.Client.UserBook(ctx, ubID)
+	ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool { return showsPushed(ub, r, pushes) })
 	if err != nil {
 		return nil, err
 	}
@@ -776,6 +782,55 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		return nil, errors.New("hardcover: the entry vanished while syncing")
 	}
 	return &ub, nil
+}
+
+// showsPushed reports whether the entry already has the values just sent.
+func showsPushed(ub UserBook, r syncRow, pushes []SyncChange) bool {
+	c := ub
+	keepPushed(&c, r, pushes)
+	day := func(t *time.Time) string {
+		if t == nil {
+			return ""
+		}
+		return t.UTC().Format(time.DateOnly)
+	}
+	rating := func(f *float64) float64 {
+		if f == nil {
+			return 0
+		}
+		return *f
+	}
+	return c.Status == ub.Status && rating(c.Rating) == rating(ub.Rating) &&
+		day(c.StartedAt) == day(ub.StartedAt) && day(c.FinishedAt) == day(ub.FinishedAt)
+}
+
+// keepPushed puts the values Hardcover just accepted into the entry that is
+// about to be cached. They are recorded as agreed, so caching an old answer
+// instead would look like a change made on Hardcover, and the next comparison
+// would take it back into the library (seen live 2026-12-19: a book just
+// finished went back to "want to read").
+func keepPushed(ub *UserBook, r syncRow, pushes []SyncChange) {
+	if ub == nil {
+		return
+	}
+	for _, c := range pushes {
+		v := r.Local[c.Field]
+		switch c.Field {
+		case "status":
+			if remoteStatus(ub.Status) != v {
+				ub.Status = v
+			}
+		case "rating":
+			ub.Rating = nil
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				ub.Rating = &f
+			}
+		case "started":
+			ub.StartedAt = dateP(v)
+		case "finished":
+			ub.FinishedAt = dateP(v)
+		}
+	}
 }
 
 // settleWaits are the pauses between looks at an entry that does not show

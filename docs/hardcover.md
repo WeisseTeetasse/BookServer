@@ -243,7 +243,9 @@ holding one empty paragraph. A later rating keeps the review.
 **Late answers.** For a moment after a change Hardcover can still answer with
 the old entry (seen live: a new review missing, and the read that status 3
 opens missing). `settledUserBook` looks again for up to 7 seconds, so a
-review is not taken for lost and no second read is added.
+review is not taken for lost and no second read is added. The values just
+sent go into the cache whatever it answers (`keepPushed`): an old answer
+would look like a change made on Hardcover and undo the library's.
 
 ## Duplicate records and editions (feat/hc-duplicates)
 

@@ -332,3 +332,35 @@ func TestHardcoverAnswersLate(t *testing.T) {
 		t.Fatalf("%d failures in the history", failed)
 	}
 }
+
+// Hardcover keeps answering with the old entry for longer than the sync
+// waits: what was sent must not come back as a change made on Hardcover.
+func TestOldAnswerDoesNotUndoLibrary(t *testing.T) {
+	old := settleWaits
+	settleWaits = nil
+	t.Cleanup(func() { settleWaits = old })
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	f.finished(t, 1, 100)
+	if err := f.st.UpdateReadingState(ctx, 1, store.ReadingUpdate{Status: ptr("reading")}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	f.drain(t)
+	f.shelf.stale = 10
+	if err := f.st.UpdateReadingState(ctx, 1, store.ReadingUpdate{Status: ptr("read")}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	f.save(t, 1, ReviewInput{Rating: 4.5, Text: "Kept."})
+	for range 3 {
+		if err := f.svc.queueBooks(ctx, []int64{1}); err != nil {
+			t.Fatal(err)
+		}
+		f.drain(t)
+	}
+	if status, _, rating, fin := f.local(t, 1); status != "read" || rating.Float64 != 4.5 || !fin.Valid {
+		t.Fatalf("library after old answers: %s %v %v", status, rating, fin)
+	}
+	if ub := f.remote(100); ub.Status != 3 || ub.Rating == nil || *ub.Rating != 4.5 || ub.Review != "Kept." {
+		t.Fatalf("Hardcover after old answers: %+v", ub)
+	}
+}

@@ -179,15 +179,16 @@ var emptySlate = map[string]any{"document": map[string]any{"object": "document",
 func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings, allowPush bool) (bool, error) {
 	var (
 		text, seen, title string
+		status            string
 		spoilers          bool
 		written           time.Time
 		hcBook, ubID      int64
 	)
 	// A book that is not on the Hardcover shelves keeps its review here; it
 	// goes out once the book is back on them.
-	err := s.Store.R.QueryRowContext(ctx, `SELECT o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id, u.user_book_id
+	err := s.Store.R.QueryRowContext(ctx, `SELECT o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id, u.user_book_id, u.status
 		FROM own_reviews o JOIN books b ON b.id = o.book_id JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
-		WHERE o.book_id = ? AND o.state = 'pending'`, bookID).Scan(&text, &seen, &spoilers, &written, &title, &hcBook, &ubID)
+		WHERE o.book_id = ? AND o.state = 'pending'`, bookID).Scan(&text, &seen, &spoilers, &written, &title, &hcBook, &ubID, &status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -213,13 +214,14 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	there := cleanReview(ub.Review)
 	same := there == text && (text == "" || ub.ReviewSpoiler == spoilers)
 	if there != seen && there != text {
-		return false, s.reviewConflict(ctx, bookID, hcBook, title, written, &ub)
+		return false, s.reviewConflict(ctx, bookID, hcBook, title, written, ub)
 	}
 	change := SyncChange{BookID: bookID, HCBookID: hcBook, Title: title, Field: "review", Direction: DirTo,
 		From: reviewSize(there), To: reviewSize(text), Outcome: "done"}
 	if !same {
-		// The status goes along, as with a rating.
-		obj := map[string]any{"status_id": StatusID(ub.Status), "review_has_spoilers": spoilers}
+		// The status goes along, as with a rating: the one both agreed on,
+		// since the entry just fetched may still show an older one.
+		obj := map[string]any{"status_id": StatusID(status), "review_has_spoilers": spoilers}
 		if text == "" {
 			obj["review_slate"] = emptySlate
 		} else {
@@ -242,7 +244,7 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 			return false, err
 		}
 	}
-	if err := s.saveRemote(ctx, hcBook, &ub); err != nil {
+	if err := s.saveRemoteReview(ctx, hcBook, ub); err != nil {
 		return false, err
 	}
 	// Unless it was written again meanwhile.
@@ -256,10 +258,22 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	return false, nil
 }
 
+// saveRemoteReview caches only the review of an entry; its other fields
+// belong to the field sync and may be an old answer here.
+func (s *Service) saveRemoteReview(ctx context.Context, hcBook int64, ub UserBook) error {
+	var at any
+	if ub.ReviewedAt != nil {
+		at = ub.ReviewedAt.UTC()
+	}
+	_, err := s.Store.W.ExecContext(ctx, `UPDATE hc_user_books SET review = ?, reviewed_at = ?, review_spoilers = ? WHERE hc_book_id = ?`,
+		sql.NullString{String: ub.Review, Valid: ub.Review != ""}, at, ub.ReviewSpoiler, hcBook)
+	return err
+}
+
 // reviewConflict keeps our text and asks again: Hardcover has a review the
 // form did not show.
-func (s *Service) reviewConflict(ctx context.Context, bookID, hcBook int64, title string, written time.Time, ub *UserBook) error {
-	if err := s.saveRemote(ctx, hcBook, ub); err != nil {
+func (s *Service) reviewConflict(ctx context.Context, bookID, hcBook int64, title string, written time.Time, ub UserBook) error {
+	if err := s.saveRemoteReview(ctx, hcBook, ub); err != nil {
 		return err
 	}
 	var added int64
