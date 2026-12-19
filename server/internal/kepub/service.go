@@ -38,10 +38,19 @@ type Service struct {
 	mu      sync.Mutex
 	pending map[int64]bool
 	kick    chan struct{}
+
+	// converting, if set, runs in a job after it loaded a stale book and
+	// before it converts it. Tests use it to hold a job right there.
+	converting func(ctx context.Context, r *jobs.Run, b *store.BookMeta)
 }
 
-// Kind is the job kind to register as KindKepubify.
-func (s *Service) Kind() jobs.Kind { return jobs.Kind{Title: "Convert for Kobo", Run: s.run} }
+// Kind is the job kind to register as KindKepubify. Conversions run one at
+// a time (their own lane): two jobs converting the same book at once would
+// write the same file, and the one finishing last would win even with older
+// details, or a failing one could drop the other's good file (BS-08).
+func (s *Service) Kind() jobs.Kind {
+	return jobs.Kind{Title: "Convert for Kobo", Run: s.run, Lane: KindKepubify}
+}
 
 type jobParams struct {
 	BookIDs []int64 `json:"bookIds"`
@@ -254,6 +263,9 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 		b := books[0]
 		r.Progress(float64(i)/float64(len(p.BookIDs)), fmt.Sprintf("%d of %d: %s", i+1, len(p.BookIDs), b.Title))
+		if s.converting != nil {
+			s.converting(ctx, r, b)
+		}
 		ok, err := s.convert(ctx, b)
 		if err != nil {
 			if ctx.Err() != nil {

@@ -74,6 +74,14 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
 - Waiting for background work: poll the real condition with a deadline
   (`apiEnv.waitJob`, `waitFor`), never a fixed sleep. To wait until a
   background watcher listens for events, poll `events.Broker.Subscribers()`.
+- Timing and order: many bugs only show when two jobs overlap or finish in
+  a certain order. Make that order exact instead of hoping for it:
+  `internal/jobs/jobstest.Gate` holds job runs at their start (`Wrap`) or at
+  any point a test hook calls `Hold`, tells whether a second job started
+  meanwhile (`Started`), and lets the test pick which one goes on first
+  (`Release`); `MaxRunning` shows runs that overlapped. Inside `jobs`, the
+  `afterClaim` hook holds a worker between claiming a job and starting it.
+  Run such tests with two workers, as the server does.
 - Tests that run on optional real files (`BOOKSERVER_SAMPLE_EPUBS`) skip
   when the variable is unset, and fail when it names a folder with no books
   (a test that checks nothing must not pass).
@@ -122,14 +130,14 @@ The rule each test checks is in a one-line comment above it. In short:
 | `api` | contract (above); end to end: upload (`import_test`), Kobo life cycle with a fake store (`kobo_test`), highlights with kobosim (`highlights_test`, `kobosim_test`) |
 | `cmd/bookserver` | CORS for other UIs, request logging keeps status and Flush, data-folder lock, env defaults |
 | `store` | migrations (unique timestamps, up/down), library filters, sorts and counts, shelves (manual order, smart filters, loops), reading-state triggers |
-| `jobs` | persist, run, fail, panic, cancel, resume after restart, progress throttling, task rows |
+| `jobs` | persist, run, fail, panic, cancel (also right after a claim), resume after restart, progress throttling, task rows |
 | `review` | register kinds, add/remove/resolve, unknown items and actions |
 | `events` | ids, replay, resync, slow subscribers |
 | `logs` | readable lines with unique codes, levels, sink and pruning |
 | `config` | data-folder layout as documented |
 | `importer` | EPUB/KEPUB only, safe names, identical files skipped, duplicates to review, review actions, no subject tags, printed ISBN, sweep |
 | `epub`, `isbnscan`, `htmlclean` | metadata (EPUB 2/3), ISBNs, dates, covers, pages, broken files; ISBN printed in the book; description cleaning |
-| `kepub` | conversion, OPF patch, staleness |
+| `kepub` | conversion, OPF patch, staleness, conversions of one book never overlap |
 | `covers`, `palette` | cover/thumbnail files, colours |
 | `content`, `search` | text index and query syntax (incl. FTS escaping); search by name, scores |
 | `kobo` | sync tokens, entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store |

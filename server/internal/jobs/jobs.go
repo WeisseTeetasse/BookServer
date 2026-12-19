@@ -47,6 +47,12 @@ type Kind struct {
 
 type Notifier func(job dbq.Job)
 
+// runningJob is a claimed job's context and the function that cancels it.
+type runningJob struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
 var ErrUnknownKind = errors.New("unknown job kind")
 
 const (
@@ -62,11 +68,18 @@ type Manager struct {
 
 	mu      sync.Mutex
 	kinds   map[string]Kind
-	running map[int64]context.CancelFunc
-	lanes   map[int64]string // lane of each running job that has one
-	claimMu sync.Mutex       // one claim at a time, so a lane is never taken twice
+	running map[int64]runningJob // every claimed job, from its claim on
+	lanes   map[int64]string     // lane of each running job that has one
+	// startMu orders claims and cancels: one claim at a time, so a lane is
+	// never taken twice, and a cancel sees a job either still queued or
+	// already registered in running, never in between (BS-14).
+	startMu sync.Mutex
 	wake    chan struct{}
 	stopped bool
+
+	// afterClaim, if set, runs in the worker between claim and execute,
+	// with the job's context. Tests use it to hold a worker right there.
+	afterClaim func(ctx context.Context, j dbq.Job)
 
 	tasks     map[string]describedTask // see DescribeTask
 	taskOrder []string
@@ -84,7 +97,7 @@ func NewManager(s *store.Store, workers int, notify Notifier) *Manager {
 		notify:  notify,
 		workers: workers,
 		kinds:   map[string]Kind{},
-		running: map[int64]context.CancelFunc{},
+		running: map[int64]runningJob{},
 		lanes:   map[int64]string{},
 		wake:    make(chan struct{}, 1),
 	}
@@ -128,11 +141,13 @@ func (m *Manager) Enqueue(ctx context.Context, kind, title string, params any) (
 // Cancel stops a running job or drops a queued one. It returns the job as it
 // is after the request (a running job turns "canceled" shortly after).
 func (m *Manager) Cancel(ctx context.Context, id int64) (dbq.Job, error) {
+	m.startMu.Lock()
 	m.mu.Lock()
-	cancel := m.running[id]
+	rj, running := m.running[id]
 	m.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	if running {
+		m.startMu.Unlock()
+		rj.cancel()
 		// The run stops at its next check; wait a moment for that, so the
 		// answer says "canceled" rather than still "running".
 		for i := 0; i < 40; i++ {
@@ -147,6 +162,7 @@ func (m *Manager) Cancel(ctx context.Context, id int64) (dbq.Job, error) {
 	j, err := m.store.WQ.CancelQueuedJob(ctx, dbq.CancelQueuedJobParams{
 		FinishedAt: sql.NullTime{Time: now(), Valid: true}, ID: id,
 	})
+	m.startMu.Unlock()
 	if errors.Is(err, sql.ErrNoRows) {
 		return m.store.RQ.GetJob(ctx, id) // already finished, or not found
 	}
@@ -197,6 +213,12 @@ func (m *Manager) worker(ctx context.Context) {
 		switch {
 		case err == nil:
 			m.poke() // there may be more; let another idle worker look
+			if m.afterClaim != nil {
+				m.mu.Lock()
+				jctx := m.running[j.ID].ctx
+				m.mu.Unlock()
+				m.afterClaim(jctx, j)
+			}
 			m.execute(ctx, j)
 			continue
 		case errors.Is(err, sql.ErrNoRows):
@@ -215,10 +237,11 @@ func (m *Manager) worker(ctx context.Context) {
 }
 
 // claim takes the oldest queued job that may start now: kinds whose lane
-// has a running job wait.
+// has a running job wait. The job's cancel function is registered before
+// anyone can cancel it, so a cancel right after the claim is not lost.
 func (m *Manager) claim(ctx context.Context) (dbq.Job, error) {
-	m.claimMu.Lock()
-	defer m.claimMu.Unlock()
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
 	m.mu.Lock()
 	busy := map[string]bool{}
 	for _, l := range m.lanes {
@@ -240,7 +263,9 @@ func (m *Manager) claim(ctx context.Context) (dbq.Job, error) {
 		j, err = m.store.WQ.ClaimNextJobExcept(ctx, dbq.ClaimNextJobExceptParams{StartedAt: at, Blocked: blocked})
 	}
 	if err == nil {
+		jctx, cancel := context.WithCancel(ctx)
 		m.mu.Lock()
+		m.running[j.ID] = runningJob{ctx: jctx, cancel: cancel}
 		if l := m.kinds[j.Kind].Lane; l != "" {
 			m.lanes[j.ID] = l
 		}
@@ -249,11 +274,16 @@ func (m *Manager) claim(ctx context.Context) (dbq.Job, error) {
 	return j, err
 }
 
+// execute runs a job that claim took. parent is the worker's context.
 func (m *Manager) execute(parent context.Context, j dbq.Job) {
 	m.mu.Lock()
 	k, ok := m.kinds[j.Kind]
-	ctx, cancel := context.WithCancel(parent)
-	m.running[j.ID] = cancel
+	rj, claimed := m.running[j.ID]
+	if !claimed {
+		rj.ctx, rj.cancel = context.WithCancel(parent)
+		m.running[j.ID] = rj
+	}
+	ctx, cancel := rj.ctx, rj.cancel
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
@@ -275,9 +305,12 @@ func (m *Manager) execute(parent context.Context, j dbq.Job) {
 
 	var result any
 	var err error
-	if !ok {
+	switch {
+	case ctx.Err() != nil:
+		err = ctx.Err() // canceled between claim and start: don't begin
+	case !ok:
 		err = fmt.Errorf("%w: %q", ErrUnknownKind, j.Kind)
-	} else {
+	default:
 		result, err = safeRun(ctx, k.Run, r)
 	}
 
