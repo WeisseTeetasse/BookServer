@@ -85,8 +85,7 @@ func (s *Service) currentReading(ctx context.Context, b *store.BookMeta) (koboRe
 	if err != nil {
 		return koboReading{}, err
 	}
-	r := seedReading(b, kr)
-	return r, nil
+	return s.withPlace(b, seedReading(b, kr)), nil
 }
 
 // progressSeed is the progress taken over from Hardcover that still guards

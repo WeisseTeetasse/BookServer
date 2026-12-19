@@ -215,8 +215,9 @@ at the start of every comparison and after status pulls; it uses the cached
 shelf, no requests). It is stored as `reading_states.progress_seed`, and
 `progress_seeded_at` makes sure it happens only once per book. It adds no
 "read today" step to the reading stats. A Kobo's first sync of the book
-sends it as `ProgressPercent` and `ContentSourceProgressPercent` (no exact
-position, so the Kobo opens near that spot). Kobo reports lower than the
+sends it as `ProgressPercent` with the exact place for it, worked out from the
+KEPUB (`withPlace` in `kobo/sync.go`, `epub.KoboPlace`): a Kobo only shows the
+percentage, and opens a book without a place at its start. Kobo reports lower than the
 seed do not change the library until the Kobo passes it, and until then
 every Kobo is sent the library's percentage, not that lower position or the
 time left from it; a report with a position but no `ProgressPercent` counts as

@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
+	"bookserver/internal/epub"
 	"bookserver/internal/store"
 )
 
@@ -116,7 +118,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 		db, known := has[b.UUID]
 		switch {
 		case !known:
-			r := seedReading(b, readings[b.ID])
+			r := s.withPlace(b, seedReading(b, readings[b.ID]))
 			entries = append(entries, obj{"NewEntitlement": obj{
 				"BookEntitlement": entitlement(b, false),
 				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
@@ -229,15 +231,39 @@ func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 		case status == "Finished":
 			r.ProgressPercent = ptr(100.0)
 		case b.Reading.Progress.Valid:
-			// Both percentages, as Calibre-Web sends them: with no exact
-			// position the Kobo opens the book near this spot (e.g. progress
-			// taken over from Hardcover once).
+			// E.g. progress taken over from Hardcover once; withPlace adds
+			// where in the book that is.
 			r.ProgressPercent = ptr(b.Reading.Progress.Float64 * 100)
 			if r.ContentPercent == nil {
 				r.ContentPercent = r.ProgressPercent
 			}
 		}
 	}
+	return r
+}
+
+// withPlace gives a state that has only a percentage the exact place for it. A
+// Kobo shows the percentage but opens a book without a place at its start
+// (seen on a Libra 2, 2026-12-19). When the book file has no such place the
+// state stays as it is.
+func (s *Service) withPlace(b *store.BookMeta, r koboReading) koboReading {
+	format, f, ok := servedFile(b)
+	if !ok || format != "kepub" || r.Status != "Reading" || len(r.Location) > 0 && string(r.Location) != "null" ||
+		r.ProgressPercent == nil || *r.ProgressPercent <= 0 {
+		return r
+	}
+	book, err := epub.Open(filepath.Join(s.Paths.Root, f.Path))
+	if err != nil {
+		slog.Warn("Could not look up the reading position in the book file; the Kobo will open the book at its start", "code", "KOB-242", "book", b.ID, "err", err)
+		return r
+	}
+	defer book.Close()
+	p, ok := book.KoboPlace(*r.ProgressPercent / 100)
+	if !ok {
+		return r
+	}
+	r.Location, _ = json.Marshal(obj{"Value": p.Span, "Type": "KoboSpan", "Source": p.File})
+	r.ContentPercent = ptr(p.InFile * 100) // the place in the file, not in the book
 	return r
 }
 

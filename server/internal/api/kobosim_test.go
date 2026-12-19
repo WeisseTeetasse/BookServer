@@ -98,6 +98,13 @@ func TestKoboSimulator(t *testing.T) {
 		t.Fatalf("shelf: %d %v", r.StatusCode, shelf)
 	}
 
+	// Progress taken over from Hardcover: a percentage without a place.
+	if _, err := st.W.ExecContext(context.Background(), `INSERT INTO reading_states (book_id, status, progress, progress_seed, updated_at)
+		SELECT id, 'reading', 0.4, 0.4, ?1 FROM books WHERE title = 'Book 120'
+		ON CONFLICT (book_id) DO UPDATE SET status = 'reading', progress = 0.4, progress_seed = 0.4, updated_at = ?1`, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+
 	lg := &kobosim.Log{}
 	var lines []string
 	lg.Watch(func(l kobosim.Line) { lines = append(lines, l.Level+": "+l.Text) })
@@ -127,6 +134,11 @@ func TestKoboSimulator(t *testing.T) {
 	s := sim.Status().State
 	if len(s.Books) != count || len(s.Tags) != 1 {
 		t.Fatalf("after sync: %d books, %d tags\n%s", len(s.Books), len(s.Tags), strings.Join(lines, "\n"))
+	}
+	for _, b := range s.Books {
+		if b.Title == "Book 120" && (b.Status != "Reading" || b.Progress != 40 || b.Place != "OEBPS/text.xhtml#kobo.1.1") {
+			t.Fatalf("the Kobo does not open the book at its progress: %+v", b)
+		}
 	}
 	rounds := 0
 	for _, l := range lines {

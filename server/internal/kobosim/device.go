@@ -50,6 +50,7 @@ type Book struct {
 	CoverOK     bool      `json:"coverOk"`
 	Status      string    `json:"status"` // ReadyToRead | Reading | Finished
 	Progress    float64   `json:"progress"`
+	Place       string    `json:"place,omitempty"` // where the book opens, "file#span"; "" = at its start
 	Minutes     int64     `json:"minutes"`
 	Added       time.Time `json:"added"`
 	Opened      time.Time `json:"opened,omitempty"`
@@ -539,7 +540,8 @@ type readingJSON struct {
 		Status string `json:"Status"`
 	} `json:"StatusInfo"`
 	CurrentBookmark struct {
-		ProgressPercent *float64 `json:"ProgressPercent"`
+		ProgressPercent *float64                              `json:"ProgressPercent"`
+		Location        *struct{ Value, Type, Source string } `json:"Location"`
 	} `json:"CurrentBookmark"`
 	Statistics struct {
 		SpentReadingMinutes *int64 `json:"SpentReadingMinutes"`
@@ -724,6 +726,13 @@ func (d *Device) setReading(b *Book, r *readingJSON, announce bool) {
 	}
 	if p := r.CurrentBookmark.ProgressPercent; p != nil {
 		b.Progress = *p
+	}
+	b.Place = ""
+	if l := r.CurrentBookmark.Location; l != nil && l.Type == "KoboSpan" {
+		b.Place = l.Source + "#" + l.Value
+	}
+	if b.Place == "" && b.Status == "Reading" && b.Progress > 0 {
+		d.Log.Warnf("%q shows %.0f%% but has no place to open at: a real Kobo opens it at the start.", b.Title, b.Progress)
 	}
 	if m := r.Statistics.SpentReadingMinutes; m != nil {
 		b.Minutes = *m
