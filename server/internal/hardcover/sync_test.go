@@ -69,6 +69,11 @@ type fakeUB struct {
 	ReviewedAt string
 }
 
+type staleUB struct {
+	json string
+	left int
+}
+
 // fakeShelf behaves like Hardcover where the sync relies on it (checked
 // live 2026-12-15): status 2 opens a read, status 3 finishes it, a rating
 // without a status marks the book read, progress comes from pages.
@@ -80,6 +85,10 @@ type fakeShelf struct {
 	pages  int
 	// failReview: updates carrying a review are refused.
 	failReview bool
+	// stale: after an update, this many fetches of the entry still answer
+	// with it as it was before (seen live 2026-12-19).
+	stale  int
+	behind map[int64]*staleUB
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
 }
@@ -175,7 +184,10 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerMe":
 		io.WriteString(w, `{"data":{"me":[{"id":42,"username":"tester"}]}}`)
 	case "BookServerUserBook":
-		if ub := f.ubs[id("id")]; ub != nil {
+		if old := f.behind[id("id")]; old != nil && old.left > 0 {
+			old.left--
+			fmt.Fprintf(w, `{"data":{"user_books":[%s]}}`, old.json)
+		} else if ub := f.ubs[id("id")]; ub != nil {
 			list(ub)
 		} else {
 			list()
@@ -203,6 +215,9 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"data":{"insert_user_book":{"id":%d,"error":null}}}`, ub.ID)
 	case "BookServerUpdateUserBook":
 		ub := f.ubs[id("id")]
+		if f.stale > 0 {
+			f.behind = map[int64]*staleUB{ub.ID: {json: f.json(ub), left: f.stale}}
+		}
 		obj := v["object"].(map[string]any)
 		if f.failReview && (obj["review_markdown"] != nil || obj["review_slate"] != nil) {
 			io.WriteString(w, `{"data":{"update_user_book":{"id":null,"error":"try later"}}}`)

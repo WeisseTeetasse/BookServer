@@ -703,7 +703,10 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 	readFields := want["progress"] || want["started"] || want["finished"]
 	var cur UserBook
 	if refetch || (readFields && r.ReadID == 0) || !readFields {
-		ub, found, err := s.Client.UserBook(ctx, ubID)
+		// A status just sent as reading or read makes Hardcover open a read,
+		// which may not be there at once. Adding one then would leave two.
+		opens := refetch && readFields && (status == "reading" || status == "read")
+		ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool { return !opens || ub.ReadID != 0 })
 		if err != nil {
 			return nil, err
 		}
@@ -773,6 +776,27 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		return nil, errors.New("hardcover: the entry vanished while syncing")
 	}
 	return &ub, nil
+}
+
+// settleWaits are the pauses between looks at an entry that does not show
+// our change yet (variable for tests).
+var settleWaits = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// settledUserBook fetches a shelf entry after a change to it. Hardcover may
+// answer with the entry as it was for a moment (seen live 2026-12-19), so it
+// looks again until settled says yes, and returns the last answer anyway.
+func (s *Service) settledUserBook(ctx context.Context, ubID int64, settled func(UserBook) bool) (UserBook, bool, error) {
+	for i := 0; ; i++ {
+		ub, found, err := s.Client.UserBook(ctx, ubID)
+		if err != nil || !found || settled(ub) || i == len(settleWaits) {
+			return ub, found, err
+		}
+		select {
+		case <-ctx.Done():
+			return ub, found, ctx.Err()
+		case <-time.After(settleWaits[i]):
+		}
+	}
 }
 
 func dateP(v string) *time.Time {

@@ -240,6 +240,11 @@ as plain text (`*` and `#` marks gone). `review_has_spoilers` and
 is ignored without an error; a review is cleared only by a `review_slate`
 holding one empty paragraph. A later rating keeps the review.
 
+**Late answers.** For a moment after a change Hardcover can still answer with
+the old entry (seen live: a new review missing, and the read that status 3
+opens missing). `settledUserBook` looks again for up to 7 seconds, so a
+review is not taken for lost and no second read is added.
+
 ## Duplicate records and editions (feat/hc-duplicates)
 
 Matching links a library book to a Hardcover **book**, never to an

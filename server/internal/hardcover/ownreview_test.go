@@ -294,3 +294,41 @@ func TestOwnReviewFollowsRatingRule(t *testing.T) {
 		t.Fatalf("sent against the rule: %+v", ub)
 	}
 }
+
+// Hardcover answers with the old entry for a moment after a change. The
+// review still counts as sent (once), and finishing a book that was not
+// started leaves one read on Hardcover, not two.
+func TestHardcoverAnswersLate(t *testing.T) {
+	old := settleWaits
+	settleWaits = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { settleWaits = old })
+	f := newSyncFixture(t)
+	f.book(t, 1, 100)
+	f.drain(t) // on Hardcover as want to read
+	f.shelf.stale = 2
+
+	if err := f.st.UpdateReadingState(context.Background(), 1, store.ReadingUpdate{Status: ptr("read")}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	f.drain(t)
+	if ub := f.remote(100); ub.Status != 3 || len(ub.Reads) != 1 {
+		t.Fatalf("status %d with %d reads, want read with one", ub.Status, len(ub.Reads))
+	}
+
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "First."})
+	f.drain(t)
+	if o := f.own(t, 1); o.State != ReviewSent || o.HardcoverText != "First." {
+		t.Fatalf("after sending: %+v", o)
+	}
+	// Replacing a review: the old text is not taken for the answer.
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Second."})
+	f.drain(t)
+	if o := f.own(t, 1); o.State != ReviewSent || o.HardcoverText != "Second." {
+		t.Fatalf("after replacing: %+v", o)
+	}
+	var failed int
+	_ = f.st.R.QueryRow(`SELECT count(*) FROM hc_sync_log WHERE outcome = 'failed'`).Scan(&failed)
+	if failed != 0 {
+		t.Fatalf("%d failures in the history", failed)
+	}
+}

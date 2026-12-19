@@ -228,7 +228,10 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 		}
 		err := s.Client.UpdateUserBook(ctx, ubID, obj)
 		if err == nil {
-			ub, found, err = s.Client.UserBook(ctx, ubID)
+			ub, found, err = s.settledUserBook(ctx, ubID, func(ub UserBook) bool {
+				got := cleanReview(ub.Review)
+				return got == text || got != there && (got == "") == (text == "")
+			})
 			if err == nil && (!found || (ub.Review == "") != (text == "")) {
 				err = errors.New("hardcover: did not take the review")
 			}
