@@ -95,6 +95,10 @@
 .tile.sk small { width: 55%; margin-top: 8px; }
 .tile.sk .cv { background: var(--l-soft); box-shadow: none; animation: lib-pulse 1.4s ease-in-out infinite; }
 .tile.sk .cv::after { display: none; }
+.tile.sk.failed .cv { animation: none; }
+.tile-err { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 10%; text-align: center; }
+.tile-err button { height: 30px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--ink, #2b2924); color: var(--paper, #fff); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.tile-err b { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.3; white-space: normal; color: var(--l-ink2, inherit); }
 @keyframes lib-pulse { 50% { opacity: .55; } }
 .flag {
   position: absolute; top: 7px; right: 7px; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px;

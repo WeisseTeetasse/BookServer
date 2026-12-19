@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { SelectionBar } from "./ShelvesPage";
 import { useSelection } from "./selection";
 import { renderAt } from "../test/render";
-import { sent, serve } from "../test/http";
+import { apiError, deferred, json, sent, serve } from "../test/http";
+import type { Shelf } from "../api/shelves";
 
 function Picked({ ids }: { ids: number[] }) {
   const sel = useSelection();
@@ -38,5 +39,72 @@ describe("SelectionBar delete", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
     await waitFor(() => expect(sent("POST", "/api/books/delete")).toEqual([]));
     expect(screen.getByRole("toolbar")).toBeTruthy();
+  });
+});
+
+const shelf = (p: Partial<Shelf> = {}): Shelf => ({
+  id: 3,
+  name: "Beach",
+  kind: "manual",
+  sort: "shelf",
+  order: "asc",
+  bookCount: 2,
+  readCount: 0,
+  covers: [],
+  createdAt: "2026-12-01T10:00:00Z",
+  updatedAt: "2026-12-01T10:00:00Z",
+  ...p,
+});
+const shelves = { items: [shelf(), shelf({ id: 4, name: "Winter", bookCount: 0 })], statuses: [] };
+
+describe("SelectionBar Add to shelf (BS-43)", () => {
+  it("one picked book: ticks the shelves it is on, and a click on a ticked one takes it off", async () => {
+    serve({
+      "GET /api/shelves": shelves,
+      "GET /api/books/3/shelves": { items: [{ id: 3, name: "Beach", kind: "manual" }] },
+      "POST /api/shelves/3/books/remove": shelf({ bookCount: 1 }),
+    });
+    renderAt(<Picked ids={[3]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add to shelf/ }));
+    const beach = await screen.findByRole("menuitemcheckbox", { name: /Beach/ });
+    await waitFor(() => expect(beach).toHaveAttribute("aria-checked", "true"));
+    expect(screen.getByRole("menuitemcheckbox", { name: /Winter/ })).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(beach);
+    await waitFor(() => expect(sent("POST", "/api/shelves/3/books/remove").map((r) => r.body)).toEqual([{ bookIds: [3] }]));
+    expect(sent("POST", "/api/shelves/3/books")).toEqual([]);
+  });
+
+  it("one picked book: shelves can't be clicked until its own shelves are known", async () => {
+    const mine = deferred<Response>();
+    serve({ "GET /api/shelves": shelves, "GET /api/books/3/shelves": () => mine.promise });
+    renderAt(<Picked ids={[3]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add to shelf/ }));
+    const beach = await screen.findByRole("menuitemcheckbox", { name: /Beach/ });
+    expect(beach).toBeDisabled();
+    mine.resolve(json({ items: [] }));
+    await waitFor(() => expect(beach).toBeEnabled());
+  });
+
+  it("several books: a failure keeps the picker and the selection open and shows the error", async () => {
+    serve({ "GET /api/shelves": shelves, "POST /api/shelves/4/books": () => apiError(500, "disk full") });
+    renderAt(<Picked ids={[3, 4]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add to shelf/ }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Winter/ }));
+    expect(await screen.findByText(/disk full/)).toBeInTheDocument();
+    expect(screen.getByText("Put 2 books on a shelf")).toBeInTheDocument();
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(sent("POST", "/api/shelves/4/books").map((r) => r.body)).toEqual([{ bookIds: [3, 4] }]);
+  });
+
+  it("several books: closes and stops selecting once they are on the shelf", async () => {
+    const answer = deferred<Response>();
+    serve({ "GET /api/shelves": shelves, "POST /api/shelves/4/books": () => answer.promise });
+    renderAt(<Picked ids={[3, 4]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Add to shelf/ }));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: /Winter/ }));
+    // Still open while the request runs.
+    expect(screen.getByText("Put 2 books on a shelf")).toBeInTheDocument();
+    answer.resolve(json(shelf({ id: 4, name: "Winter", bookCount: 2 })));
+    await screen.findByText("not selecting");
   });
 });

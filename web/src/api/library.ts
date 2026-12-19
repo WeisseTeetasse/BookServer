@@ -100,9 +100,46 @@ export function useBookWindow(filter: BookFilter, visible: [number, number]) {
     [firstItems, loaded, filter, qc],
   );
 
+  /**
+   * The books at indices from..to (inclusive), loading pages that are not in
+   * the cache yet (a shift-click range or a drop next to a book that has
+   * scrolled out of the window). Throws if a page fails to load.
+   */
+  const range = useCallback(
+    async (from: number, to: number): Promise<BookSummary[]> => {
+      const lo = Math.max(0, Math.min(from, to));
+      const hi = Math.min(Math.max(from, to), total - 1);
+      if (hi < lo) return [];
+      const got = await Promise.all(
+        Array.from({ length: Math.floor(hi / PAGE_SIZE) - Math.floor(lo / PAGE_SIZE) + 1 }, (_, k) => {
+          const p = Math.floor(lo / PAGE_SIZE) + k;
+          return qc.ensureQueryData({
+            queryKey: lkeys.page(filter, p * PAGE_SIZE, PAGE_SIZE),
+            queryFn: () => fetchPage(filter, p * PAGE_SIZE, PAGE_SIZE),
+          });
+        }),
+      );
+      const base = Math.floor(lo / PAGE_SIZE) * PAGE_SIZE;
+      return got.flatMap((pg) => pg.items).slice(lo - base, hi - base + 1);
+    },
+    [filter, qc, total],
+  );
+
+  // Pages after the first that failed: their tiles say so and offer a retry
+  // (instead of loading placeholders that never fill).
+  const failedPages = new Set(pageNums.filter((_, k) => pages[k]?.isError));
+  const retry = () => {
+    if (first.isError) void first.refetch();
+    pages.forEach((p) => p.isError && void p.refetch());
+  };
+  const failedAt = (i: number) => failedPages.has(Math.floor(i / PAGE_SIZE));
+
   return {
     total,
     at,
+    range,
+    failedAt,
+    retry,
     isPending: first.isPending,
     isPlaceholder: first.isPlaceholderData,
     isError: first.isError,

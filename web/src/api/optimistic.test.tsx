@@ -1,5 +1,6 @@
 // Optimistic edits (TanStack Query + mocked server): the cache shows the change at once and the server's state again after a failure.
 import { act, waitFor } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
 import type { Book, Job } from "./client";
 import { useBook, useUpdateReading } from "./library";
@@ -176,6 +177,27 @@ describe("shelves", () => {
     expect(qc.getQueryData<ReturnType<typeof page>>(other)!.items.map((b) => b.id)).toEqual([1, 2, 3, 4]);
     expect(sent("POST", "/api/shelves/3/books/move")[0]?.body).toEqual({ bookIds: [4], before: 2 });
     answer.resolve(json(shelf()));
+  });
+
+  it("puts the shelf's order back on screen when the server refuses a move (BS-42)", async () => {
+    const server = [1, 2, 3, 4].map((id) => book({ id }));
+    const answer = deferred<Response>();
+    serve({
+      "POST /api/shelves/3/books/move": () => answer.promise,
+    });
+    const asc = keys.booksList({ shelfId: 3, sort: "shelf", order: "asc", offset: 0, limit: 120 });
+    // The grid on screen watches the list, so the rollback's refetch runs.
+    const { result: view, qc } = renderHookWithQuery(() => ({
+      op: useShelfBooks(),
+      list: useQuery({ queryKey: asc, queryFn: () => page(server) }),
+    }));
+    await waitFor(() => expect(view.current.list.data).toBeDefined());
+    const ids = () => qc.getQueryData<ReturnType<typeof page>>(asc)!.items.map((b) => b.id);
+    act(() => view.current.op.mutate({ shelf: { id: 3, name: "Beach" }, op: "move", bookIds: [4], before: 1 }));
+    await waitFor(() => expect(ids()).toEqual([4, 1, 2, 3]));
+    answer.resolve(apiError(500, "disk full"));
+    await waitFor(() => expect(view.current.op.isError).toBe(true));
+    await waitFor(() => expect(ids()).toEqual([1, 2, 3, 4]));
   });
 });
 

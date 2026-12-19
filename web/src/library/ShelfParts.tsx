@@ -76,8 +76,9 @@ export function ShelfPicker({
   onDone,
 }: {
   bookIds: number[];
-  /** Shelves all of the books are on already (ticked). */
+  /** Shelves the book is on already (ticked; one book only). Undefined while they load. */
   on?: ShelfRef[];
+  /** Several books: called once they are on the shelf (a failure keeps the picker open with the error). */
   onDone?: () => void;
 }) {
   const shelves = useShelves();
@@ -98,7 +99,7 @@ export function ShelfPicker({
   return (
     <div className="picker">
       <div className="picker-h">{many ? `Put ${bookIds.length} books on a shelf` : "Shelves"}</div>
-      {shelves.isPending && <div className="picker-empty">Loading…</div>}
+      {(shelves.isPending || (!many && on === undefined)) && <div className="picker-empty">Loading…</div>}
       {!shelves.isPending && manual.length === 0 && <div className="picker-empty">No shelves yet. Name your first one below.</div>}
       <div className="picker-list">
         {manual.map((s) => {
@@ -111,9 +112,9 @@ export function ShelfPicker({
               aria-checked={checked}
               className={checked ? "on" : ""}
               onClick={() => {
-                change.mutate({ shelf: s, op: checked ? "remove" : "add", bookIds });
-                if (many) onDone?.();
+                change.mutate({ shelf: s, op: checked ? "remove" : "add", bookIds }, { onSuccess: () => many && onDone?.() });
               }}
+              disabled={!many && on === undefined}
             >
               <span className="box">{checked && <Icon name="check" size={13} stroke={3} />}</span>
               <span className="nm">{s.name}</span>

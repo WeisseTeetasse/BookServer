@@ -4,7 +4,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { PAGE_SIZE, useBookWindow, type BookFilter } from "../api/library";
-import { BookTile, Empty, TileSkeleton, useWidth, type TileExtras } from "./parts";
+import { BookTile, Empty, TileFailed, TileSkeleton, useWidth, type TileExtras } from "./parts";
 import type { Selection } from "./selection";
 
 const GAP_X = 22;
@@ -87,6 +87,32 @@ export function CoverGrid({
   const [dropAt, setDropAt] = useState<{ id: number; after: boolean } | null>(null);
   const dragging = useRef<number[] | null>(null);
 
+  /**
+   * Where a drop puts the books, as the server's "before" (in the shelf's own,
+   * ascending order; undefined = at the end), or null to do nothing. Shown in
+   * descending order, "after this book" on screen is "before it" on the shelf.
+   */
+  const dropTarget = async (ids: number[], index: number, id: number, after: boolean): Promise<number | undefined | null> => {
+    const desc = filter.order === "desc";
+    if (desc ? after : !after) return ids.includes(id) ? null : id;
+    // "After this book" on the shelf: before the next book that is not being
+    // moved (on screen the next one, or the previous one when descending).
+    const step = desc ? -1 : 1;
+    for (let i = index + step; i >= 0 && i < win.total; i += step) {
+      let b = win.at(i);
+      if (!b) {
+        try {
+          b = (await win.range(i, i))[0];
+        } catch {
+          return null; // a neighbour we can't see is not "the end": do nothing
+        }
+        if (!b) return null;
+      }
+      if (!ids.includes(b.id)) return b.id;
+    }
+    return undefined;
+  };
+
   const extras = (id: number, index: number): TileExtras | undefined => {
     const x: TileExtras = {};
     if (select?.active) {
@@ -94,12 +120,12 @@ export function CoverGrid({
       x.onSelect = (e) => {
         const last = lastPick.current;
         if (e.shiftKey && last !== null && last !== index) {
-          const ids: number[] = [];
-          for (let i = Math.min(last, index); i <= Math.max(last, index); i++) {
-            const b = win.at(i);
-            if (b) ids.push(b.id);
-          }
-          select.set(ids, true);
+          // The range may reach into pages that were never loaded or have
+          // scrolled out of the window: load them, so every book in it is picked.
+          win.range(last, index).then(
+            (books) => select.set(books.map((b) => b.id), true),
+            () => {}, // the page that failed shows its own error with Try again
+          );
         } else {
           select.toggle(id);
         }
@@ -132,21 +158,9 @@ export function CoverGrid({
           if (!ids) return;
           const r = e.currentTarget.getBoundingClientRect();
           const after = e.clientX > r.left + r.width / 2;
-          // "After this book" is "before the next one that is not being moved".
-          let before: number | undefined = id;
-          if (after) {
-            before = undefined;
-            for (let i = index + 1; i < win.total; i++) {
-              const b = win.at(i);
-              if (!b) break;
-              if (!ids.includes(b.id)) {
-                before = b.id;
-                break;
-              }
-            }
-          }
-          if (before !== undefined && ids.includes(before)) return;
-          reorder(ids, before);
+          void dropTarget(ids, index, id, after).then((t) => {
+            if (t !== null) reorder(ids, t);
+          });
         },
         onDragEnd: () => {
           dragging.current = null;
@@ -183,8 +197,15 @@ export function CoverGrid({
             }}
           >
             {Array.from({ length: n }, (_, k) => {
-              const b = win.at(first + k);
-              return b ? <BookTile key={b.id} book={b} x={extras(b.id, first + k)} /> : <TileSkeleton key={`s${first + k}`} />;
+              const i = first + k;
+              const b = win.at(i);
+              if (b) return <BookTile key={b.id} book={b} x={extras(b.id, i)} />;
+              if (win.failedAt(i)) {
+                // One message per row; the other tiles of a failed page stay quiet.
+                const lead = k === 0 || !win.failedAt(i - 1);
+                return <TileFailed key={`f${i}`} onRetry={lead ? win.retry : undefined} />;
+              }
+              return <TileSkeleton key={`s${i}`} />;
             })}
           </div>
         );

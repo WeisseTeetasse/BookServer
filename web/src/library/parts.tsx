@@ -106,6 +106,26 @@ export const BookTile = memo(function BookTile({ book, x }: { book: BookSummary;
   );
 });
 
+/** A tile whose page failed to load. With onRetry, it says so and offers to try again. */
+export function TileFailed({ onRetry }: { onRetry?: () => void }) {
+  return (
+    <span className="tile sk failed" role={onRetry ? "alert" : undefined} aria-hidden={onRetry ? undefined : true}>
+      <span className="tile-cv">
+        <span className="cv">
+          {onRetry && (
+            <span className="tile-err">
+              <b>Couldn’t load these books</b>
+              <button type="button" onClick={onRetry}>
+                Try again
+              </button>
+            </span>
+          )}
+        </span>
+      </span>
+    </span>
+  );
+}
+
 export function TileSkeleton({ color }: { color?: string }) {
   return (
     <span className="tile sk" aria-hidden="true">

@@ -9,6 +9,7 @@ import {
   useDeleteShelf,
   useOrderShelves,
   useShelf,
+  useBookShelves,
   useShelfBooks,
   useShelves,
   useUpdateShelf,
@@ -447,7 +448,7 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
       </button>
       {picker && n > 0 && (
         <Popover anchor={btn.current} onClose={() => setPicker(false)} width={300}>
-          <ShelfPicker
+          <SelectionShelfPicker
             bookIds={ids}
             onDone={() => {
               setPicker(false);
@@ -458,6 +459,28 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
       )}
     </div>
   );
+}
+
+/**
+ * The selection bar's shelf picker. One picked book works like the book page
+ * (ticks for its shelves; a click puts it on or takes it off); several books
+ * are put on the shelf that is clicked.
+ */
+function SelectionShelfPicker({ bookIds, onDone }: { bookIds: number[]; onDone: () => void }) {
+  const one = bookIds.length === 1;
+  const mine = useBookShelves(bookIds[0], one);
+  const on = one ? mine.data?.filter((s) => s.kind === "manual") : undefined;
+  if (one && mine.isError) {
+    return (
+      <div className="picker">
+        <p className="error small">{String(mine.error)}</p>
+        <button type="button" className="btn-sm" onClick={() => void mine.refetch()}>
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return <ShelfPicker bookIds={bookIds} on={on} onDone={onDone} />;
 }
 
 /** On the book page: the shelves the book is on, and Add to shelf. */

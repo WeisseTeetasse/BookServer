@@ -42,8 +42,9 @@ export function useShelf(id: number) {
 }
 
 /** Shelves a book is on (manual) or matches (smart). */
-export function useBookShelves(bookId: number) {
+export function useBookShelves(bookId: number, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: skeys.ofBook(bookId),
     queryFn: async () =>
       unwrap(await api.GET("/books/{bookId}/shelves", { params: { path: { bookId } } })).items,
@@ -187,7 +188,12 @@ export function useShelfBooks() {
       putShelf(qc, s);
       refreshBooks(qc);
     },
-    onError: () => qc.invalidateQueries({ queryKey: skeys.all }),
+    // Put the server's state back: the shelves, and the book lists a move
+    // reordered on screen (they live under "books", "list", not under shelves).
+    onError: () => {
+      qc.invalidateQueries({ queryKey: skeys.all });
+      refreshBooks(qc);
+    },
   });
 }
 
