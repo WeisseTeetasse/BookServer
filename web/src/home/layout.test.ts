@@ -1,6 +1,6 @@
 // Home layout model: three widths (S/M/L = 4/8/12 of 12 columns), one row tall, cleanup of stored layouts (docs/widgets.md).
 import { describe, expect, it } from "vitest";
-import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW } from "./layout";
+import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW, packRows } from "./layout";
 import { widgetDefs, widgetList } from "../widgets/registry";
 
 const gridTypes = widgetList.filter((d) => d.place !== "bottom").map((d) => d.type);
@@ -169,5 +169,44 @@ describe("default board", () => {
       expect([4, 8, 12], i.type).toContain(i.w);
       expect(i.h, i.type).toBe(4);
     }
+  });
+});
+
+describe("packRows", () => {
+  const W = { S: 4, M: 8, L: 12 };
+  /** "S M" gives "S1:4 M2:8": width and place in the list, then the columns it gets. */
+  const pack = (widths: string, cols = 12) =>
+    packRows(widths.split(" ").map((k, i) => ({ id: `${k}${i + 1}`, w: W[k as keyof typeof W] })), cols)
+      .map((x) => `${x.item.id}:${x.span}`)
+      .join(" ");
+
+  it.each([
+    ["S S S", "S1:4 S2:4 S3:4"],
+    ["M M", "M1:6 M2:6"],
+    ["S M", "S1:4 M2:8"],
+    ["M S", "M1:8 S2:4"],
+    ["S S", "S1:6 S2:6"],
+    ["S", "S1:12"],
+    ["M", "M1:12"],
+    ["L", "L1:12"],
+    ["M M M", "M1:6 M2:6 M3:12"],
+  ])("fills the rows of %s on 12 columns", (widths, want) => expect(pack(widths)).toBe(want));
+
+  it("fills a row with a later widget when the next one is too wide", () => {
+    expect(pack("S L M")).toBe("S1:4 M3:8 L2:12");
+    expect(pack("S S M S")).toBe("S1:4 S2:4 S4:4 M3:12");
+  });
+
+  it("makes small half and the others whole on 6 columns, and everything whole on 2", () => {
+    expect(pack("S S M L S", 6)).toBe("S1:3 S2:3 M3:6 L4:6 S5:6");
+    expect(pack("S M S", 6)).toBe("S1:3 S3:3 M2:6");
+    expect(pack("S M L", 2)).toBe("S1:2 M2:2 L3:2");
+  });
+
+  it("gives an empty board no rows and does not change the items", () => {
+    expect(packRows([], 12)).toEqual([]);
+    const items = [{ w: 4 }];
+    expect(packRows(items, 12)[0].item).toBe(items[0]);
+    expect(items).toEqual([{ w: 4 }]);
   });
 });

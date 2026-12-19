@@ -1,5 +1,5 @@
 // The home layout: an ordered list of widgets with sizes in grid cells. The
-// board packs them in order (CSS grid, dense), so there are no x/y positions to
+// board packs them into full rows (packRows), so there are no x/y positions to
 // keep consistent across screen widths. Stored on the server as the UI
 // preference `web.home.layout` (PUT /api/prefs/web.home.layout); a copy in
 // localStorage paints the board instantly on reload.
@@ -45,6 +45,49 @@ export const WIDTHS = [
 
 /** Every grid widget is this many rows tall: one row of covers with their titles. */
 export const ROW_SPAN = 4;
+
+/**
+ * Columns a widget needs at least on a board of `cols` columns: small a third,
+ * medium half, large the whole row. On 6 columns (tablets) small is half a row
+ * and the others a whole one; on 2 (phones) every widget is a whole row.
+ */
+export function baseSpan(w: number, cols: number) {
+  if (cols >= 12) return w <= 4 ? 4 : w <= 8 ? 6 : 12;
+  if (cols >= 6) return w <= 4 ? 3 : 6;
+  return 2;
+}
+
+/**
+ * Packs widgets into rows that are always full, in display order. A row takes
+ * the next widget that still fits, also a later one if the next is too wide.
+ * Columns left over go to the row's widest widget, or are shared evenly if
+ * there is no single widest: S+M is a third and two thirds, S+S two halves.
+ */
+export function packRows<T extends { w: number }>(items: T[], cols: number): { item: T; span: number }[] {
+  const waiting = items.map((item) => ({ item, span: baseSpan(item.w, cols) }));
+  const out: { item: T; span: number }[] = [];
+  while (waiting.length) {
+    const row: typeof waiting = [];
+    let left = cols;
+    for (let i = 0; i < waiting.length && left > 0; ) {
+      if (waiting[i].span > left) {
+        i++;
+        continue;
+      }
+      const [x] = waiting.splice(i, 1);
+      row.push(x);
+      left -= x.span;
+    }
+    const widest = Math.max(...row.map((x) => x.span));
+    const top = row.filter((x) => x.span === widest);
+    const share = top.length === 1 ? top : row;
+    const each = Math.floor(left / share.length);
+    for (const x of share) x.span += each;
+    share[0].span += left - each * share.length;
+    out.push(...row);
+  }
+  return out;
+}
 
 /** The nearest of the three widths. */
 export const snapW = (w: number) => (w <= 5 ? 4 : w <= 9 ? 8 : 12);

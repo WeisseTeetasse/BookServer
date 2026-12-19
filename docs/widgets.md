@@ -9,14 +9,22 @@ grip move it, Shift + left/right change its width, Esc leaves arranging.
 
 ## Widths
 
-Every widget on the grid is **small** (a third of the row), **medium** (two
-thirds) or **large** (the whole row), and **one row tall** (`ROW_SPAN` = 4
+Every widget on the grid is **small** (a third of the row), **medium** (half)
+or **large** (the whole row), and **one row tall** (`ROW_SPAN` = 4
 grid rows, about 360 px: one row of covers with titles). A wider widget shows
 more books, never a taller one. Cover rows (`.strip`) show only covers that
-fit whole: the ones that don't wrap onto a hidden second line. On a 6-column
+fit whole: the ones that don't wrap onto a hidden second line.
+
+Rows are always full (`packRows` in `layout.ts`). A row takes the next widget
+that still fits, also a later one if the next is too wide. The space left
+over goes to the row's widest widget, so S+M is a third and two thirds; with
+no single widest it is shared evenly, so S+S is two halves. A widget alone in
+its row fills it.
+
+On a 6-column
 board (tablets) small is half a row and medium or large a whole row; on
-phones every widget is a whole row. Every widget must look right in all
-three widths; use `@container (max-width: …)` in its CSS.
+phones every widget is a whole row. Every widget must look right in every
+width from a third up; use `@container (max-width: …)` in its CSS.
 
 Widgets that show a row of items set `max: {}` in their definition (or
 `max: { label: "Max quotes" }`) and read `maxOpt(opts)` (`widgets/types.ts`):
@@ -65,10 +73,11 @@ keeps its own layout under its own key. The value is:
 }
 ```
 
-- Order is placement order. The board is a 12-column CSS grid with
-  `grid-auto-flow: dense`, so there are no x/y coordinates; on narrow screens
+- Order is placement order. The board is a 12-column CSS grid filled by
+  `packRows`, so there are no x/y coordinates; on narrow screens
   the same list packs into 6 or 2 columns.
-- `w` is columns out of 12: 4, 8 or 12 (small, medium, large). `h` is
+- `w` is the chosen width: 4, 8 or 12 (small, medium, large). It is not the
+  number of columns drawn (medium takes at least 6 of 12, see Widths). `h` is
   always 4 for grid widgets; only `place: "bottom"` widgets keep their own.
 - `opts` are the widget's own settings.
 - Unknown types are dropped when loading, sizes are snapped to the three

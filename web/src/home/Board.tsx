@@ -1,6 +1,7 @@
 // The widget board: a 12-column grid (6 or 2 on narrow screens) that packs
-// widgets in list order. Every widget is small, medium or large (a third, two
-// thirds or all of a row) and one row tall. While arranging, tiles can be
+// widgets into full rows in list order (packRows). Every widget is small,
+// medium or large (a third, half or all of a row, plus what the row has left
+// over) and one row tall. While arranging, tiles can be
 // dragged to reorder, set to another width from their toolbar, dragged onto
 // the tray to remove, and new ones dragged up from the tray. Everything that
 // moves is animated (FLIP).
@@ -9,9 +10,9 @@ import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../components/Icon";
 import { widgetDefs, widgetList } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
-import { fitSize, makeItem, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
+import { baseSpan, fitSize, makeItem, packRows, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
 import { SettingsPopover } from "./SettingsPopover";
-import { TileTools, WidgetBody, effectiveW, tileStyle } from "./WidgetFrame";
+import { TileTools, WidgetBody, tileStyle } from "./WidgetFrame";
 
 const DRAG_THRESHOLD = 5;
 
@@ -268,7 +269,7 @@ export function Board({
     if (el && !fresh) rect = el.getBoundingClientRect();
     else {
       const m = gridMetrics(root, cols);
-      const w = effectiveW(it.w, cols);
+      const w = baseSpan(it.w, cols);
       const width = w * m.colW + (w - 1) * m.gap;
       const height = it.h * m.rowH + (it.h - 1) * m.gap;
       rect = { left: x - Math.min(width / 2, 160), top: y - 28, width, height };
@@ -397,9 +398,9 @@ export function Board({
     return () => document.body.classList.remove("home-arranging");
   }, [arranging]);
 
-  const gridItems = items.filter((x) => !atBottom(x));
+  const tiles = packRows(items.filter((x) => !atBottom(x)), cols);
   const bottomItems = items.filter(atBottom);
-  const dragItem = dragId ? items.find((x) => x.id === dragId) : undefined;
+  const dragTile = dragId ? tiles.find((x) => x.item.id === dragId) : undefined;
   const popItem = popover ? items.find((x) => x.id === popover.id) : undefined;
   const onBoard = new Set(items.map((x) => x.type));
   const available = widgetList.filter((d) => d.multi || !onBoard.has(d.type));
@@ -412,7 +413,7 @@ export function Board({
         data-cols={cols}
         style={{ "--cols": cols } as React.CSSProperties}
       >
-        {gridItems.map((it) => (
+        {tiles.map(({ item: it, span }) => (
           <section
             key={it.id}
             data-wid={it.id}
@@ -423,10 +424,10 @@ export function Board({
               it.id === entering ? "w-in" : "",
               it.id === popover?.id ? "w-popped" : "",
             ].join(" ")}
-            style={tileStyle(it, cols)}
+            style={tileStyle(it, span)}
             onPointerDown={(e) => onTilePointerDown(e, it.id)}
           >
-            <WidgetBody item={it} cols={cols} arranging={arranging} setOpts={setOpts} />
+            <WidgetBody item={it} span={span} cols={cols} arranging={arranging} setOpts={setOpts} />
             <TileTools
               item={it}
               onGripKey={(e) => onGripKey(e, it.id)}
@@ -459,7 +460,7 @@ export function Board({
           className={["w", "w-bottom", `w-${it.type}`, arranging ? "arranging" : "", it.id === entering ? "w-in" : "", it.id === popover?.id ? "w-popped" : ""].join(" ")}
           style={tileStyle(it, cols)}
         >
-          <WidgetBody item={it} cols={cols} arranging={arranging} setOpts={setOpts} />
+          <WidgetBody item={it} span={cols} cols={cols} arranging={arranging} setOpts={setOpts} />
           <TileTools
             item={it}
             onSettings={(e) => {
@@ -471,15 +472,15 @@ export function Board({
         </section>
       ))}
 
-      {dragItem &&
+      {dragTile &&
         createPortal(
           <div
             ref={ghostRef}
-            className={`w w-ghost w-${dragItem.type} ${overBin ? "w-ghost-bin" : ""}`}
-            style={{ ...tileStyle(dragItem, cols), ...ghostSize.current }}
+            className={`w w-ghost w-${dragTile.item.type} ${overBin ? "w-ghost-bin" : ""}`}
+            style={{ ...tileStyle(dragTile.item, dragTile.span), ...ghostSize.current }}
             aria-hidden="true"
           >
-            <WidgetBody item={dragItem} cols={cols} arranging setOpts={setOpts} />
+            <WidgetBody item={dragTile.item} span={dragTile.span} cols={cols} arranging setOpts={setOpts} />
           </div>,
           document.body,
         )}

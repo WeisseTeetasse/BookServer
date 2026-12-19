@@ -2,9 +2,8 @@
 import { useState } from "react";
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Board } from "./Board";
-import { effectiveW } from "./WidgetFrame";
 import type { HomeLayoutApi, LayoutItem } from "./layout";
 import { renderAt } from "../test/render";
 
@@ -128,10 +127,37 @@ describe("arranging the board", () => {
   });
 });
 
-describe("effectiveW (narrow boards)", () => {
-  it("keeps the width on 12 columns, makes small half and the others whole on 6, and everything whole on phones", () => {
-    expect([4, 8, 12].map((w) => effectiveW(w, 12))).toEqual([4, 8, 12]);
-    expect([4, 8, 12].map((w) => effectiveW(w, 6))).toEqual([3, 6, 6]);
-    expect([4, 8, 12].map((w) => effectiveW(w, 2))).toEqual([2, 2, 2]);
+const tileSpans = () =>
+  [...document.querySelectorAll<HTMLElement>("[data-wid]")].map((el) => [el.dataset.wid, el.style.getPropertyValue("--w")]);
+
+describe("rows on the board", () => {
+  // jsdom lays nothing out: give the board the width of a large window (12 columns).
+  beforeEach(() => void vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(1800));
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("draws two medium widgets as halves of one row", () => {
+    setup([
+      { id: "a", type: "goals", w: 8, h: 4, opts: {} },
+      { id: "b", type: "streak", w: 8, h: 4, opts: {} },
+    ]);
+    expect(tileSpans()).toEqual([
+      ["a", "6"],
+      ["b", "6"],
+    ]);
+  });
+
+  it("draws tiles in packed order but leaves the stored order and widths alone", () => {
+    const t = setup([
+      { id: "a", type: "goals", w: 4, h: 4, opts: {} },
+      { id: "b", type: "streak", w: 12, h: 4, opts: {} },
+      { id: "c", type: "review", w: 8, h: 4, opts: {} },
+    ]);
+    expect(tileSpans()).toEqual([
+      ["a", "4"],
+      ["c", "8"],
+      ["b", "12"],
+    ]);
+    expect(t.order()).toEqual(["a", "b", "c"]);
+    expect(t.saves).not.toHaveBeenCalled();
   });
 });

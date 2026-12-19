@@ -4,16 +4,6 @@ import { widgetDefs } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
 import { WIDTHS, type LayoutItem } from "./layout";
 
-/**
- * Width a widget takes on narrow boards: on 6 columns small is half a row and
- * medium or large the whole row; on 2 columns (phones) every widget is a whole row.
- */
-export function effectiveW(w: number, cols: number) {
-  if (cols >= 12) return w;
-  if (cols >= 6) return w <= 4 ? 3 : 6;
-  return 2;
-}
-
 class Boundary extends Component<{ children: ReactNode; name: string }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -37,11 +27,14 @@ class Boundary extends Component<{ children: ReactNode; name: string }, { failed
 /** The body of a widget: its component with options merged over defaults. */
 export const WidgetBody = memo(function WidgetBody({
   item,
+  span,
   cols,
   arranging,
   setOpts,
 }: {
   item: LayoutItem;
+  /** Columns it takes on the board right now (packRows). */
+  span: number;
   cols: number;
   arranging: boolean;
   setOpts: (id: string, patch: WidgetOpts) => void;
@@ -56,7 +49,7 @@ export const WidgetBody = memo(function WidgetBody({
           id={item.id}
           opts={opts}
           setOpts={(p) => setOpts(item.id, p)}
-          size={{ w: effectiveW(item.w, cols), h: item.h, cols }}
+          size={{ w: span, h: item.h, cols }}
           arranging={arranging}
         />
       </Boundary>
@@ -69,9 +62,9 @@ export function widgetTitle(item: LayoutItem) {
   return def.title ? def.title({ ...def.defaults, ...item.opts }) : def.name;
 }
 
-/** Grid placement for a tile. */
-export function tileStyle(item: LayoutItem, cols: number): CSSProperties {
-  return { "--w": effectiveW(item.w, cols), "--h": item.h } as CSSProperties;
+/** Grid placement for a tile that takes `span` columns. */
+export function tileStyle(item: LayoutItem, span: number): CSSProperties {
+  return { "--w": span, "--h": item.h } as CSSProperties;
 }
 
 export function TileTools({

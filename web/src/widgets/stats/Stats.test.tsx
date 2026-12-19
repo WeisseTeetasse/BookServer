@@ -91,6 +91,26 @@ describe("Stats", () => {
     expect(tileOf("year")).toHaveTextContent("36books in 2026 · 18,915 pages");
   });
 
+  it("marks the tiles after the fourth as hidden in a small widget", async () => {
+    await show(stats());
+    expect([...document.querySelectorAll<HTMLElement>(".st-more")].map((e) => e.dataset.stat)).toEqual(["finish", "author"]);
+    expect(document.querySelector(".st")).not.toHaveClass("odd");
+  });
+
+  it("does not stretch the last tile when five are picked: a small widget shows four", async () => {
+    await show(stats(), { author: false });
+    expect(document.querySelectorAll(".st-tile")).toHaveLength(5);
+    expect(document.querySelectorAll(".st-more")).toHaveLength(1);
+    expect(document.querySelector(".st")).not.toHaveClass("odd");
+  });
+
+  it("lets the last of three tiles take the whole second row", async () => {
+    await show(stats(), { time: false, finish: false, author: false });
+    expect(document.querySelectorAll(".st-tile")).toHaveLength(3);
+    expect(document.querySelector(".st-more")).toBeNull();
+    expect(document.querySelector(".st")).toHaveClass("odd");
+  });
+
   it("reads out each figure as the server worked it out", async () => {
     await show(stats());
     expect(within(tileOf("pace")).getByText("2.6 behind")).toBeInTheDocument();

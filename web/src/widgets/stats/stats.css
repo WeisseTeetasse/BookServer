@@ -67,9 +67,10 @@
   .st-roomy { display: none; }
 }
 @container st-tile (max-width: 200px) { .st-pace { gap: 7px; } .st-ring { max-height: 54px; } }
-/* Small widget: two tiles side by side at their normal height; more than two rows scroll. */
+/* Small widget: at most four tiles, two by two, that share the height; nothing scrolls. */
 @container (max-width: 780px) {
-  .st { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(136px, 1fr); overflow-y: auto; border-radius: 12px; }
+  .st { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); overflow: hidden; }
+  .st-more { display: none; }
   .st-row { display: contents; }
   .st.odd .st-row:last-child .st-tile:last-child { grid-column: 1 / -1; }
 }

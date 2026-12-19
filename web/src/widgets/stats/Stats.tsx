@@ -63,12 +63,12 @@ function TipLabel({ tip, mark }: { tip: Tip; mark: Element }) {
   );
 }
 
-function Tile({ k, figure, small, behind, children }: { k: StatKey; figure: string; small?: ReactNode; behind?: boolean; children?: ReactNode }) {
+function Tile({ k, more, figure, small, behind, children }: { k: StatKey; more: boolean; figure: string; small?: ReactNode; behind?: boolean; children?: ReactNode }) {
   const [hover, setHover] = useState<Element | null>(null);
   const over = (e: PointerEvent) => setHover((e.target as Element).closest("[data-tip]"));
   const num = hover?.getAttribute("data-tip");
   return (
-    <div className={`st-tile ${WIDE.includes(k) ? "wide" : ""}`} data-stat={k} onPointerOver={over} onPointerLeave={() => setHover(null)}>
+    <div className={`st-tile ${WIDE.includes(k) ? "wide" : ""} ${more ? "st-more" : ""}`} data-stat={k} onPointerOver={over} onPointerLeave={() => setHover(null)}>
       <small className="st-label">{STATS[k]}</small>
       <div className={`st-fig ${behind ? "behind" : ""}`}>
         <b title={figure}>{figure}</b>
@@ -158,11 +158,11 @@ function pace(g: HardcoverGoal) {
   return `${fmt(n)} ${g.ahead > 0 ? "ahead" : "behind"}`;
 }
 
-function tile(k: StatKey, d: ReadingStats) {
+function tile(k: StatKey, d: ReadingStats, more: boolean) {
   switch (k) {
     case "ppd":
       return (
-        <Tile key={k} k={k} figure={fmt(d.pagesPerDay)} small={`a day, last ${d.days.length} days`}>
+        <Tile key={k} k={k} more={more} figure={fmt(d.pagesPerDay)} small={`a day, last ${d.days.length} days`}>
           <Bars
             label={`Pages read on each of the last ${d.days.length} days`}
             bars={d.days.map((x, i) => ({
@@ -177,7 +177,7 @@ function tile(k: StatKey, d: ReadingStats) {
     case "bpm": {
       const avg = d.booksPerMonth.reduce((n, m) => n + m.books, 0) / Math.max(1, d.booksPerMonth.length);
       return (
-        <Tile key={k} k={k} figure={fmt(avg)} small="a month on average">
+        <Tile key={k} k={k} more={more} figure={fmt(avg)} small="a month on average">
           <Bars
             label="Books finished in each of the last 12 months"
             bars={d.booksPerMonth.map((m) => ({ value: m.books, tick: monthTick(m.month), num: count(m.books, "book"), text: inMonth(m.month) }))}
@@ -187,10 +187,10 @@ function tile(k: StatKey, d: ReadingStats) {
     }
     case "pace": {
       const g = d.pace;
-      if (!g) return <Tile key={k} k={k} figure="–" small="no current goal on Hardcover" />;
+      if (!g) return <Tile key={k} k={k} more={more} figure="–" small="no current goal on Hardcover" />;
       const behind = g.ahead < -0.5 && g.progress < g.goal;
       return (
-        <Tile key={k} k={k} figure={pace(g)} small={`${fmt(g.progress)} of ${fmt(g.goal)}`} behind={behind}>
+        <Tile key={k} k={k} more={more} figure={pace(g)} small={`${fmt(g.progress)} of ${fmt(g.goal)}`} behind={behind}>
           <div className="st-pace">
             <PaceRing g={g} />
             <dl>
@@ -217,6 +217,7 @@ function tile(k: StatKey, d: ReadingStats) {
         <Tile
           key={k}
           k={k}
+          more={more}
           figure={d.yearMinutes ? duration(Math.max(1, Math.round(d.minutesPerDay))) : "–"}
           small={
             d.yearMinutes ? (
@@ -242,6 +243,7 @@ function tile(k: StatKey, d: ReadingStats) {
         <Tile
           key={k}
           k={k}
+          more={more}
           figure={f.averageDays != null ? count(Math.round(f.averageDays), "day") : "–"}
           small={f.fastestDays != null ? `per book · fastest ${f.fastestDays}` : `no finished books with dates in ${d.year}`}
         >
@@ -259,9 +261,9 @@ function tile(k: StatKey, d: ReadingStats) {
     }
     case "author": {
       const first = d.topAuthors[0];
-      if (!first) return <Tile key={k} k={k} figure="–" small={`no finished books in ${d.year}`} />;
+      if (!first) return <Tile key={k} k={k} more={more} figure="–" small={`no finished books in ${d.year}`} />;
       return (
-        <Tile key={k} k={k} figure={first.name} small={count(first.books, "book")}>
+        <Tile key={k} k={k} more={more} figure={first.name} small={count(first.books, "book")}>
           <ol className="st-authors">
             {d.topAuthors.map((a) => (
               <li key={a.name} {...tipAttrs({ num: count(a.books, "book"), text: `${a.name}, ${count(a.pages, "page")}` })}>
@@ -277,12 +279,13 @@ function tile(k: StatKey, d: ReadingStats) {
       );
     }
     case "year":
-      return <Tile key={k} k={k} figure={fmt(d.yearBooks)} small={`books in ${d.year} · ${fmt(d.yearPages)} pages`} />;
+      return <Tile key={k} k={k} more={more} figure={fmt(d.yearBooks)} small={`books in ${d.year} · ${fmt(d.yearPages)} pages`} />;
     case "rating":
       return (
         <Tile
           key={k}
           k={k}
+          more={more}
           figure={d.ratingAverage != null ? `${fmt(d.ratingAverage)} ★` : "–"}
           small={`${d.ratingCount} rated book${d.ratingCount === 1 ? "" : "s"} read in ${d.year}`}
         />
@@ -300,6 +303,9 @@ function rowsOf(shown: StatKey[]): StatKey[][] {
   return [shown.slice(0, cut), shown.slice(cut)];
 }
 
+/** A small widget shows this many tiles, two by two; the rest are hidden there (CSS, .st-more). */
+const SMALL_MAX = 4;
+
 function Stats({ opts }: WidgetProps<Opts>) {
   const q = useReadingStats(30);
   const { data, isPending } = q;
@@ -314,10 +320,10 @@ function Stats({ opts }: WidgetProps<Opts>) {
       ) : shown.length === 0 ? (
         <WidgetEmpty icon="chart" title="Nothing picked">Choose figures in this widget's settings.</WidgetEmpty>
       ) : (
-        <div className={`st ${shown.length % 2 ? "odd" : ""}`}>
+        <div className={`st ${shown.length < SMALL_MAX && shown.length % 2 ? "odd" : ""}`}>
           {rowsOf(shown).map((row, i) => (
             <div key={i} className="st-row">
-              {row.map((k) => tile(k, data))}
+              {row.map((k) => tile(k, data, shown.indexOf(k) >= SMALL_MAX))}
             </div>
           ))}
         </div>

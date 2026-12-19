@@ -40,7 +40,9 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
   /**
    * Default size in grid cells (12 columns; a row is about 76 px). Grid
    * widgets are small, medium or large (`w` 4, 8 or 12) and ROW_SPAN (4)
-   * rows tall, so they must look right in all three widths. `minH`/`maxH`
+   * rows tall: a third, half or all of the row. A row's leftover space goes
+   * to its widest widget (small next to medium: a third and two thirds), so
+   * they must look right in every width from a third up. `minH`/`maxH`
    * only apply to `place: "bottom"` widgets, which are as tall as their
    * content.
    */

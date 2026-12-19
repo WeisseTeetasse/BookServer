@@ -81,7 +81,7 @@
 .board-loading { height: calc(var(--rowh) * 4); }
 .board {
   display: grid; grid-template-columns: repeat(var(--cols, 12), minmax(0, 1fr));
-  grid-auto-rows: var(--rowh); gap: var(--gap); grid-auto-flow: dense; position: relative;
+  grid-auto-rows: var(--rowh); gap: var(--gap); grid-auto-flow: row; position: relative;
 }
 .w {
   grid-column: span var(--w); grid-row: span var(--h); position: relative; min-width: 0; min-height: 0;
@@ -273,10 +273,11 @@ body.home-arranging .tray { bottom: 150px; }
 @container (max-height: 230px) { .strip-cap { display: none; } .strip-item .bc { height: 100%; } }
 
 /* ---------- Activity ---------- */
-.aj-list { display: flex; flex-direction: column; gap: 6px; min-height: 0; overflow: hidden; }
+/* rows that do not fit whole wrap into a second column, which is cut off (as in .strip) */
+.aj-list { flex: 1; display: flex; flex-flow: column wrap; align-content: flex-start; gap: 6px; min-height: 0; overflow: hidden; }
 .aj {
   position: relative; display: flex; align-items: center; gap: 10px; padding: 7px 10px 9px;
-  border-radius: 10px; background: var(--paper-2); overflow: hidden; flex: none;
+  border-radius: 10px; background: var(--paper-2); overflow: hidden; flex: none; width: 100%;
 }
 .aj-ic { width: 18px; display: grid; place-items: center; color: var(--home-acc); flex: none; }
 .aj-done .aj-ic { color: var(--ok); }
