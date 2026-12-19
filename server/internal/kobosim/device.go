@@ -218,6 +218,7 @@ func (d *Device) requestH(method, u string, body any, extra map[string]string) (
 		req.Header.Set("Content-Type", "application/json; charset=utf-8")
 	}
 	if strings.HasPrefix(u, d.st.Server+"/kobo-sync/") || strings.HasPrefix(u, d.st.Server+"/api/v3/content/") {
+		req.Host = req.URL.Hostname() // a real Kobo leaves the port out
 		req.Header.Set("x-kobo-deviceid", d.st.DeviceID)
 		req.Header.Set("x-kobo-devicemodel", DeviceModel)
 		req.Header.Set("x-kobo-appversion", AppVersion)

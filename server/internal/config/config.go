@@ -12,6 +12,7 @@ import (
 
 type Config struct {
 	Addr        string   // listen address, e.g. ":8200"
+	PublicURL   string   // address Kobos reach the server at, e.g. "http://192.0.2.3:8200" ("" = worked out per request)
 	DataDir     string   // absolute path of the data directory
 	UIDir       string   // serve the UI from this folder instead of the embedded one ("" = embedded, "-" = none)
 	CORSOrigins []string // origins allowed to call the API from another host ("*" = any)

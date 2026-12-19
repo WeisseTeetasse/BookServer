@@ -1,9 +1,12 @@
 package kobo
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"net"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -354,16 +357,56 @@ func TestTags(t *testing.T) {
 	}
 }
 
-// The sync address the Kobo reached: scheme and host from a proxy in front
-// when it says so (handler.go baseURL).
+// The address every Kobo link starts with (handler.go baseURL). A real Kobo
+// (firmware 4.38) sends its Host header without the port.
 func TestBaseURL(t *testing.T) {
-	r := httptest.NewRequest("GET", "http://kobo.test:8200/kobo-sync/tok/v1/library/sync", nil)
-	if got := baseURL(r, "/kobo-sync/tok"); got != "http://kobo.test:8200/kobo-sync/tok" {
-		t.Errorf("plain: %q", got)
+	for _, c := range []struct {
+		name, public, host, localAddr string
+		header                        map[string]string
+		want                          string
+	}{
+		{name: "host with port", host: "kobo.test:8200", localAddr: "192.0.2.3:8200", want: "http://kobo.test:8200"},
+		{name: "a mapped port in Host wins", host: "kobo.test:9000", localAddr: "192.0.2.3:8200", want: "http://kobo.test:9000"},
+		{name: "real Kobo: no port", host: "192.0.2.3", localAddr: "192.0.2.3:9200", want: "http://192.0.2.3:9200"},
+		{name: "no port, IPv6", host: "[2001:db8::3]", localAddr: "[2001:db8::3]:9200", want: "http://[2001:db8::3]:9200"},
+		{name: "server on port 80", host: "192.0.2.3", localAddr: "192.0.2.3:80", want: "http://192.0.2.3"},
+		{name: "proxy", host: "10.0.0.5:8200", localAddr: "10.0.0.5:8200",
+			header: map[string]string{"X-Forwarded-Proto": "https", "X-Forwarded-Host": "books.example"}, want: "https://books.example"},
+		{name: "proxy that keeps Host", host: "books.example", localAddr: "10.0.0.5:8200",
+			header: map[string]string{"X-Forwarded-For": "192.0.2.7"}, want: "http://books.example"},
+		{name: "public address set", public: "http://192.0.2.3:9200", host: "192.0.2.3", localAddr: "172.17.0.2:8200",
+			header: map[string]string{"X-Forwarded-Host": "other.example"}, want: "http://192.0.2.3:9200"},
+	} {
+		r := httptest.NewRequest("GET", "/kobo-sync/tok/v1/library/sync", nil)
+		r.Host = c.host
+		for k, v := range c.header {
+			r.Header.Set(k, v)
+		}
+		addr, err := net.ResolveTCPAddr("tcp", c.localAddr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, addr))
+		s := &Service{PublicURL: c.public}
+		if got := s.baseURL(r, "/kobo-sync/tok"); got != c.want+"/kobo-sync/tok" {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want+"/kobo-sync/tok")
+		}
 	}
-	r.Header.Set("X-Forwarded-Proto", "https")
-	r.Header.Set("X-Forwarded-Host", "books.example")
-	if got := baseURL(r, "/kobo-sync/tok"); got != "https://books.example/kobo-sync/tok" {
-		t.Errorf("behind a proxy: %q", got)
+}
+
+func TestPublicURL(t *testing.T) {
+	for in, want := range map[string]string{"": "", " http://192.0.2.3:9200/ ": "http://192.0.2.3:9200", "https://books.example": "https://books.example"} {
+		if got, err := ParsePublicURL(in); err != nil || got != want {
+			t.Errorf("%q: %q, %v", in, got, err)
+		}
+	}
+	for _, in := range []string{"192.0.2.3:9200", "books.example", "ftp://x", "http://", "http://x/books", "http://u:p@x"} {
+		if got, err := ParsePublicURL(in); err == nil {
+			t.Errorf("%q was accepted as %q", in, got)
+		}
+	}
+	s := &Service{PublicURL: "http://192.0.2.3:9200", ListenAddr: ":8200"}
+	if eps := s.Endpoints("tok"); len(eps) != 1 || eps[0] != "http://192.0.2.3:9200"+Prefix+"tok" {
+		t.Errorf("endpoints: %v", eps)
 	}
 }

@@ -68,7 +68,7 @@ func (s *Service) RootHandler() http.Handler {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		c := &call{s: s, w: w, r: r, dev: dev, tail: r.URL.Path, base: baseURL(r, ""), proxy: st.ProxyStore}
+		c := &call{s: s, w: w, r: r, dev: dev, tail: r.URL.Path, base: s.baseURL(r, ""), proxy: st.ProxyStore}
 		c.annotations()
 	})
 }

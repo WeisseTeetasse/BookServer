@@ -41,6 +41,7 @@ var version = "dev" // set with -ldflags "-X main.version=..."
 func main() {
 	cfg := config.Config{}
 	flag.StringVar(&cfg.Addr, "addr", env("BOOKSERVER_ADDR", ":8200"), "listen address")
+	flag.StringVar(&cfg.PublicURL, "public-url", env("BOOKSERVER_PUBLIC_URL", ""), `address Kobos reach this server at, e.g. "http://192.0.2.3:8200" (default: worked out from each request)`)
 	flag.StringVar(&cfg.DataDir, "data", env("BOOKSERVER_DATA", "./data"), "data directory (database, books, covers)")
 	flag.StringVar(&cfg.UIDir, "ui-dir", env("BOOKSERVER_UI_DIR", ""), `serve the UI from this folder instead of the built-in one ("-" = API only)`)
 	cors := flag.String("cors", env("BOOKSERVER_CORS", ""), `comma separated origins allowed to use the API from another host ("*" = any)`)
@@ -137,7 +138,11 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	jm.DescribeTask(content.KindIndex, "", jobs.TaskInfo{Title: "Text index", Description: "Indexes the text inside books for search."})
 	jm.DescribeTask(importer.KindThumbnails, "", jobs.TaskInfo{Title: "Thumbnails", Description: "Rebuilds every cover thumbnail."})
 	jm.DescribeTask("demo", "", jobs.TaskInfo{Title: "Demo job", Description: "Counts slowly, to test progress."})
-	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
+	publicURL, err := kobo.ParsePublicURL(cfg.PublicURL)
+	if err != nil {
+		return err
+	}
+	srv.Kobo = &kobo.Service{PublicURL: publicURL, Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
 	srv.Kobo.Review = srv.Review
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights

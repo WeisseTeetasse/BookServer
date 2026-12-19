@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,7 +43,7 @@ func (s *Service) Handler(prefix string) http.Handler {
 			_, _ = s.Store.W.ExecContext(r.Context(), "UPDATE kobo_devices SET user_agent = ? WHERE id = ?", ua, dev.ID)
 		}
 		s.noteKoboID(r.Context(), dev, r)
-		c := &call{s: s, w: w, r: r, dev: dev, tail: "/" + tail, base: baseURL(r, prefix+token)}
+		c := &call{s: s, w: w, r: r, dev: dev, tail: "/" + tail, base: s.baseURL(r, prefix+token)}
 		st, err := s.Settings(r.Context())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -55,17 +56,61 @@ func (s *Service) Handler(prefix string) http.Handler {
 	})
 }
 
-// baseURL is the address the device reached us at, plus the token path.
-func baseURL(r *http.Request, path string) string {
-	scheme := "http"
-	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+// baseURL is the address the device reaches us at, plus path. Every link a
+// Kobo gets (downloads, covers, sync) starts with it.
+//
+// A real Kobo leaves the port out of its Host header ("Host: 192.0.2.3" for
+// a server on :8200), so the host alone would send it to port 80. In order:
+// PublicURL when set; what a proxy in front says; the Host header, with the
+// port the connection arrived on when it names none.
+func (s *Service) baseURL(r *http.Request, path string) string {
+	if s.PublicURL != "" {
+		return s.PublicURL + path
+	}
+	scheme, host := "http", r.Host
+	proto, fwdHost := r.Header.Get("X-Forwarded-Proto"), r.Header.Get("X-Forwarded-Host")
+	if r.TLS != nil || strings.EqualFold(proto, "https") {
 		scheme = "https"
 	}
-	host := r.Host
-	if h := r.Header.Get("X-Forwarded-Host"); h != "" {
-		host = h
+	if fwdHost != "" {
+		host = fwdHost
+	}
+	// Behind a proxy the Kobo talks to the proxy's port, not to ours.
+	proxied := proto != "" || fwdHost != "" || r.Header.Get("X-Forwarded-For") != ""
+	if !proxied && (&url.URL{Host: host}).Port() == "" {
+		if port := localPort(r); port != "" && !(scheme == "http" && port == "80") && !(scheme == "https" && port == "443") {
+			host += ":" + port
+		}
 	}
 	return scheme + "://" + host + path
+}
+
+// localPort is the port this request's connection arrived on.
+func localPort(r *http.Request) string {
+	addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok {
+		return ""
+	}
+	_, port, err := net.SplitHostPort(addr.String())
+	if err != nil {
+		return ""
+	}
+	return port
+}
+
+// ParsePublicURL checks a public address from the settings ("" = none) and
+// drops a trailing slash.
+func ParsePublicURL(v string) (string, error) {
+	v = strings.TrimRight(strings.TrimSpace(v), "/")
+	if v == "" {
+		return "", nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", fmt.Errorf("the public address %q must look like http://192.0.2.3:8200", v)
+	}
+	return v, nil
 }
 
 type call struct {

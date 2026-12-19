@@ -10,8 +10,12 @@ import (
 // Endpoints returns a device's sync address (api_endpoint), once for every
 // address this server is likely reachable at from a Kobo on the network:
 // private IPv4 addresses of real network interfaces first (a Kobo often
-// can't resolve local host names), then the host name.
+// can't resolve local host names), then the host name. With a PublicURL that
+// is the only one.
 func (s *Service) Endpoints(token string) []string {
+	if s.PublicURL != "" {
+		return []string{s.PublicURL + Prefix + token}
+	}
 	port := "8200"
 	if _, p, err := net.SplitHostPort(s.ListenAddr); err == nil && p != "" {
 		port = p

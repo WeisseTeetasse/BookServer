@@ -64,6 +64,6 @@ services:
 
 The server runs as user id 1000. If you mount a host folder as in the Compose example, give it to that user first: `sudo chown -R 1000:1000 ./data`. To update, run `docker compose pull && docker compose up -d`.
 
-For Kobo sync, the Kobo page shows a sync link built from the server's own network addresses. Inside Docker's default network those are internal container addresses, so use `network_mode: host` (Linux only), or replace the address in the link with your host's address yourself.
+For Kobo sync, the Kobo page shows a sync link built from the server's own network addresses. Inside Docker's default network those are internal container addresses, so use `network_mode: host` (Linux only), or set `BOOKSERVER_PUBLIC_URL` to the address the Kobo reaches the server at, for example `http://192.0.2.3:8200`. Set it too if a proxy in front of the server does not send `X-Forwarded-*` headers.
 
 To build the image yourself: `docker build -t bookserver .`

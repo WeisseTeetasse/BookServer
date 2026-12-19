@@ -73,6 +73,11 @@ type Service struct {
 	// ListenAddr is the server's listen address (for the sync addresses).
 	ListenAddr string
 
+	// PublicURL is the address Kobos reach the server at, such as
+	// "http://192.0.2.3:8200" (see ParsePublicURL). "" = worked out from
+	// each request (baseURL).
+	PublicURL string
+
 	// StoreURL overrides the Kobo store address (tests).
 	StoreURL string
 	Client   *http.Client
