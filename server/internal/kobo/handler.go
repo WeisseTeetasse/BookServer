@@ -356,7 +356,12 @@ func (c *call) bookMetadata(bookUUID string) {
 		c.forward()
 		return
 	}
-	c.json(http.StatusOK, []obj{metadata(b, c.base)})
+	covers, err := deviceCovers(c.ctx(), c.s.Store.R, c.dev.ID, b.UUID)
+	if err != nil {
+		c.fail(err)
+		return
+	}
+	c.json(http.StatusOK, []obj{metadata(b, c.base, covers[b.UUID].id(b))})
 }
 
 func (c *call) download(bookUUID, format string) {
@@ -395,7 +400,7 @@ func (c *call) download(bookUUID, format string) {
 
 // cover: /<uuid>/<w>/<h>/<grey>/image.jpg or /<uuid>/<w>/<h>/<quality>/<grey>/image.jpg
 func (c *call) cover(parts []string) {
-	bookUUID := parts[0]
+	bookUUID, version, attempt := parseImageID(parts[0])
 	b, err := c.book(bookUUID)
 	if err != nil {
 		c.fail(err)
@@ -411,12 +416,16 @@ func (c *call) cover(parts []string) {
 		return
 	}
 	size := "full"
-	if h, _ := strconv.Atoi(parts[2]); h > 0 && h <= 540 {
+	if h, _ := strconv.Atoi(parts[2]); h > 0 && h <= largeCover {
 		size = "thumb"
 	}
 	c.w.Header().Set("Content-Type", "image/jpeg")
 	c.w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeFile(c.w, c.r, c.s.Paths.CoverPath(b.UUID, size))
+	w := &sentWriter{ResponseWriter: c.w, status: http.StatusOK}
+	http.ServeFile(w, c.r, c.s.Paths.CoverPath(b.UUID, size))
+	if size == "full" && w.whole() && c.ctx().Err() == nil {
+		c.s.coverFetched(context.WithoutCancel(c.ctx()), c.dev.ID, b, version, attempt)
+	}
 }
 
 func (c *call) archive(bookUUID string) {

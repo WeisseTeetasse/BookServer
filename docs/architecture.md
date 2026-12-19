@@ -284,6 +284,15 @@ What the Kobo says outside a sync wins over what is on the way: a book removed
 there stays off it, and its own reading status stays. Settings > Kobo counts
 books on the way and marks them (`KoboSentBook.waiting`).
 
+**Large covers** (`covers.go`; owner, 2026-12-19). A Kobo fetches a book's
+large cover once, when the book is new or downloaded, and keeps it under its
+`CoverImageId`. If that fails it never asks again and loads the small cover
+anew on every page. So the id is `<uuid>-<cover version>` (a changed cover is
+fetched), `kobo_device_covers` notes which large covers each Kobo fetched, and
+a missing one is offered again as a changed book under `...-<attempt>`, after
+waits from 30 minutes to 3 days, five times at most. Books sent before this
+existed count as fetched.
+
 Reading state rules: a Kobo's report updates `reading_states` (and
 `kobo_reading` keeps its exact position), then calls
 `kobo.Service.ReadingChanged` (wired to the Hardcover push). "Finished" makes

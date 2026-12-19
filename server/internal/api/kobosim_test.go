@@ -216,10 +216,39 @@ func TestKoboSimulator(t *testing.T) {
 		t.Fatal("api: no error for a missing book")
 	}
 
-	// Factory reset: the device is empty.
+	noProblems(start)
+
+	// Factory reset: the device is empty (and signs in to the store again).
+	start = time.Now()
 	run("reset yes")
 	if len(sim.Status().State.Books) != 0 {
 		t.Fatal("reset kept books")
+	}
+
+	// Wi-Fi drops before the covers: the Kobo never asks again by itself, so
+	// BookServer offers the missing one under a new id (kobo/covers.go).
+	dev.LoseCovers = true
+	run("sync")
+	dev.LoseCovers = false
+	run("sync")
+	byTitle := func(title string) *kobosim.Book {
+		for _, b := range sim.Status().State.Books {
+			if b.Title == title {
+				return b
+			}
+		}
+		t.Fatalf("%s is not on the device", title)
+		return nil
+	}
+	if b := byTitle("Book 001"); b.CoverOK {
+		t.Fatalf("a lost cover arrived: %+v", b)
+	}
+	if _, err := st.W.ExecContext(context.Background(), "UPDATE kobo_device_covers SET offered_at = ?", time.Now().UTC().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	run("sync")
+	if b := byTitle("Book 001"); !b.CoverOK || b.CoverID != b.ImageID {
+		t.Fatalf("the missed cover did not come: %+v", b)
 	}
 	noProblems(start)
 }

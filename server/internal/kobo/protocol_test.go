@@ -216,11 +216,14 @@ func TestEntitlements(t *testing.T) {
 func TestMetadata(t *testing.T) {
 	const base = "http://kobo.test:8200/kobo-sync/tok"
 	b := testMeta(nil)
-	m := asJSON(t, metadata(b, base))
-	for _, k := range []string{"CoverImageId", "CrossRevisionId", "EntitlementId", "RevisionId", "WorkId"} {
+	m := asJSON(t, metadata(b, base, "cover-id"))
+	for _, k := range []string{"CrossRevisionId", "EntitlementId", "RevisionId", "WorkId"} {
 		if m[k] != b.UUID {
 			t.Errorf("%s = %v", k, m[k])
 		}
+	}
+	if m["CoverImageId"] != "cover-id" {
+		t.Errorf("CoverImageId = %v", m["CoverImageId"])
 	}
 	if m["Title"] != "Title" || m["Language"] != "en" || get(m, "Publisher", "Name") != "" {
 		t.Errorf("metadata: %v", m)
@@ -242,7 +245,7 @@ func TestMetadata(t *testing.T) {
 	}
 
 	for in, want := range map[string]string{"en-GB": "en", "de_AT": "de", "fr": "fr", "pt-BR": "pt", "": "en"} {
-		if got := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Language = in }), base))["Language"]; got != want {
+		if got := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Language = in }), base, ""))["Language"]; got != want {
 			t.Errorf("language %q -> %v, want %s", in, got, want)
 		}
 	}
@@ -250,23 +253,23 @@ func TestMetadata(t *testing.T) {
 	full := asJSON(t, metadata(testMeta(func(b *store.BookMeta) {
 		b.Series, b.SeriesIndex = "Earthsea", sql.NullFloat64{Float64: 2.5, Valid: true}
 		b.ISBN, b.Subtitle, b.PublishedDate, b.Publisher = "9780306406157", "A Novel", "1969-03", "Press"
-	}), base))
+	}), base, ""))
 	if get(full, "Series", "Name") != "Earthsea" || get(full, "Series", "Number") != "2.5" || get(full, "Series", "NumberFloat") != 2.5 ||
 		full["Isbn"] != "9780306406157" || full["SubTitle"] != "A Novel" || full["PublicationDate"] != "1969-03-01T00:00:00Z" ||
 		get(full, "Publisher", "Name") != "Press" {
 		t.Errorf("full metadata: %v", full)
 	}
-	noIndex := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Series = "Earthsea" }), base))
+	noIndex := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Series = "Earthsea" }), base, ""))
 	if get(noIndex, "Series", "Number") != "1" || get(noIndex, "Series", "NumberFloat") != 1.0 {
 		t.Errorf("series without index: %v", noIndex["Series"])
 	}
 	// One series, one id, so the Kobo groups its books.
-	other := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Series = "Hainish" }), base))
+	other := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { b.Series = "Hainish" }), base, ""))
 	if get(full, "Series", "Id") != get(noIndex, "Series", "Id") || get(full, "Series", "Id") == get(other, "Series", "Id") {
 		t.Errorf("series ids: %v %v %v", get(full, "Series", "Id"), get(noIndex, "Series", "Id"), get(other, "Series", "Id"))
 	}
 
-	epub := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { delete(b.Files, "kepub"); b.Kepub.Error = "bad" }), base))
+	epub := asJSON(t, metadata(testMeta(func(b *store.BookMeta) { delete(b.Files, "kepub"); b.Kepub.Error = "bad" }), base, ""))
 	urls, _ = epub["DownloadUrls"].([]any)
 	if len(urls) != 2 || get(urls[0], "Format") != "EPUB3" || get(urls[1], "Format") != "EPUB" ||
 		get(urls[0], "Url") != base+"/download/"+b.UUID+"/epub" || get(urls[1], "Size") != 100.0 {

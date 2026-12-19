@@ -77,7 +77,8 @@ func removedEntitlement(bookUUID string) obj {
 	}
 }
 
-func metadata(b *store.BookMeta, base string) obj {
+// metadata is a book as the Kobo shows it; cover is its image id (covers.go).
+func metadata(b *store.BookMeta, base, cover string) obj {
 	format, f, _ := servedFile(b)
 	var urls []obj
 	switch format {
@@ -97,7 +98,7 @@ func metadata(b *store.BookMeta, base string) obj {
 	}
 	m := obj{
 		"Categories":              []string{"00000000-0000-0000-0000-000000000001"},
-		"CoverImageId":            b.UUID,
+		"CoverImageId":            cover,
 		"CrossRevisionId":         b.UUID,
 		"CurrentDisplayPrice":     obj{"CurrencyCode": "USD", "TotalAmount": 0},
 		"CurrentLoveDisplayPrice": obj{"TotalAmount": 0},

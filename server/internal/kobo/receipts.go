@@ -115,6 +115,7 @@ func startFresh(ctx context.Context, tx *sql.Tx, deviceID, issued int64) error {
 	for _, q := range []string{
 		"DELETE FROM kobo_device_books WHERE device_id = ? AND archived = 0",
 		"DELETE FROM kobo_device_tags WHERE device_id = ?",
+		"DELETE FROM kobo_device_covers WHERE device_id = ?",
 	} {
 		if _, err := tx.ExecContext(ctx, q, deviceID); err != nil {
 			return err
@@ -164,7 +165,9 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) error {
 				ON CONFLICT (device_id, book_uuid) DO UPDATE SET version = excluded.version, synced_at = excluded.synced_at`,
 				deviceID, r.item, r.version, r.status, r.sentAt)
 		case "book delete":
-			_, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", deviceID, r.item)
+			if _, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_covers WHERE device_id = ? AND book_uuid = ?", deviceID, r.item); err == nil {
+				_, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", deviceID, r.item)
+			}
 		case "book status":
 			_, err = tx.ExecContext(ctx, "UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?",
 				r.status, deviceID, r.item)

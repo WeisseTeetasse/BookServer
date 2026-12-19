@@ -45,6 +45,8 @@ type Book struct {
 	Size        int64     `json:"size,omitempty"` // size the server announced
 	FileSize    int64     `json:"fileSize"`       // size we got; 0 = not downloaded
 	NeedsFile   bool      `json:"needsFile,omitempty"`
+	ImageID     string    `json:"imageId,omitempty"` // the cover's id from BookServer
+	CoverID     string    `json:"coverId,omitempty"` // the id the kept large cover was fetched under
 	CoverOK     bool      `json:"coverOk"`
 	Status      string    `json:"status"` // ReadyToRead | Reading | Finished
 	Progress    float64   `json:"progress"`
@@ -89,6 +91,9 @@ type Device struct {
 	Dir  string // where state and books are kept
 	Log  *Log
 	HTTP *http.Client
+
+	// LoseCovers: cover requests never get out (Wi-Fi dropped), for tests.
+	LoseCovers bool
 
 	// Progress, while a sync runs (nil otherwise): shown on the screen.
 	OnProgress func(text string)
@@ -514,6 +519,7 @@ type entitlementJSON struct {
 
 type metadataJSON struct {
 	EntitlementID string   `json:"EntitlementId"`
+	CoverImageID  string   `json:"CoverImageId"`
 	Title         string   `json:"Title"`
 	Contributors  []string `json:"Contributors"`
 	Series        *struct {
@@ -693,6 +699,7 @@ func (d *Device) setMetadata(b *Book, m *metadataJSON) {
 		d.Log.Warnf("Book %s has no title.", short(b.UUID))
 	}
 	b.Title = m.Title
+	b.ImageID = m.CoverImageID
 	b.Authors = m.Contributors
 	b.Series, b.SeriesNum = "", ""
 	if m.Series != nil {
@@ -754,12 +761,25 @@ func (d *Device) download(b *Book) error {
 	return nil
 }
 
+// cover fetches the large cover a book is kept with, once per cover id, like a
+// real Kobo: when the book is new, changed or downloaded, with no retry.
 func (d *Device) cover(b *Book) {
+	if b.ImageID == "" {
+		d.Log.Warnf("%q has no cover id.", b.Title)
+		return
+	}
+	if b.CoverID == b.ImageID {
+		return // kept already
+	}
+	b.CoverOK = false
+	if d.LoseCovers {
+		return
+	}
 	tpl, _ := d.st.Resources["image_url_quality_template"].(string)
 	if tpl == "" {
 		return
 	}
-	u := strings.NewReplacer("{ImageId}", b.UUID, "{width}", "355", "{height}", "530", "{Quality}", "85", "{IsGreyscale}", "true").Replace(tpl)
+	u := strings.NewReplacer("{ImageId}", b.ImageID, "{width}", "1264", "{height}", "1680", "{Quality}", "85", "{IsGreyscale}", "true").Replace(tpl)
 	resp, body, err := d.request(http.MethodGet, u, nil)
 	switch {
 	case err != nil:
@@ -771,7 +791,7 @@ func (d *Device) cover(b *Book) {
 	case !bytes.HasPrefix(body, []byte{0xFF, 0xD8}):
 		d.Log.Warnf("Cover of %q is not a JPEG.", b.Title)
 	default:
-		b.CoverOK = true
+		b.CoverOK, b.CoverID = true, b.ImageID
 	}
 }
 

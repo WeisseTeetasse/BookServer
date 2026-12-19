@@ -283,6 +283,7 @@ func (s *Service) ResetDevice(ctx context.Context, id int64) (Device, error) {
 	for _, q := range []string{
 		"DELETE FROM kobo_device_books WHERE device_id = ?",
 		"DELETE FROM kobo_device_tags WHERE device_id = ?",
+		"DELETE FROM kobo_device_covers WHERE device_id = ?",
 		"DELETE FROM kobo_sync_pending WHERE device_id = ?",
 		"UPDATE kobo_devices SET sync_confirmed = NULL WHERE id = ?",
 	} {

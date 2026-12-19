@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"time"
 
 	"bookserver/internal/store"
@@ -64,6 +66,10 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 	if err != nil {
 		return nil, 0, false, err
 	}
+	covers, err := deviceCovers(ctx, tx, dev.ID, "")
+	if err != nil {
+		return nil, 0, false, err
+	}
 
 	n := 0
 	full := func() bool {
@@ -97,7 +103,8 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 		n++
 	}
 
-	// New and changed books.
+	// New and changed books, and books whose large cover the device missed.
+	coversAgain := 0
 	for _, b := range books {
 		if full() {
 			break
@@ -112,21 +119,33 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 			r := seedReading(b, readings[b.ID])
 			entries = append(entries, obj{"NewEntitlement": obj{
 				"BookEntitlement": entitlement(b, false),
-				"BookMetadata":    metadata(b, base),
+				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
 				"ReadingState":    readingStateJSON(b, r),
 			}})
 			if err := out.send(ctx, "book", b.UUID, "put", v, r.Status); err != nil {
 				return nil, 0, false, err
 			}
+			if err := offerCover(ctx, tx, dev.ID, b, false, now); err != nil {
+				return nil, 0, false, err
+			}
 			n++
 		case db.Archived:
 			// Removed on the device: stays off it.
-		case db.Version != v:
+		case db.Version != v || covers[b.UUID].due(b, now):
+			cover := covers[b.UUID]
+			again := cover.due(b, now)
+			if again {
+				cover.Attempt++
+				coversAgain++
+			}
 			entries = append(entries, obj{"ChangedEntitlement": obj{
 				"BookEntitlement": entitlement(b, false),
-				"BookMetadata":    metadata(b, base),
+				"BookMetadata":    metadata(b, base, cover.id(b)),
 			}})
 			if err := out.send(ctx, "book", b.UUID, "put", v, db.KoboStatus); err != nil {
+				return nil, 0, false, err
+			}
+			if err := offerCover(ctx, tx, dev.ID, b, again, now); err != nil {
 				return nil, 0, false, err
 			}
 			n++
@@ -161,7 +180,14 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 	if _, err := tx.ExecContext(ctx, "UPDATE kobo_devices SET last_sync_at = ?, sync_issued = ? WHERE id = ?", now, receipt, dev.ID); err != nil {
 		return nil, 0, false, err
 	}
-	return entries, receipt, more, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return nil, 0, false, err
+	}
+	if coversAgain > 0 {
+		slog.Info(fmt.Sprintf("Kobo %q never fetched the large cover of %d book(s); they are offered again.", dev.Name, coversAgain),
+			"code", "KOB-112", "device", dev.ID)
+	}
+	return entries, receipt, more, nil
 }
 
 func ptr[T any](v T) *T { return &v }
