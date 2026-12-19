@@ -36,9 +36,28 @@ func testJPEG(w, h int, c color.Color) []byte {
 	return buf.Bytes()
 }
 
-// reviewFixture is a fixture with the review queue, a data folder and cover
-// downloads answered locally.
+// fakeCovers answers cover downloads with a 400 x 600 picture. Linking a book
+// starts one in the background, so it must outlast the fixture's workers:
+// call it before the cleanup that stops them.
+func fakeCovers(t *testing.T) {
+	t.Helper()
+	old := coverHTTP
+	coverHTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Host != "assets.hardcover.app" {
+			t.Errorf("unexpected cover download: %s %s", r.Method, r.URL)
+			return nil, errors.New("unexpected cover download")
+		}
+		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(testJPEG(400, 600, color.RGBA{30, 60, 160, 255}))), Header: http.Header{}}, nil
+	})}
+	t.Cleanup(func() { coverHTTP = old })
+}
+
+// reviewFixture is a fixture with the review queue and a data folder.
 func reviewFixture(t *testing.T) (*fixture, *review.Queue, config.Paths) {
+	// Before newFixture, so it is put back only after the workers stopped.
+	oldDebounce := applyDebounce
+	applyDebounce = 0
+	t.Cleanup(func() { applyDebounce = oldDebounce })
 	f := newFixture(t)
 	paths := config.NewPaths(t.TempDir())
 	if err := paths.Ensure(); err != nil {
@@ -49,17 +68,6 @@ func reviewFixture(t *testing.T) (*fixture, *review.Queue, config.Paths) {
 	f.svc.Review = q
 	q.Register(ReviewKind, f.svc.ReviewQueueKind())
 	f.svc.Client.SetToken("good")
-	oldDebounce := applyDebounce
-	applyDebounce = 0
-	old := coverHTTP
-	coverHTTP = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		if r.Method != http.MethodGet || r.URL.Host != "assets.hardcover.app" {
-			t.Errorf("unexpected cover download: %s %s", r.Method, r.URL)
-			return nil, errors.New("unexpected cover download")
-		}
-		return &http.Response{StatusCode: 200, Status: "200 OK", Body: io.NopCloser(bytes.NewReader(testJPEG(400, 600, color.RGBA{30, 60, 160, 255}))), Header: http.Header{}}, nil
-	})}
-	t.Cleanup(func() { coverHTTP, applyDebounce = old, oldDebounce })
 	return f, q, paths
 }
 

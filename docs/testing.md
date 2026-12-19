@@ -83,6 +83,10 @@ A plain `go test ./...` never talks to a real service.
   package with an HTTP client needs the same `TestMain`. A client with its
   own `Transport` is not covered, so don't give it one in tests unless it
   is a fake.
+- **Background jobs count too.** Linking a book queues a job that downloads
+  its cover. `newFixture` answers cover downloads with a fake (`fakeCovers`);
+  a test whose work queues more jobs waits for them (`f.idle`) and checks
+  their result, or it passes or fails by timing.
 - **Fakes refuse what they don't know.** A GraphQL operation that the shared
   Hardcover fakes have no answer for fails the test: add the answer to the
   fake. The Kobo store fakes keep answering 404 or 401 to unknown paths,

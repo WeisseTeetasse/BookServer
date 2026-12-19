@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"bookserver/internal/config"
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
 	"bookserver/internal/offline"
@@ -134,6 +135,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	offline.Watch(t)
+	fakeCovers(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
@@ -501,6 +503,7 @@ func TestPrintedISBNIsUsedAndStored(t *testing.T) {
 
 	j, _ := f.svc.EnqueueMatch(ctx, MatchParams{BookIDs: []int64{1}})
 	f.wait(t, j)
+	f.idle(t) // the match queued a job that copies the details and the cover
 	m, err := f.svc.Match(ctx, 1)
 	if err != nil || m.State != "auto" || *m.HCBookID != 427401 || !m.Candidates[0].ByISBN {
 		t.Fatalf("match: %v %+v", err, m)
@@ -509,5 +512,8 @@ func TestPrintedISBNIsUsedAndStored(t *testing.T) {
 	_ = f.st.R.QueryRow(`SELECT isbn FROM books WHERE id = 1`).Scan(&isbn)
 	if isbn != "9780547773742" {
 		t.Fatalf("stored isbn %q", isbn)
+	}
+	if _, err := os.Stat(config.NewPaths(f.svc.DataDir).CoverPath("u1", "full")); err != nil {
+		t.Errorf("Hardcover's cover was not stored: %v", err)
 	}
 }
