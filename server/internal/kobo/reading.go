@@ -163,6 +163,18 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	r := koboReading{Status: "ReadyToRead", LastModified: now}
 	if prev != nil {
 		r = *prev
+	} else if !reported {
+		// The first word about the book says nothing about its status: it is
+		// the one this Kobo has. (A status it does report is compared with
+		// "ReadyToRead": a Kobo that did not take the status it was sent must
+		// not turn a book being read, or read, into an unread one.)
+		st, err := s.deviceStatus(ctx, dev.ID, b.UUID)
+		if err != nil {
+			return false, err
+		}
+		if st != "" {
+			r.Status = st
+		}
 	}
 	lm := now
 	if t, ok := parseTS(u.LastModified); ok {
@@ -206,8 +218,13 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 		}
 	}
 	if cb := u.CurrentBookmark; cb != nil {
-		if cb.ProgressPercent != nil {
-			r.ProgressPercent = cb.ProgressPercent
+		if p := cb.ProgressPercent; p != nil {
+			if r.ProgressPercent == nil || *r.ProgressPercent != *p {
+				// The Kobo moved: where it was, and the time left from there,
+				// go, unless this report says them anew.
+				r.Location, r.ContentPercent, r.RemainMinutes = nil, nil, nil
+			}
+			r.ProgressPercent = p
 		}
 		if cb.ContentSourceProgressPercent != nil {
 			r.ContentPercent = cb.ContentSourceProgressPercent

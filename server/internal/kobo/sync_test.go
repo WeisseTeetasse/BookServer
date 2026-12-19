@@ -782,3 +782,98 @@ func TestKoboSeedGuardPositionOnlyAndTimeLeft(t *testing.T) {
 		})
 	}
 }
+
+// The place in the book, the place in the chapter and the time left belong to
+// the percentage they came with: a report that only says the Kobo is at
+// another percentage ends them, so no Kobo is sent the old place with the new
+// percentage. The same percentage again keeps them.
+func TestNewPercentageDropsTheOldPosition(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	b := e.addBook(bookSpec{Title: "Seeded", Status: "reading", Progress: 0.6})
+	e.exec(`UPDATE reading_states SET progress_seed = 0.6, progress_seeded_at = ? WHERE book_id = ?`, time.Now().UTC(), b.ID)
+	k := e.kobo("Libra")
+	k.sync()
+	report := func(at, stats, bookmark string) {
+		t.Helper()
+		putState(t, e, k.dev, b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":"%s","LastModified":"%s",
+			"StatusInfo":{"Status":"Reading","LastModified":"%s"},"Statistics":{%s},"CurrentBookmark":{%s}}]}`, b.UUID, at, at, stats, bookmark))
+	}
+	outgoing := func(label string, percent, content, pos, left any) {
+		t.Helper()
+		entries, _, _ := e.sync(e.device("New, "+label), "")
+		st := get(entry(entries, "NewEntitlement", b.UUID), "ReadingState")
+		bm := get(st, "CurrentBookmark")
+		if get(bm, "ProgressPercent") != percent || get(bm, "ContentSourceProgressPercent") != content ||
+			get(bm, "Location", "Value") != pos || get(st, "Statistics", "RemainingTimeMinutes") != left || get(st, "Statistics", "SpentReadingMinutes") != 5.0 {
+			t.Errorf("%s: a new Kobo gets %v, want %v %%, chapter %v, position %v, %v minutes left", label, st, percent, content, pos, left)
+		}
+	}
+	pos := func(v string) string {
+		return `"Location":{"Value":"` + v + `","Type":"KoboSpan","Source":"Text/c1.xhtml"}`
+	}
+
+	report("2026-12-18T10:00:00Z", `"SpentReadingMinutes":5,"RemainingTimeMinutes":600`, `"ProgressPercent":2,"ContentSourceProgressPercent":35,`+pos("kobo.2.1"))
+	report("2026-12-18T11:00:00Z", "", `"ProgressPercent":62`)
+	outgoing("only a percentage", 62.0, nil, nil, nil)
+	report("2026-12-18T12:00:00Z", `"RemainingTimeMinutes":90`, `"ProgressPercent":64,"ContentSourceProgressPercent":10,`+pos("kobo.64.1"))
+	outgoing("everything new", 64.0, 10.0, "kobo.64.1", 90.0)
+	report("2026-12-18T13:00:00Z", "", `"ProgressPercent":64`)
+	outgoing("the same percentage", 64.0, 10.0, "kobo.64.1", 90.0)
+}
+
+// A Kobo's first word about a book may be a bookmark without a status. It then
+// has the status it was sent with, on the way or confirmed: a book being read
+// whose bookmark passes the progress taken over from Hardcover moves on in the
+// library.
+func TestFirstReportWithoutStatus(t *testing.T) {
+	for _, confirmed := range []bool{false, true} {
+		t.Run(fmt.Sprint("confirmed=", confirmed), func(t *testing.T) {
+			e := newEnv(t)
+			e.settings(false, true)
+			b := e.addBook(bookSpec{Title: "Seeded", Status: "reading", Progress: 0.6})
+			w := e.addBook(bookSpec{Title: "Wanted"})
+			e.exec(`UPDATE reading_states SET progress_seed = 0.6, progress_seeded_at = ? WHERE book_id = ?`, time.Now().UTC(), b.ID)
+			k := e.kobo("Libra")
+			k.sync()
+			if confirmed {
+				k.sync()
+			}
+			k.report(b, "", "2026-12-18T10:00:00Z", 62)
+			if st, p := e.libraryReading(b.ID); st != "reading" || p.Float64 != 0.62 {
+				t.Errorf("library %q at %v, want reading at 0.62", st, p.Float64)
+			}
+			if n := e.id("SELECT COUNT(*) FROM reading_states WHERE progress_seed IS NOT NULL"); n != 0 {
+				t.Error("the guard is still on")
+			}
+			if st, pct := e.koboState(b.ID); st != "Reading" || pct != 62 {
+				t.Errorf("stored Kobo state %q %v, want Reading 62", st, pct)
+			}
+			// A book nobody started stays unread.
+			k.report(w, "", "2026-12-18T10:00:00Z", 1)
+			if st, _ := e.libraryReading(w.ID); st != "want" {
+				t.Errorf("unread book: library %q, want want", st)
+			}
+		})
+	}
+}
+
+// A Kobo that did not take the status a book was sent with, and first reports
+// it as unread, does not make a book being read, or read, unread.
+func TestFirstReportUnreadChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	r := e.addBook(bookSpec{Title: "Being read", Status: "reading", Progress: 0.4})
+	f := e.addBook(bookSpec{Title: "Read", Status: "read"})
+	k := e.kobo("Libra")
+	k.sync()
+	for _, b := range []seeded{r, f} {
+		k.report(b, "ReadyToRead", "2026-12-18T10:00:00Z", 0)
+	}
+	if st, p := e.libraryReading(r.ID); st != "reading" || p.Float64 != 0.4 {
+		t.Errorf("book being read: %q at %v", st, p.Float64)
+	}
+	if st, _ := e.libraryReading(f.ID); st != "read" {
+		t.Errorf("read book: %q", st)
+	}
+}
