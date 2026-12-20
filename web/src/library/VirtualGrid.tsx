@@ -7,7 +7,7 @@
 // so coming back to a list (Back) lays it out at its real height at once and
 // the router can put the page back where it was.
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type Key, type ReactNode } from "react";
-import { useWindowVirtualizer } from "@tanstack/react-virtual";
+import { observeWindowOffset, useWindowVirtualizer, type Virtualizer } from "@tanstack/react-virtual";
 
 /** How many columns of at least `minTile` fit in `width`, and how wide each is. */
 export function gridColumns(width: number, minTile: number, gapX: number, minCols = 1) {
@@ -22,6 +22,19 @@ export function gridColumns(width: number, minTile: number, gapX: number, minCol
 const lastWidth = new Map<string, number>();
 const rowHeights = new Map<string, number>();
 const heightKey = (kind: string, tileW: number) => `${kind}:${Math.round(tileW)}`;
+
+/**
+ * Follows the window's scroll, and also says where the window is when the
+ * grid starts following it. A grid in a kept Library tab stops following
+ * while hidden; when it shows again the window may have moved (the router
+ * puts a new page at the top) without a scroll event to tell it, and it would
+ * show the rows of its old place, leaving the screen blank until a scroll.
+ */
+function followWindow(inst: Virtualizer<Window, Element>, cb: (offset: number, isScrolling: boolean) => void) {
+  const stop = observeWindowOffset(inst, cb);
+  if (inst.scrollOffset !== window.scrollY) cb(window.scrollY, false);
+  return stop;
+}
 
 /** Forgets remembered widths and row heights (for tests). */
 export function resetGridMemory() {
@@ -113,6 +126,7 @@ export function VirtualGrid({
     overscan: 3,
     scrollMargin: margin,
     initialOffset: () => (typeof window === "undefined" ? 0 : window.scrollY),
+    observeElementOffset: followWindow,
     // The grid never moves the page itself: every row has the same height, so
     // it needs no scroll adjustments, and the router restores scroll positions
     // on Back and Forward (the virtualizer would otherwise reset it on mount).

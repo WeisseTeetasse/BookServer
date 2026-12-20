@@ -75,7 +75,8 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
   return { q, sort, order, status, minRating, language, addedWithinDays, hardcoverListId, update };
 }
 
-type CoverTab = "books" | "authors" | "series";
+const COVER_TABS = ["books", "authors", "series"] as const;
+type CoverTab = (typeof COVER_TABS)[number];
 
 /**
  * What a kept tab shows, as a string: when it differs from the one the tab
@@ -112,7 +113,12 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "sh
   // The tabs kept in the page, each with the key it had when last shown.
   const keys = tabKeys(q, loc.search);
   const [kept, setKept] = useState<Partial<Record<CoverTab, string>>>({});
-  if (tab !== "shelves" && kept[tab] !== keys[tab]) setKept({ ...kept, [tab]: keys[tab] });
+  // The tab on screen takes its current key; a hidden one whose key no longer
+  // matches is forgotten (not just left out), so going back to the old filter
+  // from another tab does not build it again in the background.
+  const next: typeof kept = {};
+  for (const t of COVER_TABS) if (t === tab || kept[t] === keys[t]) next[t] = keys[t];
+  if (COVER_TABS.some((t) => next[t] !== kept[t])) setKept(next);
   const shown = (t: CoverTab) => t === tab || kept[t] === keys[t];
   const mode = (t: CoverTab) => (t === tab ? "visible" : "hidden");
 

@@ -6,7 +6,7 @@
 //
 // jsdom lays nothing out: as in GroupGrid.test, the grid starts GRID_TOP px
 // down the page and every rendered row measures ROW_H px.
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LibraryPage } from "./LibraryPage";
 import { resetGridMemory } from "./VirtualGrid";
@@ -163,6 +163,50 @@ describe("Library tabs are kept once visited", () => {
     await scrollTo(GRID_TOP + 40 * ROW_H); // 6 columns: row 40 holds book 241
     expect(await screen.findByTitle(/^B241,/, undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(sent("GET", "/api/books").some((r) => Number(r.query.get("offset")) >= PAGE_SIZE)).toBe(true);
+  });
+
+  it("shows the rows at the window's position when a tab comes back, even if the window moved while it was hidden", async () => {
+    // Deep in Books, then Authors: the window goes to the top (the router does
+    // that on a new page) while Books is hidden. Clicking Books again finds the
+    // window already at the top, so no scroll event tells the grid it moved.
+    setup();
+    await screen.findByTitle(/^B1,/);
+    await scrollTo(GRID_TOP + 40 * ROW_H);
+    await screen.findByTitle(/^B241,/, undefined, { timeout: 3000 });
+    await tab("Authors");
+    await scrollTo(0); // the router's scroll to the top of a new page
+    await screen.findByText("Author 1");
+    await tab("Books");
+    expect(await screen.findByTitle(/^B1,/)).toBeInTheDocument();
+    expect(tileOf("B241")).toBeNull();
+  });
+
+  it("does not build a dropped tab again when the old filter comes back on another tab", async () => {
+    setup();
+    await screen.findByTitle(/^B1,/);
+    await tab("Authors");
+    await screen.findByText("Author 1");
+    const box = screen.getByRole("searchbox", { name: "Search the library" });
+    fireEvent.change(box, { target: { value: "B7" } });
+    await screen.findByText("No author matches");
+    const asked = bookRequests();
+    fireEvent.change(box, { target: { value: "" } });
+    await screen.findByText("Author 1");
+    // Not even hidden: Books' toolbar is not in the page.
+    expect(screen.queryByRole("button", { name: "Select", hidden: true })).toBeNull();
+    expect(bookRequests()).toBe(asked);
+  });
+
+  it("asks again on return for books that changed while the tab was hidden", async () => {
+    const { qc } = setup();
+    await screen.findByTitle(/^B1,/);
+    await tab("Authors");
+    await screen.findByText("Author 1");
+    const asked = bookRequests();
+    await act(() => qc.invalidateQueries({ queryKey: ["books"] })); // as a live update does
+    expect(bookRequests()).toBe(asked); // not while hidden
+    await tab("Books");
+    await waitFor(() => expect(bookRequests()).toBeGreaterThan(asked));
   });
 
   it("ends a selection when Books is hidden", async () => {
