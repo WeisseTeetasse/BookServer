@@ -114,7 +114,7 @@ func TestPlanDirectionsPerField(t *testing.T) {
 	})
 }
 
-// Progress goes only library -> Hardcover, in whole percent with 1 % tolerance; it needs the page count, except 100 %.
+// Progress goes only library -> Hardcover, in whole percent; every percent counts, unless it is the same page of a short book.
 func TestPlanProgressOneWay(t *testing.T) {
 	bothChanged := row(kv{"status": "reading", "progress": "55"}, kv{"status": "reading", "progress": "70"},
 		kv{"status": "reading", "progress": "40"})
@@ -137,9 +137,28 @@ func TestPlanProgressOneWay(t *testing.T) {
 			row(kv{"status": "reading", "progress": "42"}, kv{"status": "reading", "progress": "40"},
 				kv{"status": "reading", "progress": "40"}), nil,
 			"progress toHardcover 40->42 planned"},
-		{"one percent apart is the same",
+		{"one percent more is a change",
+			row(kv{"status": "reading", "progress": "90"}, kv{"status": "reading", "progress": "89"},
+				kv{"status": "reading", "progress": "89"}), nil,
+			"progress toHardcover 89->90 planned"},
+		{"one percent back is a change",
 			row(kv{"status": "reading", "progress": "39"}, kv{"status": "reading", "progress": "40"},
-				kv{"status": "reading", "progress": "20"}), nil, ""},
+				kv{"status": "reading", "progress": "40"}), nil,
+			"progress toHardcover 40->39 planned"},
+		{"the same page of a short book, rounded: no change",
+			func() syncRow { // 34 % of 25 pages is page 9 (8.5), which Hardcover shows as 36 %
+				r := row(kv{"status": "reading", "progress": "34"}, kv{"status": "reading", "progress": "36"},
+					kv{"status": "reading", "progress": "20"})
+				r.Pages, r.RemotePages = 25, 9
+				return r
+			}(), nil, ""},
+		{"the next page of a short book is a change",
+			func() syncRow {
+				r := row(kv{"status": "reading", "progress": "40"}, kv{"status": "reading", "progress": "36"},
+					kv{"status": "reading", "progress": "34"})
+				r.Pages, r.RemotePages = 25, 9
+				return r
+			}(), nil, "progress toHardcover 36->40 planned"},
 		{"progress off",
 			row(kv{"status": "reading", "progress": "55"}, kv{"status": "reading", "progress": "40"},
 				kv{"status": "reading", "progress": "40"}),
@@ -149,12 +168,12 @@ func TestPlanProgressOneWay(t *testing.T) {
 		{"changed only on Hardcover: never taken (the Kobo is the source)",
 			row(kv{"status": "reading", "progress": "40"}, kv{"status": "reading", "progress": "70"},
 				kv{"status": "reading", "progress": "40"}), nil, ""},
-		{"no page count: other progress cannot be sent",
+		{"no page count: the push finds another way (TestProgressWithoutPages)",
 			func() syncRow {
 				r := row(kv{"status": "reading", "progress": "40"}, kv{"status": "reading"}, kv{"status": "reading", "progress": ""})
 				r.Pages = 0
 				return r
-			}(), nil, "progress toHardcover ->40 skipped"},
+			}(), nil, "progress toHardcover ->40 planned"},
 	})
 }
 
@@ -274,14 +293,14 @@ func TestProgressPercentRoundsHalfUp(t *testing.T) {
 	}
 }
 
-// Values compare in library terms: progress within 1 %, ratings in half stars, dates as YYYY-MM-DD.
+// Values compare in library terms: progress in whole percent, ratings in half stars, dates as YYYY-MM-DD.
 func TestSameValue(t *testing.T) {
 	for _, c := range []struct {
 		field, a, b string
 		same        bool
 	}{
-		{"progress", "40", "41", true},
-		{"progress", "41", "40", true},
+		{"progress", "40", "40", true},
+		{"progress", "40", "41", false},
 		{"progress", "40", "42", false},
 		{"progress", "", "0", false},
 		{"rating", "4", "4.0", true},

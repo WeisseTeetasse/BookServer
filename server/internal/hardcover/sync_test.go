@@ -56,7 +56,12 @@ type fakeRead struct {
 	Started  *string `json:"started_at"`
 	Finished *string `json:"finished_at"`
 	Pages    *int    `json:"progress_pages"`
+	Seconds  *int
+	Percent  *float64 // worked out when pages or seconds were set
 }
+
+// fakeEdition has pages, a length (audiobook) or neither.
+type fakeEdition struct{ Pages, Seconds int }
 
 type fakeUB struct {
 	ID     int64
@@ -65,6 +70,8 @@ type fakeUB struct {
 	Rating *float64
 	Reads  []*fakeRead
 	At     time.Time
+	// Edition on the shelf, a key of fakeShelf.editions (0: one with fakeShelf.pages).
+	Edition int64
 
 	Review     string
 	Spoilers   bool
@@ -98,6 +105,11 @@ type fakeShelf struct {
 	behind map[int64]*staleUB
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
+	// editions by id. paged: the one BookServerPagedEdition answers with (0: none).
+	editions map[int64]fakeEdition
+	paged    int64
+	// failGiveBack: setting only a read's edition is answered with an error.
+	failGiveBack bool
 	// lists: list entries by their id. failLists: removals answered with an error.
 	lists     map[int64]fakeListBook
 	failLists bool
@@ -151,24 +163,40 @@ func (f *fakeShelf) setStatus(ub *fakeUB, s int) {
 			ub.Reads = append([]*fakeRead{r}, ub.Reads...)
 		}
 		r.Finished = &d
-		p := f.pages
-		r.Pages = &p
+		p, full := f.pages, 100.0
+		r.Pages, r.Percent = &p, &full
 	}
 }
 
+func (f *fakeShelf) edition(ub *fakeUB) fakeEdition {
+	if ub.Edition == 0 {
+		return fakeEdition{Pages: f.pages}
+	}
+	return f.editions[ub.Edition]
+}
+
 func (f *fakeShelf) json(ub *fakeUB) string {
+	ed := f.edition(ub)
+	num := func(n int) any {
+		if n == 0 {
+			return nil
+		}
+		return n
+	}
+	edition := map[string]any{"id": ub.Edition, "pages": num(ed.Pages), "audio_seconds": num(ed.Seconds)}
 	type read struct {
 		ID       int64    `json:"id"`
 		Started  *string  `json:"started_at"`
 		Finished *string  `json:"finished_at"`
 		Progress *float64 `json:"progress"`
 		Pages    *int     `json:"progress_pages"`
+		Seconds  *int     `json:"progress_seconds"`
 		Edition  any      `json:"edition"`
 	}
 	var reads []read
 	for _, r := range ub.Reads {
-		rd := read{ID: r.ID, Started: r.Started, Finished: r.Finished, Pages: r.Pages, Edition: map[string]int{"pages": f.pages}}
-		if r.Pages != nil {
+		rd := read{ID: r.ID, Started: r.Started, Finished: r.Finished, Pages: r.Pages, Seconds: r.Seconds, Progress: r.Percent, Edition: edition}
+		if r.Pages != nil && r.Percent == nil {
 			p := float64(*r.Pages) / float64(f.pages) * 100
 			rd.Progress = &p
 		}
@@ -176,7 +204,7 @@ func (f *fakeShelf) json(ub *fakeUB) string {
 	}
 	b, _ := json.Marshal(map[string]any{
 		"id": ub.ID, "book_id": ub.BookID, "status_id": ub.Status, "rating": ub.Rating,
-		"updated_at": ub.At.Format(time.RFC3339Nano), "edition": map[string]int{"pages": f.pages},
+		"updated_at": ub.At.Format(time.RFC3339Nano), "edition": edition,
 		"user_book_reads": reads,
 		"review_raw":      ub.Review, "review_has_spoilers": ub.Spoilers, "reviewed_at": orNull(ub.ReviewedAt),
 	})
@@ -302,9 +330,23 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s, _ := x.(string)
 			target.Finished = &s
 		}
-		if x, ok := rd["progress_pages"].(float64); ok {
-			n := int(x)
-			target.Pages = &n
+		e, setsEdition := rd["edition_id"].(float64)
+		if setsEdition && len(rd) == 1 && f.failGiveBack {
+			io.WriteString(w, `{"errors":[{"message":"try later"}]}`)
+			return
+		}
+		if setsEdition { // the shelf entry's edition changes too, the progress stays
+			owner.Edition = int64(e)
+		}
+		// Pages for an edition without any are dropped, without an error.
+		ed := f.edition(owner)
+		if x, ok := rd["progress_pages"].(float64); ok && ed.Pages > 0 {
+			n, p := int(x), x/float64(ed.Pages)*100
+			target.Pages, target.Seconds, target.Percent = &n, nil, &p
+		}
+		if x, ok := rd["progress_seconds"].(float64); ok && ed.Seconds > 0 {
+			n, p := int(x), x/float64(ed.Seconds)*100
+			target.Seconds, target.Pages, target.Percent = &n, nil, &p
 		}
 		touch(owner)
 		if req.OperationName == "BookServerInsertRead" && f.loseReadInserts > 0 {
@@ -337,6 +379,12 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.listDeleted = append(f.listDeleted, fmt.Sprintf("%d:%d", lb.List, lb.Book))
 		delete(f.lists, id("id"))
 		fmt.Fprintf(w, `{"data":{"delete_list_book":{"id":%d}}}`, id("id"))
+	case "BookServerPagedEdition":
+		if f.paged == 0 {
+			io.WriteString(w, `{"data":{"editions":[]}}`)
+			return
+		}
+		fmt.Fprintf(w, `{"data":{"editions":[{"id":%d,"pages":%d}]}}`, f.paged, f.editions[f.paged].Pages)
 	case "BookServerMyLists":
 		io.WriteString(w, `{"data":{"me":[{"lists":[]}]}}`)
 	case "BookServerFollowedLists":

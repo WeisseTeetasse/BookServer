@@ -135,8 +135,9 @@ the value both last agreed on (`hc_sync_base`). The side that differs from
 the agreed value changed; if both did, the conflict rule decides
 (`hc_sync_conflicts` and a `hardcover.conflict` review item for "ask").
 Values are compared in library terms: status names, progress in whole
-percent (one percent tolerance, Hardcover keeps pages), dates as
-YYYY-MM-DD. "Unread" and "want to read" are one status. Hardcover "paused"
+percent, dates as YYYY-MM-DD. Every new percent goes out (owner,
+2026-12-20); Hardcover keeps pages, so in a short book, where a percent can
+be the same page, the page decides (`agrees`). "Unread" and "want to read" are one status. Hardcover "paused"
 counts as reading, "ignored" as not on a shelf.
 
 **Taken off Hardcover.** A compared book that is no longer on any
@@ -247,7 +248,14 @@ on again takes it over then.
 read today with progress 100 %. A rating sent without a status marks the
 book read, so the sync always sends the status along. A read's progress
 is computed from `progress_pages` and the edition's pages; `progress`
-itself is ignored. Changing a read bumps `user_books.updated_at`. Partial
+itself is ignored. `progress_pages` is dropped without an error when the
+edition has no pages; an audiobook edition with a length takes
+`progress_seconds`. A read's `edition_id` also changes the edition of the
+shelf entry; changing it back keeps the read's progress (both checked
+2026-12-20). So progress goes out as pages, else as seconds, else as pages
+of the most used edition that has some, giving the shelf its own edition
+back right after (2 to 3 more requests); with no such edition it is noted as
+skipped (`readProgress`). Changing a read bumps `user_books.updated_at`. Partial
 read updates keep the other fields. `rating: null` clears a rating.
 `insert_user_book` for a book already on a shelf returns that entry's id
 and overwrites its status, so the sync looks the book up first when its

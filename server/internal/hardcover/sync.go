@@ -79,8 +79,12 @@ type syncRow struct {
 	RemoteRaw string // Hardcover status as it is (paused, ignored, ...)
 	UBID      int64
 	ReadID    int64
-	Pages     int64 // edition pages, else the book's
-	RemoteAt  time.Time
+	// EditionPages: of the edition on the shelf (0: unknown or none). Pages:
+	// what Hardcover's percentage is a share of, else the edition's, else the book's.
+	EditionPages int64
+	Pages        float64
+	RemotePages  int64 // Hardcover's progress as a page (0: none)
+	RemoteAt     time.Time
 
 	Base      map[string]*string // nil: never agreed
 	RemovedAt time.Time          // when it was taken off Hardcover (base status "")
@@ -146,17 +150,32 @@ func remoteStatus(s string) string {
 	return s
 }
 
-// same compares two values of a field. Progress allows one percent:
-// Hardcover keeps pages, so a percentage comes back rounded.
+// agrees reports whether Hardcover has the library's value. Hardcover keeps
+// progress as a page, so in a short book a percentage comes back rounded:
+// what counts is whether the library's percent is the page Hardcover has.
+func (r syncRow) agrees(field string) bool {
+	l, rv := r.Local[field], r.Remote[field]
+	if same(field, l, rv) {
+		return true
+	}
+	if field != "progress" || l == "" || rv == "" || r.Pages <= 0 || r.RemotePages <= 0 && rv != "0" {
+		return false
+	}
+	n, err := strconv.Atoi(l)
+	return err == nil && pageAt(n, r.Pages) == int(r.RemotePages)
+}
+
+// pageAt is the page (or second) a whole percentage stands for.
+func pageAt(percent int, total float64) int {
+	return int(math.Round(float64(percent) / 100 * total))
+}
+
+// same compares two values of a field.
 func same(field, a, b string) bool {
 	if a == b {
 		return true
 	}
 	switch field {
-	case "progress":
-		x, e1 := strconv.Atoi(a)
-		y, e2 := strconv.Atoi(b)
-		return e1 == nil && e2 == nil && x-y <= 1 && y-x <= 1
 	case "rating":
 		x, e1 := strconv.ParseFloat(a, 64)
 		y, e2 := strconv.ParseFloat(b, 64)
@@ -171,7 +190,7 @@ const qSyncRows = `
 SELECT b.id, b.title, b.hardcover_id,
        rs.status, rs.progress, rs.rating, rs.started_at, rs.finished_at,
        ub.user_book_id, ub.status, ub.rating, ub.progress, ub.started_at, ub.finished_at,
-       ub.read_id, ub.edition_pages, ub.remote_updated_at, hb.pages,
+       ub.read_id, ub.edition_pages, ub.progress_pages, ub.remote_updated_at, hb.pages,
        sb.hc_book_id, sb.status, sb.progress, sb.rating, sb.started_on, sb.finished_on, sb.removed_at
 FROM books b
 LEFT JOIN reading_states rs ON rs.book_id = b.id
@@ -304,6 +323,7 @@ func scanSyncRow(q *sql.Rows) (syncRow, error) {
 	var (
 		r                               syncRow
 		hcID, ubID, readID, edPages, bp sql.NullInt64
+		rPages                          sql.NullInt64
 		lStatus                         sql.NullString
 		lProg, lRating                  sql.NullFloat64
 		lStart, lFinish                 sql.NullTime
@@ -316,7 +336,7 @@ func scanSyncRow(q *sql.Rows) (syncRow, error) {
 	)
 	if err := q.Scan(&r.BookID, &r.Title, &hcID,
 		&lStatus, &lProg, &lRating, &lStart, &lFinish,
-		&ubID, &rStatus, &rRating, &rProg, &rStart, &rFinish, &readID, &edPages, &rAt, &bp,
+		&ubID, &rStatus, &rRating, &rProg, &rStart, &rFinish, &readID, &edPages, &rPages, &rAt, &bp,
 		&bHC, &bStatus, &bProg, &bRating, &bS, &bF, &bRemoved); err != nil {
 		return r, err
 	}
@@ -357,9 +377,16 @@ func scanSyncRow(q *sql.Rows) (syncRow, error) {
 		// have no read entry at all; pushing "100 %" would make one up.
 		r.Local["progress"] = r.Remote["progress"]
 	}
-	r.Pages = edPages.Int64
-	if r.Pages <= 0 {
-		r.Pages = bp.Int64
+	r.EditionPages, r.RemotePages = edPages.Int64, rPages.Int64
+	switch {
+	case rPages.Int64 > 0 && rProg.Float64 > 0 && rProg.Float64 < 1:
+		// The total Hardcover worked the percentage out with: another
+		// edition's when ours has no pages (sendProgress).
+		r.Pages = float64(rPages.Int64) / rProg.Float64
+	case r.EditionPages > 0:
+		r.Pages = float64(r.EditionPages)
+	default:
+		r.Pages = float64(bp.Int64)
 	}
 
 	r.Base = map[string]*string{}
@@ -423,7 +450,7 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 			continue
 		}
 		l, rv := r.Local[f], r.Remote[f]
-		if same(f, l, rv) {
+		if r.agrees(f) {
 			p.Agreed[f] = l
 			continue
 		}
@@ -501,9 +528,6 @@ func plan(r syncRow, st SyncSettings) syncPlan {
 				continue
 			case !r.HasRemote && !st.AddToHardcover:
 				add(f, DirTo, "skipped", "not on your Hardcover shelves; adding is off")
-				continue
-			case f == "progress" && r.Pages <= 0 && l != "100":
-				add(f, DirTo, "skipped", "Hardcover has no page count for this edition")
 				continue
 			}
 		}
@@ -601,6 +625,9 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 				pushes[i].Outcome, pushes[i].Message = "failed", pushErr.Error()
 				continue
 			}
+			if pushes[i].Outcome == "skipped" {
+				continue
+			}
 			pushes[i].Outcome = "done"
 			if pushes[i].Message == "" {
 				base[pushes[i].Field] = pushes[i].To
@@ -612,6 +639,14 @@ func (s *Service) syncBookOnce(ctx context.Context, bookID int64, st SyncSetting
 				return pending, err
 			}
 		}
+		// What could not be sent is a note like any other skip.
+		pushes = slices.DeleteFunc(pushes, func(c SyncChange) bool {
+			if c.Outcome != "skipped" {
+				return false
+			}
+			notes = append(notes, s.newNotes(ctx, []SyncChange{c})...)
+			return true
+		})
 	}
 
 	if err := s.saveBase(ctx, r, base); err != nil {
@@ -815,7 +850,9 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 
 	readFields := want["progress"] || want["started"] || want["finished"]
 	var cur UserBook
-	if refetch || (readFields && r.ReadID == 0) || !readFields {
+	// Without pages it takes the edition as it is now to know what to send.
+	noPages := want["progress"] && r.Local["progress"] != "" && r.EditionPages <= 0
+	if refetch || (readFields && r.ReadID == 0) || !readFields || noPages {
 		// A status just sent as reading or read makes Hardcover open a read,
 		// which may not be there at once. Adding one then would leave two.
 		opens := refetch && readFields && (status == "reading" || status == "read")
@@ -837,8 +874,8 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		}
 	} else {
 		cur = UserBook{ID: ubID, ReadID: r.ReadID}
-		if r.Pages > 0 {
-			n := int(r.Pages)
+		if r.EditionPages > 0 {
+			n := int(r.EditionPages)
 			cur.EditionPages = &n
 		}
 		cur.StartedAt, cur.FinishedAt = dateP(r.Remote["started"]), dateP(r.Remote["finished"])
@@ -862,28 +899,33 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			}
 		}
 	}
+	giveBack := int64(0)
 	if want["progress"] {
-		pages := int(r.Pages)
-		if cur.EditionPages != nil && *cur.EditionPages > 0 {
-			pages = *cur.EditionPages
+		sent := false
+		if giveBack, sent, err = s.readProgress(ctx, r, cur, read); err != nil {
+			return nil, err
 		}
-		n, err := strconv.Atoi(r.Local["progress"])
-		if err == nil && pages > 0 {
-			pp := int(math.Round(float64(n) / 100 * float64(pages)))
-			if cur.ProgressPages == nil || *cur.ProgressPages != pp {
-				read["progress_pages"] = pp
+		if !sent {
+			for i := range pushes {
+				if pushes[i].Field == "progress" {
+					pushes[i].Outcome, pushes[i].Message = "skipped", "Hardcover has no page count for any edition of this book"
+				}
 			}
-		} else if r.Local["progress"] == "" {
-			read["progress_pages"] = nil
 		}
 	}
 	if len(read) > 0 {
-		if cur.ReadID == 0 {
-			if _, err := s.Client.InsertUserBookRead(ctx, ubID, read); err != nil {
+		readID := cur.ReadID
+		if readID == 0 {
+			if readID, err = s.Client.InsertUserBookRead(ctx, ubID, read); err != nil {
 				return nil, err
 			}
-		} else if err := s.Client.UpdateUserBookRead(ctx, cur.ReadID, read); err != nil {
+		} else if err := s.Client.UpdateUserBookRead(ctx, readID, read); err != nil {
 			return nil, err
+		}
+		if giveBack != 0 {
+			if err := s.Client.UpdateUserBookRead(ctx, readID, map[string]any{"edition_id": giveBack}); err != nil {
+				return nil, err
+			}
 		}
 	}
 	ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool { return showsPushed(ub, r, pushes) })
@@ -894,6 +936,48 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		return nil, errors.New("hardcover: the entry vanished while syncing")
 	}
 	return &ub, nil
+}
+
+// readProgress puts the library's progress into read, in what the edition on
+// the shelf counts in: pages, or seconds for an audiobook. Hardcover drops
+// pages sent for an edition without any, so for one with neither, the
+// progress goes out on another edition of the book and giveBack is the one to
+// set again afterwards; Hardcover keeps the progress (checked live
+// 2026-12-20). Should that last step fail, the retry finds an edition with
+// pages. sent is false when no edition has pages.
+func (s *Service) readProgress(ctx context.Context, r syncRow, cur UserBook, read map[string]any) (giveBack int64, sent bool, err error) {
+	if r.Local["progress"] == "" {
+		read["progress_pages"] = nil
+		if cur.ProgressSecs != nil {
+			read["progress_seconds"] = nil
+		}
+		return 0, true, nil
+	}
+	n, err := strconv.Atoi(r.Local["progress"])
+	if err != nil {
+		return 0, false, err
+	}
+	if cur.EditionPages != nil {
+		if pp := pageAt(n, float64(*cur.EditionPages)); cur.ProgressPages == nil || *cur.ProgressPages != pp {
+			read["progress_pages"] = pp
+		}
+		return 0, true, nil
+	}
+	if cur.EditionSecs != nil {
+		if sec := pageAt(n, float64(*cur.EditionSecs)); cur.ProgressSecs == nil || *cur.ProgressSecs != sec {
+			read["progress_seconds"] = sec
+		}
+		return 0, true, nil
+	}
+	if n == 100 { // a finished read needs no page
+		return 0, true, nil
+	}
+	id, pages, err := s.Client.PagedEdition(ctx, r.HCBookID)
+	if err != nil || id == 0 {
+		return 0, false, err
+	}
+	read["edition_id"], read["progress_pages"] = id, pageAt(n, float64(pages))
+	return cur.EditionID, true, nil
 }
 
 // showsPushed reports whether the entry already has the values just sent.

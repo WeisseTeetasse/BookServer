@@ -48,16 +48,16 @@ const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $afte
 // make it look removed on Hardcover (BS-34).
 const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $after: Int!) {
   user_books(where: {user_id: {_eq: $uid}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
   }
 }`
 
 // Only statuses changed since a time (the quick 30-minute sync).
 const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $after: Int!) {
   user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
   }
 }`
 
@@ -137,12 +137,15 @@ type UserBook struct {
 	Rating        *float64
 	Progress      *float64 // 0..1
 	ProgressPages *int
+	ProgressSecs  *int // of an audiobook edition
 	StartedAt     *time.Time
 	FinishedAt    *time.Time
 	DateAdded     *time.Time
 	UpdatedAt     *time.Time
 	ReadID        int64      // the read the dates and progress come from (0: none)
-	EditionPages  *int       // pages of that read's edition (else the user book's)
+	EditionID     int64      // that read's edition (else the user book's)
+	EditionPages  *int       // its pages
+	EditionSecs   *int       // its length, an audiobook
 	Review        string     // the owner's review, plain text ("" = none)
 	ReviewedAt    *time.Time // when it was written
 	ReviewSpoiler bool
@@ -681,28 +684,31 @@ func dedupe(in []string) []string {
 // ---- user books: decoding shared by the list and single fetches ----
 
 type rawUserBook struct {
-	ID         flexInt   `json:"id"`
-	BookID     flexInt   `json:"book_id"`
-	StatusID   flexInt   `json:"status_id"`
-	Rating     *flexNum  `json:"rating"`
-	DateAdded  *flexTime `json:"date_added"`
-	UpdatedAt  *flexTime `json:"updated_at"`
-	Review     *string   `json:"review_raw"`
-	ReviewedAt *flexTime `json:"reviewed_at"`
-	Spoilers   *bool     `json:"review_has_spoilers"`
-	Edition    *struct {
-		Pages *flexNum `json:"pages"`
-	} `json:"edition"`
-	Reads []struct {
-		ID            flexInt   `json:"id"`
-		StartedAt     *flexTime `json:"started_at"`
-		FinishedAt    *flexTime `json:"finished_at"`
-		Progress      *flexNum  `json:"progress"`
-		ProgressPages *flexNum  `json:"progress_pages"`
-		Edition       *struct {
-			Pages *flexNum `json:"pages"`
-		} `json:"edition"`
+	ID         flexInt     `json:"id"`
+	BookID     flexInt     `json:"book_id"`
+	StatusID   flexInt     `json:"status_id"`
+	Rating     *flexNum    `json:"rating"`
+	DateAdded  *flexTime   `json:"date_added"`
+	UpdatedAt  *flexTime   `json:"updated_at"`
+	Review     *string     `json:"review_raw"`
+	ReviewedAt *flexTime   `json:"reviewed_at"`
+	Spoilers   *bool       `json:"review_has_spoilers"`
+	Edition    *rawEdition `json:"edition"`
+	Reads      []struct {
+		ID            flexInt     `json:"id"`
+		StartedAt     *flexTime   `json:"started_at"`
+		FinishedAt    *flexTime   `json:"finished_at"`
+		Progress      *flexNum    `json:"progress"`
+		ProgressPages *flexNum    `json:"progress_pages"`
+		ProgressSecs  *flexNum    `json:"progress_seconds"`
+		Edition       *rawEdition `json:"edition"`
 	} `json:"user_book_reads"`
+}
+
+type rawEdition struct {
+	ID    flexInt  `json:"id"`
+	Pages *flexNum `json:"pages"`
+	Secs  *flexNum `json:"audio_seconds"`
 }
 
 func (r rawUserBook) userBook() (UserBook, bool) {
@@ -731,9 +737,7 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 		}
 		return nil
 	}
-	if r.Edition != nil {
-		ub.EditionPages = pages(r.Edition.Pages)
-	}
+	edition := r.Edition
 	if len(r.Reads) > 0 {
 		// The newest read, unless an older one is still open.
 		rd := r.Reads[0]
@@ -751,11 +755,13 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 			ub.Progress = &v
 		}
 		ub.ProgressPages = pages(rd.ProgressPages)
+		ub.ProgressSecs = pages(rd.ProgressSecs)
 		if rd.Edition != nil {
-			if p := pages(rd.Edition.Pages); p != nil {
-				ub.EditionPages = p
-			}
+			edition = rd.Edition
 		}
+	}
+	if edition != nil {
+		ub.EditionID, ub.EditionPages, ub.EditionSecs = int64(edition.ID), pages(edition.Pages), pages(edition.Secs)
 	}
 	return ub, true
 }
@@ -766,7 +772,11 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 //   - Setting status 2 (reading) creates a read started today; status 3
 //     (read) finishes the open read today with progress 100.
 //   - A read's progress is computed from progress_pages and the edition's
-//     page count; setting progress directly is ignored.
+//     page count; setting progress directly is ignored. progress_pages is
+//     dropped without an error when the edition has no pages; an audiobook
+//     edition with a length takes progress_seconds (checked 2026-12-20).
+//   - A read's edition_id changes the shelf entry's edition too; changing it
+//     back keeps the read's progress (checked 2026-12-20).
 //   - Changing a read bumps user_books.updated_at, so the quick sync sees it.
 //   - rating: null clears the rating.
 //
@@ -777,15 +787,15 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 
 const qUserBookByID = `query BookServerUserBook($id: Int!) {
   user_books(where: {id: {_eq: $id}}) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
   }
 }`
 
 const qUserBookByBook = `query BookServerUserBookByBook($uid: Int!, $bookId: Int!) {
   user_books(where: {user_id: {_eq: $uid}, book_id: {_eq: $bookId}}) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { pages }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages edition { pages } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
   }
 }`
 
@@ -905,6 +915,27 @@ func (c *Client) InsertUserBookRead(ctx context.Context, userBookID int64, read 
 		return 0, err
 	}
 	return out.R.check("add read")
+}
+
+const qPagedEdition = `query BookServerPagedEdition($bookId: Int!) {
+  editions(where: {book_id: {_eq: $bookId}, pages: {_gt: 0}}, order_by: [{users_count: desc}, {id: asc}], limit: 1) { id pages }
+}`
+
+// PagedEdition is the most used edition of a book that has a page count (id
+// 0: none).
+func (c *Client) PagedEdition(ctx context.Context, bookID int64) (id int64, pages int, err error) {
+	var out struct {
+		Editions []rawEdition `json:"editions"`
+	}
+	if err := c.Do(ctx, Background, "BookServerPagedEdition", qPagedEdition, map[string]any{"bookId": bookID}, &out); err != nil {
+		return 0, 0, err
+	}
+	for _, e := range out.Editions {
+		if p := e.Pages.ptr(); p != nil && *p > 0 {
+			return int64(e.ID), int(*p), nil
+		}
+	}
+	return 0, 0, nil
 }
 
 // UpdateUserBookRead changes a read.
