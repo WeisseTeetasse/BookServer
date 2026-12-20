@@ -6,7 +6,9 @@ import { asOnHomeNetwork, test, watchErrors } from "./helpers";
 test("a log line is copied over plain http", async ({ page }) => {
   const errors = watchErrors(page);
   await asOnHomeNetwork(page);
-  await page.goto("/settings/activity");
+  // Only the server's own lines: the log is live, and a line from the clean-up
+  // of the test before would move the rows while they are clicked.
+  await page.goto("/settings/activity?area=server");
   // What was copied: execCommand("copy") fires a copy event with the selection.
   await page.evaluate(() => {
     document.addEventListener("copy", () => ((window as unknown as { copied: string }).copied = String(getSelection() ?? "")));
