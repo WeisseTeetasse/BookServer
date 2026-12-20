@@ -48,6 +48,15 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 	if st.Status != DirBoth && st.Status != DirTo {
 		return nil, nil
 	}
+	ids, err := s.upNextLists(ctx)
+	if err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	// Only the Up next lists' books are read: other own lists can be long.
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT l.id, l.name, lb.hc_book_id, COALESCE(b.id, 0), COALESCE(b.title, hb.title, ''),
 			COALESCE(CASE WHEN b.id IS NULL THEN ub.status ELSE r.status END, ''),
 			EXISTS (SELECT 1 FROM hc_sync_queue q WHERE q.book_id = b.id)
@@ -56,7 +65,8 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 		LEFT JOIN books b ON b.hardcover_id = lb.hc_book_id
 		LEFT JOIN reading_states r ON r.book_id = b.id
 		LEFT JOIN hc_user_books ub ON ub.hc_book_id = lb.hc_book_id
-		WHERE l.own = 1 ORDER BY l.id, lb.position, lb.hc_book_id, b.id`)
+		WHERE l.own = 1 AND l.id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		ORDER BY l.id, lb.position, lb.hc_book_id, b.id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -68,9 +78,6 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 		var queued bool
 		if err := rows.Scan(&e.listID, &e.list, &e.hcBookID, &e.bookID, &e.title, &status, &queued); err != nil {
 			return nil, err
-		}
-		if !isUpNext(e.list) {
-			continue
 		}
 		if queued {
 			e.wait = waitPush
@@ -92,6 +99,27 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// upNextLists are the ids of the own lists books may be taken off (isUpNext).
+func (s *Service) upNextLists(ctx context.Context) ([]int64, error) {
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, name FROM hc_lists WHERE own = 1 ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		if isUpNext(name) {
+			ids = append(ids, id)
+		}
+	}
+	return ids, rows.Err()
 }
 
 // change is the entry as a line of the preview or the history.

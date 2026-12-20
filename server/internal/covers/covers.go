@@ -131,7 +131,32 @@ func Thumbnail(img image.Image) image.Image {
 	return dst
 }
 
+// flatten puts img on white for the JPEG encoder. Images the encoder can take
+// as they are skip the full-size copy (a 2800x4200 cover is ~47 MiB as RGBA):
+// opaque RGBA, opaque NRGBA (with alpha 255 its bytes are the same as RGBA's,
+// so it is read in place as RGBA) and YCbCr (lossy WebP; the encoder reads
+// it directly instead of converting it to RGB and back). Everything else,
+// such as transparent images, gray, 16-bit and palette images, takes the
+// copy: gray would turn the JPEG grayscale and the others would hit the
+// encoder's slow generic path.
 func flatten(img image.Image) image.Image {
+	switch m := img.(type) {
+	case *image.RGBA:
+		if m.Opaque() {
+			return m
+		}
+	case *image.NRGBA:
+		if m.Opaque() {
+			return &image.RGBA{Pix: m.Pix, Stride: m.Stride, Rect: m.Rect}
+		}
+	case *image.YCbCr:
+		return m
+	}
+	return onWhite(img)
+}
+
+// onWhite draws img over white into a new RGBA image.
+func onWhite(img image.Image) *image.RGBA {
 	dst := image.NewRGBA(img.Bounds())
 	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(dst, dst.Bounds(), img, img.Bounds().Min, draw.Over)

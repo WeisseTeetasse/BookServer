@@ -336,3 +336,57 @@ func TestUpNextTwoCopies(t *testing.T) {
 	execSQL(t, f.st, `DELETE FROM hc_sync_queue WHERE book_id = 4`)
 	wantLines(t, "preview", f.listLines(t, nil), "4/100 Book 4: Up Next, started reading")
 }
+
+// Only the Up next lists' books are read (pass 5): a long unrelated own list,
+// even one with started books and a row that cannot be read at all, changes
+// nothing in what leaves, waits or is sent, in the preview as in the sync.
+func TestUpNextReadsOnlyUpNextLists(t *testing.T) {
+	f := upNextFixture(t)
+	execSQL(t, f.st, `UPDATE reading_states SET status = 'reading' WHERE book_id IN (1, 2)`)
+	f.drain(t) // book 1 and 2 are out; book 2 is queued again below
+	f.onList(t, 10, 100)
+	f.onList(t, 10, 101)
+	f.onList(t, 10, 102)
+	execSQL(t, f.st, `INSERT INTO hc_sync_queue (book_id, queued_at, next_at) VALUES (2, ?1, ?1)`, t0)
+	before := f.listLines(t, nil)
+	wantLines(t, "preview", before, "1/100 Book 1: Up Next, started reading",
+		"2/101 Book 2: Up Next, started reading; "+waitPush)
+
+	execSQL(t, f.st, `INSERT INTO hc_lists (id, name, own, books_count, fetched_at) VALUES (30, 'Everything I own', 1, 2000, ?1), (31, 'Up next', 0, 1, ?1)`, t0)
+	execSQL(t, f.st, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+		INSERT INTO hc_list_books (list_id, hc_book_id, position) SELECT 30, 5000 + i, i FROM n`)
+	execSQL(t, f.st, `INSERT INTO hc_list_books (list_id, hc_book_id, position) VALUES (30, 100, 0), (30, 101, 0), (31, 100, 0)`)
+	// Not a number: reading this row would fail the scan.
+	execSQL(t, f.st, `INSERT INTO hc_list_books (list_id, hc_book_id, position) VALUES (30, 'not a book', 0)`)
+
+	wantLines(t, "preview with a long unrelated list", f.listLines(t, nil), before...)
+	es, err := f.svc.upNextLeavers(context.Background(), SyncSettings{Status: DirBoth}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if e.listID != 10 {
+			t.Errorf("list %d (%s) read", e.listID, e.list)
+		}
+	}
+	execSQL(t, f.st, `DELETE FROM hc_sync_queue WHERE book_id = 2`)
+	f.drain(t)
+	f.sentToLists(t, "sync", "10:100", "10:101")
+	if n := count(t, f.st, `SELECT count(*) FROM hc_list_books WHERE list_id IN (30, 31)`); n != 2004 {
+		t.Errorf("%d books left on the other lists, want 2004", n)
+	}
+}
+
+// No own Up next list: nothing is read and nothing leaves.
+func TestUpNextWithoutUpNextList(t *testing.T) {
+	f := upNextFixture(t)
+	execSQL(t, f.st, `UPDATE hc_lists SET own = 0 WHERE id = 10`)
+	execSQL(t, f.st, `UPDATE reading_states SET status = 'reading' WHERE book_id = 1`)
+	f.onList(t, 10, 100)
+	f.onList(t, 11, 100)
+	execSQL(t, f.st, `INSERT INTO hc_list_books (list_id, hc_book_id, position) VALUES (11, 'not a book', 0)`)
+	es, err := f.svc.upNextLeavers(context.Background(), SyncSettings{Status: DirBoth}, nil)
+	if err != nil || len(es) != 0 {
+		t.Fatalf("leavers %v, %v; want none", es, err)
+	}
+}
