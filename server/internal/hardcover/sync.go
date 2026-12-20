@@ -928,14 +928,37 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			}
 		}
 	}
-	ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool { return showsPushed(ub, r, pushes) })
+	pages, pagesSent := read["progress_pages"].(int)
+	secs, secsSent := read["progress_seconds"].(int)
+	ub, found, err := s.settledUserBook(ctx, ubID, func(ub UserBook) bool {
+		return showsPushed(ub, r, pushes) && (!pagesSent || intOf(ub.ProgressPages) == pages) && (!secsSent || intOf(ub.ProgressSecs) == secs)
+	})
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, errors.New("hardcover: the entry vanished while syncing")
 	}
+	// As keepPushed: an old answer must not hide that this was sent, or the
+	// way back to the old percentage would look like no change.
+	if n, err := strconv.Atoi(r.Local["progress"]); err == nil {
+		if pagesSent && intOf(ub.ProgressPages) != pages {
+			ub.ProgressPages, ub.Progress = &pages, ptrTo(float64(n)/100)
+		}
+		if secsSent && intOf(ub.ProgressSecs) != secs {
+			ub.ProgressSecs, ub.Progress = &secs, ptrTo(float64(n)/100)
+		}
+	}
 	return &ub, nil
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func intOf(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
 }
 
 // readProgress puts the library's progress into read, in what the edition on

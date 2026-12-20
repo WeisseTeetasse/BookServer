@@ -128,3 +128,21 @@ func TestProgressWithoutPages(t *testing.T) {
 		}
 	})
 }
+
+// One percent on and back again goes out both ways, also when Hardcover
+// answers with the old progress for a while (seen live 2026-12-20).
+func TestProgressBackAfterLateAnswer(t *testing.T) {
+	old := settleWaits
+	settleWaits = []time.Duration{0}
+	t.Cleanup(func() { settleWaits = old })
+	f := newSyncFixture(t)
+	f.reading(t, 200)
+	f.at(t, 1, 89, t0.Add(time.Hour))
+	f.shelf.stale = 9 // longer than the sync waits
+	for i, pc := range []int{90, 89} {
+		f.at(t, 1, pc, t0.Add(time.Duration(i+2)*time.Hour))
+		if got := f.shown(100); got != pc {
+			t.Errorf("Hardcover shows %d %%, want %d", got, pc)
+		}
+	}
+}

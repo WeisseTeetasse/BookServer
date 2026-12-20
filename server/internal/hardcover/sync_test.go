@@ -322,6 +322,10 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+		before := ""
+		if req.OperationName == "BookServerUpdateRead" {
+			before = f.json(owner)
+		}
 		if x, ok := rd["started_at"]; ok {
 			s, _ := x.(string)
 			target.Started = &s
@@ -347,6 +351,9 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if x, ok := rd["progress_seconds"].(float64); ok && ed.Seconds > 0 {
 			n, p := int(x), x/float64(ed.Seconds)*100
 			target.Seconds, target.Pages, target.Percent = &n, nil, &p
+		}
+		if f.stale > 0 && before != "" {
+			f.behind = map[int64]*staleUB{owner.ID: {json: before, left: f.stale}}
 		}
 		touch(owner)
 		if req.OperationName == "BookServerInsertRead" && f.loseReadInserts > 0 {
