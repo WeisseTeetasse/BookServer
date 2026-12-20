@@ -37,6 +37,7 @@ type Annotation struct {
 	HcChoice        sql.NullString
 	HcSentAt        sql.NullTime
 	HcBookID        sql.NullInt64
+	Restored        int64
 }
 
 type AnnotationBook struct {

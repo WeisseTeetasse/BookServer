@@ -127,10 +127,13 @@ func (s *Service) FromKobo(ctx context.Context, deviceID int64, bookID int64, ra
 
 // ReplaceFromKobo stores the complete set of a book's annotations as the
 // Kobo cloud has them: a highlight a Kobo synced that is missing now is
-// deleted (into the trash). Two things stay, as the cloud's silence about
+// deleted (into the trash). Three things stay, as the cloud's silence about
 // them is no deletion (owner, 2026-12-19):
 //   - highlights no Kobo ever synced (imported from a KoboReader.sqlite,
-//     device_id NULL): the cloud never had them;
+//     device_id NULL): the cloud never had them. Once a Kobo or its cloud
+//     sends one, even unchanged, it counts as synced;
+//   - highlights deleted on a Kobo and restored here (restored = 1), until a
+//     Kobo or its cloud sends them again;
 //   - everything, when the cloud has nothing at all for the book, as after a
 //     factory reset or for a book it does not know. Deleting the last
 //     highlight on a Kobo still arrives, by its id (DeletedOnKobo).
@@ -175,12 +178,21 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 			oldBook   int64
 			oldMod    time.Time
 			deletedBy sql.NullString
+			oldDev    sql.NullInt64
+			restored  bool
 		)
-		err := tx.QueryRowContext(ctx, `SELECT id, book_id, kobo_modified_at, deleted_by FROM annotations WHERE kobo_id = ?`, a.ID).
-			Scan(&id, &oldBook, &oldMod, &deletedBy)
+		err := tx.QueryRowContext(ctx, `SELECT id, book_id, kobo_modified_at, deleted_by, device_id, restored FROM annotations WHERE kobo_id = ?`, a.ID).
+			Scan(&id, &oldBook, &oldMod, &deletedBy, &oldDev, &restored)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
+		}
+		if exists && restored && dev != nil {
+			// Back on the Kobo side, whichever copy this is: from now on its
+			// absence is a deletion again.
+			if _, err := tx.ExecContext(ctx, `UPDATE annotations SET restored = 0 WHERE id = ?`, id); err != nil {
+				return 0, err
+			}
 		}
 		if exists && undated && created != nil {
 			// An import without a date cannot tell which copy is newer:
@@ -192,7 +204,15 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 			continue // we have a newer copy
 		}
 		if exists && mod.Equal(oldMod) && deletedBy.String != "kobo" {
-			continue // the same copy again
+			// The same copy again: nothing to show anew, so neither updated_at
+			// nor a change event. But an imported highlight counts as synced
+			// from now on, so ReplaceFromKobo sees when it goes missing.
+			if dev != nil && !oldDev.Valid {
+				if _, err := tx.ExecContext(ctx, `UPDATE annotations SET device_id = ? WHERE id = ?`, dev, id); err != nil {
+					return 0, err
+				}
+			}
+			continue
 		}
 		chapter := a.ChapterTitle
 		if chapter == "" {
@@ -244,7 +264,7 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		changed++
 	}
 	if replace && len(seen) > 0 {
-		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL`, bookID)
+		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL AND restored = 0`, bookID)
 		if err != nil {
 			return 0, err
 		}
@@ -298,7 +318,7 @@ func (s *Service) DeletedOnKobo(ctx context.Context, bookID int64, koboIDs []str
 func deleteOnKobo(ctx context.Context, tx *sql.Tx, bookID int64, ids []string, now time.Time) (int, error) {
 	n := 0
 	for _, k := range ids {
-		res, err := tx.ExecContext(ctx, `UPDATE annotations SET deleted_at = ?, deleted_by = 'kobo', updated_at = ?
+		res, err := tx.ExecContext(ctx, `UPDATE annotations SET deleted_at = ?, deleted_by = 'kobo', restored = 0, updated_at = ?
 			WHERE kobo_id = ? AND (deleted_by IS NULL OR deleted_by = 'user')`, now, now, k)
 		if err != nil {
 			return n, err

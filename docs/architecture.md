@@ -322,9 +322,12 @@ found by `x-kobo-deviceid`).
   reading services unchanged and the server keeps a copy (uploads and full
   downloads), plus a one-time copy of existing highlights per book. Kobo's
   cloud stays what the Kobo syncs against. A full download trashes only
-  highlights a Kobo synced before that are missing from it; imported ones
-  stay, and an empty download trashes nothing (a reset Kobo, or a book the
-  cloud does not know). A deletion on the Kobo arrives by the highlight's id.
+  highlights a Kobo synced before that are missing from it. Imported ones
+  stay until a Kobo or its cloud has sent them once (an unchanged copy
+  counts), ones deleted on the Kobo and restored here stay until they are sent
+  again (`annotations.restored`), and an empty download trashes nothing (a
+  reset Kobo, or a book the cloud does not know). A deletion on the Kobo
+  arrives by the highlight's id.
 - Otherwise: uploads are kept, `checkforchanges` says "nothing changed" and
   downloads answer 401. A Kobo takes a download as the complete set for the
   book and deletes what is missing, so it is never sent one.

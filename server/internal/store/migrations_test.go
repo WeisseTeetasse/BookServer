@@ -424,3 +424,44 @@ func TestMigrationKoboMinutesPerDevice(t *testing.T) {
 		t.Errorf("totals %q, want %q", got, want)
 	}
 }
+
+// Highlights from before 20261220084900 are kept, none marked as restored,
+// through the migration, its Down and the Up again.
+func TestMigrationHighlightRestored(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261220084900
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES (1, 'a', 'A', 'a', '2026-12-01', '2026-12-01')`,
+		`INSERT INTO annotations (id, kobo_id, book_id, kind, text, kobo_json, kobo_modified_at, created_at, updated_at, deleted_at, deleted_by) VALUES
+			(1, 'k1', 1, 'highlight', 'one', '{}', '2026-12-01', '2026-12-01', '2026-12-01', NULL, NULL),
+			(2, 'k2', 1, 'highlight', 'two', '{}', '2026-12-01', '2026-12-01', '2026-12-01', '2026-12-02', 'kobo')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(step, query, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: %q %v, want %q", step, got, err, want)
+		}
+	}
+	const marks = `SELECT group_concat(text || ':' || COALESCE(deleted_by, '-') || ':' || restored, ' ') FROM (SELECT * FROM annotations ORDER BY id)`
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	check("up", marks, "one:-:0 two:kobo:0")
+	if err := goose.DownToContext(ctx, db, "migrations", version-1); err != nil {
+		t.Fatal(err)
+	}
+	check("down", `SELECT group_concat(text, ' ') FROM (SELECT * FROM annotations ORDER BY id)`, "one two")
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	check("up again", marks, "one:-:0 two:kobo:0")
+}

@@ -204,13 +204,16 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	return nil
 }
 
-// Restore takes a highlight out of the trash.
+// Restore takes a highlight out of the trash. One deleted on a Kobo is marked
+// as restored, so that the Kobo cloud's next set, which lacks it, does not
+// delete it again (ReplaceFromKobo).
 func (s *Service) Restore(ctx context.Context, id int64) (Highlight, error) {
 	h, err := s.Get(ctx, id)
 	if err != nil {
 		return h, err
 	}
-	if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET deleted_at = NULL, deleted_by = NULL, updated_at = ? WHERE id = ?`,
+	if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET deleted_at = NULL, deleted_by = NULL,
+		restored = CASE WHEN deleted_by = 'kobo' THEN 1 ELSE restored END, updated_at = ? WHERE id = ?`,
 		time.Now().UTC(), id); err != nil {
 		return h, err
 	}

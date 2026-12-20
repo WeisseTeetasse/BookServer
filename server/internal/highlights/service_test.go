@@ -428,7 +428,7 @@ func TestReplaceFromKoboKeepsWhatTheCloudNeverHad(t *testing.T) {
 	}
 	alive("answer without the import", map[string]bool{"imp": true, "k1": true, "k2": false})
 
-	// Once a Kobo has sent its own newer copy, it is like any other. (The same copy changes nothing: it still counts as imported.)
+	// Once a Kobo has sent its own newer copy, it is like any other. (The same copy counts too: TestSameCopyMarksImportSynced.)
 	imported.text, imported.mod = "edited on the Kobo", mod2
 	e.s.FromKobo(ctx, 1, 1, raws(imported))
 	if _, err := e.s.ReplaceFromKobo(ctx, 1, 1, raws(a)); err != nil {
