@@ -352,7 +352,7 @@ func TestTags(t *testing.T) {
 		t.Errorf("tag: %v", tag)
 	}
 	items, _ := get(tag, "Tag", "Items").([]any)
-	if len(items) != 2 || get(items[1], "RevisionId") != "u2" || get(items[1], "Type") != "ProductRevisionTag" {
+	if len(items) != 2 || get(items[1], "RevisionId") != "u2" || get(items[1], "Type") != "ProductRevisionTagItem" {
 		t.Errorf("items: %v", items)
 	}
 	if items, ok := get(asJSON(t, tagJSON("t", "Empty", t0, t1, nil)), "Tag", "Items").([]any); !ok || len(items) != 0 {

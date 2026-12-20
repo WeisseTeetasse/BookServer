@@ -1,7 +1,9 @@
 package kobo
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -289,7 +291,7 @@ func TestCollections(t *testing.T) {
 	if get(ft, "Tag", "Id") != tagID(fav) || get(ft, "Tag", "Type") != "UserTag" || !slices.Equal(tagItems(ft), []string{c.UUID, a.UUID}) {
 		t.Fatalf("manual shelf collection: %v", ft)
 	}
-	if items, _ := get(ft, "Tag", "Items").([]any); len(items) == 0 || get(items[0], "Type") != "ProductRevisionTag" {
+	if items, _ := get(ft, "Tag", "Items").([]any); len(items) == 0 || get(items[0], "Type") != "ProductRevisionTagItem" {
 		t.Fatalf("collection items: %v", items)
 	}
 	dt := entry(entries, "NewTag", "Done")
@@ -327,6 +329,51 @@ func TestCollections(t *testing.T) {
 	expect(t, "deleted shelf", entries, "deletedtag "+tagID(fav))
 	entries, _, _ = e.sync(dev, tok)
 	expect(t, "after deleting", entries)
+}
+
+// Collections sent before the item type was right are empty on the Kobo, though
+// recorded as sent: each goes out once more, then not again.
+func TestCollectionsOfOldFormatSentAgain(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha", Status: "read"})
+	now := time.Now().UTC()
+	fav, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Favourites", BookIDs: []int64{a.ID}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Done", Filter: &store.ShelfFilter{Status: "read"}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+	_, tok, _ := e.sync(dev, "")
+	entries, tok, _ := e.sync(dev, tok)
+	expect(t, "in step", entries)
+
+	// The versions as the server recorded them before: name and books only.
+	for id, name := range map[int64]string{fav: "Favourites", done: "Done"} {
+		data, _ := json.Marshal([]any{name, []string{a.UUID}})
+		h := sha256.Sum256(data)
+		res, err := e.st.W.Exec("UPDATE kobo_device_tags SET version = ? WHERE device_id = ? AND tag_id = ?",
+			hex.EncodeToString(h[:12]), dev.ID, tagID(id))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			t.Fatalf("collection %q was not recorded as sent", name)
+		}
+	}
+
+	entries, tok, _ = e.sync(dev, tok)
+	expect(t, "after the update", entries, "changedtag Favourites", "changedtag Done")
+	for _, name := range []string{"Favourites", "Done"} {
+		if items := tagItems(entry(entries, "ChangedTag", name)); !slices.Equal(items, []string{a.UUID}) {
+			t.Errorf("collection %q sent again with %v", name, items)
+		}
+	}
+	entries, _, _ = e.sync(dev, tok)
+	expect(t, "once only", entries)
 }
 
 // A smart shelf on a Hardcover list follows that list on the Kobo: the books
@@ -481,8 +528,8 @@ func TestCollectionsOneWay(t *testing.T) {
 
 	for _, r := range []struct{ method, path, body string }{
 		{"PUT", "/v1/library/tags/" + id, `{"Name":"Renamed on the Kobo"}`},
-		{"POST", "/v1/library/tags/" + id + "/items", `{"Items":[{"RevisionId":"` + b.UUID + `","Type":"ProductRevisionTag"}]}`},
-		{"POST", "/v1/library/tags/" + id + "/items/delete", `{"Items":[{"RevisionId":"` + a.UUID + `","Type":"ProductRevisionTag"}]}`},
+		{"POST", "/v1/library/tags/" + id + "/items", `{"Items":[{"RevisionId":"` + b.UUID + `","Type":"ProductRevisionTagItem"}]}`},
+		{"POST", "/v1/library/tags/" + id + "/items/delete", `{"Items":[{"RevisionId":"` + a.UUID + `","Type":"ProductRevisionTagItem"}]}`},
 		{"DELETE", "/v1/library/tags/" + id, ""},
 	} {
 		if res, body := e.do(r.method, base+r.path, r.body); res.StatusCode != 200 {

@@ -553,6 +553,7 @@ type tagJSON struct {
 	Name  string `json:"Name"`
 	Items []struct {
 		RevisionID string `json:"RevisionId"`
+		Type       string `json:"Type"`
 	} `json:"Items"`
 }
 
@@ -652,8 +653,12 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download 
 				continue
 			}
 			t := &Tag{ID: v.Tag.ID, Name: v.Tag.Name}
-			missing := 0
+			missing, ignored := 0, 0
 			for _, it := range v.Tag.Items {
+				if it.Type != "ProductRevisionTagItem" {
+					ignored++ // as a real Kobo does: the collection comes, without the book
+					continue
+				}
 				t.Items = append(t.Items, it.RevisionID)
 				if d.st.Books[it.RevisionID] == nil {
 					missing++
@@ -667,6 +672,9 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download 
 				verb = "Collection changed"
 			}
 			d.Log.Goodf("%s: %q with %d book(s).", verb, t.Name, len(t.Items))
+			if ignored > 0 {
+				d.Log.Badf("Collection %q: %d item(s) ignored, their Type is not ProductRevisionTagItem.", t.Name, ignored)
+			}
 			if missing > 0 {
 				d.Log.Warnf("Collection %q lists %d book(s) the device does not have.", t.Name, missing)
 			}

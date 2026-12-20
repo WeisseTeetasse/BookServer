@@ -409,7 +409,7 @@ func (s *Service) tagEntries(ctx context.Context, a answer) ([]obj, error) {
 	for _, sh := range shelves {
 		id := tagID(sh.id)
 		seen[id] = true
-		data, _ := json.Marshal([]any{sh.name, sh.books})
+		data, _ := json.Marshal([]any{tagFormat, sh.name, sh.books})
 		h := sha256.Sum256(data)
 		v := hex.EncodeToString(h[:12])
 		prev, known := sentTags[id]

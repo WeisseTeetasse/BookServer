@@ -227,10 +227,16 @@ func tagID(shelfID int64) string {
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte("bookserver:shelf:"+strconv.FormatInt(shelfID, 10))).String()
 }
 
+// tagFormat is part of a collection's version. Raise it when tagJSON changes
+// what a Kobo makes of a collection, so that every one is sent again.
+// 2: items are "ProductRevisionTagItem"; a Kobo leaves out items of any other
+// type, so collections sent before (as "ProductRevisionTag") stayed empty.
+const tagFormat = 2
+
 func tagJSON(id, name string, created, modified time.Time, bookUUIDs []string) obj {
 	items := make([]obj, len(bookUUIDs))
 	for i, u := range bookUUIDs {
-		items[i] = obj{"RevisionId": u, "Type": "ProductRevisionTag"}
+		items[i] = obj{"RevisionId": u, "Type": "ProductRevisionTagItem"}
 	}
 	return obj{"Tag": obj{
 		"Created": ts(created), "Id": id, "Items": items,
