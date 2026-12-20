@@ -101,6 +101,8 @@ type fakeShelf struct {
 	// lists: list entries by their id. failLists: removals answered with an error.
 	lists     map[int64]fakeListBook
 	failLists bool
+	// listAsked, listDeleted: the "list:book" of each lookup and removal sent.
+	listAsked, listDeleted []string
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -318,6 +320,7 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		list(all...)
 	case "BookServerListBookIds":
+		f.listAsked = append(f.listAsked, fmt.Sprintf("%d:%d", id("listId"), id("bookId")))
 		var parts []string
 		for i, lb := range f.lists {
 			if lb.List == id("listId") && lb.Book == id("bookId") {
@@ -330,6 +333,8 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			io.WriteString(w, `{"errors":[{"message":"try later"}]}`)
 			return
 		}
+		lb := f.lists[id("id")]
+		f.listDeleted = append(f.listDeleted, fmt.Sprintf("%d:%d", lb.List, lb.Book))
 		delete(f.lists, id("id"))
 		fmt.Fprintf(w, `{"data":{"delete_list_book":{"id":%d}}}`, id("id"))
 	case "BookServerMyLists":

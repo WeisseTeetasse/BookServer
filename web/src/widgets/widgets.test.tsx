@@ -265,3 +265,11 @@ describe("Library", () => {
     expect(query()).not.toHaveProperty("seed");
   });
 });
+
+describe("Activity", () => {
+  it("links All to the Activity page, not to Jobs", async () => {
+    serve({ "GET /api/jobs": { items: [job({ id: 1, status: "done", title: "Import" })] } });
+    show("activity");
+    expect(await screen.findByRole("link", { name: /All/ })).toHaveAttribute("href", "/settings/activity");
+  });
+});

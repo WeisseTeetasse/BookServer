@@ -397,4 +397,13 @@ describe("Hardcover sync page", () => {
     expect(within(row).queryByRole("link")).toBeNull();
     expect(screen.getByRole("link", { name: "Mine" })).toHaveAttribute("href", "/books/1");
   });
+
+  it("a list removal that waits for the status counts as planned and says what it waits for", async () => {
+    setup({ preview: [change({ field: "list", from: "Up Next", to: "", message: "started reading; after its status is compared and sent" })] });
+    const row = (await screen.findByRole("link", { name: "Quiet Harbour" })).closest("tr")!;
+    expect(row).toHaveTextContent("List→ HCUp Next → none · started reading; after its status is compared and sent");
+    const panel = row.closest("section") as HTMLElement;
+    expect(within(panel).getByText("to Hardcover").closest(".stat")).toHaveTextContent("1");
+    expect(screen.queryByText("Library and Hardcover agree.")).toBeNull();
+  });
 });

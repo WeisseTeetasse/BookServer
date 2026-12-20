@@ -528,7 +528,7 @@ func (f *syncFixture) snapshot(t *testing.T) string {
 	var b strings.Builder
 	for _, table := range []string{"books", "reading_states", "reading_changes", "hc_sync_base", "hc_sync_queue",
 		"hc_sync_log", "hc_sync_conflicts", "review_items", "hc_user_books", "settings", "jobs",
-		"own_reviews", "kobo_reading", "reading_log"} {
+		"own_reviews", "kobo_reading", "reading_log", "hc_lists", "hc_list_books"} {
 		rows, err := f.st.R.Query(`SELECT * FROM ` + table + ` ORDER BY 1`)
 		if err != nil {
 			t.Fatal(err)

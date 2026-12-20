@@ -183,9 +183,16 @@ call `Service.PushReading(ctx, bookIDs)`.
 
 **Up next.** A book being read is taken off the user's own Hardcover lists
 called "Up next" (`upnext.go`; owner, 2026-12-19), wherever the reading
-began, also for books not in the library. It happens at the end of a queue
-round, after the status itself went out, and is not undone when the status
-changes again. The history shows it as field `list`. 2 requests per book.
+began, also for books not in the library. Only the exact name counts, with
+case and spaces ignored ("Up Next", "UpNext"); "Up next archive" and lists
+you follow are never touched. (The home widget's automatic choice of a list
+to show is looser, but only shows.) It follows the status rule: nothing is
+taken off while statuses do not go to Hardcover (From Hardcover, Off) or the
+sync is off. It happens at the end of a queue round, after the status itself
+went out, and is not undone when the status changes again. The preview lists
+it and the history shows it, as field `list`; a book still waiting in the
+queue, or whose status is about to be taken over, is previewed with that
+condition. Both use the same planner (`upNextLeavers`). 2 requests per book.
 
 **Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
 change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs

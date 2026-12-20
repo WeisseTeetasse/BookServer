@@ -36,7 +36,9 @@ type ListSourceBook struct {
 	Book     BookView
 }
 
-var upNextName = regexp.MustCompile(`(?i)up ?next`)
+// upNextLike finds the list an automatic widget shows. Display only: what may
+// be changed on Hardcover is isUpNext (upnext.go).
+var upNextLike = regexp.MustCompile(`(?i)up ?next`)
 
 func listKey(id int64) string { return "list:" + strconv.FormatInt(id, 10) }
 
@@ -72,7 +74,7 @@ func (s *Service) ListSources(ctx context.Context) ([]ListSource, string, error)
 // the "Up next" widget showed before it became the list widget.
 func automaticSource(srcs []ListSource) string {
 	for _, s := range srcs {
-		if s.Kind == "list" && upNextName.MatchString(s.Name) {
+		if s.Kind == "list" && upNextLike.MatchString(s.Name) {
 			return s.Key
 		}
 	}

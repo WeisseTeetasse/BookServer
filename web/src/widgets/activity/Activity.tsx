@@ -52,7 +52,7 @@ function Activity({ size }: WidgetProps) {
   return (
     <>
       <WidgetHeader icon="bolt" title="Activity">
-        {active.length > 0 ? <span className="wh-live">{active.length} running</span> : jobs.length > 0 && <MoreLink to="/settings/jobs">All</MoreLink>}
+        {active.length > 0 ? <span className="wh-live">{active.length} running</span> : jobs.length > 0 && <MoreLink to="/settings/activity">All</MoreLink>}
       </WidgetHeader>
       {isPending ? (
         <WidgetLoading />

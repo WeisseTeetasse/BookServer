@@ -1416,7 +1416,7 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 		}
 		rows.Close()
 		if len(items) == 0 {
-			s.leaveUpNext(ctx)
+			s.leaveUpNext(ctx, st)
 			return
 		}
 		for _, it := range items {
@@ -1688,6 +1688,14 @@ func (s *Service) SyncPreview(ctx context.Context, st *SyncSettings) ([]SyncChan
 			return nil, err
 		}
 		out = append(out, previewBook(r, *st, pv)...)
+	}
+	// Last, as in a sync: started books leave the Up next lists (upnext.go).
+	es, err := s.upNextLeavers(ctx, *st, pulledStatuses(out))
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range es {
+		out = append(out, e.change("planned"))
 	}
 	return out, nil
 }
