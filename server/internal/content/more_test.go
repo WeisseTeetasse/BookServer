@@ -151,13 +151,14 @@ func TestMatchingRules(t *testing.T) {
 }
 
 // Books: one hit per book, best first (a book about the words beats one
-// that mentions them once), with its matching pages; BookPages lists one
-// book's matching pages in reading order.
+// that mentions them once), with its matching pages, best first; BookPages
+// lists one book's matching pages in reading order.
 func TestBooksAndBookPages(t *testing.T) {
 	ctx := context.Background()
 	ix := openIndex(t)
 	putText(t, ix, 1, "Gardens and flowers.", "A single dragon fruit.", "More gardens.")
 	putText(t, ix, 2, "Dragon lore: every dragon, dragon after dragon.", "The dragon king.", "Nothing here.", "Dragon eggs and dragon fire.")
+	putText(t, ix, 3, "Quiet.", "Still quiet.") // so "dragon" is on less than half the pages: ranked
 	hits, err := ix.Books(ctx, ParseQuery("dragon"))
 	if err != nil {
 		t.Fatal(err)
@@ -165,8 +166,12 @@ func TestBooksAndBookPages(t *testing.T) {
 	if len(hits) != 2 || hits[0].BookID != 2 || hits[1].BookID != 1 {
 		t.Fatalf("books %+v", hits)
 	}
-	if len(hits[0].Pages) != 3 || len(hits[1].Pages) != 1 || hits[0].Score <= hits[1].Score {
+	if hits[0].Count != 3 || len(hits[0].Pages) != 3 || hits[1].Count != 1 || len(hits[1].Pages) != 1 || hits[0].Score <= hits[1].Score {
 		t.Fatalf("pages/scores %+v", hits)
+	}
+	// Best page first: the one about dragons.
+	if ps := hits[0].Pages; ps[0].Index != 0 || ps[0].Rank >= 0 || ps[0].Rank > ps[1].Rank || ps[1].Rank > ps[2].Rank {
+		t.Fatalf("best pages %+v", ps)
 	}
 	pages, err := ix.BookPages(ctx, 2, ParseQuery("dragon"))
 	if err != nil {
@@ -310,18 +315,31 @@ func TestSnippetsFromEPUB(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages := []PageHit{{Index: 2, Title: "Three"}, {Index: 0, Title: "One"}, {Index: 9, Title: "Gone"}}
-	ss, n, err := Snippets(path, ParseQuery("owl"), pages, 10, 1, false)
+	ctx := context.Background()
+	ss, n, err := Snippets(ctx, path, ParseQuery("owl"), pages, SnippetOpts{Limit: 10, PerPage: 1, Count: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(ss) != 2 || ss[0].Page != 2 || ss[0].Title != "Three" || ss[1].Page != 0 || n != 4 {
 		t.Fatalf("one per page: %d %+v", n, ss)
 	}
-	ss, _, _ = Snippets(path, ParseQuery("owl"), pages, 1, 5, false)
-	if len(ss) != 1 {
-		t.Fatalf("limit 1: %+v", ss)
+	ss, n, _ = Snippets(ctx, path, ParseQuery("owl"), pages, SnippetOpts{Limit: 1, PerPage: 5, Count: true})
+	if len(ss) != 1 || n != 4 {
+		t.Fatalf("limit 1, counting: %d %+v", n, ss)
 	}
-	if _, _, err := Snippets(filepath.Join(t.TempDir(), "missing.epub"), ParseQuery("owl"), pages, 1, 1, false); err == nil {
+	// Not counting, reading stops once the snippets are cut: the first page
+	// given fills the limit, so only its two matches are counted.
+	ss, n, _ = Snippets(ctx, path, ParseQuery("owl"), pages, SnippetOpts{Limit: 1, PerPage: 5})
+	if len(ss) != 1 || ss[0].Page != 2 || n != 2 {
+		t.Fatalf("limit 1, not counting: %d %+v", n, ss)
+	}
+	// A cancelled search stops reading.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, _, err := Snippets(cctx, path, ParseQuery("owl"), pages, SnippetOpts{Limit: 10, PerPage: 1, Count: true}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled: %v", err)
+	}
+	if _, _, err := Snippets(ctx, filepath.Join(t.TempDir(), "missing.epub"), ParseQuery("owl"), pages, SnippetOpts{Limit: 1, PerPage: 1}); err == nil {
 		t.Fatal("missing file: no error")
 	}
 }

@@ -309,9 +309,13 @@ type BookResult struct {
 }
 
 // Search finds books whose text matches, best first, with up to two
-// snippets each from their best pages.
+// snippets each from their best pages. A word being typed that is on most
+// pages is taken whole (see Index.Settle).
 func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]BookResult, int, error) {
-	pq := ParseQuery(q)
+	pq, err := s.Index.Settle(ctx, ParseQuery(q))
+	if err != nil {
+		return nil, 0, err
+	}
 	hits, err := s.Index.Books(ctx, pq)
 	if err != nil {
 		return nil, 0, err
@@ -322,8 +326,13 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 	}
 	hits = hits[offset:min(total, offset+limit)]
 	ids := make([]int64, len(hits))
+	var pages []PageHit // copies: hits are shared
 	for i, h := range hits {
 		ids[i] = h.BookID
+		pages = append(pages, h.Pages...)
+	}
+	if err := s.Index.Titles(ctx, pages); err != nil {
+		return nil, 0, err
 	}
 	metas, err := s.Store.LoadBookMeta(ctx, ids)
 	if err != nil {
@@ -338,8 +347,11 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 	out := make([]BookResult, len(hits))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
+	at := 0
 	for i, h := range hits {
-		out[i] = BookResult{BookID: h.BookID, Pages: len(h.Pages), Snippets: []Snippet{}}
+		ps := pages[at : at+len(h.Pages)]
+		at += len(h.Pages)
+		out[i] = BookResult{BookID: h.BookID, Pages: h.Count, Snippets: []Snippet{}}
 		p := paths[h.BookID]
 		if p == "" {
 			continue
@@ -349,21 +361,31 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
+			if ctx.Err() != nil {
+				return
+			}
 			// Best pages first; one snippet from each of the two best.
-			ss, _, err := Snippets(p, pq, h.Pages[:min(len(h.Pages), 4)], 2, 1, false)
+			ss, _, err := Snippets(ctx, p, pq, ps, SnippetOpts{Limit: 2, PerPage: 1})
 			if err == nil {
 				out[i].Snippets = ss
 			}
 		}()
 	}
 	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	return out, total, nil
 }
 
 // SearchBook finds every passage of one book that matches, in reading
-// order, up to limit; it also returns how many matches there are.
+// order, up to limit; it also returns how many matches there are. A word
+// being typed is read as in Search.
 func (s *Service) SearchBook(ctx context.Context, bookID int64, q string, limit int) ([]Snippet, int, error) {
-	pq := ParseQuery(q)
+	pq, err := s.Index.Settle(ctx, ParseQuery(q))
+	if err != nil {
+		return []Snippet{}, 0, err
+	}
 	pages, err := s.Index.BookPages(ctx, bookID, pq)
 	if err != nil || len(pages) == 0 {
 		return []Snippet{}, 0, err
@@ -376,7 +398,8 @@ func (s *Service) SearchBook(ctx context.Context, bookID int64, q string, limit 
 	if !ok {
 		return []Snippet{}, 0, nil
 	}
-	ss, n, err := Snippets(filepath.Join(s.Paths.Root, f.Path), pq, pages, limit, limit, true)
+	ss, n, err := Snippets(ctx, filepath.Join(s.Paths.Root, f.Path), pq, pages,
+		SnippetOpts{Limit: limit, PerPage: limit, InOrder: true, Count: true})
 	if ss == nil {
 		ss = []Snippet{}
 	}

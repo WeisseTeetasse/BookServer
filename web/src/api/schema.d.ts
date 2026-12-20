@@ -1639,9 +1639,12 @@ export interface paths {
          * @description One item per book, best first, with the number of chapters (pages
          *     of the reading order) that match and up to two passages. Words
          *     must all be on the same page; the last word matches as a prefix
-         *     unless followed by a space; `"quoted words"` match as a phrase.
-         *     The text index is built in the background (`contentindex` jobs);
-         *     `index` says how far it is.
+         *     unless followed by a space, or unless it is a word on more than
+         *     half of all pages ("the" finds "the", not "then"); `"quoted
+         *     words"` match as a phrase. When the whole query is on more than
+         *     half of all pages it is not ranked: books with the most matching
+         *     chapters come first. The text index is built in the background
+         *     (`contentindex` jobs); `index` says how far it is.
          */
         get: operations["searchText"];
         put?: never;
@@ -1661,7 +1664,10 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** Find passages inside one book, in reading order */
+        /**
+         * Find passages inside one book, in reading order
+         * @description Words are read as in `searchText` (a common last word is not a prefix).
+         */
         get: operations["searchBookText"];
         put?: never;
         post?: never;

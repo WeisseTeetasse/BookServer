@@ -42,12 +42,12 @@ func TestIndexAndSearch(t *testing.T) {
 	if hits, _ := ix.Books(ctx, ParseQuery(`"dragon fruit"`)); len(hits) != 1 || hits[0].BookID != 2 {
 		t.Fatalf("phrase: %+v", hits)
 	}
-	ss, n, err := Snippets(a, ParseQuery("dragon"), nil, 2, 1, true)
+	ss, n, err := Snippets(ctx, a, ParseQuery("dragon"), nil, SnippetOpts{Limit: 2, PerPage: 1, InOrder: true, Count: true})
 	if err != nil || len(ss) != 0 || n != 0 {
 		t.Fatalf("no pages: %v %d %v", ss, n, err)
 	}
 	pages, _ := ix.BookPages(ctx, 1, ParseQuery("dragon"))
-	ss, n, err = Snippets(a, ParseQuery("dragon"), pages, 10, 10, true)
+	ss, n, err = Snippets(ctx, a, ParseQuery("dragon"), pages, SnippetOpts{Limit: 10, PerPage: 10, InOrder: true, Count: true})
 	if err != nil || n != 1 || len(ss) != 1 {
 		t.Fatalf("snippets: %+v %d %v", ss, n, err)
 	}

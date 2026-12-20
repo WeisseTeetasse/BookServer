@@ -16,6 +16,8 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -32,6 +34,39 @@ type Index struct {
 	r      *sql.DB // readers
 	Path   string
 	Stored bool // keep the text in the index too (only for measuring)
+
+	// gen counts the changes written; what was read before a change is
+	// out of date after it.
+	gen   atomic.Uint64
+	cache bookCache
+
+	countMu  sync.Mutex
+	countGen uint64
+	count    int // pages, as of countGen (when countOK)
+	countOK  bool
+}
+
+// changed marks the index as written.
+func (ix *Index) changed() { ix.gen.Add(1) }
+
+// pageCount is the number of pages indexed (rows of text_fts).
+func (ix *Index) pageCount(ctx context.Context) (int, error) {
+	gen := ix.gen.Load()
+	ix.countMu.Lock()
+	if ix.countOK && ix.countGen == gen {
+		n := ix.count
+		ix.countMu.Unlock()
+		return n, nil
+	}
+	ix.countMu.Unlock()
+	var n int
+	if err := ix.r.QueryRowContext(ctx, `SELECT COUNT(*) FROM pages`).Scan(&n); err != nil {
+		return 0, err
+	}
+	ix.countMu.Lock()
+	ix.count, ix.countGen, ix.countOK = n, gen, true
+	ix.countMu.Unlock()
+	return n, nil
 }
 
 const schema = `
@@ -223,6 +258,7 @@ func (ix *Index) Put(ctx context.Context, bookID int64, sha string, pages []epub
 		VALUES (?, ?, ?, ?, ?, ?, ?)`, bookID, sha, Version, len(pages), chars, errText, time.Now().UTC()); err != nil {
 		return err
 	}
+	defer ix.changed() // after the commit (and after a failed one: harmless)
 	return tx.Commit()
 }
 
@@ -238,6 +274,7 @@ func (ix *Index) Remove(ctx context.Context, ids ...int64) error {
 			return err
 		}
 	}
+	defer ix.changed()
 	return tx.Commit()
 }
 

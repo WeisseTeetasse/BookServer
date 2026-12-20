@@ -221,6 +221,22 @@ page; "quoted words" are a phrase; the last word is a prefix while typed.
 Results: one row per book (chapters with matches, two best passages), so a
 common word gives one row per book, not thousands of hits.
 
+Speed (pass 5): a book ranks by bm25 of its three best pages, but a query
+on more than half of all pages is not scored at all (FTS5 already gives
+such words an IDF of 1e-6, and scoring costs ten times the finding); those
+books come with the most matching chapters first, their longest matching
+chapters as passages. A last word being typed that is on more than half
+of all pages is a whole word, not a prefix ("the" does not widen to
+then/there/their...). `Index.Books` keeps only each book's four best pages
+and keeps the ranked list for two minutes (four queries, dropped when the
+index changes), so the next 30 books do not search again; passages stop
+reading chapters once both are cut. One book's search asks FTS5 for the
+book's run of rows (`rowid BETWEEN`), never `rowid IN (...)`, which runs
+the whole match once per page. A request the client drops stops its
+SQLite query (modernc interrupts on context cancel) and the passage
+reading. Prefixes that are not words ("th", "wa") still widen to every
+word they start and stay the slow case.
+
 Cost, measured 2026-12-16 on 117 novels (256 MB of EPUBs, 100 MB of
 text): index 46 MB (with the text stored it would be 150 MB), 33 s to read
 every book on the Pi 4 server (283 ms per book, one core, 8 MB of memory),
