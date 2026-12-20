@@ -1,7 +1,7 @@
 // Shelves (feat/shelves): the Shelves tab of the library (/library/shelves),
 // one shelf (/shelves/:id), the multi-select action bar, and a book's
 // shelves on its page.
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { useDeleteBooks, useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
 import {
@@ -24,7 +24,7 @@ import { api, unwrap } from "../api/client";
 import { CoverGrid, dragPreview } from "./CoverGrid";
 import { Icon } from "./icons";
 import { Empty, STATUS } from "./parts";
-import { Dialog, Popover } from "./overlay";
+import { Dialog, Popover, useOnHide } from "./overlay";
 import { Toolbar } from "./LibraryPage";
 import { ExtraFilterFields, ShelfEditor, ShelfPicker, ShelfSpread, shelfSorts } from "./ShelfParts";
 import type { Selection } from "./selection";
@@ -407,6 +407,7 @@ export function SelectButton({ sel }: { sel: Selection }) {
 export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?: Shelf }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [picker, setPicker] = useState(false);
+  useOnHide(useCallback(() => setPicker(false), []));
   const change = useShelfBooks();
   const del = useDeleteBooks();
   if (!sel.active) return null;
@@ -503,6 +504,7 @@ export function FiltersButton({
 }) {
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  useOnHide(useCallback(() => setOpen(false), []));
   const n = [f.minRating, f.language, f.addedWithinDays, f.hardcoverListId].filter(Boolean).length;
   return (
     <>
@@ -537,6 +539,7 @@ export function FiltersButton({
 /** Saves what the library (or an author's or series' page) shows as a smart shelf. */
 export function SaveSmartShelfButton({ filter, sort, order }: { filter: ShelfFilter; sort?: BookSort; order?: "asc" | "desc" }) {
   const [open, setOpen] = useState(false);
+  useOnHide(useCallback(() => setOpen(false), []));
   return (
     <>
       <button type="button" className="btn-soft" onClick={() => setOpen(true)} title="Keep these filters as a smart shelf">

@@ -3,6 +3,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+/**
+ * Runs `reset` when the component is hidden (a kept Library tab going out of
+ * view: effects of a hidden <Activity> are cleaned up) or goes away. For
+ * transient UI that must not come back with the tab: an open popover or
+ * dialog, a selection. `reset` must not change between renders (a state
+ * setter or a stable callback); on mount there is nothing to reset yet.
+ */
+export function useOnHide(reset: () => void) {
+  useEffect(() => reset, [reset]);
+}
+
 export function Popover({
   anchor,
   onClose,

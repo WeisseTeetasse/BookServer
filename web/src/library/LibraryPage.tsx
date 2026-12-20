@@ -1,7 +1,15 @@
 // /library, /library/authors, /library/series: the whole collection, as
 // covers, as authors or as series. Filters live in the URL, so back and
 // forward work and every view can be linked to.
-import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+//
+// Books, Authors and Series stay in the page once visited, hidden while
+// another tab shows (<Activity>): Safari spends about 1.5 ms on every cover
+// image it shows again, so rebuilding a grid of 54 covers on each tab switch
+// cost about 100 ms. A hidden tab's effects are cleaned up, so its grid stops
+// following the window's scroll and loads nothing; it measures itself again
+// when it shows. A tab whose filter changed while it was hidden is dropped
+// instead of kept, and leaving the library drops them all.
+import { Activity, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router";
 import { useUploadBooks } from "../api/uploads";
 import {
@@ -17,6 +25,7 @@ import {
 import { CoverGrid } from "./CoverGrid";
 import { VirtualGrid, type VirtualGridProps } from "./VirtualGrid";
 import { Icon } from "./icons";
+import { useOnHide } from "./overlay";
 import { CoverFan, Empty, STATUS, Seg } from "./parts";
 import { FiltersButton, SaveSmartShelfButton, SelectButton, SelectionBar, ShelvesTab } from "./ShelvesPage";
 import { useSelection } from "./selection";
@@ -66,6 +75,24 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
   return { q, sort, order, status, minRating, language, addedWithinDays, hardcoverListId, update };
 }
 
+type CoverTab = "books" | "authors" | "series";
+
+/**
+ * What a kept tab shows, as a string: when it differs from the one the tab
+ * had when last shown, the hidden copy is out of date and is dropped.
+ * Books depend on every filter in the address, authors and series only on
+ * the search and their own sort.
+ */
+function tabKeys(q: string, search: string): Record<CoverTab, string> {
+  const sp = new URLSearchParams(search);
+  const gsort = sp.get("gsort") ?? "";
+  sp.delete("q");
+  sp.delete("gsort");
+  sp.sort();
+  const group = `${q}|${gsort}`;
+  return { books: `${q}|${sp.toString()}`, authors: group, series: group };
+}
+
 export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "shelves" }) {
   const f = useBookFilterParams();
   const [text, setText] = useState(f.q);
@@ -81,6 +108,13 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "sh
   const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays, hardcoverListId: f.hardcoverListId });
   const loc = useLocation();
   const keep = loc.search; // tabs keep the search
+
+  // The tabs kept in the page, each with the key it had when last shown.
+  const keys = tabKeys(q, loc.search);
+  const [kept, setKept] = useState<Partial<Record<CoverTab, string>>>({});
+  if (tab !== "shelves" && kept[tab] !== keys[tab]) setKept({ ...kept, [tab]: keys[tab] });
+  const shown = (t: CoverTab) => t === tab || kept[t] === keys[t];
+  const mode = (t: CoverTab) => (t === tab ? "visible" : "hidden");
 
   return (
     <div className="lib">
@@ -127,9 +161,21 @@ export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "sh
         <AddBooksButton />
       </header>
 
-      {tab === "books" && <BooksTab q={q} />}
-      {tab === "authors" && <AuthorsTab q={q} />}
-      {tab === "series" && <SeriesTab q={q} />}
+      {shown("books") && (
+        <Activity mode={mode("books")}>
+          <BooksTab q={q} />
+        </Activity>
+      )}
+      {shown("authors") && (
+        <Activity mode={mode("authors")}>
+          <AuthorsTab q={q} />
+        </Activity>
+      )}
+      {shown("series") && (
+        <Activity mode={mode("series")}>
+          <SeriesTab q={q} />
+        </Activity>
+      )}
       {tab === "shelves" && <ShelvesTab />}
     </div>
   );
@@ -149,6 +195,7 @@ function BooksTab({ q }: { q: string }) {
     ...more,
   };
   const sel = useSelection();
+  useOnHide(sel.stop); // a hidden selection would come back with books no longer in view
   const filtered = !!(q || f.status || f.minRating || f.language || f.addedWithinDays || f.hardcoverListId);
   return (
     <>
