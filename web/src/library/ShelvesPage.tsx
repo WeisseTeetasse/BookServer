@@ -208,7 +208,11 @@ function useFilterNames(s?: Shelf) {
 
 export function ShelfPage() {
   const id = Number(useParams().shelfId);
-  const shelf = useShelf(id);
+  const [confirmDel, setConfirmDel] = useState(false);
+  const del = useDeleteShelf(useShownHere(confirmDel)); // the dialog shows its error while open
+  // While it is being deleted the shelf is not asked for again: the server's
+  // `shelves` event comes before the page is left, and the shelf is gone then.
+  const shelf = useShelf(id, !del.isPending && !del.isSuccess);
   const s = shelf.data;
   const update = useUpdateShelf(id);
   
@@ -219,8 +223,6 @@ export function ShelfPage() {
   const counts = useLibraryCounts({ shelfId: id });
   const sel = useSelection();
   const [editing, setEditing] = useState(false);
-  const [confirmDel, setConfirmDel] = useState(false);
-  const del = useDeleteShelf(useShownHere(confirmDel)); // the dialog shows its error while open
   const names = useFilterNames(s);
 
   if (shelf.isError) {

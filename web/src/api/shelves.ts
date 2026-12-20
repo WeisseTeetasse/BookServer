@@ -32,9 +32,10 @@ export function useShelves() {
   });
 }
 
-export function useShelf(id: number) {
+export function useShelf(id: number, enabled = true) {
   const qc = useQueryClient();
   return useQuery({
+    enabled,
     queryKey: skeys.one(id),
     queryFn: async () => unwrap(await api.GET("/shelves/{shelfId}", { params: { path: { shelfId: id } } })),
     // Show the card's data from the list at once, if we came from there.
@@ -118,8 +119,6 @@ export function useDeleteShelf(inline?: Inline) {
       const res = await api.DELETE("/shelves/{shelfId}", { params: { path: { shelfId: id } } });
       if (!res.response.ok) unwrap(res);
     },
-    // Nothing is refetched here: the shelf's own page is still open and would
-    // ask for a shelf that is gone. The `shelves` event refreshes the rest.
     onSuccess: (_d, id) => {
       qc.setQueryData<ShelfList>(skeys.list, (old) => old && { ...old, items: old.items.filter((s) => s.id !== id) });
       void qc.invalidateQueries({ queryKey: skeys.list });

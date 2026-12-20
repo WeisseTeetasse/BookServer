@@ -1,5 +1,5 @@
 // One shelf's page: deleting it waits for the server (pass 4, finding 13).
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ShelfPage } from "./ShelvesPage";
 import { Failures } from "../components/Failures";
@@ -23,9 +23,9 @@ async function open(del: () => Response | Promise<Response>) {
     "GET /api/home/hardcover-lists": { items: [] },
     "DELETE /api/shelves/3": del,
   });
-  renderAt(<><ShelfPage /><Failures /></>, { url: "/shelves/3", path: "/shelves/:shelfId" });
+  const { qc } = renderAt(<><ShelfPage /><Failures /></>, { url: "/shelves/3", path: "/shelves/:shelfId" });
   fireEvent.click(await screen.findByRole("button", { name: "Delete shelf" }));
-  return screen.getByRole("alertdialog");
+  return Object.assign(screen.getByRole("alertdialog"), { qc });
 }
 const confirm = (dlg: HTMLElement) => within(dlg).getByRole("button", { name: /^Delet/ });
 const deletes = () => sent("DELETE", "/api/shelves/3");
@@ -39,6 +39,7 @@ describe("deleting a shelf", () => {
     fireEvent.click(confirm(dlg));
     expect(screen.queryByTestId("elsewhere")).toBeNull();
     const asked = sent("GET", "/api/shelves/3").length;
+    await act(() => dlg.qc.invalidateQueries({ queryKey: ["books"] })); // the live event is here before the answer
     answer.resolve(new Response(null, { status: 204 }));
     expect(await screen.findByTestId("elsewhere")).toBeInTheDocument();
     expect(deletes()).toHaveLength(1);
