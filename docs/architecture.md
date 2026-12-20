@@ -303,7 +303,12 @@ what it last reported or was sent: `kobo_device_books.kobo_status`, or a
 status on the way). A
 repeated or merely stored "Finished" leaves the library's status alone, so a
 reread or DNF set in the library or on Hardcover stays (owner, 2026-12-19);
-the position is still saved. The server
+the position is still saved. Another reading
+of a book (the Kobo's status goes from Finished or unread to Reading, or
+`TimesStartedReading` goes up while Reading) starts without the last one's
+position, percentages and time left; only what that report itself brings
+counts. A report that only brings reading time publishes the `library` event,
+so pages refresh, but does not call `ReadingChanged`. The server
 sends reading state to a Kobo only when it first sends a book (a new Kobo
 starts where the last one was), and afterwards only "Finished" for books
 that became read elsewhere. The web page is `/kobo`; the management API is

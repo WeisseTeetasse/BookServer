@@ -484,27 +484,28 @@ func (c *call) state(bookUUID string) {
 			return
 		}
 		results := []obj{}
-		changed := false
+		reading, stats := false, false
 		for _, u := range req.ReadingStates {
 			if u.EntitlementID != "" && u.EntitlementID != b.UUID {
 				continue
 			}
-			ch, err := c.s.applyReading(c.ctx(), c.dev, b, u)
+			res, err := c.s.applyReading(c.ctx(), c.dev, b, u)
 			if err != nil {
 				c.fail(err)
 				return
 			}
-			changed = changed || ch
+			reading = reading || res.changed()
+			stats = stats || res.stats
 			ok := obj{"Result": "Success"}
 			results = append(results, obj{"EntitlementId": b.UUID, "CurrentBookmarkResult": ok, "StatisticsResult": ok, "StatusInfoResult": ok})
 		}
-		if changed {
-			if c.s.Library != nil {
-				c.s.Library("updated", []int64{b.ID})
-			}
-			if c.s.ReadingChanged != nil {
-				c.s.ReadingChanged(context.WithoutCancel(c.ctx()), []int64{b.ID})
-			}
+		// New reading time alone refreshes the pages that show it, but is
+		// nothing Hardcover needs to hear about.
+		if (reading || stats) && c.s.Library != nil {
+			c.s.Library("updated", []int64{b.ID})
+		}
+		if reading && c.s.ReadingChanged != nil {
+			c.s.ReadingChanged(context.WithoutCancel(c.ctx()), []int64{b.ID})
 		}
 		c.json(http.StatusOK, obj{"RequestResult": "Success", "UpdateResults": results})
 	default:

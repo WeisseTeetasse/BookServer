@@ -218,10 +218,9 @@ func seedReading(b *store.BookMeta, kr *koboReading) koboReading {
 		r.LastModified = b.Reading.UpdatedAt.Time
 	}
 	if kr != nil {
+		// Not its position: the book went from read or unread to being read in
+		// the library, and the last reading's place is not where this one is.
 		r.TimesStarted = kr.TimesStarted
-		if status == "Reading" {
-			r.Location, r.ProgressPercent, r.ContentPercent = kr.Location, kr.ProgressPercent, kr.ContentPercent
-		}
 	}
 	if status != "ReadyToRead" && r.TimesStarted == 0 {
 		r.TimesStarted = 1
