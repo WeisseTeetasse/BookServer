@@ -108,7 +108,7 @@ export function Dialog({
     // Everything else on the page is inert while the dialog is open.
     const made: HTMLElement[] = [];
     for (const el of Array.from(document.body.children) as HTMLElement[]) {
-      if (el === back || el.hasAttribute("inert") || el.tagName === "SCRIPT") continue;
+      if (el === back || el.hasAttribute("inert") || el.hasAttribute("data-above-dialogs") || el.tagName === "SCRIPT") continue;
       el.setAttribute("inert", "");
       el.setAttribute("aria-hidden", "true");
       made.push(el);

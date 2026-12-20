@@ -5,18 +5,19 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SelectionBar } from "./ShelvesPage";
 import { useSelection } from "./selection";
+import { Failures } from "../components/Failures";
 import { renderAt } from "../test/render";
 import { apiError, deferred, json, sent, serve } from "../test/http";
 import type { Shelf } from "../api/shelves";
 
-function Picked({ ids }: { ids: number[] }) {
+function Picked({ ids, from }: { ids: number[]; from?: Shelf }) {
   const sel = useSelection();
   useEffect(() => {
     sel.start();
     sel.set(ids, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return sel.active ? <SelectionBar sel={sel} /> : <p>not selecting</p>;
+  return sel.active ? <><SelectionBar sel={sel} removeFrom={from} /><Failures /></> : <p>not selecting</p>;
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -106,5 +107,43 @@ describe("SelectionBar Add to shelf (BS-43)", () => {
     expect(screen.getByText("Put 2 books on a shelf")).toBeInTheDocument();
     answer.resolve(json(shelf({ id: 4, name: "Winter", bookCount: 2 })));
     await screen.findByText("not selecting");
+  });
+});
+
+describe("SelectionBar Take off this shelf (pass 4, finding 13)", () => {
+  const path = "/api/shelves/3/books/remove";
+  const off = () => screen.getByRole("button", { name: /Take off this shelf/ });
+
+  it.each([
+    ["a server error", () => apiError(500, "disk full"), "Disk full."],
+    ["no answer", () => Promise.reject(new TypeError("Load failed")), "The server did not answer."],
+  ])("%s: says so, keeps the books picked, and Try again takes them off", async (_what, fail, text) => {
+    let broken = true;
+    serve({ [`POST ${path}`]: () => (broken ? fail() : json(shelf({ bookCount: 0 }))) });
+    renderAt(<Picked ids={[3, 4]} from={shelf()} />);
+    await screen.findByText("2 selected");
+    fireEvent.click(off());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(`Nothing was taken off “Beach”${text}`);
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    broken = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(sent("POST", path).map((r) => r.body)).toEqual([{ bookIds: [3, 4] }, { bookIds: [3, 4] }]));
+    expect(await screen.findByText("Pick books")).toBeInTheDocument(); // none of them is picked any more
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the pick and sends nothing twice while it runs, then unpicks", async () => {
+    const answer = deferred<Response>();
+    serve({ [`POST ${path}`]: () => answer.promise });
+    renderAt(<Picked ids={[3, 4]} from={shelf()} />);
+    await screen.findByText("2 selected");
+    fireEvent.click(off());
+    await waitFor(() => expect(off()).toBeDisabled());
+    fireEvent.click(off());
+    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    answer.resolve(json(shelf({ bookCount: 0 })));
+    await screen.findByText("Pick books");
+    expect(sent("POST", path)).toHaveLength(1);
   });
 });

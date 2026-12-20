@@ -25,6 +25,7 @@ function patchDevices(qc: ReturnType<typeof useQueryClient>, fn: (d: KoboDevice[
 export function useAddKobo() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Kobo was not added" },
     mutationFn: async (name: string) => unwrap(await api.POST("/kobo/devices", { body: { name } })),
     onSuccess: (d) => patchDevices(qc, (list) => [...list.filter((x) => x.id !== d.id), d]),
   });
@@ -33,6 +34,7 @@ export function useAddKobo() {
 export function useUpdateKobo() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Kobo was not renamed" },
     mutationFn: async ({ id, name }: { id: number; name: string }) =>
       unwrap(await api.PATCH("/kobo/devices/{deviceId}", { params: { path: { deviceId: id } }, body: { name } })),
     onMutate: ({ id, name }) => patchDevices(qc, (list) => list.map((d) => (d.id === id ? { ...d, name } : d))),
@@ -43,6 +45,7 @@ export function useUpdateKobo() {
 export function useResetKobo() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Kobo will not get every book again" },
     mutationFn: async (id: number) =>
       unwrap(await api.POST("/kobo/devices/{deviceId}/reset", { params: { path: { deviceId: id } } })),
     onSuccess: (d) => patchDevices(qc, (list) => list.map((x) => (x.id === d.id ? d : x))),
@@ -52,9 +55,10 @@ export function useResetKobo() {
 export function useRemoveKobo() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Kobo was not removed" },
     mutationFn: async (id: number) => {
       const res = await api.DELETE("/kobo/devices/{deviceId}", { params: { path: { deviceId: id } } });
-      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+      if (!res.response.ok) unwrap(res);
     },
     onMutate: (id) => patchDevices(qc, (list) => list.filter((d) => d.id !== id)),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
@@ -64,6 +68,7 @@ export function useRemoveKobo() {
 export function useKoboSettings() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Kobo settings were not saved" },
     mutationFn: async (s: KoboSettings) => unwrap(await api.PUT("/kobo/settings", { body: s })),
     onMutate: (s) => qc.setQueryData<KoboStatus>(keys.kobo, (old) => (old ? { ...old, settings: s } : old)),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
@@ -73,9 +78,10 @@ export function useKoboSettings() {
 export function useConvertKepubs() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The conversion did not start" },
     mutationFn: async (force: boolean) => {
       const res = await api.POST("/kobo/kepub/convert", { body: { force } });
-      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+      if (!res.response.ok) unwrap(res);
     },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
   });

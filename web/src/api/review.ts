@@ -1,11 +1,12 @@
 // The review queue: everything waiting for a decision (suspected duplicates,
 // uncertain Hardcover matches, ...). Kept live by `review` events; Hardcover
 // matches and metadata settings by `hardcover` events.
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, unwrap, type Book } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
 import type { components } from "./schema";
+import { useShownHere } from "./queryClient";
 
 export type ReviewItem = components["schemas"]["ReviewItem"];
 export type OwnReview = components["schemas"]["OwnReview"];
@@ -31,10 +32,11 @@ export type ReviewCounts = components["schemas"]["ReviewCounts"];
  * item behind many of another kind is found (BS-37).
  */
 export function useReviewQueue(kinds?: string, limit = 500) {
+  const qc = useQueryClient();
   return useQuery({
     queryKey: keys.reviewQueue(kinds || "all", limit),
     queryFn: async () =>
-      unwrap(await api.GET("/review", { params: { query: { limit, ...(kinds ? { kind: kinds } : {}) } } })),
+      withoutDeciding(qc, unwrap(await api.GET("/review", { params: { query: { limit, ...(kinds ? { kind: kinds } : {}) } } }))),
     staleTime: Infinity,
     placeholderData: keepPreviousData,
   });
@@ -52,6 +54,48 @@ export function useReviewCounts() {
 /** How many items wait (for badges). */
 export function useReviewCount() {
   return useReviewCounts().data?.total;
+}
+
+/** Items whose decision is on its way to the server. */
+const deciding = new WeakMap<QueryClient, Set<number>>();
+const decidingNow = (qc: QueryClient) => deciding.get(qc) ?? deciding.set(qc, new Set()).get(qc)!;
+
+/** Without some items, the counts following. */
+function without(page: ReviewPage, gone: (i: ReviewItem) => boolean): ReviewPage {
+  const out = page.items.filter(gone);
+  if (!out.length) return page;
+  const byKind = { ...page.byKind };
+  for (const i of out) byKind[i.kind] = Math.max(0, (byKind[i.kind] ?? 1) - 1);
+  return { items: page.items.filter((i) => !gone(i)), total: Math.max(0, page.total - out.length), byKind };
+}
+
+/**
+ * The queue refetches whenever one decision is answered; the server may not
+ * have seen a second one yet. Its item must not come back for that moment.
+ */
+const withoutDeciding = (qc: QueryClient, page: ReviewPage) => without(page, (i) => decidingNow(qc).has(i.id));
+
+/** Puts items back where dropItems took them from (the server may be unreachable, so a refetch alone is not enough). */
+function putBack(qc: QueryClient, was: [QueryKey, ReviewPage | undefined][], id: number) {
+  let kind: string | undefined;
+  for (const [key, old] of was) {
+    const item = old?.items.find((i) => i.id === id);
+    if (!item) continue;
+    qc.setQueryData<ReviewPage>(key, (now) => {
+      if (!now || now.items.some((i) => i.id === id)) return now;
+      kind = item.kind;
+      // Oldest first, as the server lists them.
+      const at = now.items.findIndex((i) => i.createdAt > item.createdAt || (i.createdAt === item.createdAt && i.id > id));
+      return {
+        items: now.items.toSpliced(at < 0 ? now.items.length : at, 0, item),
+        total: now.total + 1,
+        byKind: { ...now.byKind, [item.kind]: (now.byKind[item.kind] ?? 0) + 1 },
+      };
+    });
+  }
+  const k = kind;
+  if (k)
+    qc.setQueryData<ReviewCounts>(keys.reviewCounts, (c) => c && { total: c.total + 1, byKind: { ...c.byKind, [k]: (c.byKind[k] ?? 0) + 1 } });
 }
 
 /** Takes items out of every cached queue page and the counts at once. */
@@ -75,22 +119,47 @@ function dropItems(qc: QueryClient, gone: (i: ReviewItem) => boolean) {
 /** The decision was made on values that have changed since; nothing was done. */
 export class StaleDecisionError extends Error {}
 
-type Decision = { id: number; action: string; choice?: number | null; seen?: components["schemas"]["ReviewSeenValue"][] };
+type Decision = {
+  id: number;
+  /** The book's title, to name the decision if it fails. */
+  title?: string;
+  /** Runs once the server took the decision, also when it was tried again or the page was left. */
+  done?: () => void;
+  action: string;
+  choice?: number | null;
+  seen?: components["schemas"]["ReviewSeenValue"][];
+};
 
 export function useResolveReview() {
   const qc = useQueryClient();
   return useMutation({
+    meta: {
+      failed: (v: Decision) => (v.title ? `Your decision on “${v.title}” was not saved` : "Your decision was not saved"),
+      inline: (e) => e instanceof StaleDecisionError, // the item says so
+    },
     mutationFn: async ({ id, action, choice, seen }: Decision) => {
       const res = await api.POST("/review/{itemId}/resolve", { params: { path: { itemId: id } }, body: { action, choice, seen } });
       if (res.response.status === 409) throw new StaleDecisionError("The values changed since they were shown.");
       return unwrap(res);
     },
     // Optimistic: drop the item right away; the event stream confirms.
-    onMutate: ({ id }) => dropItems(qc, (i) => i.id === id),
-    onError: (e) => {
-      if (e instanceof StaleDecisionError) qc.invalidateQueries({ queryKey: keys.hcConflicts });
+    onMutate: ({ id }) => {
+      const was = qc.getQueriesData<ReviewPage>({ queryKey: keys.reviewQueues });
+      decidingNow(qc).add(id);
+      dropItems(qc, (i) => i.id === id);
+      return { was };
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: keys.review }),
+    onSuccess: (_d, { done }) => done?.(),
+    onError: (e, { id }, ctx) => {
+      if (e instanceof StaleDecisionError) qc.invalidateQueries({ queryKey: keys.hcConflicts });
+      else if (ctx) putBack(qc, ctx.was, id);
+    },
+    onSettled: (_d, e, { id }) => {
+      decidingNow(qc).delete(id);
+      const refetched = qc.invalidateQueries({ queryKey: keys.review });
+      // An ordinary failure is told at once, not after a refetch that may fail too.
+      return e && !(e instanceof StaleDecisionError) ? undefined : refetched;
+    },
   });
 }
 
@@ -113,6 +182,7 @@ export function useOwnReview(bookId: number) {
 export function useSaveOwnReview(bookId: number) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "Your review was not saved", inline: useShownHere() },
     mutationFn: async (body: components["schemas"]["OwnReviewInput"]) =>
       unwrap(await api.PUT("/books/{bookId}/review", { params: { path: { bookId } }, body })),
     // The book leaves the queue once it is saved, not before: if saving
@@ -167,6 +237,7 @@ export function useMetadataSettings() {
 export function useSetMetadataSettings() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The details settings were not saved" },
     mutationFn: async (body: MetadataSettings) => unwrap(await api.PUT("/hardcover/metadata", { body })),
     onMutate: (body) => qc.setQueryData(keys.hcMetadata, body),
     onSuccess: (data) => qc.setQueryData(keys.hcMetadata, data),
@@ -178,6 +249,7 @@ export function useSetMetadataSettings() {
 export function useSetMetadataSource(bookId: number) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The book still shows its old details" },
     mutationFn: async (source: MetadataSource) =>
       unwrap(await api.PUT("/books/{bookId}/metadata", { params: { path: { bookId } }, body: { source } })),
     onMutate: (source) => {

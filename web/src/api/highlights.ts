@@ -1,9 +1,10 @@
 // Highlights, notes and bookmarks from the Kobo (feat/highlights). Lists come
 // from GET /api/highlights; the `highlights` event refetches them.
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
-import { api, unwrap } from "./client";
+import { api, ApiError, unwrap } from "./client";
 import { keys } from "./keys";
 import type { components } from "./schema";
+import { useShownHere } from "./queryClient";
 
 export type Highlight = components["schemas"]["Highlight"];
 export type HighlightKind = components["schemas"]["HighlightKind"];
@@ -102,6 +103,7 @@ function patchCached(qc: ReturnType<typeof useQueryClient>, id: number, fn: (h: 
 export function useStarHighlight() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: (v: { starred: boolean }) => (v.starred ? "The highlight was not starred" : "The star was not taken off") },
     mutationFn: async ({ id, starred }: { id: number; starred: boolean }) =>
       unwrap(await api.PATCH("/highlights/{highlightId}", { params: { path: { highlightId: id } }, body: { starred } })),
     onMutate: ({ id, starred }) => patchCached(qc, id, (h) => ({ ...h, starred })),
@@ -113,6 +115,7 @@ export function useStarHighlight() {
 export function useHighlightOnHardcover() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "Hardcover did not get the change to the highlight", inline: useShownHere() },
     mutationFn: async ({ id, send }: { id: number; send: boolean }) => {
       const params = { params: { path: { highlightId: id } } };
       return unwrap(
@@ -130,9 +133,10 @@ export function useHighlightOnHardcover() {
 export function useDeleteHighlight() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The highlight was not deleted" },
     mutationFn: async (id: number) => {
       const res = await api.DELETE("/highlights/{highlightId}", { params: { path: { highlightId: id } } });
-      if (!res.response.ok) throw new Error(`HTTP ${res.response.status}`);
+      if (!res.response.ok) unwrap(res);
     },
     onMutate: (id) => patchCached(qc, id, () => null),
     onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
@@ -142,6 +146,7 @@ export function useDeleteHighlight() {
 export function useRestoreHighlight() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The highlight was not restored" },
     mutationFn: async (id: number) =>
       unwrap(await api.POST("/highlights/{highlightId}/restore", { params: { path: { highlightId: id } } })),
     onMutate: (id) => patchCached(qc, id, () => null),
@@ -163,6 +168,7 @@ let lastHighlightSave = 0;
 export function useSetHighlightSettings() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The highlight settings were not saved" },
     scope: { id: "highlight-settings" },
     mutationFn: async (s: HighlightSettings) => unwrap(await api.PUT("/highlights/settings", { body: s })),
     onMutate: (s) => {
@@ -178,12 +184,13 @@ export function useSetHighlightSettings() {
 export function useImportKoboDB() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The highlights were not imported", inline: useShownHere() },
     mutationFn: async (file: File) => {
       const fd = new FormData();
       fd.append("file", file);
       const res = await fetch(`${import.meta.env.VITE_API_ORIGIN ?? ""}/api/highlights/import`, { method: "POST", body: fd });
       const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+      if (!res.ok) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status);
       return data as HighlightImportResult;
     },
     onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
@@ -216,6 +223,7 @@ export function useHighlightsWidget(mode: HighlightWidgetMode, limit: number) {
 /** "Show another" for the quote of the day: a random highlight, not the one shown. Kept until reload. */
 export function useShuffleHighlight() {
   return useMutation({
+    meta: { failed: "Could not get another highlight" },
     mutationFn: async (exclude: number | undefined) =>
       unwrap(await api.GET("/highlights/widget", { params: { query: { mode: "quote", shuffle: true, exclude } } })).items[0] ?? null,
   });

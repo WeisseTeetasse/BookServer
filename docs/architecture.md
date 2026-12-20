@@ -398,6 +398,15 @@ Description, Every, Next})`; `Next` returns the next run or why it is paused.
 The Jobs page shows these rows; every single run stays in the activity log
 (`/settings/activity?job=<id>`).
 
+**Failed changes in the web UI.** `createQueryClient` (`web/src/api/queryClient.ts`)
+has one `MutationCache` that reports every failed mutation to `<Failures/>`, a
+message below the top bar with Try again where that can help (no answer or a
+5xx). Every `useMutation` names itself with `meta.failed`; a test checks that.
+A component that shows the error itself passes `meta.inline`, usually
+`useShownHere()`, which hands over to the app-wide message once the component
+is gone. Anything else that fails without a place on screen can call
+`useFailures.getState().report(...)`.
+
 Settings live under `/settings/*` (`web/src/settings/SettingsLayout.tsx`):
 Kobo (`/settings/kobo`, with `GET /kobo/activity`: books recently sent and the
 latest Kobo log lines), Hardcover sync (`/settings/hardcover`), Jobs (`/settings/jobs`) and Activity

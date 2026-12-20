@@ -5,6 +5,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClie
 import { api, unwrap, type BookPage, type BookSummary } from "./client";
 import type { components } from "./schema";
 import { STATUS_LABEL } from "./status";
+import { useShownHere, type Inline } from "./queryClient";
 
 export type Shelf = components["schemas"]["Shelf"];
 export type ShelfList = components["schemas"]["ShelfList"];
@@ -78,6 +79,7 @@ function refreshBooks(qc: QueryClient) {
 export function useCreateShelf() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The shelf was not made", inline: useShownHere() },
     mutationFn: async (body: ShelfCreate) => unwrap(await api.POST("/shelves", { body })),
     onSuccess: (shelf) => {
       putShelf(qc, shelf);
@@ -87,9 +89,10 @@ export function useCreateShelf() {
 }
 
 /** Changes a shelf; the screen shows the new name, sort, ... at once. */
-export function useUpdateShelf(id: number) {
+export function useUpdateShelf(id: number, inline?: Inline) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The shelf was not changed", inline },
     mutationFn: async (body: ShelfUpdate) =>
       unwrap(await api.PATCH("/shelves/{shelfId}", { params: { path: { shelfId: id } }, body })),
     onMutate: async (body) => {
@@ -107,17 +110,21 @@ export function useUpdateShelf(id: number) {
   });
 }
 
-export function useDeleteShelf() {
+export function useDeleteShelf(inline?: Inline) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The shelf was not deleted", inline },
     mutationFn: async (id: number) => {
       const res = await api.DELETE("/shelves/{shelfId}", { params: { path: { shelfId: id } } });
       if (!res.response.ok) unwrap(res);
     },
-    onMutate: (id) => {
+    // Nothing is refetched here: the shelf's own page is still open and would
+    // ask for a shelf that is gone. The `shelves` event refreshes the rest.
+    onSuccess: (_d, id) => {
       qc.setQueryData<ShelfList>(skeys.list, (old) => old && { ...old, items: old.items.filter((s) => s.id !== id) });
+      void qc.invalidateQueries({ queryKey: skeys.list });
+      void qc.invalidateQueries({ queryKey: ["books", "shelves", "ofBook"] });
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: skeys.all }),
   });
 }
 
@@ -125,6 +132,7 @@ export function useDeleteShelf() {
 export function useOrderShelves() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The new order of your shelves was not saved" },
     mutationFn: async (shelfIds: number[]) => unwrap(await api.PUT("/shelves/order", { body: { shelfIds } })),
     onMutate: (ids) => {
       qc.setQueryData<ShelfList>(skeys.list, (old) => {
@@ -150,10 +158,15 @@ const opPath = {
  * Puts books on a manual shelf, takes them off or reorders them. A book's
  * own shelf list (book page) changes at once; lists refetch after.
  */
-export function useShelfBooks() {
+export function useShelfBooks(inline?: Inline) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (v: { shelf: { id: number; name: string }; op: BooksOp; bookIds: number[]; before?: number }) =>
+    meta: {
+      failed: (v: { shelf: { name: string }; op: BooksOp }) =>
+        v.op === "add" ? `Nothing was put on “${v.shelf.name}”` : v.op === "remove" ? `Nothing was taken off “${v.shelf.name}”` : `The new order of “${v.shelf.name}” was not saved`,
+      inline,
+    },
+    mutationFn: async (v: { shelf: { id: number; name: string }; op: BooksOp; bookIds: number[]; before?: number; /** Runs once it is done, also by Try again. */ done?: () => void }) =>
       unwrap(
         await api.POST(opPath[v.op], {
           params: { path: { shelfId: v.shelf.id } },
@@ -184,7 +197,8 @@ export function useShelfBooks() {
         });
       }
     },
-    onSuccess: (s) => {
+    onSuccess: (s, { done }) => {
+      done?.();
       putShelf(qc, s);
       refreshBooks(qc);
     },

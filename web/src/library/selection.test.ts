@@ -43,6 +43,21 @@ describe("useSelection", () => {
     expect(result.current.active).toBe(false);
   });
 
+  it("track tells a selection that was cleared or stopped meanwhile from the same one", () => {
+    const { result } = renderHook(() => useSelection());
+    act(() => result.current.start());
+    const a = result.current.track();
+    act(() => result.current.toggle(1));
+    expect(a()).toBe(true);
+    act(() => result.current.clear());
+    expect(a()).toBe(false);
+    const b = result.current.track();
+    act(() => result.current.stop());
+    act(() => result.current.start());
+    expect(b()).toBe(false);
+    expect(result.current.track()()).toBe(true);
+  });
+
   it("never changes a pick the grid already holds (a new set each time)", () => {
     const { result } = renderHook(() => useSelection());
     act(() => result.current.set([1], true));

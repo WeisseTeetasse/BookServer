@@ -3,6 +3,7 @@ import { NavLink, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { useConnection } from "../state/connection";
 import { Landscape } from "../home/Vista";
 import { Icon } from "./Icon";
+import { Failures } from "./Failures";
 import { JobTray } from "./JobTray";
 import { UploadDropZone } from "../library/UploadDropZone";
 import { ImportProblems } from "../library/ImportProblems";
@@ -66,6 +67,7 @@ export function Shell() {
       <JobTray />
       <UploadDropZone />
       <ImportProblems />
+      <Failures />
       <ScrollRestoration />
     </div>
   );

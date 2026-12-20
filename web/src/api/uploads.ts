@@ -53,6 +53,8 @@ export function uploadBooks(files: File[], opts: UploadOptions = {}): Promise<Jo
 export function useUploadBooks() {
   const qc = useQueryClient();
   return useMutation({
+    // Its card says so (UploadDropZone), on every page.
+    meta: { failed: "The upload failed", inline: true },
     mutationFn: async ({ files, duplicates }: { files: File[]; duplicates?: DuplicatePolicy }) => {
       const store = useUploads.getState();
       const id = uploadId();

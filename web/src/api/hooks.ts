@@ -2,6 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { api, unwrap, type Job, type JobTask, type Pref, type ReadingStatus } from "./client";
 import { keys } from "./keys";
 import { patchJobTasks, upsertJob } from "./events";
+import { type Inline } from "./queryClient";
 
 export function useHealth() {
   return useQuery({ queryKey: keys.health, queryFn: async () => unwrap(await api.GET("/health")) });
@@ -39,6 +40,7 @@ export function useJobTasks() {
 export function useCreateJob() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The job did not start" },
     mutationFn: async (body: { kind: string; title?: string; params?: Record<string, unknown> }) =>
       unwrap(await api.POST("/jobs", { body })),
     onSuccess: (job) => upsertJob(qc, job),
@@ -48,6 +50,7 @@ export function useCreateJob() {
 export function useCancelJob() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The job was not cancelled" },
     mutationFn: async (id: number) => unwrap(await api.POST("/jobs/{jobId}/cancel", { params: { path: { jobId: id } } })),
     // Optimistic: show it as cancelled right away; the event stream confirms.
     onMutate: (id) => {
@@ -111,9 +114,10 @@ export function usePref<T>(key: string, placeholder?: T) {
 }
 
 /** Saves a preference. The cache is updated at once (optimistic); the server confirms. */
-export function useSavePref<T>(key: string) {
+export function useSavePref<T>(key: string, inline?: Inline) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "Your choice was not saved", inline },
     mutationKey: ["savePref", key],
     mutationFn: async (value: T): Promise<Pref> =>
       unwrap(await api.PUT("/prefs/{key}", { params: { path: { key } }, body: { value } })),

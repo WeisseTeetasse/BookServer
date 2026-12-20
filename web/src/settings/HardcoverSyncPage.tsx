@@ -356,8 +356,8 @@ function Conflicts() {
             ))}
             {item && wasStale(resolve, item.id) && <StaleNote />}
             <div className="conflict-actions">
-              <button className="btn btn-small" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepLibrary", seen: seenValues(cs) })}>Keep library</button>
-              <button className="btn btn-small btn-quiet" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, action: "keepHardcover", seen: seenValues(cs) })}>Keep Hardcover</button>
+              <button className="btn btn-small" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, title: cs[0].title, action: "keepLibrary", seen: seenValues(cs) })}>Keep library</button>
+              <button className="btn btn-small btn-quiet" disabled={!item} onClick={() => item && resolve.mutate({ id: item.id, title: cs[0].title, action: "keepHardcover", seen: seenValues(cs) })}>Keep Hardcover</button>
             </div>
           </div>
         );

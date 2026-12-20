@@ -3,6 +3,7 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import type { CoverRef, ReadingStatus } from "../api/library";
+import { useShownHere } from "../api/queryClient";
 import {
   useCreateShelf,
   useLanguages,
@@ -83,7 +84,7 @@ export function ShelfPicker({
   onDone?: () => void;
 }) {
   const shelves = useShelves();
-  const change = useShelfBooks();
+  const change = useShelfBooks(useShownHere());
   const create = useCreateShelf();
   const [name, setName] = useState("");
   const manual = (shelves.data?.items ?? []).filter((s) => s.kind === "manual");
@@ -237,7 +238,7 @@ export function ShelfEditor({
 }) {
   const nav = useNavigate();
   const create = useCreateShelf();
-  const update = useUpdateShelf(shelf?.id ?? 0);
+  const update = useUpdateShelf(shelf?.id ?? 0, useShownHere());
   const shelves = useShelves();
   const [kind, setKind] = useState<"manual" | "smart">(shelf?.kind ?? initial?.kind ?? "manual");
   const [name, setName] = useState(shelf?.name ?? initial?.name ?? "");

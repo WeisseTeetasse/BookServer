@@ -6,8 +6,9 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ReviewPage } from "./ReviewPage";
+import { Failures } from "../components/Failures";
 import type { ReviewItem } from "../api/review";
-import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
+import { apiError, deferred, fetchMock, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
 import { book, fullBook } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -84,7 +85,7 @@ function setup(
     return noAnswer(r);
   });
   const user = userEvent.setup();
-  return { ...renderAt(<ReviewPage />, { url: opts.url ?? "/review", path: "/review" }), user };
+  return { ...renderAt(<><ReviewPage /><Failures /></>, { url: opts.url ?? "/review", path: "/review" }), user };
 }
 
 const resolved = () => sent("POST", /^\/api\/review\/\d+\/resolve$/);
@@ -258,5 +259,94 @@ describe("review decisions", () => {
     const { user } = setup([item]);
     await user.click(await screen.findByRole("button", { name: "Keep it" }));
     await waitFor(() => expect(resolved()[0]?.body).toMatchObject({ action: "keepBoth" }));
+  });
+});
+
+// Pass 4, finding 13: an ordinary failure was swallowed, and the item came
+// back without a word.
+describe("a review decision that fails", () => {
+  const three = () => [dup(1, "First Book", "x1"), dup(2, "Second Book", "x2"), dup(3, "Third Book", "x3")];
+  const heading = (name: string) => screen.findByRole("heading", { name });
+  const keepBoth = () => screen.getByRole("button", { name: /Keep both/ });
+
+  it.each([
+    ["a server error", () => apiError(500, "database is locked"), "database is locked"],
+    ["no answer", () => Promise.reject(new TypeError("Load failed")), "the server did not answer"],
+  ])("%s: names the book, keeps the next one on screen, and explains when it is back", async (_what, fail, text) => {
+    const { user } = setup(three(), { resolve: fail });
+    await heading("First Book");
+    await user.click(keepBoth());
+    await heading("Second Book");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Your decision on “First Book” was not saved");
+    expect(alert).toHaveTextContent(new RegExp(text, "i"));
+    expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Second Book" })).toBeInTheDocument();
+    await user.click(screen.getByTitle(/^Previous/));
+    await heading("First Book");
+    expect(screen.getByRole("status")).toHaveTextContent(`Your last decision on this book was not saved: ${text}. Please decide again.`);
+  });
+
+  it("comes back even when the queue cannot be loaded again", async () => {
+    const { user } = setup(three(), { resolve: () => Promise.reject(new TypeError("Load failed")) });
+    await heading("First Book");
+    const answer = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((i, init) => ((i as Request).method === "GET" ? Promise.reject(new TypeError("Load failed")) : answer(i, init)));
+    await user.click(keepBoth());
+    expect(await screen.findByText("2 of 3")).toBeInTheDocument();
+    expect(screen.getByText("3 waiting")).toBeInTheDocument();
+  });
+
+  it("two decisions answered in the other order: only the failed one comes back, under its own name", async () => {
+    const answers = { 1: deferred<Response>(), 2: deferred<Response>() };
+    const items = three();
+    const { user } = setup(items, {
+      resolve: (r) => answers[Number(r.path.match(/(\d+)\/resolve/)![1]) as 1 | 2].promise,
+    });
+    await heading("First Book");
+    await user.click(keepBoth());
+    await heading("Second Book");
+    await user.click(keepBoth());
+    await heading("Third Book");
+    // The second is refused first; the first is still on its way and stays away through the refetch.
+    const before = sent("GET", "/api/review").length;
+    answers[2].resolve(apiError(500, "database is locked"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Your decision on “Second Book” was not saved");
+    await waitFor(() => expect(sent("GET", "/api/review").length).toBeGreaterThan(before));
+    expect(await screen.findByText("2 of 2")).toBeInTheDocument();
+    expect(screen.getByText("2 waiting")).toBeInTheDocument();
+    items.shift(); // the server took the first
+    answers[1].resolve(json({ id: 1 }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText("2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Third Book" })).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(resolved()).toHaveLength(2);
+  });
+
+  it("Try again sends the same decision once more, and the message goes", async () => {
+    let n = 0;
+    const items = three();
+    const { user } = setup(items, {
+      resolve: () => {
+        if (++n === 1) return apiError(500, "database is locked");
+        items.shift();
+        return json({ id: 1 });
+      },
+    });
+    await heading("First Book");
+    await user.click(keepBoth());
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("1 of 2")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(resolved().map((r) => [r.path, r.body])).toEqual([1, 2].map(() => ["/api/review/1/resolve", { action: "keepBoth" }]));
+  });
+
+  it("a decision on old values is told by the item only, not twice", async () => {
+    const { user } = setup([conflict(5, "Quiet Harbour")], { resolve: () => apiError(409, "the values changed") });
+    await screen.findByText("4 ★");
+    await user.click(screen.getByRole("button", { name: "Keep library" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("nothing was done");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
 });

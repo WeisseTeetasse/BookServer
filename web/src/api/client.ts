@@ -24,12 +24,22 @@ export type HelloEvent = components["schemas"]["HelloEvent"];
 export type HighlightsEvent = components["schemas"]["HighlightsEvent"];
 export type HardcoverEvent = components["schemas"]["HardcoverEvent"];
 
+/** The server answered, but with an error. No answer at all is fetch's own TypeError. */
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Turns an openapi-fetch result into data or a thrown Error (for TanStack Query). */
 export function unwrap<T>(res: { data?: T; error?: unknown; response: Response }): T {
   if (res.error !== undefined || res.data === undefined) {
     const msg =
       (res.error as { error?: string } | undefined)?.error ?? `${res.response.status} ${res.response.statusText}`;
-    throw new Error(msg);
+    throw new ApiError(msg, res.response.status);
   }
   return res.data;
 }

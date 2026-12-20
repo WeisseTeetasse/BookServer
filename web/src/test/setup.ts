@@ -4,6 +4,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
+import { useFailures } from "../state/failures";
 import { checkUnmatched, resetHttp } from "./http";
 
 class NoopObserver {
@@ -50,6 +51,7 @@ if (!("EventSource" in globalThis)) {
 beforeEach(() => {
   resetHttp();
   localStorage.clear();
+  useFailures.setState({ list: [] });
 });
 
 afterEach(async () => {

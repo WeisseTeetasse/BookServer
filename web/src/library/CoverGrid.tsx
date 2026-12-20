@@ -1,8 +1,10 @@
 // The cover grid. Virtualized by rows against the window scroll, so a library
 // of any size renders only what is on screen; pages of books load as the
 // grid scrolls to them, with colour placeholders until they arrive.
-import { useCallback, useEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { PAGE_SIZE, useBookWindow, type BookFilter } from "../api/library";
+import { reason } from "../api/queryClient";
+import { useFailures } from "../state/failures";
 import { BookTile, Empty, TileFailed, TileSkeleton, type TileExtras } from "./parts";
 import type { Selection } from "./selection";
 import { VirtualGrid } from "./VirtualGrid";
@@ -49,6 +51,41 @@ export function CoverGrid({
   useEffect(() => {
     lastPick.current = null;
   }, [fkey, select?.active]);
+  // Goes up when the filter changes and when the grid goes away: indices of
+  // an earlier list mean nothing in the new one.
+  const listNo = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      listNo.current++;
+    },
+    [fkey],
+  );
+
+  /**
+   * Picks every book between two indices. They may be in pages that were
+   * never loaded or have scrolled out of the window, so those are loaded
+   * first. By then the selection may have been cleared or stopped, or the
+   * filter changed: the range is dropped. If a page fails, nothing is picked.
+   */
+  const pickRange = (sel: Selection, from: number, to: number) => {
+    const list = listNo.current;
+    const sameSelection = sel.track();
+    const current = () => sameSelection() && listNo.current === list;
+    win.range(from, to).then(
+      (books) => {
+        if (current()) sel.set(books.map((b) => b.id), true);
+      },
+      (e) => {
+        if (!current()) return;
+        if (lastPick.current === to) lastPick.current = from; // the next shift-click starts where this one did
+        useFailures.getState().report({
+          title: "The range was not selected",
+          text: `Some of its books could not be loaded: ${reason(e)}.`,
+          retry: () => current() && pickRange(sel, from, to),
+        });
+      },
+    );
+  };
   const [dropAt, setDropAt] = useState<{ id: number; after: boolean } | null>(null);
   const dragging = useRef<number[] | null>(null);
 
@@ -85,12 +122,7 @@ export function CoverGrid({
       x.onSelect = (e) => {
         const last = lastPick.current;
         if (e.shiftKey && last !== null && last !== index) {
-          // The range may reach into pages that were never loaded or have
-          // scrolled out of the window: load them, so every book in it is picked.
-          win.range(last, index).then(
-            (books) => select.set(books.map((b) => b.id), true),
-            () => {}, // the page that failed shows its own error with Try again
-          );
+          pickRange(select, last, index);
         } else {
           select.toggle(id);
         }

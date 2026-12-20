@@ -1,16 +1,15 @@
 // Rendering helpers: a fresh QueryClient per test (no retries, so a failed
 // request shows at once) and a memory router around the component.
 import type { ReactElement, ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
+import { createQueryClient } from "../api/queryClient";
 import { createMemoryRouter, RouterProvider, type RouteObject } from "react-router";
 import { render, renderHook } from "@testing-library/react";
 
 export function testQueryClient() {
-  return new QueryClient({
-    defaultOptions: {
-      queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false },
-      mutations: { retry: false },
-    },
+  return createQueryClient({
+    queries: { retry: false, gcTime: Infinity, refetchOnWindowFocus: false },
+    mutations: { retry: false },
   });
 }
 

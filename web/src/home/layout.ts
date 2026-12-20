@@ -276,7 +276,7 @@ export type LayoutSaveState = "saved" | "failed" | "conflict";
 export function useHomeLayout() {
   const [local] = useState(readLocal);
   const pref = usePref<HomeLayout>(LAYOUT_KEY, local);
-  const save = useSavePref<HomeLayout>(LAYOUT_KEY);
+  const save = useSavePref<HomeLayout>(LAYOUT_KEY, true);
   const qc = useQueryClient();
   const [items, setItems] = useState<LayoutItem[] | null>(null);
   const [saveState, setSaveState] = useState<LayoutSaveState>("saved");

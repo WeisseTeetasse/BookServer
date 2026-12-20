@@ -1,12 +1,13 @@
 // The cover grid against a fake server: shift-click ranges over pages that
 // are not loaded, drag to reorder in either order, and a later page that fails.
-import { useEffect } from "react";
-import { act, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useEffect, useState } from "react";
+import { act, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CoverGrid } from "./CoverGrid";
+import { Failures } from "../components/Failures";
 import { useSelection, type Selection } from "./selection";
 import { PAGE_SIZE, type BookFilter } from "../api/library";
-import { apiError, json, sent, serve, type Req } from "../test/http";
+import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
 import { book, page } from "../test/data";
 import { renderAt } from "../test/render";
 
@@ -184,5 +185,113 @@ describe("CoverGrid failed page (BS-50)", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
     await screen.findByTitle(new RegExp(`^B${PAGE_SIZE + 1},`), undefined, { timeout: 3000 });
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("CoverGrid: a range that loads late (pass 4, finding 12)", () => {
+  /** Picks B1, then shift-clicks B300 while the middle page has to load; `answer` is that page. */
+  async function pending() {
+    const answer = deferred<Response>();
+    const normal = books(300);
+    let hold = false;
+    serve({ "GET /api/books": (r) => (hold && r.query.get("offset") === String(PAGE_SIZE) ? answer.promise : normal(r)) });
+    let change!: (f: BookFilter) => void;
+    let hide!: () => void;
+    function Page() {
+      const [filter, setFilter] = useState<BookFilter>({ sort: "added" });
+      const [on, setOn] = useState(true);
+      const s = useSelection();
+      sel = s;
+      change = setFilter;
+      hide = () => setOn(false);
+      return (
+        <>
+          {on && <CoverGrid filter={filter} select={s} />}
+          <Failures />
+        </>
+      );
+    }
+    const { qc } = renderAt(<Page />);
+    await screen.findByTitle(/^B1,/);
+    act(() => sel.start());
+    fireEvent.click(tile("B1"));
+    await act(async () => {
+      Object.defineProperty(window, "innerHeight", { value: 1_000_000, configurable: true });
+      window.dispatchEvent(new Event("resize"));
+    });
+    const far = await screen.findByTitle(/^B300,/, undefined, { timeout: 3000 });
+    hold = true;
+    qc.removeQueries({ queryKey: ["books", "list", { sort: "added", offset: PAGE_SIZE, limit: PAGE_SIZE }] });
+    const n = sent("GET", "/api/books").length;
+    fireEvent.click(far, { shiftKey: true });
+    await waitFor(() => expect(sent("GET", "/api/books").length).toBeGreaterThan(n));
+    return {
+      change: (f: BookFilter) => act(() => change(f)),
+      hide: () => act(() => hide()),
+      load: async () => {
+        hold = false;
+        answer.resolve(json(page(Array.from({ length: PAGE_SIZE }, (_, i) => book({ id: PAGE_SIZE + i + 1 })), 300, PAGE_SIZE)));
+        await act(() => new Promise((r) => setTimeout(r, 30)));
+      },
+      fail: async () => {
+        hold = false;
+        answer.resolve(apiError(500, "disk on fire"));
+        await act(() => new Promise((r) => setTimeout(r, 30)));
+      },
+    };
+  }
+
+  it("is picked when nothing changed meanwhile", async () => {
+    const p = await pending();
+    expect([...sel.ids]).toEqual([1]);
+    await p.load();
+    expect(sel.ids.size).toBe(300);
+  });
+
+  it("does not refill a selection that was cleared", async () => {
+    const p = await pending();
+    act(() => sel.clear());
+    await p.load();
+    expect(sel.ids.size).toBe(0);
+  });
+
+  it("does not fill a new selection after the old one was stopped", async () => {
+    const p = await pending();
+    act(() => sel.stop());
+    act(() => sel.start());
+    await p.load();
+    expect(sel.ids.size).toBe(0);
+  });
+
+  it("is dropped when the filter changed, also when it changed back", async () => {
+    const p = await pending();
+    p.change({ sort: "title" });
+    p.change({ sort: "added" });
+    await p.load();
+    expect([...sel.ids]).toEqual([1]);
+  });
+
+  it("is dropped when the grid is gone", async () => {
+    const p = await pending();
+    p.hide();
+    await p.load();
+    expect([...sel.ids]).toEqual([1]);
+  });
+
+  it("says so when a page fails, picks nothing of it, and Try again picks the whole range", async () => {
+    const p = await pending();
+    await p.fail();
+    const alert = (await screen.findAllByRole("alert")).find((a) => a.textContent?.includes("The range was not selected"))!;
+    expect(alert).toHaveTextContent("Some of its books could not be loaded: disk on fire.");
+    expect([...sel.ids]).toEqual([1]);
+    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(sel.ids.size).toBe(300));
+  });
+
+  it("a failure of a range no longer wanted is not reported", async () => {
+    const p = await pending();
+    act(() => sel.clear());
+    await p.fail();
+    expect(screen.queryByText("The range was not selected")).toBeNull();
   });
 });

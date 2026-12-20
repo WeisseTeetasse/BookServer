@@ -21,6 +21,7 @@ import {
   wasStale,
   type ReviewItem,
 } from "../api/review";
+import { reason } from "../api/queryClient";
 import { Icon } from "../library/icons";
 import { Cover, Empty, statusLabel } from "../library/parts";
 import { MatchReview } from "./MatchReview";
@@ -50,26 +51,41 @@ export function ReviewPage() {
   const { data: page, isPending, isError, isPlaceholderData } = useReviewQueue(kind || SHOWN.join(","));
   const data = isPlaceholderData ? undefined : page;
   const items = useMemo(() => data?.items ?? [], [data]);
-  const [pos, setPos] = useState(0);
-  const at = Math.min(pos, Math.max(0, items.length - 1));
+  // The item shown, by id: one that comes back after a failed decision must
+  // not push away the one being worked on. `pos` is for when it is gone.
+  const [cur, setCur] = useState<{ id?: number; pos: number }>({ pos: 0 });
+  const found = cur.id === undefined ? -1 : items.findIndex((i) => i.id === cur.id);
+  const at = found >= 0 ? found : Math.min(cur.pos, Math.max(0, items.length - 1));
   const item = items[at];
   const resolve = useResolveReview();
+  // Items whose last decision was not saved, and why.
+  const [failed, setFailed] = useState<ReadonlyMap<number, string>>(new Map());
 
-  // Decided: the list shrinks, so the same position shows the next item.
+  // Decided: the next item (after the last one, the first) is shown at once.
   const decide: Decide = (action, choice, seen, done) => {
     if (!item) return;
-    // done follows this request, not the page: it runs even when another
-    // decision came first or the page was left meanwhile.
-    void resolve
+    const id = item.id;
+    setFailed((m) => new Map([...m].filter(([k]) => k !== id)));
+    resolve
       .mutateAsync(
-        { id: item.id, action, choice, seen },
+        { id, title: item.book.title, action, choice, seen, done },
         // Refused as out of date: the item is back in its place, show it again.
-        { onError: (e) => e instanceof StaleDecisionError && setPos(at) },
+        { onError: (e) => e instanceof StaleDecisionError && setCur({ id, pos: at }) },
       )
-      .then(() => done?.(), () => {});
-    if (at >= items.length - 1) setPos(0);
+      .catch((e) => {
+        // Every decision's own failure, also when later ones came first. The
+        // item is back in the queue; the one shown now stays.
+        if (!(e instanceof StaleDecisionError)) setFailed((m) => new Map(m).set(id, reason(e)));
+      });
+    const last = at >= items.length - 1;
+    const next = items[last ? 0 : at + 1];
+    setCur({ id: next.id === id ? undefined : next.id, pos: last ? 0 : at });
   };
-  const go = (d: number) => items.length && setPos((at + d + items.length) % items.length);
+  const go = (d: number) => {
+    if (!items.length) return;
+    const pos = (at + d + items.length) % items.length;
+    setCur({ id: items[pos].id, pos });
+  };
 
   usePrefetch(items[(at + 1) % Math.max(1, items.length)]);
 
@@ -102,7 +118,7 @@ export function ReviewPage() {
               className={kind === f.key ? "on" : ""}
               onClick={() => {
                 setParams(f.key ? { kind: f.key } : {}, { replace: true });
-                setPos(0);
+                setCur({ pos: 0 });
               }}
             >
               {f.label}
@@ -137,6 +153,11 @@ export function ReviewPage() {
         <AllDone filtered={!!kind && count("") > 0} />
       ) : (
         <div className="rv-card" key={item.id}>
+          {failed.has(item.id) && (
+            <p className="rv-failed" role="status">
+              Your last decision on this book was not saved: {failed.get(item.id)}. Please decide again.
+            </p>
+          )}
           {item.kind === KIND_DUPLICATE ? (
             <DuplicateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : item.kind === KIND_RATE ? (

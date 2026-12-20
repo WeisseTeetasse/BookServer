@@ -11,6 +11,7 @@ import { absoluteUrl, type Book, type BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
 import { useBookHighlights, whereLabel } from "../api/highlights";
 import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
+import { useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { Icon } from "./icons";
@@ -158,7 +159,7 @@ function Actions({ b, stats }: { b: Book; stats?: BookStats }) {
 }
 
 function StatusPill({ b }: { b: Book }) {
-  const upd = useUpdateReading(b.id);
+  const upd = useUpdateReading(b.id, useShownHere());
   const btn = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const set = (status: ReadingStatus) => {

@@ -60,6 +60,7 @@ export function useLogSettings() {
 export function useSetLogLevel() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The log level was not saved" },
     mutationFn: async (level: LogLevel) => unwrap(await api.PUT("/logs/settings", { body: { level } })),
     onMutate: (level) => qc.setQueryData<LogSettings>(settingsKey, (old) => (old ? { ...old, level } : old)),
     onSettled: () => qc.invalidateQueries({ queryKey: settingsKey }),

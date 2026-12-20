@@ -7,6 +7,7 @@ import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
 import type { components } from "./schema";
+import { useShownHere } from "./queryClient";
 
 export type SyncSettings = components["schemas"]["HardcoverSyncSettings"];
 export type SyncStatus = components["schemas"]["HardcoverSyncStatus"];
@@ -63,6 +64,7 @@ export function useShownRules(saved: SyncSettings | undefined): SyncSettings | u
 export function useSaveSyncSettings() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The sync rules were not saved", inline: useShownHere() },
     scope: settingsScope,
     mutationKey: saveKey,
     mutationFn: async (body: SyncSettings) => unwrap(await api.PUT("/hardcover/sync/settings", { body })),
@@ -156,6 +158,7 @@ export class RulesNotSavedError extends Error {
 export function useRunSync() {
   const qc = useQueryClient();
   const run = useMutation({
+    meta: { failed: "The sync did not start", inline: useShownHere() },
     scope: settingsScope,
     mutationFn: async (before: number[]) => {
       const cache = qc.getMutationCache();
@@ -175,7 +178,7 @@ export function useRunSync() {
 }
 
 export function useRefreshHardcover() {
-  return useMutation({ mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")) });
+  return useMutation({ meta: { failed: "Could not fetch from Hardcover", inline: useShownHere() }, mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")) });
 }
 
 /** Library books linked to a Hardcover record that is not on the shelves
@@ -192,6 +195,7 @@ export function useHardcoverDuplicates() {
 export function useCheckDuplicate() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "Could not check the book", inline: useShownHere() },
     mutationFn: async (bookId: number) =>
       unwrap(await api.POST("/hardcover/duplicates/{bookId}/check", { params: { path: { bookId } } })),
     onSuccess: (job) => upsertJob(qc, job),
@@ -205,6 +209,7 @@ export const duplicatesKey = k.duplicates;
 export function useSetHardcoverToken() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Hardcover token was not saved", inline: useShownHere() },
     mutationFn: async (token: string) => unwrap(await api.PUT("/hardcover/token", { body: { token } })),
     onSuccess: (j) => {
       upsertJob(qc, j);
@@ -217,6 +222,7 @@ export function useSetHardcoverToken() {
 export function useRemoveHardcoverToken() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The Hardcover token was not removed", inline: useShownHere() },
     mutationFn: async () => unwrap(await api.DELETE("/hardcover/token")),
     onSuccess: (st) => {
       qc.setQueryData(k.connection, st);

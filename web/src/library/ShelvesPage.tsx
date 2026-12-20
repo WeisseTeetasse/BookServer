@@ -18,6 +18,7 @@ import {
   type ShelfSort,
 } from "../api/shelves";
 import { useHardcoverLists } from "../api/home";
+import { reason, useShownHere } from "../api/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
 import { CoverGrid, dragPreview } from "./CoverGrid";
@@ -210,7 +211,7 @@ export function ShelfPage() {
   const shelf = useShelf(id);
   const s = shelf.data;
   const update = useUpdateShelf(id);
-  const del = useDeleteShelf();
+  
   const move = useShelfBooks();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
@@ -219,6 +220,7 @@ export function ShelfPage() {
   const sel = useSelection();
   const [editing, setEditing] = useState(false);
   const [confirmDel, setConfirmDel] = useState(false);
+  const del = useDeleteShelf(useShownHere(confirmDel)); // the dialog shows its error while open
   const names = useFilterNames(s);
 
   if (shelf.isError) {
@@ -304,7 +306,10 @@ export function ShelfPage() {
               <Icon name="pencil" size={15} />
               Edit
             </button>
-            <button type="button" className="ibtn" onClick={() => setConfirmDel(true)} aria-label="Delete shelf" title="Delete shelf">
+            <button type="button" className="ibtn" onClick={() => {
+                if (!del.isPending) del.reset(); // not the error of an earlier try
+                setConfirmDel(true);
+              }} aria-label="Delete shelf" title="Delete shelf">
               <Icon name="trash" size={16} />
             </button>
           </div>
@@ -358,6 +363,11 @@ export function ShelfPage() {
             The shelf goes away{kind === "manual" ? "; its books stay in your library" : ""}. On your Kobo the collection
             disappears at the next sync.
           </p>
+          {del.isError && (
+            <p className="error" role="alert">
+              The shelf was not deleted: {reason(del.error)}
+            </p>
+          )}
           <div className="dlg-actions">
             <button type="button" className="btn-ghost" data-autofocus onClick={() => setConfirmDel(false)}>
               Keep it
@@ -365,12 +375,10 @@ export function ShelfPage() {
             <button
               type="button"
               className="btn-dark danger"
-              onClick={() => {
-                del.mutate(s.id);
-                nav("/library/shelves", { replace: true });
-              }}
+              disabled={del.isPending}
+              onClick={() => del.mutate(s.id, { onSuccess: () => nav("/library/shelves", { replace: true }) })}
             >
-              Delete shelf
+              {del.isPending ? "Deleting…" : "Delete shelf"}
             </button>
           </div>
         </Dialog>
@@ -415,10 +423,10 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
         <button
           type="button"
           className="btn-soft"
-          disabled={n === 0}
+          disabled={n === 0 || change.isPending}
           onClick={() => {
-            change.mutate({ shelf: removeFrom, op: "remove", bookIds: ids });
-            sel.clear();
+            // They stay picked until they are off the shelf; what was picked meanwhile stays.
+            change.mutate({ shelf: removeFrom, op: "remove", bookIds: ids, done: () => sel.set(ids, false) });
           }}
         >
           <Icon name="minus" size={16} stroke={2.4} />

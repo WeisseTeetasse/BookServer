@@ -13,6 +13,7 @@ import {
 import { api, unwrap, type Book, type BookPage, type BookSummary } from "./client";
 import type { components } from "./schema";
 import { keys } from "./keys";
+import { useShownHere, type Inline } from "./queryClient";
 
 export type ReadingStatus = components["schemas"]["ReadingStatus"];
 export type AuthorSummary = components["schemas"]["AuthorSummary"];
@@ -220,9 +221,14 @@ export function useBook(id: number) {
  * updates at once with what was sent; the server's answer (which applies its
  * rules, e.g. "read" sets progress to 100 %) replaces it a moment later.
  */
-export function useUpdateReading(id: number) {
+export function useUpdateReading(id: number, inline?: Inline) {
   const qc = useQueryClient();
   return useMutation({
+    meta: {
+      failed: (v: { rating?: number }) =>
+        `${v.rating !== undefined ? "Your rating" : "The status"} of “${qc.getQueryData<Book>(keys.book(id))?.title ?? "the book"}” was not saved`,
+      inline,
+    },
     mutationKey: ["reading", id],
     mutationFn: async (body: Omit<ReadingStateUpdate, "progress">) =>
       unwrap(await api.PATCH("/books/{bookId}/reading", { params: { path: { bookId: id } }, body })),
@@ -288,6 +294,7 @@ export function setDragDepth(fn: (d: number) => number) {
 export function useDeleteBooks() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { failed: "The books were not deleted", inline: useShownHere() },
     mutationFn: async (bookIds: number[]) => unwrap(await api.POST("/books/delete", { body: { bookIds } })).deleted,
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.books });
