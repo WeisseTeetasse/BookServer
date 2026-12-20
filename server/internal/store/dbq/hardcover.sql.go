@@ -354,6 +354,43 @@ func (q *Queries) HCBooksByIDs(ctx context.Context, ids []int64) ([]HcBook, erro
 	return items, nil
 }
 
+const hCListBookIDs = `-- name: HCListBookIDs :many
+SELECT lb.hc_book_id
+FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
+WHERE lb.list_id = ?
+ORDER BY lb.position, b.title, lb.rowid
+LIMIT ?2
+`
+
+type HCListBookIDsParams struct {
+	ListID int64
+	Lim    int64
+}
+
+// The first books of a list, in the order of HCListBooks (lim -1: all).
+func (q *Queries) HCListBookIDs(ctx context.Context, arg HCListBookIDsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, hCListBookIDs, arg.ListID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var hc_book_id int64
+		if err := rows.Scan(&hc_book_id); err != nil {
+			return nil, err
+		}
+		items = append(items, hc_book_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const hCListBooks = `-- name: HCListBooks :many
 SELECT lb.position, b.id, b.title, b.subtitle, b.slug, b.authors, b.series_name, b.series_position, b.release_year, b.pages, b.image_url, b.description, b.rating, b.users_count, b.isbns, b.fetched_at
 FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
@@ -418,6 +455,82 @@ func (q *Queries) HCListBooks(ctx context.Context, listID int64) ([]HCListBooksR
 		return nil, err
 	}
 	return items, nil
+}
+
+const hCListTotals = `-- name: HCListTotals :one
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(EXISTS (SELECT 1 FROM books l WHERE l.hardcover_id = lb.hc_book_id)), 0) AS INTEGER) AS owned
+FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
+WHERE lb.list_id = ?
+`
+
+type HCListTotalsRow struct {
+	Total int64
+	Owned int64
+}
+
+// How many books a list has, and how many of them are in the library.
+func (q *Queries) HCListTotals(ctx context.Context, listID int64) (HCListTotalsRow, error) {
+	row := q.db.QueryRowContext(ctx, hCListTotals, listID)
+	var i HCListTotalsRow
+	err := row.Scan(&i.Total, &i.Owned)
+	return i, err
+}
+
+const hCStatusBookIDs = `-- name: HCStatusBookIDs :many
+SELECT hc_book_id FROM hc_user_books WHERE status = ?
+ORDER BY COALESCE(date_added, remote_updated_at) DESC, remote_updated_at DESC, hc_book_id
+LIMIT ?2
+`
+
+type HCStatusBookIDsParams struct {
+	Status string
+	Lim    int64
+}
+
+// The first books of a status, most recently added first (without that date:
+// last changed), books without any date last (lim -1: all). The dates are
+// stored in UTC, so their text sorts by time.
+func (q *Queries) HCStatusBookIDs(ctx context.Context, arg HCStatusBookIDsParams) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, hCStatusBookIDs, arg.Status, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var hc_book_id int64
+		if err := rows.Scan(&hc_book_id); err != nil {
+			return nil, err
+		}
+		items = append(items, hc_book_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const hCStatusTotals = `-- name: HCStatusTotals :one
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(EXISTS (SELECT 1 FROM books l WHERE l.hardcover_id = ub.hc_book_id)), 0) AS INTEGER) AS owned
+FROM hc_user_books ub WHERE ub.status = ?
+`
+
+type HCStatusTotalsRow struct {
+	Total int64
+	Owned int64
+}
+
+// How many books have a status, and how many of them are in the library.
+func (q *Queries) HCStatusTotals(ctx context.Context, status string) (HCStatusTotalsRow, error) {
+	row := q.db.QueryRowContext(ctx, hCStatusTotals, status)
+	var i HCStatusTotalsRow
+	err := row.Scan(&i.Total, &i.Owned)
+	return i, err
 }
 
 const insertHCListBook = `-- name: InsertHCListBook :exec

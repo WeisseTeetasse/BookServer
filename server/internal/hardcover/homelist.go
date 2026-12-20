@@ -8,7 +8,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
+
+	"bookserver/internal/store/dbq"
 )
 
 // What a "Hardcover list" home widget shows (feat/hc-list-widget): one of the
@@ -94,65 +95,77 @@ func automaticSource(srcs []ListSource) string {
 // ErrUnknownSource: the key names no list in the cache (deleted on Hardcover, or malformed).
 var ErrUnknownSource = fmt.Errorf("unknown list source")
 
-// ListSourceBooks returns up to limit books of a source (empty key: the
-// automatic one) and how many it has in all.
-func (s *Service) ListSourceBooks(ctx context.Context, key string, limit int) (ListSource, []ListSourceBook, int, error) {
+// ListSourceBooks returns the first limit books of a source (0: all; empty
+// key: the automatic one), how many it has in all and how many of those are
+// in the library. Only the returned books are read in full.
+func (s *Service) ListSourceBooks(ctx context.Context, key string, limit int) (src ListSource, books []ListSourceBook, total, owned int, err error) {
 	srcs, auto, err := s.ListSources(ctx)
 	if err != nil {
-		return ListSource{}, nil, 0, err
+		return ListSource{}, nil, 0, 0, err
 	}
 	if key == "" || key == "auto" {
 		key = auto
 	}
-	var src ListSource
 	for _, x := range srcs {
 		if x.Key == key {
 			src = x
 		}
 	}
 	if src.Key == "" {
-		return ListSource{}, nil, 0, ErrUnknownSource
+		return ListSource{}, nil, 0, 0, ErrUnknownSource
 	}
-	var books []ListSourceBook
+	lim := int64(-1)
+	if limit > 0 {
+		lim = int64(limit)
+	}
+	var ids []int64
+	var total64, owned64 int64
 	if src.Kind == "status" {
-		books, err = s.wantBooks(ctx)
+		var t dbq.HCStatusTotalsRow
+		if t, err = s.Store.RQ.HCStatusTotals(ctx, "want"); err == nil {
+			total64, owned64 = t.Total, t.Owned
+			ids, err = s.Store.RQ.HCStatusBookIDs(ctx, dbq.HCStatusBookIDsParams{Status: "want", Lim: lim})
+		}
 	} else {
-		var entries []ListEntryView
-		_, entries, err = s.List(ctx, src.ListID)
-		for i, e := range entries {
-			books = append(books, ListSourceBook{Position: i + 1, Book: e.Book})
+		var t dbq.HCListTotalsRow
+		if t, err = s.Store.RQ.HCListTotals(ctx, src.ListID); err == nil {
+			total64, owned64 = t.Total, t.Owned
+			ids, err = s.Store.RQ.HCListBookIDs(ctx, dbq.HCListBookIDsParams{ListID: src.ListID, Lim: lim})
 		}
 	}
 	if err != nil {
-		return ListSource{}, nil, 0, err
+		return ListSource{}, nil, 0, 0, err
 	}
-	total := len(books)
-	src.BooksCount = total
-	if limit > 0 && len(books) > limit {
-		books = books[:limit]
+	if books, err = s.sourceBooks(ctx, ids); err != nil {
+		return ListSource{}, nil, 0, 0, err
 	}
-	return src, books, total, nil
+	src.BooksCount = int(total64)
+	return src, books, int(total64), int(owned64), nil
 }
 
-// wantBooks: the Want to read status, most recently added first.
-func (s *Service) wantBooks(ctx context.Context) ([]ListSourceBook, error) {
-	ubs, err := s.UserBooks(ctx, "want")
+// sourceBooks reads the books with these ids, in this order. A book whose
+// details are not fetched yet is there with its id only.
+func (s *Service) sourceBooks(ctx context.Context, ids []int64) ([]ListSourceBook, error) {
+	cached, err := s.cachedBooks(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	added := func(u UserBookView) time.Time {
-		if u.DateAdded != nil {
-			return *u.DateAdded
-		}
-		if u.UpdatedAt != nil {
-			return *u.UpdatedAt
-		}
-		return time.Time{}
+	byID := make(map[int64]Book, len(cached))
+	for _, b := range cached {
+		byID[b.ID] = b
 	}
-	sort.SliceStable(ubs, func(i, j int) bool { return added(ubs[i]).After(added(ubs[j])) })
-	out := make([]ListSourceBook, len(ubs))
-	for i, u := range ubs {
-		out[i] = ListSourceBook{Position: i + 1, Book: u.Book}
+	books := make([]Book, len(ids))
+	for i, id := range ids {
+		books[i] = byID[id]
+		books[i].ID = id
+	}
+	views, err := s.views(ctx, books)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ListSourceBook, len(views))
+	for i, v := range views {
+		out[i] = ListSourceBook{Position: i + 1, Book: v}
 	}
 	return out, nil
 }

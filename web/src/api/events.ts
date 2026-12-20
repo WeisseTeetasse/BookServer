@@ -125,8 +125,15 @@ function throttled<T>(ms: number, flush: (batch: T[]) => void) {
   return push;
 }
 
-/** Time a burst of library or highlight events is gathered in before the next refresh. */
+/** Time a burst of library, highlight or Hardcover events is gathered in before the next refresh. */
 export const BURST_MS = 250;
+
+/**
+ * The same for the home widgets after Hardcover events. A sync run sends one
+ * event per book, often further apart than BURST_MS, and each refresh loads
+ * every widget on screen again.
+ */
+export const HOME_BURST_MS = 2000;
 
 export function startEventStream(qc: QueryClient): () => void {
   const conn = useConnection.getState();
@@ -151,6 +158,25 @@ export function startEventStream(qc: QueryClient): () => void {
     qc.invalidateQueries({ queryKey: keys.highlights });
     const ids = batch.some((b) => b.length === 0) ? [] : [...new Set(batch.flat())];
     refreshBookPages(qc, ids, keys.bookStats);
+  });
+  const homeChanged = throttled<undefined>(HOME_BURST_MS, () => {
+    qc.invalidateQueries({ queryKey: ["books", "home"] }); // lists, and stats from the Hardcover journal (feat/widget-home)
+  });
+  // Hardcover cache changed (matches, lists, statuses): refetch what is shown, but not searches.
+  const hardcoverChanged = throttled<HardcoverEvent>(BURST_MS, (batch) => {
+    qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" });
+    // The sync preview compares every book: not again after each book a
+    // run compared, only once the run ends (an event without books).
+    if (batch.some((ev) => !(ev.what === "sync" && ev.bookIds?.length))) qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
+    // Shelves and book lists can follow a Hardcover list.
+    if (batch.some((ev) => ev.what === "lists")) for (const k of ["list", "counts", "shelves"]) qc.invalidateQueries({ queryKey: ["books", k] });
+    // The book page shows Hardcover's review and pages; no library event follows a Hardcover-only change (BS-53).
+    const pages = batch.filter((ev) => HC_BOOK_PAGE.has(ev.what)).map((ev) => ev.bookIds ?? []);
+    if (pages.length) {
+      const ids = pages.some((b) => b.length === 0) ? [] : [...new Set(pages.flat())];
+      refreshBookPages(qc, ids, keys.bookStats);
+      refreshBookPages(qc, ids, keys.ownReview);
+    }
   });
   const seen = (e: Event) => {
     lastSeen = Date.now();
@@ -198,21 +224,9 @@ export function startEventStream(qc: QueryClient): () => void {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });
     });
     es.addEventListener("review", () => qc.invalidateQueries({ queryKey: keys.review }));
-    // Hardcover cache changed (matches, lists, statuses): refetch what is shown, but not searches.
     es.addEventListener("hardcover", (e) => {
-      const ev = parse<HardcoverEvent>(e as MessageEvent);
-      qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" });
-      // The sync preview compares every book: not again after each book a
-      // run compared, only once the run ends (an event without books).
-      if (!(ev.what === "sync" && ev.bookIds?.length)) qc.invalidateQueries({ queryKey: keys.hcSyncPreview });
-      // Shelves and book lists can follow a Hardcover list.
-      if (ev.what === "lists") for (const k of ["list", "counts", "shelves"]) qc.invalidateQueries({ queryKey: ["books", k] });
-      qc.invalidateQueries({ queryKey: ["books", "home"] }); // stats read the Hardcover journal (feat/widget-home)
-      // The book page shows Hardcover's review and pages; no library event follows a Hardcover-only change (BS-53).
-      if (HC_BOOK_PAGE.has(ev.what)) {
-        refreshBookPages(qc, ev.bookIds ?? [], keys.bookStats);
-        refreshBookPages(qc, ev.bookIds ?? [], keys.ownReview);
-      }
+      hardcoverChanged(parse<HardcoverEvent>(e as MessageEvent));
+      homeChanged(undefined);
     });
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     es.addEventListener("highlights", (e) => highlightsChanged(parse<HighlightsEvent>(e as MessageEvent).bookIds ?? []));
@@ -253,6 +267,8 @@ export function startEventStream(qc: QueryClient): () => void {
     closed = true;
     libraryChanged.cancel();
     highlightsChanged.cancel();
+    hardcoverChanged.cancel();
+    homeChanged.cancel();
     window.clearTimeout(retry);
     window.clearInterval(watchdog);
     document.removeEventListener("visibilitychange", check);

@@ -60,22 +60,22 @@ func TestHardcoverListWidgetSources(t *testing.T) {
 		t.Errorf("sources: %+v", srcs)
 	}
 
-	src, books, total, err := f.svc.ListSourceBooks(ctx, "", 2)
-	if err != nil || src.Key != "list:12" || total != 3 || len(books) != 2 {
-		t.Fatalf("automatic: %v %+v %d %d", err, src, total, len(books))
+	src, books, total, owned, err := f.svc.ListSourceBooks(ctx, "", 2)
+	if err != nil || src.Key != "list:12" || total != 3 || owned != 1 || len(books) != 2 {
+		t.Fatalf("automatic: %v %+v %d %d %d", err, src, total, owned, len(books))
 	}
 	if books[0].Book.ID != 603 || books[1].Book.ID != 602 || books[0].Position != 1 {
 		t.Errorf("list order: %+v", books)
 	}
-	_, books, _, _ = f.svc.ListSourceBooks(ctx, "list:12", 0)
+	_, books, _, _, _ = f.svc.ListSourceBooks(ctx, "list:12", 0)
 	if len(books) != 3 || books[2].Book.ID != 601 || fmt.Sprint(books[2].Book.LibraryBookIDs) != "[1]" {
 		t.Errorf("owned book: %+v", books)
 	}
-	_, books, total, err = f.svc.ListSourceBooks(ctx, SourceWant, 0)
+	_, books, total, _, err = f.svc.ListSourceBooks(ctx, SourceWant, 0)
 	if err != nil || total != 2 || books[0].Book.ID != 501 || books[1].Book.ID != 500 {
 		t.Errorf("want to read: %v %d %+v", err, total, books)
 	}
-	if _, _, _, err := f.svc.ListSourceBooks(ctx, "list:999", 5); !errors.Is(err, ErrUnknownSource) {
+	if _, _, _, _, err := f.svc.ListSourceBooks(ctx, "list:999", 5); !errors.Is(err, ErrUnknownSource) {
 		t.Errorf("unknown list: %v", err)
 	}
 }

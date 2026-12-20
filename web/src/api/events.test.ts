@@ -157,9 +157,11 @@ describe("what each event refreshes", () => {
     es().emit("hardcover", { what: "sync", bookIds: [7] }, 5);
     expect(invalidated()).not.toContain("hcPreview");
     fill();
+    vi.advanceTimersByTime(events.BURST_MS);
     es().emit("hardcover", { what: "sync" }, 6);
     expect(invalidated()).toContain("hcPreview");
     fill();
+    vi.advanceTimersByTime(events.BURST_MS);
     es().emit("hardcover", { what: "matches", bookIds: [7] }, 7);
     expect(invalidated()).toContain("hcPreview");
   });
@@ -173,6 +175,60 @@ describe("what each event refreshes", () => {
   it("hardcover change for any book: every book page's figures and review", () => {
     es().emit("hardcover", { what: "userBooks" }, 5);
     expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading", "stats7", "stats8", "review7"] as Name[]).sort());
+  });
+
+  it("hardcover: a burst is gathered into one more pass that covers every event in it", () => {
+    es().emit("hardcover", { what: "status" }, 5); // at once
+    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "homeReading"] as Name[]).sort());
+    qc.getQueryCache().clear();
+    fill();
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    es().emit("hardcover", { what: "lists", listIds: [1] }, 6);
+    for (let i = 0; i < 30; i++) es().emit("hardcover", { what: "sync", bookIds: [7] }, 7 + i);
+    expect(spy).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(events.BURST_MS);
+    // book 7's page, not book 8's; the book lists because of the "lists" event; the home widgets a little later
+    expect(invalidated().sort()).toEqual((["hcLists", "hcPreview", "bookList", "shelves", "stats7", "review7"] as Name[]).sort());
+    expect(spy).toHaveBeenCalledTimes(7);
+  });
+
+  it("hardcover: one event for any book in a burst refreshes every book page", () => {
+    es().emit("hardcover", { what: "status" }, 5);
+    qc.getQueryCache().clear();
+    fill();
+    es().emit("hardcover", { what: "sync", bookIds: [7] }, 6);
+    es().emit("hardcover", { what: "userBooks" }, 7);
+    vi.advanceTimersByTime(events.BURST_MS);
+    expect(invalidated()).toEqual(expect.arrayContaining(["stats7", "stats8", "review7"]));
+  });
+
+  it("hardcover: a sync run refreshes the home widgets at once, then at most every HOME_BURST_MS, and once after its last event", () => {
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    const home = () => spy.mock.calls.filter(([f]) => JSON.stringify(f?.queryKey) === '["books","home"]').length;
+    const step = events.HOME_BURST_MS / 4;
+    for (let i = 0; i < 12; i++) { // one book every half second
+      es().emit("hardcover", { what: "sync", bookIds: [i + 1] }, 5 + i);
+      if (i === 0) expect(home()).toBe(1);
+      vi.advanceTimersByTime(step);
+    }
+    expect(home()).toBe(4); // 0, 2, 4 and 6 s instead of 12
+    qc.getQueryCache().clear();
+    fill();
+    es().emit("hardcover", { what: "sync" }, 50); // the last one is not lost
+    expect(invalidated()).not.toContain("homeReading");
+    vi.advanceTimersByTime(events.HOME_BURST_MS);
+    expect(invalidated()).toContain("homeReading");
+    vi.advanceTimersByTime(events.HOME_BURST_MS * 5);
+    expect(home()).toBe(5); // quiet: nothing more
+  });
+
+  it("hardcover: nothing gathered is refreshed after the stream was stopped", () => {
+    es().emit("hardcover", { what: "status" }, 5);
+    es().emit("hardcover", { what: "lists" }, 6);
+    const spy = vi.spyOn(qc, "invalidateQueries");
+    stop();
+    vi.advanceTimersByTime(events.HOME_BURST_MS * 2);
+    expect(spy).not.toHaveBeenCalled();
   });
 
   it("kobo: the Kobo page", () => {

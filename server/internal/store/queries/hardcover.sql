@@ -68,6 +68,35 @@ FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
 WHERE lb.list_id = ?
 ORDER BY lb.position, b.title;
 
+-- name: HCListTotals :one
+-- How many books a list has, and how many of them are in the library.
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(EXISTS (SELECT 1 FROM books l WHERE l.hardcover_id = lb.hc_book_id)), 0) AS INTEGER) AS owned
+FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
+WHERE lb.list_id = ?;
+
+-- name: HCListBookIDs :many
+-- The first books of a list, in the order of HCListBooks (lim -1: all).
+SELECT lb.hc_book_id
+FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
+WHERE lb.list_id = ?
+ORDER BY lb.position, b.title, lb.rowid
+LIMIT sqlc.arg('lim');
+
+-- name: HCStatusTotals :one
+-- How many books have a status, and how many of them are in the library.
+SELECT COUNT(*) AS total,
+       CAST(COALESCE(SUM(EXISTS (SELECT 1 FROM books l WHERE l.hardcover_id = ub.hc_book_id)), 0) AS INTEGER) AS owned
+FROM hc_user_books ub WHERE ub.status = ?;
+
+-- name: HCStatusBookIDs :many
+-- The first books of a status, most recently added first (without that date:
+-- last changed), books without any date last (lim -1: all). The dates are
+-- stored in UTC, so their text sorts by time.
+SELECT hc_book_id FROM hc_user_books WHERE status = ?
+ORDER BY COALESCE(date_added, remote_updated_at) DESC, remote_updated_at DESC, hc_book_id
+LIMIT sqlc.arg('lim');
+
 -- name: UpsertHCUserBook :exec
 INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, progress, progress_pages,
                            started_at, finished_at, date_added, remote_updated_at, fetched_at,

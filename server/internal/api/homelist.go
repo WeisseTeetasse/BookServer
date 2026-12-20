@@ -41,21 +41,12 @@ func (s *Server) GetHomeList(ctx context.Context, req GetHomeListRequestObject) 
 	if req.Params.Limit != nil {
 		limit = min(max(*req.Params.Limit, 1), 200)
 	}
-	src, books, total, err := s.Hardcover.ListSourceBooks(ctx, key, 0)
+	src, books, total, owned, err := s.Hardcover.ListSourceBooks(ctx, key, limit)
 	if errors.Is(err, hardcover.ErrUnknownSource) {
 		return GetHomeList404JSONResponse{NotFoundJSONResponse(errBody("no Hardcover list %q", key))}, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	owned := 0 // of all its books, not only those returned
-	for _, b := range books {
-		if len(b.Book.LibraryBookIDs) > 0 {
-			owned++
-		}
-	}
-	if len(books) > limit {
-		books = books[:limit]
 	}
 	var ids []int64
 	for _, b := range books {
