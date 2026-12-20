@@ -308,7 +308,12 @@ the position is still saved. Another reading
 of a book (the Kobo's status goes from Finished or unread to Reading, or
 `TimesStartedReading` goes up while Reading) starts without the last one's
 position, percentages and time left; only what that report itself brings
-counts. A report that only brings reading time publishes the `library` event,
+counts, and the book is Reading again. A Finished the Kobo was sent, because
+the book was read elsewhere, counts like its own once it arrived. If the Kobo
+reports Reading before a sync confirmed that, the library waits for the next
+sync: a confirmed Finished makes it a reread (the row in `kobo_sync_pending`
+is kept as Reading, `sent_at` is when the book was opened), a lost one is sent
+again and the book stays Read. A report that only brings reading time publishes the `library` event,
 so pages refresh, but does not call `ReadingChanged`. The server
 sends reading state to a Kobo only when it first sends a book (a new Kobo
 starts where the last one was), and afterwards only "Finished" for books

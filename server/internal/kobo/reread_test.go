@@ -262,3 +262,151 @@ func TestTimeOnlyReportFromSecondKobo(t *testing.T) {
 		t.Errorf("%d library events, want 1", n)
 	}
 }
+
+// ---- read elsewhere, then opened again on the Kobo ----
+
+// readElsewhere is a book the Kobo had at its last page when it was marked
+// read in the library or on Hardcover; the Finished went out to the Kobo once,
+// and the Kobo has not synced since.
+func readElsewhere(t *testing.T) (*rereader, *fakeKobo) {
+	t.Helper()
+	r := newRereader(t)
+	k := r.kobo("Clara")
+	r.dev = k.dev
+	k.sync()
+	r.send(report{status: "Reading", started: 1, percent: "100", place: "kobo.99.9", spent: 100, left: 1})
+	k.sync()
+	r.setReading(r.b.ID, store.ReadingUpdate{Status: ptrTo("read")})
+	r.at = time.Now().Truncate(time.Second) // reports come after the Finished
+	expect(t, "read elsewhere", k.sync(), "finished "+r.b.UUID)
+	return r, k
+}
+
+// reportSoon is send, with a time just after now: the Finished went out now
+// too, and a Kobo's clock may be minutes ahead.
+func (r *rereader) reportSoon(rep report) {
+	r.t.Helper()
+	r.at = r.at.Add(10 * time.Second)
+	putState(r.t, r.env, r.dev, r.b.UUID, rep.body(r.b.UUID, r.at))
+}
+
+// counts are the calls for the pages, Hardcover and the review queue.
+func (r *rereader) counts() [3]int {
+	return [3]int{len(r.libraryCalls()), len(r.readingCalls()), int(r.id("SELECT COUNT(*) FROM review_items"))}
+}
+
+// A book read elsewhere, whose Finished the Kobo is known to have, is being
+// read again once the Kobo opens it, as after finishing it there.
+func TestRereadOfBookReadElsewhere(t *testing.T) {
+	r, k := readElsewhere(t)
+	expect(t, "the Kobo has the Finished", k.sync())
+	r.expect("read elsewhere", "read", 1.0, "Finished", 100.0, nil, nil)
+	before := r.counts()
+	r.reportSoon(report{status: "Reading", started: 1})
+	r.expect("opened again", "reading", nil, "Reading", nil, nil, nil)
+	if at := r.startedAt(r.b.ID); !at.Valid || at.Time.After(r.at) {
+		t.Errorf("started at %v, want no later than %v", at, r.at)
+	}
+	if at := r.finishedAt(r.b.ID); at.Valid {
+		t.Errorf("still finished at %v", at.Time)
+	}
+	if got, want := r.counts(), [3]int{before[0] + 1, before[1] + 1, before[2]}; got != want {
+		t.Errorf("events, pushes, review items: %v, want %v", got, want)
+	}
+	r.reportSoon(report{spent: 105})
+	r.expect("only reading time", "reading", nil, "Reading", nil, nil, nil)
+	r.reportSoon(report{status: "Reading", started: 1, percent: "6", place: "kobo.6.1", spent: 110, left: 90})
+	r.expect("first bookmark", "reading", 0.06, "Reading", 6.0, "kobo.6.1", 90.0)
+	expect(t, "the Finished does not come back", k.sync())
+}
+
+// The Kobo opens the book before its next sync confirms that the Finished
+// arrived. Until then the report may come from a Kobo that never got it, so
+// the library waits; the sync settles it, and no second Finished goes out.
+func TestRereadBeforeTheFinishedIsConfirmed(t *testing.T) {
+	for _, bookmark := range []bool{false, true} {
+		t.Run(fmt.Sprint("bookmark=", bookmark), func(t *testing.T) {
+			r, k := readElsewhere(t)
+			before := r.counts()
+			r.reportSoon(report{status: "Reading", started: 1})
+			opened := r.at
+			var progress, percent, place, left any
+			if bookmark {
+				r.reportSoon(report{status: "Reading", started: 1, percent: "6", place: "kobo.6.1", spent: 110, left: 90})
+				progress, percent, place, left = 0.06, 6.0, "kobo.6.1", 90.0
+			} else {
+				r.reportSoon(report{status: "Reading", started: 1, spent: 110})
+			}
+			r.expect("not settled", "read", 1.0, "Finished", 100.0, nil, nil)
+			if n := r.counts(); n[1] != before[1] {
+				t.Errorf("%d pushes to Hardcover before it is settled", n[1]-before[1])
+			}
+			mid := r.counts()
+			expect(t, "next sync", k.sync())
+			r.expect("settled", "reading", progress, "Reading", percent, place, left)
+			if got, want := r.counts(), [3]int{mid[0] + 1, mid[1] + 1, before[2]}; got != want {
+				t.Errorf("events, pushes, review items: %v, want %v", got, want)
+			}
+			if at := r.startedAt(r.b.ID); !at.Valid || at.Time.After(opened) {
+				t.Errorf("started at %v, want the time it was opened, %v", at, opened)
+			}
+			expect(t, "afterwards", k.sync())
+			r.expect("afterwards", "reading", progress, "Reading", percent, place, left)
+		})
+	}
+}
+
+// A Kobo that counts how often it started the book says so itself.
+func TestRereadOfBookReadElsewhereByTimesStarted(t *testing.T) {
+	r, k := readElsewhere(t)
+	r.reportSoon(report{status: "Reading", started: 2})
+	r.expect("opened again", "reading", nil, "Reading", nil, nil, nil)
+	expect(t, "next sync", k.sync())
+	r.expect("next sync", "reading", nil, "Reading", nil, nil, nil)
+}
+
+// A Kobo whose Finished got lost reads on in the same reading: the book stays
+// Read, and the Finished is sent again.
+func TestReadingOnAfterALostFinished(t *testing.T) {
+	r := newRereader(t)
+	k := r.kobo("Clara")
+	r.dev = k.dev
+	k.sync()
+	r.send(report{status: "Reading", started: 1, percent: "40", place: "kobo.40.1", spent: 100, left: 150})
+	k.sync()
+	r.setReading(r.b.ID, store.ReadingUpdate{Status: ptrTo("read")})
+	r.at = time.Now().Truncate(time.Second)
+	expect(t, "read elsewhere", k.lose(), "finished "+r.b.UUID)
+	before := r.counts()
+	r.reportSoon(report{status: "Reading", started: 1, percent: "45", place: "kobo.45.1", spent: 110, left: 140})
+	expect(t, "sent again", k.sync(), "finished "+r.b.UUID)
+	r.expect("sent again", "read", 1.0, "Finished", 100.0, nil, nil)
+	expect(t, "afterwards", k.sync())
+	r.expect("afterwards", "read", 1.0, "Finished", 100.0, nil, nil)
+	if n := r.counts(); n[1] != before[1] || n[2] != before[2] {
+		t.Errorf("events, pushes, review items: %v, want no push and no item after %v", n, before)
+	}
+}
+
+// What was decided in the library between opening the book and the sync that
+// settles it stands.
+func TestRereadGivenUpBeforeItIsSettled(t *testing.T) {
+	r, k := readElsewhere(t)
+	r.reportSoon(report{status: "Reading", started: 1, percent: "6"})
+	r.setReading(r.b.ID, store.ReadingUpdate{Status: ptrTo("dnf")})
+	k.sync()
+	if st, _ := r.libraryReading(r.b.ID); st != "dnf" {
+		t.Errorf("library %q, want dnf", st)
+	}
+}
+
+// A new Kobo gets a read book as Finished. Opening it there is a reread too,
+// also while another Kobo last reported it as being read.
+func TestRereadOnANewKobo(t *testing.T) {
+	r, _ := readElsewhere(t)
+	k := r.kobo("Sage")
+	r.dev = k.dev
+	k.sync()
+	r.reportSoon(report{status: "Reading", started: 1, percent: "3", place: "kobo.3.1"})
+	r.expect("opened on the new Kobo", "reading", 0.03, "Reading", 3.0, "kobo.3.1", nil)
+}

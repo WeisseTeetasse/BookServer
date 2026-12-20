@@ -168,19 +168,49 @@ type readingApplied struct {
 // on to Hardcover. A change in the statistics alone (stats) is only shown.
 func (a readingApplied) changed() bool { return a.update.Status != nil || a.update.Progress != nil }
 
-// newSession reports whether a report starts another reading of the book: the
-// Kobo goes from Finished or unread to Reading, or is Reading and has started
-// the book more often than it last said (it was finished or marked unread in
-// between, and no report said so).
-func newSession(prev *koboReading, u readingUpdate) bool {
-	if prev == nil || u.StatusInfo == nil || u.StatusInfo.Status != "Reading" {
-		return false
+// session says whether a report starts another reading of the book.
+type session int
+
+const (
+	sameSession session = iota
+	newSession
+	// maybeNew: the Kobo is Reading, and a Finished went out to it before. If
+	// it got that, it opened the book again; if that answer was lost, it just
+	// reads on. Its next sync tells (receipts.go).
+	maybeNew
+)
+
+// sessionOf works out which it is. Another reading starts when the Kobo goes
+// to Reading from Finished or unread: what it reported last, or a Finished it
+// was sent because the book was read elsewhere. It also starts when the Kobo
+// has started the book more often than it last said (it was finished or marked
+// unread in between, and no report said so). at is the time of the report.
+func sessionOf(ctx context.Context, q rowQuerier, deviceID int64, bookUUID string, prev *koboReading, u readingUpdate, at time.Time) (session, error) {
+	if u.StatusInfo == nil || u.StatusInfo.Status != "Reading" {
+		return sameSession, nil
 	}
-	if prev.Status != "Reading" {
-		return true
+	if prev != nil {
+		started := u.StatusInfo.TimesStartedReading
+		if prev.Status != "Reading" || started != nil && prev.TimesStarted > 0 && *started > prev.TimesStarted { // 0: never told
+			return newSession, nil
+		}
 	}
-	started := u.StatusInfo.TimesStartedReading
-	return started != nil && prev.TimesStarted > 0 && *started > prev.TimesStarted // 0: never told
+	last, err := deviceStatus(ctx, q, deviceID, bookUUID)
+	if err != nil || last != "Finished" {
+		return sameSession, err
+	}
+	var sent time.Time
+	err = q.QueryRowContext(ctx, `SELECT sent_at FROM kobo_sync_pending
+		WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status' ORDER BY receipt DESC LIMIT 1`, deviceID, bookUUID).Scan(&sent)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return newSession, nil // it has the Finished
+	case err != nil:
+		return sameSession, err
+	case at.After(sent):
+		return maybeNew, nil
+	}
+	return sameSession, nil // read before the Finished went out
 }
 
 // sameValue compares two optional numbers.
@@ -211,12 +241,19 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if !res.changed() {
 		return res, nil
 	}
+	if s.Review != nil && res.prompt != 0 {
+		s.Review.Added(res.prompt)
+	}
+	s.readingApplied(ctx, dev, b.ID, b.Title, res)
+	return res, nil
+}
+
+// readingApplied follows up a change a Kobo made to a book's reading state in
+// the library, once it is stored.
+func (s *Service) readingApplied(ctx context.Context, dev Device, bookID int64, title string, res readingApplied) {
 	lu := res.update
 	if s.Review != nil {
-		if res.prompt != 0 {
-			s.Review.Added(res.prompt)
-		}
-		s.Review.CloseRated(ctx, b.ID)
+		s.Review.CloseRated(ctx, bookID)
 	}
 	var what []string
 	if lu.Status != nil {
@@ -225,9 +262,41 @@ func (s *Service) applyReading(ctx context.Context, dev Device, b *store.BookMet
 	if lu.Progress != nil {
 		what = append(what, fmt.Sprintf("at %.0f%%", *lu.Progress*100))
 	}
-	slog.Info(fmt.Sprintf("Reading on Kobo %q: %q is %s.", dev.Name, b.Title, strings.Join(what, ", ")),
-		"code", "KOB-150", "device", dev.ID, "book", b.ID, "koboStatus", res.koboStatus)
-	return res, nil
+	slog.Info(fmt.Sprintf("Reading on Kobo %q: %q is %s.", dev.Name, title, strings.Join(what, ", ")),
+		"code", "KOB-150", "device", dev.ID, "book", bookID, "koboStatus", res.koboStatus)
+}
+
+// reread is a book the Kobo opened again after it got the Finished sent to it.
+type reread struct {
+	bookUUID string
+	at       time.Time // when it was opened
+}
+
+// startReread carries such a reading into the library, with the progress the
+// Kobo has reported in it so far. A book that is no longer Read in the library,
+// or no longer being read on a Kobo, is left alone (id 0).
+func startReread(ctx context.Context, tx *sql.Tx, r reread, now time.Time) (id int64, title string, res readingApplied, err error) {
+	var added time.Time
+	err = tx.QueryRowContext(ctx, `SELECT b.id, b.title, b.added_at FROM books b JOIN reading_states rs ON rs.book_id = b.id
+		WHERE b.uuid = ? AND rs.status = 'read'`, r.bookUUID).Scan(&id, &title, &added)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", res, nil
+	}
+	if err != nil {
+		return 0, "", res, err
+	}
+	kr, err := koboReadingOf(ctx, tx, id)
+	if err != nil || kr == nil || kr.Status != "Reading" {
+		return 0, "", res, err
+	}
+	res = readingApplied{update: store.ReadingUpdate{Status: ptr("reading")}, koboStatus: kr.Status}
+	if r.at.After(added) {
+		res.update.StartedAt = &r.at
+	}
+	if kr.ProgressPercent != nil {
+		res.update.Progress = ptr(min(max(*kr.ProgressPercent/100, 0), 1))
+	}
+	return id, title, res, store.UpdateReadingStateTx(ctx, tx, id, res.update, now)
 }
 
 // libraryReading is the book's status and progress in reading_states, as
@@ -318,8 +387,11 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 	// are taken. Kept, a report without a bookmark would put a reread at the
 	// last page and 100 %, here, on Hardcover and on other Kobos. The time
 	// spent is the Kobo's running total and stays.
-	again := newSession(prev, u)
-	if again {
+	start, err := sessionOf(ctx, tx, dev.ID, b.UUID, prev, u, lm)
+	if err != nil {
+		return none, err
+	}
+	if start != sameSession {
 		r.Location, r.ProgressPercent, r.ContentPercent, r.RemainMinutes = nil, nil, nil, nil
 	}
 
@@ -395,7 +467,7 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 			lu.Status = ptr("read")
 		}
 	case "Reading":
-		if cur != "reading" && (statusChanged || cur == "want") {
+		if cur != "reading" && (statusChanged || start == newSession || cur == "want") {
 			lu.Status = ptr("reading")
 		}
 		if r.ProgressPercent != nil && (cur == "reading" || lu.Status != nil) {
@@ -423,16 +495,18 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 			lu.Status = ptr("want") // marked unread on the Kobo
 		}
 	}
-	if lu.Status != nil {
-		// Start and finish are when it happened on the Kobo, not when it synced.
-		at := lm
+	// Start and finish are when it happened on the Kobo, not when it synced.
+	at := lm
+	if lu.Status != nil || start == maybeNew {
 		// A status the Kobo had all along (the book went back to want here)
 		// carries its old time; this reading began with the report.
-		if finishedNow || statusChanged {
+		if finishedNow || statusChanged || start != sameSession {
 			if t, ok := parseTS(u.StatusInfo.LastModified); ok && !t.After(now) {
 				at = t
 			}
 		}
+	}
+	if lu.Status != nil {
 		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
 			switch *lu.Status {
 			case "reading":
@@ -470,8 +544,16 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 			WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'put'`, u.StatusInfo.Status, dev.ID, b.UUID); err != nil {
 			return none, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM kobo_sync_pending WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status'`,
-			dev.ID, b.UUID); err != nil {
+		if start == maybeNew {
+			// Kept until the next sync says whether the Finished arrived: as
+			// Reading, since the book was opened (receipts.go, confirm).
+			if _, err := tx.ExecContext(ctx, `UPDATE kobo_sync_pending SET kobo_status = 'Reading', sent_at = ?
+				WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'status'`, at, dev.ID, b.UUID); err != nil {
+				return none, err
+			}
+		} else if _, err := tx.ExecContext(ctx, `DELETE FROM kobo_sync_pending
+			WHERE device_id = ?1 AND kind = 'book' AND item = ?2 AND op = 'status' AND NOT (kobo_status = 'Reading' AND ?3 = 'Reading')`,
+			dev.ID, b.UUID, u.StatusInfo.Status); err != nil {
 			return none, err
 		}
 	}
@@ -494,7 +576,7 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 			return none, err
 		}
 	}
-	if again && was.ProgressPercent != nil && *was.ProgressPercent > 0 {
+	if start != sameSession && was.ProgressPercent != nil && *was.ProgressPercent > 0 {
 		// Hardcover's progress is taken over only for books no Kobo has
 		// reported progress for (hardcover/seed.go). One has for this book,
 		// though that progress is cleared now: without this mark, the last

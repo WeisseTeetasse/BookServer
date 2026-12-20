@@ -91,3 +91,45 @@ func TestKoboRereadIsNotSeeded(t *testing.T) {
 		t.Errorf("library %q at %v, want reading without progress", l.status, l.progress)
 	}
 }
+
+// A book marked read on Hardcover, whose Finished the Kobo has, is read again
+// on the Kobo: Hardcover gets Reading, without the 100 % the Kobo had before.
+func TestKoboRereadOfBookReadOnHardcover(t *testing.T) {
+	f := newSyncFixture(t)
+	f.linked(t, 1, 100, 200)
+	f.shelve(t, 100, hcEntry{status: 2, started: "2026-12-01", at: t0})
+	send := f.koboReports(t)
+	at := time.Now().Add(-10 * time.Hour)
+	send(at, `"StatusInfo":{"Status":"Reading","TimesStartedReading":1},"CurrentBookmark":{"ProgressPercent":100}`)
+	f.onHardcover(100, func(ub *fakeUB) { f.shelf.setStatus(ub, 3) })
+	f.refresh(t)
+	f.drainDue(t)
+	if l := f.lib(t, 1); l.status != "read" {
+		t.Fatalf("after Hardcover's Read: library %q", l.status)
+	}
+	execSQL(t, f.st, `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at)
+		SELECT id, 'u1', 'v', 0, 'Finished', ? FROM kobo_devices`, t0)
+
+	open := func(label string, want any) {
+		t.Helper()
+		ub := f.remote(100)
+		var got any
+		for _, rd := range ub.Reads {
+			if (rd.Finished == nil || *rd.Finished == "") && rd.Pages != nil {
+				got = *rd.Pages
+			}
+		}
+		if l := f.lib(t, 1); ub.Status != 2 || got != want || l.status != "reading" {
+			t.Errorf("%s: Hardcover status %d, open read at page %v, library %q; want 2 at %v, reading", label, ub.Status, got, l.status, want)
+		}
+	}
+	send(at.Add(2*time.Hour), `"StatusInfo":{"Status":"Reading","TimesStartedReading":1}`)
+	open("opened again", nil)
+	send(at.Add(3*time.Hour), `"Statistics":{"SpentReadingMinutes":7}`)
+	open("only reading time", nil)
+	send(at.Add(4*time.Hour), `"CurrentBookmark":{"ProgressPercent":5}`)
+	open("first bookmark", 10)
+	if n := f.called("BookServerInsertUserBook"); n != 0 {
+		t.Errorf("%d new shelf entries, want 0", n)
+	}
+}
