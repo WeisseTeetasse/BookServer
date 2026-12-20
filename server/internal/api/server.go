@@ -159,7 +159,6 @@ func (s *Server) ListBooks(ctx context.Context, req ListBooksRequestObject) (Lis
 	q := store.BookListQuery{Sort: "added", Desc: true, Limit: 200}
 	if p.Q != nil {
 		q.Q = *p.Q
-		q.QIndexed = true
 	}
 	if p.Sort != nil {
 		q.Sort = string(*p.Sort)

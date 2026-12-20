@@ -18,7 +18,6 @@ func (s *Server) GetLibraryCounts(ctx context.Context, req GetLibraryCountsReque
 	var q store.BookListQuery
 	if p := req.Params; p.Q != nil {
 		q.Q = *p.Q
-		q.QIndexed = true
 	}
 	if req.Params.AuthorId != nil {
 		q.AuthorID = *req.Params.AuthorId

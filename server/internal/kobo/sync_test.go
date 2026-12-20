@@ -361,6 +361,48 @@ func TestHardcoverListCollection(t *testing.T) {
 	expect(t, "nothing changed", entries)
 }
 
+// A library search saved as a smart shelf is a collection of exactly the
+// books the library finds for that text (pass 4, finding 6): by ISBN, and by
+// several words from author and title. A changed ISBN changes the collection.
+func TestSearchShelfCollection(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a, b := e.addBook(bookSpec{Title: "Alpha Station"}), e.addBook(bookSpec{Title: "Beta Station"})
+	if _, err := e.st.W.Exec(`
+		UPDATE books SET isbn = '9780547773742' WHERE id = ?1;
+		INSERT INTO authors (id, name, sort_name) VALUES (900, 'Zoë Quill', 'Quill, Zoë');
+		INSERT INTO book_authors (book_id, author_id, position) VALUES (?1, 900, 9), (?2, 900, 9);`, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	isbn, words := "978-0-547-77374-2", "zoe beta"
+	for _, q := range []string{isbn, words} {
+		if _, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: q, Filter: &store.ShelfFilter{Q: q}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	library := func(q string, want int64) {
+		t.Helper()
+		items, _, err := e.st.ListBooks(e.ctx, store.BookListQuery{Q: q})
+		if err != nil || len(items) != 1 || items[0].ID != want {
+			t.Fatalf("library search %q: %v (%v), want book %d", q, items, err, want)
+		}
+	}
+	library(isbn, a.ID)
+	library(words, b.ID)
+	dev := e.device("Libra")
+	entries, tok, _ := e.sync(dev, "")
+	expectCollection(t, "first sync", entries, "NewTag", isbn, a)
+	expectCollection(t, "first sync", entries, "NewTag", words, b)
+
+	if _, err := e.st.W.Exec(`UPDATE books SET isbn = CASE id WHEN ?1 THEN NULL ELSE '9780547773742' END`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	library(isbn, b.ID)
+	entries, _, _ = e.sync(dev, tok)
+	expectCollection(t, "ISBN moved", entries, "ChangedTag", isbn, b)
+}
+
 // A collection names only books the Kobo has: a book whose KEPUB is still
 // being made joins it, and the collection is sent again, in the sync that
 // brings the book (BS-12). Manual and smart shelves alike.

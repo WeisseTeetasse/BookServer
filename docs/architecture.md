@@ -238,9 +238,10 @@ while results are still on the way, it waits for them and takes the best
 (or the one picked with the arrows). "N more" on authors, series and shelves
 asks for 50 more at a time, up to the API's 100 per kind, then says how many
 there are; "All N books in the library" opens `/library?q=`, whose search
-(`BookListQuery.QIndexed`) also takes every book `books_fts` finds for each
-word, so it never loses one of the panel's books. Smart shelf rules keep the
-plain title, subtitle, author and series match.
+(`BookListQuery.Q`) also takes every book `books_fts` finds for each
+word, so it never loses one of the panel's books. A smart shelf's `q` is that
+same search: its count, books, covers and Kobo collection are what the
+library shows for the text, ISBN and tags included.
 
 ## KEPUB and Kobo sync (feat/kobo)
 

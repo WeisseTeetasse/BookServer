@@ -11,13 +11,12 @@ import (
 )
 
 type BookListQuery struct {
-	Q string
-	// QIndexed widens Q for the library's own search field: a term also
-	// matches every book the global search finds for it (books_fts: ISBN,
-	// tags, letters without accents), so "All N books in the library" from
-	// the search panel never loses one (BS-57). Smart shelf rules keep the
-	// plain Q (words in title, subtitle, author or series).
-	QIndexed bool
+	// Q is the library's search text: every word must match the title,
+	// subtitle, an author or the series, or be one the global search finds
+	// the book by (books_fts: ISBN, tags, letters without accents), so "All N
+	// books in the library" from the search panel never loses one (BS-57).
+	// It has this one meaning everywhere, smart shelf rules included.
+	Q        string
 	Sort     string // added | title | author | series | published | shelf | random
 	Seed     int64  // for Sort "random": the same seed gives the same order
 	Desc     bool
@@ -80,7 +79,7 @@ func bookWhere(lq BookListQuery) ([]string, []any) {
 				OR EXISTS (SELECT 1 FROM book_authors ba JOIN authors a ON a.id = ba.author_id
 				           WHERE ba.book_id = b.id AND a.name LIKE ? ESCAPE '\')`
 			args = append(args, like, like, like, like)
-			if m := ftsTerm(term); lq.QIndexed && m != "" {
+			if m := ftsTerm(term); m != "" {
 				cond += ` OR b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
 				args = append(args, m)
 			}
@@ -88,7 +87,7 @@ func bookWhere(lq BookListQuery) ([]string, []any) {
 		}
 		all := strings.Join(terms, " AND ")
 		// A typed ISBN, hyphens or spaces and all, is one search term there (internal/search Terms).
-		if d := isbnDigits(q); lq.QIndexed && d != "" {
+		if d := isbnDigits(q); d != "" {
 			all = "(" + all + `) OR b.id IN (SELECT rowid FROM books_fts WHERE books_fts MATCH ?)`
 			args = append(args, `"`+d+`"*`)
 		}
