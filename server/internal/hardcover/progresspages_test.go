@@ -105,6 +105,22 @@ func TestProgressWithoutPages(t *testing.T) {
 			again(t, f)
 		}
 	})
+	t.Run("another edition, late answers", func(t *testing.T) {
+		old := settleWaits
+		settleWaits = []time.Duration{0}
+		t.Cleanup(func() { settleWaits = old })
+		f := setup(t, fakeEdition{}, 6, 0)
+		f.shelf.stale = 2 // both looks after a push still show the borrowed edition; seconds later it is right
+		for i, pc := range []int{50, 51, 50} {
+			f.at(t, 1, pc, t0.Add(time.Duration(i+1)*time.Hour))
+			if got := f.shown(100); got != pc || f.remote(100).Edition != 5 {
+				t.Errorf("shows %d %% on edition %d, want %d on 5", got, f.remote(100).Edition, pc)
+			}
+			if n := count(t, f.st, `SELECT count(*) FROM hc_user_books WHERE edition_pages IS NULL`); n != 1 {
+				t.Error("the borrowed edition's pages were kept")
+			}
+		}
+	})
 	t.Run("giving the edition back fails", func(t *testing.T) {
 		f := setup(t, fakeEdition{}, 6, 0)
 		f.shelf.failGiveBack = true
