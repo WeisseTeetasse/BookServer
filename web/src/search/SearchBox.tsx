@@ -10,9 +10,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useLocation, useNavigate } from "react-router";
-import { api, absoluteUrl } from "../api/client";
+import { absoluteUrl } from "../api/client";
+import { useRefreshHardcover, useRunSync } from "../api/hcsync";
 import { usePref } from "../api/hooks";
 import { useSearch, useTextSearch, type SearchHit, type SearchKind, type TextSearchBook } from "../api/search";
+import { reason } from "../api/queryClient";
 import { useUploadBooks } from "../api/uploads";
 import { isBookFile } from "../api/library";
 import { STATUS_LABEL as STATUS_NAMES } from "../api/status";
@@ -66,14 +68,20 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   // The highlighted row, by its identity: rows that arrive later never inherit another row's place.
   const [activeKey, setActiveKey] = useState<string | null>(null);
   // Enter pressed before the rows for the typed text arrived: runs once they have (BS-56).
-  const [pendingEnter, setPendingEnter] = useState<string | null>(null);
+  // It belongs to one text in one opening of the panel; every way of closing it starts a new session.
+  const [pendingEnter, setPendingEnter] = useState<{ q: string; session: number } | null>(null);
+  const session = useRef(0);
   const [textOn, setTextOn] = useState(false); // asked for the search inside books
   const [more, setMore] = useState<{ kind: SearchKind; limit: number } | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
+  const mouse = useRef<{ x: number; y: number } | null>(null); // where it last was over the rows
   const upload = useUploadBooks();
+  // The panel closes when a command runs, so a failure is shown by the app-wide message.
+  const runSync = useRunSync(false);
+  const refreshHardcover = useRefreshHardcover(false);
   const { data: layout } = usePref<HomeLayout>(LAYOUT_KEY);
 
   const dq = useDebounced(q, 80);
@@ -92,9 +100,17 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     setMore(null);
   }, [nameQ, tq]);
 
+  // Closes the panel, and an Enter still waiting for its rows with it: a late
+  // answer must not run anything. The ref counts at once, also for effects of the same render.
+  const dismiss = () => {
+    session.current++;
+    setPendingEnter(null);
+    setOpen(false);
+  };
+
   // Close on navigation.
   useEffect(() => {
-    setOpen(false);
+    dismiss();
   }, [loc.pathname, loc.search]);
 
   // ⌘K / Ctrl-K anywhere, "/" outside fields.
@@ -119,14 +135,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      if (!wrap.current?.contains(e.target as Node)) dismiss();
     };
     window.addEventListener("pointerdown", onDown);
     return () => window.removeEventListener("pointerdown", onDown);
   }, [open]);
 
   const done = (to?: string, state?: unknown) => {
-    setOpen(false);
+    dismiss();
     setQ("");
     input.current?.blur();
     if (to) nav(to, { state });
@@ -140,10 +156,10 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
       case "arrange":
         return done("/", { arrange: true });
       case "hcsync":
-        void api.POST("/hardcover/sync/run");
+        runSync.start();
         return done();
       case "hcfetch":
-        void api.POST("/hardcover/refresh");
+        refreshHardcover.mutate();
         return done();
       case "newshelf":
         return done("/library/shelves", { newShelf: "manual" });
@@ -248,6 +264,29 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const textRows: Row[] = (text.data?.items ?? []).map((it) =>
     textRow(it, foundFor, () => done(`/books/${it.book.id}?find=${encodeURIComponent(foundFor)}`)),
   );
+  const shownText = textRows.length;
+  const moreText = () => {
+    input.current?.focus(); // a click took the focus; the arrows go on from here
+    setActiveKey(moreKey(foundFor, shownText)); // also when clicked: see firstNew
+    if (!text.isFetchingNextPage) void text.fetchNextPage();
+  };
+  // A row like the others, so the arrows and Enter reach it.
+  const moreTextRow: Row | null = text.hasNextPage
+    ? {
+        key: moreKey(foundFor, shownText),
+        go: moreText,
+        node: (a) => (
+          <div className={`sr-row sr-morerow ${a ? "on" : ""}`}>
+            {text.isFetchingNextPage
+              ? "Loading more books…"
+              : text.isFetchNextPageError
+                ? `Could not load more: ${reason(text.error)}. Try again`
+                : "Show more books"}
+          </div>
+        ),
+      }
+    : null;
+  const insideRows = moreTextRow ? [...textRows, moreTextRow] : textRows;
   const offerRow: Row | null =
     dq.trim() && !textWanted
       ? {
@@ -270,12 +309,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const explicitText = tq !== null || textOn;
   const nameRows = sections.flatMap((s) => s.rows);
   const allRows: Row[] = explicitText
-    ? [...textRows, ...nameRows]
+    ? [...insideRows, ...nameRows]
     : nothing
-      ? textRows
+      ? insideRows
       : [...nameRows, ...(offerRow ? [offerRow] : [])];
   const idx = new Map(allRows.map((r, i) => [r.key, i]));
-  const active = (activeKey !== null ? idx.get(activeKey) : undefined) ?? 0;
+  // "Show more" was chosen and its books are here: go on at the first new one.
+  const firstNew = textRows.findIndex((_, n) => n > 0 && activeKey === moreKey(foundFor, n));
+  const active = (activeKey !== null ? idx.get(firstNew > 0 ? textRows[firstNew].key : activeKey) : undefined) ?? 0;
   const isOn = (r: Row) => idx.get(r.key) === active;
 
   // The rows on screen belong to exactly the text in the field: no debounce
@@ -283,7 +324,7 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   const settled =
     q === dq &&
     (nameQ === "" || (res.isSuccess && !res.isPlaceholderData && res.data.query === nameQ)) &&
-    (!textWanted || textQ === "" || (text.isSuccess && !text.isPlaceholderData && text.data.query === textQ));
+    (!textWanted || textQ === "" || (text.data !== undefined && !text.isPlaceholderData && text.data.query === textQ));
 
   useEffect(() => {
     list.current?.querySelector(".sr-row.on")?.scrollIntoView({ block: "nearest" });
@@ -294,12 +335,12 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
   runRef.current = () => allRows[active]?.go();
   useEffect(() => {
     if (pendingEnter === null) return;
-    if (pendingEnter !== q) setPendingEnter(null);
+    if (!open || pendingEnter.q !== q || pendingEnter.session !== session.current) setPendingEnter(null);
     else if (settled) {
       setPendingEnter(null);
       runRef.current();
     }
-  }, [pendingEnter, q, settled]);
+  }, [pendingEnter, q, settled, open]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
@@ -312,23 +353,33 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     } else if (e.key === "Enter") {
       e.preventDefault();
       if (e.nativeEvent.isComposing) return;
-      if (settled) allRows[active]?.go();
+      if (!open) setOpen(true); // show the rows first; never run one that is not on screen
+      else if (settled) allRows[active]?.go();
       else {
         setActiveKey(null); // the rows on screen are for other text: take the best of the new ones
-        setPendingEnter(q);
+        setPendingEnter({ q, session: session.current });
       }
     } else if (e.key === "Escape") {
       e.preventDefault();
+      setPendingEnter(null);
       if (q) setQ("");
       else {
-        setOpen(false);
+        dismiss();
         input.current?.blur();
       }
     }
   };
 
+  // The arrows scroll the list under a resting mouse, and the browser reports
+  // that as a mouse move: only a mouse that really moved picks a row.
+  const onMouseMove = (e: React.MouseEvent, key: string) => {
+    const was = mouse.current;
+    mouse.current = { x: e.clientX, y: e.clientY };
+    if (was && (was.x !== e.clientX || was.y !== e.clientY)) setActiveKey(key);
+  };
+
   const renderRow = (r: Row) => (
-    <div key={r.key} role="option" aria-selected={isOn(r)} onMouseMove={() => setActiveKey(r.key)} onClick={r.go}>
+    <div key={r.key} role="option" aria-selected={isOn(r)} onMouseMove={(e) => onMouseMove(e, r.key)} onClick={r.go}>
       {r.node(isOn(r))}
     </div>
   );
@@ -339,14 +390,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
         <span>{nothing ? `Nothing by that name. Inside the books` : "Inside the books"}</span>
         {text.data && (
           <span className="sr-count">
-            {text.data.total === 0 ? "no matches" : `${text.data.total} ${text.data.total === 1 ? "book" : "books"}`}
+            {text.data.total === 0 ? "no matches" : `${shownText < text.data.total ? `${shownText} of ` : ""}${text.data.total} ${text.data.total === 1 ? "book" : "books"}`}
             {text.data.index.indexed < text.data.index.books &&
               ` · still reading ${text.data.index.books - text.data.index.indexed} books`}
           </span>
         )}
         {text.isFetching && <span className="sr-spin" />}
       </div>
-      {textRows.map(renderRow)}
+      {insideRows.map(renderRow)}
       {text.data && text.data.total === 0 && <p className="sr-none">No book has “{textQ}” in it.</p>}
     </div>
   );
@@ -369,7 +420,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     };
     place();
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    // The field also moves when something beside it changes width while the
+    // panel is open (the connection badge, the page's own buttons).
+    const beside = new ResizeObserver(place);
+    for (const el of box.closest(".topbar")?.children ?? []) beside.observe(el);
+    return () => {
+      window.removeEventListener("resize", place);
+      beside.disconnect();
+    };
   }, [show]);
 
   return (
@@ -397,7 +455,7 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
           aria-controls="sbox-list"
         />
         {q && (
-          <button type="button" className="sbox-clear" aria-label="Clear" onClick={() => { setQ(""); input.current?.focus(); }}>
+          <button type="button" className="sbox-clear" aria-label="Clear" onClick={() => { setPendingEnter(null); setQ(""); input.current?.focus(); }}>
             <Icon name="x" size={14} stroke={2.4} />
           </button>
         )}
@@ -484,6 +542,9 @@ function Thumb({ url, color }: { url?: string; color?: string }) {
     </span>
   );
 }
+
+/** "Show more" after the first n books found for this text. */
+const moreKey = (q: string, n: number) => `text-more-${n}-${q}`;
 
 /** A row's identity: the same hit keeps its key when the results around it change. */
 function hitKey(h: SearchHit, kind: SearchKind, i: number): string {

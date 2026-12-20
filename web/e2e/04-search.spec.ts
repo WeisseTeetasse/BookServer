@@ -84,3 +84,48 @@ test("search inside the books finds words from the text", async ({ page, request
   await field.fill("in:ferry");
   await expect(page.getByRole("listbox").getByText("Harbour Lights").first()).toBeVisible();
 });
+
+test("inside the books, the arrows and the mouse get past the first 30", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  const [id] = await addBooks(request, "harbour.epub");
+  // Many matches without many books: the server's answer, with made-up items.
+  const { book } = (await (await request.get("/api/search?q=harbour")).json()).groups[0].items[0];
+  await page.route("**/api/search/text?*", (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    const offset = Number(p.get("offset"));
+    const total = 70;
+    const items = Array.from({ length: Math.min(30, total - offset) }, (_, i) => {
+      const n = offset + i + 1;
+      return {
+        book: { ...book, id: n === 31 ? id : 100_000 + n, title: `Find ${n}` },
+        chapters: 1,
+        snippets: [{ page: 1, parts: [{ text: "the ferry", hit: true }] }],
+      };
+    });
+    return route.fulfill({
+      json: { query: p.get("q"), total, offset, items, index: { books: 70, indexed: 70, failed: 0, pages: 70, textBytes: 1, sizeBytes: 1 } },
+    });
+  });
+  await page.goto("/");
+  const field = page.getByRole("combobox", { name: "Search everything" });
+  const panel = page.getByRole("listbox");
+  await field.fill("in:ferry");
+  await expect(panel.getByText("30 of 70 books")).toBeVisible();
+  // Mouse: the row is at the end of the list; the field keeps the keyboard.
+  await panel.getByText("Show more books").click();
+  await expect(panel.getByText("60 of 70 books")).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(panel.getByRole("option", { selected: true })).toContainText("Find 31");
+  await expect(panel.getByRole("option", { selected: true })).toBeInViewport();
+  // Keyboard: on to the next row, and to the last page.
+  for (let i = 0; i < 30; i++) await field.press("ArrowDown");
+  await expect(panel.getByText("Show more books")).toBeInViewport();
+  await field.press("Enter");
+  await expect(panel.getByText("70 books", { exact: true })).toBeAttached();
+  await expect(panel.getByRole("option", { selected: true })).toContainText("Find 61");
+  // Back up to book 31 and open it.
+  for (let i = 0; i < 30; i++) await field.press("ArrowUp");
+  await field.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/books/${id}\\?find=ferry$`));
+  errors.expectNone();
+});

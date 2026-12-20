@@ -29,8 +29,12 @@ export function reason(e: unknown): string {
 
 const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
 
-/** Trying the same again can help: no answer, or the server had a problem. Not when it refused. */
-export const worthRetry = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.status === 429;
+/** A change this UI did not even send, for a reason that trying the same again cannot change. */
+export class NotSentError extends Error {}
+
+/** Trying the same again can help: no answer, or the server had a problem. Not when it was refused. */
+export const worthRetry = (e: unknown) =>
+  !(e instanceof NotSentError) && (!(e instanceof ApiError) || e.status >= 500 || e.status === 429);
 
 const titleOf = (m: Mutation<unknown, unknown, unknown>, variables: unknown) => {
   const t = m.meta?.failed;

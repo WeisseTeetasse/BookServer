@@ -7,7 +7,7 @@ import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
 import type { components } from "./schema";
-import { useShownHere } from "./queryClient";
+import { NotSentError, useShownHere, type Inline } from "./queryClient";
 
 export type SyncSettings = components["schemas"]["HardcoverSyncSettings"];
 export type SyncStatus = components["schemas"]["HardcoverSyncStatus"];
@@ -144,7 +144,7 @@ export function useOneSided() {
 }
 
 /** Refused when a rule change made before Sync now could not be saved. */
-export class RulesNotSavedError extends Error {
+export class RulesNotSavedError extends NotSentError {
   constructor() {
     super("Sync now did not start: a rule change could not be saved, so the rules shown are the saved ones. Check them and start it again.");
   }
@@ -154,11 +154,13 @@ export class RulesNotSavedError extends Error {
  * Starts a sync once every rule change made before it is saved, and only if
  * all of them were: the saves waiting when it was clicked are remembered
  * and checked when its turn comes (the shared queue runs them first).
+ * `inline`: whether the caller shows a failure itself; by default it does.
  */
-export function useRunSync() {
+export function useRunSync(inline?: Inline) {
   const qc = useQueryClient();
+  const here = useShownHere();
   const run = useMutation({
-    meta: { failed: "The sync did not start", inline: useShownHere() },
+    meta: { failed: "The sync did not start", inline: inline ?? here },
     scope: settingsScope,
     mutationFn: async (before: number[]) => {
       const cache = qc.getMutationCache();
@@ -177,8 +179,12 @@ export function useRunSync() {
   return { ...run, start };
 }
 
-export function useRefreshHardcover() {
-  return useMutation({ meta: { failed: "Could not fetch from Hardcover", inline: useShownHere() }, mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")) });
+export function useRefreshHardcover(inline?: Inline) {
+  const here = useShownHere();
+  return useMutation({
+    meta: { failed: "Could not fetch from Hardcover", inline: inline ?? here },
+    mutationFn: async () => unwrap(await api.POST("/hardcover/refresh")),
+  });
 }
 
 /** Library books linked to a Hardcover record that is not on the shelves

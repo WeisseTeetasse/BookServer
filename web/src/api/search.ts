@@ -1,6 +1,6 @@
 // Global search (feat/search). Keys start with "books" so `library` events
 // refresh open results like every other book list.
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, type InfiniteData } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import type { components } from "./schema";
 
@@ -33,13 +33,27 @@ export function useSearch(q: string, opts: { kind?: SearchKind; limit?: number }
   });
 }
 
-/** Inside the text of every book. */
+/** Books asked for at a time. */
+const TEXT_PAGE = 30;
+
+/** The pages loaded so far as one result. A book that moved between pages (the index grew meanwhile) counts once. */
+function joinPages({ pages }: InfiniteData<TextSearchResult>) {
+  const last = pages[pages.length - 1];
+  const items = new Map<number, TextSearchBook>();
+  for (const it of pages.flatMap((p) => p.items)) if (!items.has(it.book.id)) items.set(it.book.id, it);
+  return { query: last.query, total: last.total, index: last.index, items: [...items.values()] };
+}
+
+/** Inside the text of every book, best first; `fetchNextPage` adds the next books. Every text starts at its first page. */
 export function useTextSearch(q: string, enabled = true) {
   const t = q.trim();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: searchKeys.text(t),
-    queryFn: async ({ signal }) =>
-      unwrap(await api.GET("/search/text", { params: { query: { q: t, limit: 30 } }, signal })),
+    queryFn: async ({ signal, pageParam }) =>
+      unwrap(await api.GET("/search/text", { params: { query: { q: t, limit: TEXT_PAGE, offset: pageParam } }, signal })),
+    initialPageParam: 0,
+    getNextPageParam: (p) => (p.offset + TEXT_PAGE < p.total ? p.offset + TEXT_PAGE : undefined),
+    select: joinPages,
     enabled: enabled && t !== "",
     placeholderData: keepPreviousData,
     staleTime: 30_000,

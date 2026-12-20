@@ -1,8 +1,10 @@
 // The top-bar search (docs/architecture.md "Search"): ⌘K and / focus it; by-name results mixed with the UI's own pages ranked best first; `in:` / "quotes" / no name match search inside the books.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { SearchBox } from "./SearchBox";
+import { Failures } from "../components/Failures";
+import { useSaveSyncSettings, type SyncSettings } from "../api/hcsync";
 import type { SearchGroup, SearchResult, TextSearchResult } from "../api/search";
 import { apiError, deferred, json, sent, serve, type Req } from "../test/http";
 import { book } from "../test/data";
@@ -41,6 +43,7 @@ function setup(routes: Record<string, unknown>) {
     <>
       <input aria-label="Other field" />
       <SearchBox />
+      <Failures />
     </>,
     { url: "/" }, // mounted on every path, like the top bar
   );
@@ -277,6 +280,260 @@ describe("Enter with results still on the way", () => {
   });
 });
 
+// Pass 4, F10: a panel that was closed, however, takes its waiting Enter with
+// it; a late answer opens nothing, also when the same text is open again.
+describe("a waiting Enter ends with the panel", () => {
+  async function early(query = "zalt") {
+    const slow = deferred<Response>();
+    const s = setup({ "GET /api/search": () => slow.promise, "GET /api/search/text": inside([]) });
+    await s.user.type(s.field(), query);
+    await waitFor(() => expect(qOf("/api/search")).toContain(query));
+    await s.user.keyboard("{Enter}");
+    const release = async () => {
+      slow.resolve(json({ query, groups: [{ kind: "book", total: 1, items: [bookHit(5, "Salt Road", 0.95)] }] }));
+      await act(() => new Promise((r) => setTimeout(r, 30)));
+    };
+    return { ...s, release };
+  }
+
+  it("runs when nothing was closed (the same setup, as a check)", async () => {
+    const { release, router } = await early();
+    await release();
+    expect(router.state.location.pathname).toBe("/books/5");
+  });
+
+  it("click outside", async () => {
+    const { user, release, router } = await early();
+    await user.click(screen.getByLabelText("Other field"));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await release();
+    expect(router.state.location.pathname).toBe("/");
+  });
+
+  it("another page", async () => {
+    const { release, router } = await early();
+    await act(() => router.navigate("/highlights"));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await release();
+    expect(router.state.location.pathname).toBe("/highlights");
+  });
+
+  it("another page in the same moment as the answer", async () => {
+    const { qc, release, router } = await early();
+    await act(async () => {
+      void router.navigate("/highlights");
+      qc.setQueryData(["books", "search", "zalt", "", 0], { query: "zalt", groups: [{ kind: "book", total: 1, items: [bookHit(5, "Salt Road", 0.95)] }] });
+    });
+    await release();
+    expect(router.state.location.pathname).toBe("/highlights");
+  });
+
+  it("Escape, and the same text typed again", async () => {
+    const { user, field, release, router } = await early();
+    await user.keyboard("{Escape}{Escape}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    await user.type(field(), "zalt");
+    await release();
+    expect(router.state.location.pathname).toBe("/");
+    expect(await screen.findByText("Salt Road")).toBeInTheDocument();
+  });
+
+  it("closed and opened again with the text still in the field", async () => {
+    const { user, field, release, router } = await early();
+    await user.click(screen.getByLabelText("Other field"));
+    await user.keyboard("{Meta>}k{/Meta}");
+    expect(field()).toHaveValue("zalt");
+    await release();
+    expect(router.state.location.pathname).toBe("/");
+    expect(await screen.findByText("Salt Road")).toBeInTheDocument();
+    await user.keyboard("{Enter}"); // a new Enter counts again
+    expect(router.state.location.pathname).toBe("/books/5");
+  });
+
+  it("commands do not run late either", async () => {
+    const { user, release } = await early("sync with hardcover now");
+    await user.click(screen.getByLabelText("Other field"));
+    await release();
+    expect(sent("POST", "/api/hardcover/sync/run")).toHaveLength(0);
+  });
+
+  it("Enter on a closed panel opens it and runs nothing", async () => {
+    const { user, field, router } = setup({
+      "GET /api/search": byName([{ kind: "book", total: 1, items: [bookHit(5, "Salt Road", 0.95)] }]),
+      "GET /api/search/text": inside([]),
+    });
+    await user.type(field(), "zalt");
+    await screen.findByText("Salt Road");
+    await act(() => router.navigate("/highlights"));
+    expect(field()).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Salt Road")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/highlights");
+  });
+});
+
+// Pass 4, F9: the Hardcover commands are the same guarded ones as in Settings.
+describe("Hardcover commands", () => {
+  const SAVE = "PUT /api/hardcover/sync/settings";
+  const job = () => json({ id: 1, kind: "hardcover.sync", status: "queued" });
+
+  function withSave(routes: Record<string, unknown>) {
+    serve({ "GET /api/prefs/web.home.layout": () => apiError(404, "not found"), "GET /api/search": byName([]), "GET /api/search/text": inside([]), ...routes });
+    function Save() {
+      const save = useSaveSyncSettings();
+      return <button onClick={() => save.mutate({} as SyncSettings)}>Save rules</button>;
+    }
+    renderAt(<><Save /><SearchBox /><Failures /></>, { url: "/" });
+    return userEvent.setup();
+  }
+  async function command(user: ReturnType<typeof userEvent.setup>, text: string, label: string) {
+    await user.type(screen.getByRole("combobox"), text);
+    await user.click(await screen.findByText(label));
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  }
+  const run = () => sent("POST", "/api/hardcover/sync/run");
+
+  it("a sync waits for a rule change that is still being saved", async () => {
+    const saving = deferred<Response>();
+    const user = withSave({ [SAVE]: () => saving.promise, "POST /api/hardcover/sync/run": job });
+    await user.click(screen.getByText("Save rules"));
+    await command(user, "sync with hardcover", "Sync with Hardcover now");
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(run()).toHaveLength(0);
+    saving.resolve(json({}));
+    await waitFor(() => expect(run()).toHaveLength(1));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("a sync does not start when that save is refused, and says so", async () => {
+    const saving = deferred<Response>();
+    const user = withSave({ [SAVE]: () => saving.promise, "POST /api/hardcover/sync/run": job });
+    await user.click(screen.getByText("Save rules"));
+    await command(user, "sync with hardcover", "Sync with Hardcover now");
+    saving.resolve(apiError(400, "bad rules"));
+    const title = await screen.findByText("The sync did not start");
+    expect(title.closest('[role="alert"]')).toHaveTextContent("a rule change could not be saved");
+    // Trying the same again could never work, so it is not offered.
+    expect(within(title.closest('[role="alert"]') as HTMLElement).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(run()).toHaveLength(0);
+  });
+
+  it("a refused sync is shown once", async () => {
+    const user = withSave({ "POST /api/hardcover/sync/run": () => apiError(409, "Hardcover is not connected") });
+    await command(user, "sync with hardcover", "Sync with Hardcover now");
+    expect(await screen.findByText(/Hardcover is not connected/)).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
+  it("a failed fetch is shown", async () => {
+    const user = withSave({ "POST /api/hardcover/refresh": () => apiError(500, "disk full") });
+    await command(user, "fetch from hardcover", "Fetch from Hardcover");
+    expect(await screen.findByText("Could not fetch from Hardcover")).toBeInTheDocument();
+    expect(sent("POST", "/api/hardcover/refresh")).toHaveLength(1);
+  });
+});
+
+// Pass 4, F11: the server answers 30 books at a time; the rest is one row away.
+describe("more books found inside", () => {
+  const total = 65;
+  const found = (r: Req): Response => {
+    const offset = Number(r.query.get("offset"));
+    const limit = Number(r.query.get("limit"));
+    const n = r.query.get("q") === "moon" ? 40 : total;
+    return json({
+      query: r.query.get("q") ?? "",
+      total: n,
+      offset,
+      items: Array.from({ length: Math.max(0, Math.min(limit, n - offset)) }, (_, i) => ({
+        book: book({ id: offset + i + 1, title: `Find ${offset + i + 1}` }),
+        chapters: 1,
+        snippets: [{ page: 3, parts: [{ text: "the sea", hit: true }] }],
+      })),
+      index: { books: 99, indexed: 99, failed: 0, pages: 30, textBytes: 1000, sizeBytes: 100 },
+    } satisfies TextSearchResult);
+  };
+  const offsets = () => sent("GET", "/api/search/text").map((r) => r.query.get("offset"));
+  const on = () => screen.getAllByRole("option").find((o) => o.getAttribute("aria-selected") === "true")!;
+
+  it("the mouse gets to every book, in the server's order, with the number shown", async () => {
+    const { user, field, router } = setup({ "GET /api/search/text": found });
+    await user.type(field(), "in:sea");
+    expect(await screen.findByText("30 of 65 books")).toBeInTheDocument();
+    await user.click(screen.getByText("Show more books"));
+    expect(await screen.findByText("60 of 65 books")).toBeInTheDocument();
+    await user.click(screen.getByText("Show more books"));
+    expect(await screen.findByText("65 books")).toBeInTheDocument();
+    expect(screen.queryByText("Show more books")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("option").map((o) => Number(/Find (\d+)/.exec(o.textContent!)![1]))).toEqual(
+      Array.from({ length: 65 }, (_, i) => i + 1),
+    );
+    expect(offsets()).toEqual(["0", "30", "60"]);
+    await user.click(screen.getByText("Find 31", { exact: false }));
+    expect(router.state.location.pathname).toBe("/books/31");
+  });
+
+  it("the keyboard goes on at book 31 and opens it", async () => {
+    const { user, field, router } = setup({ "GET /api/search/text": found });
+    await user.type(field(), "in:sea");
+    await screen.findByText("30 of 65 books");
+    for (let i = 0; i < 30; i++) fireEvent.keyDown(field(), { key: "ArrowDown" });
+    expect(on()).toHaveTextContent("Show more books");
+    await user.keyboard("{Enter}");
+    await screen.findByText("60 of 65 books");
+    expect(on()).toHaveTextContent("Find 31");
+    await user.keyboard("{Enter}");
+    expect(router.state.location.pathname).toBe("/books/31");
+  });
+
+  it("a click on the row leaves the arrows working", async () => {
+    const { user, field } = setup({ "GET /api/search/text": found });
+    await user.type(field(), "in:sea");
+    await user.click(await screen.findByText("Show more books"));
+    await screen.findByText("60 of 65 books");
+    expect(field()).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(on()).toHaveTextContent("Find 32");
+  });
+
+  it("a list scrolling under a resting mouse picks no row, a moving mouse does", async () => {
+    const { user, field } = setup({ "GET /api/search/text": found });
+    await user.type(field(), "in:sea");
+    await screen.findByText("30 of 65 books");
+    const rows = screen.getAllByRole("option");
+    fireEvent.mouseMove(rows[4], { clientX: 50, clientY: 200 });
+    fireEvent.mouseMove(rows[4], { clientX: 51, clientY: 200 });
+    expect(on()).toBe(rows[4]);
+    await user.keyboard("{ArrowDown}");
+    fireEvent.mouseMove(rows[9], { clientX: 51, clientY: 200 }); // another row came under it
+    expect(on()).toBe(rows[5]);
+  });
+
+  it("a new text starts at its first page", async () => {
+    const { user, field } = setup({ "GET /api/search/text": found });
+    await user.type(field(), "in:sea");
+    await user.click(await screen.findByText("Show more books"));
+    await screen.findByText("60 of 65 books");
+    fireEvent.change(field(), { target: { value: "in:moon" } });
+    expect(await screen.findByText("30 of 40 books")).toBeInTheDocument();
+    expect(offsets()).toEqual(["0", "30", "0"]);
+    expect(on()).toHaveTextContent("Find 1");
+  });
+
+  it("a failed page keeps the books, says so and can be tried again", async () => {
+    let broken = true;
+    const { user, field } = setup({
+      "GET /api/search/text": (r: Req) => (broken && r.query.get("offset") === "30" ? apiError(500, "disk full") : found(r)),
+    });
+    await user.type(field(), "in:sea");
+    await user.click(await screen.findByText("Show more books"));
+    const row = await screen.findByText("Could not load more: disk full. Try again");
+    expect(screen.getByText("30 of 65 books")).toBeInTheDocument();
+    broken = false;
+    await user.click(row);
+    expect(await screen.findByText("60 of 65 books")).toBeInTheDocument();
+  });
+});
+
 // BS-57: "N more" pages on (up to the server's 100 per kind) and then says
 // honestly how many there are, instead of a button that does nothing.
 describe("more of one kind", () => {
@@ -365,6 +622,28 @@ describe("results panel placement", () => {
     const { user, field } = open();
     await user.click(field());
     expect(screen.getByRole("listbox").style.left).toBe("");
+  });
+
+  it("is placed again when something beside the field changes width", async () => {
+    const watched: { el: Element; changed: () => void }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private changed: () => void) {}
+        observe(el: Element) {
+          watched.push({ el, changed: this.changed });
+        }
+        disconnect() {}
+      },
+    );
+    layout({ fieldLeft: 1100, panelWidth: 560, windowWidth: 1440 });
+    const { user, field } = open();
+    await user.click(field());
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "-244px" });
+    layout({ fieldLeft: 1120, panelWidth: 560, windowWidth: 1440 });
+    const box = watched.find((w) => w.el.classList.contains("sbox"))!;
+    box.changed();
+    expect(screen.getByRole("listbox")).toHaveStyle({ left: "-264px" });
   });
 
   it("is placed again when the window is resized", async () => {

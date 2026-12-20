@@ -235,7 +235,8 @@ name it searches inside the books by itself; a book's page has its own
 search inside that book (`BookTextSearch.tsx`, `?find=` opens it).
 Enter acts only on rows that belong to the text in the field: pressed
 while results are still on the way, it waits for them and takes the best
-(or the one picked with the arrows). "N more" on authors, series and shelves
+(or the one picked with the arrows); closing the panel in any way drops it.
+Inside the books comes 30 at a time, the last row loads the next ones. "N more" on authors, series and shelves
 asks for 50 more at a time, up to the API's 100 per kind, then says how many
 there are; "All N books in the library" opens `/library?q=`, whose search
 (`BookListQuery.Q`) also takes every book `books_fts` finds for each
