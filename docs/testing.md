@@ -63,12 +63,18 @@ Plain commands work too: `cd server && go test ./internal/kobo/`,
 
 `.github/workflows/docker.yml` runs three test jobs on every push to main,
 side by side: `backend` (`go mod download`, `offline`, `race`), `contract`
-and `frontend` (`npm ci`, both type checks, Vitest). The image is built
-and published only when all three pass. The test jobs get no secrets and
+and `frontend` (`npm ci`, both type checks, Vitest). Next to them the
+`image` job builds the arm64 image without pushing it, which fills the
+layer cache; the publish job waits for all four and only then pushes, so
+an image is published only when all three test jobs pass. The test jobs get no secrets and
 no write permission, and the checkout keeps no token; Hardcover and the
 Kobo store are fakes, so failure logs only hold made-up test data. On a
-clean Linux runner with 4 cores `race` takes about 3 minutes, the rest
-well under a minute.
+clean Linux runner with 4 cores `race` used to take 6 to 10 minutes,
+mostly because every test ran all migrations on its own new database
+(about a second each under `-race`). Tests now open their database with
+`storetest.Open` (`internal/store/storetest`), which migrates one template
+per test binary and copies it; use it in new tests instead of
+`store.Open`, except in tests of the migrations themselves.
 
 The WebKit end-to-end tests are not in CI yet: Playwright's Linux WebKit
 is further from Safari than the macOS build, and the specs have only just

@@ -8,7 +8,7 @@ import (
 
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // Pressing Fetch from Hardcover twice must not run two refreshes at once: a
@@ -16,7 +16,7 @@ import (
 // new token still gets a run of its own after the running one.
 func TestEnqueueRefreshOneAtATime(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +75,7 @@ func TestEnqueueRefreshOneAtATime(t *testing.T) {
 // A running quick refresh does not cover a full one (it skips deletions).
 func TestEnqueueRefreshFullAfterQuick(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestEnqueueRefreshFullAfterQuick(t *testing.T) {
 // matching to end, while a second match, a sync or a refresh does.
 func TestApplyDoesNotWaitForMatching(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

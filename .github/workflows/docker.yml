@@ -1,9 +1,11 @@
 # Builds the Docker image on every push to main and publishes it to the
 # GitHub Container Registry as ghcr.io/<owner>/bookserver, for 64-bit
-# Raspberry Pi (linux/arm64) and regular PCs (linux/amd64).
+# Raspberry Pi (linux/arm64) only.
 #
-# The image is only published when the offline tests pass: backend (Go with
-# the race detector), API contract and frontend (type checks and Vitest).
+# The image is built while the tests run, but only published when the
+# offline tests pass: backend (Go with the race detector), API contract and
+# frontend (type checks and Vitest). The publish job builds again from the
+# layer cache the image job filled, so it only uploads.
 # They use no secrets and never reach Hardcover or a Kobo store; see
 # docs/testing.md for which command runs which layer.
 name: Docker image
@@ -80,9 +82,36 @@ jobs:
         working-directory: web
         run: npx vitest run
 
+  image:
+    name: Build image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: name
+        run: echo "version=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      # The final stage runs apk for arm64, which needs emulation; the Go
+      # and web stages cross-compile on the runner.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+
+      # Fills the layer cache only; nothing is pushed before the tests pass.
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/arm64
+          push: false
+          build-args: VERSION=${{ steps.name.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   build:
-    name: Build and publish image
-    needs: [backend, contract, frontend]
+    name: Publish image
+    needs: [backend, contract, frontend, image]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -113,13 +142,13 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
             type=raw,value=${{ steps.name.outputs.version }}
 
+      # Same inputs as the image job, so every layer comes from its cache.
       - uses: docker/build-push-action@v7
         with:
           context: .
-          platforms: linux/arm64,linux/amd64
+          platforms: linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: VERSION=${{ steps.name.outputs.version }}
           cache-from: type=gha
-          cache-to: type=gha,mode=max

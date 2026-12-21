@@ -18,7 +18,7 @@ import (
 	"bookserver/internal/importer"
 	"bookserver/internal/jobs"
 	"bookserver/internal/review"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // Upload over HTTP, wait for the job, then read the book and its thumbnail
@@ -28,7 +28,7 @@ func TestUploadEndToEnd(t *testing.T) {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), paths.DB)
+	st, err := storetest.Open(context.Background(), paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

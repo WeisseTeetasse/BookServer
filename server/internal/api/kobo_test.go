@@ -23,7 +23,7 @@ import (
 	"bookserver/internal/kobo"
 	"bookserver/internal/offline"
 	"bookserver/internal/review"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // A Kobo's whole life against the server, with a fake Kobo store: upload,
@@ -63,7 +63,7 @@ func TestKoboEndToEnd(t *testing.T) {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), paths.DB)
+	st, err := storetest.Open(context.Background(), paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

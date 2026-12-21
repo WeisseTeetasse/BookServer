@@ -14,6 +14,7 @@ import (
 
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 // recorder collects the jobs passed to the Notifier.
@@ -42,7 +43,7 @@ func (r *recorder) statuses(id int64) []string {
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	s, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

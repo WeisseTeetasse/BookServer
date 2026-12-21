@@ -9,11 +9,12 @@ import (
 
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 func setup(t *testing.T) (*Manager, *store.Store, func() []dbq.Job, context.CancelFunc) {
 	t.Helper()
-	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	s, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

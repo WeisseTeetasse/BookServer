@@ -9,8 +9,8 @@ import (
 
 	"bookserver/internal/jobs"
 	"bookserver/internal/jobs/jobstest"
-	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 // A gate holds runs at their start, lets the test pick which one finishes
@@ -19,7 +19,7 @@ import (
 func TestGateControlsOrderAndSeesOverlap(t *testing.T) {
 	for _, lane := range []string{"", "one"} {
 		t.Run("lane="+lane, func(t *testing.T) {
-			st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+			st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
 			if err != nil {
 				t.Fatal(err)
 			}

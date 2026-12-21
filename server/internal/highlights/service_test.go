@@ -15,6 +15,7 @@ import (
 
 	"bookserver/internal/config"
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 type hlEnv struct {
@@ -39,7 +40,7 @@ func hlSetup(t *testing.T) *hlEnv {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, paths.DB)
+	st, err := storetest.Open(ctx, paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

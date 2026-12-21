@@ -12,11 +12,12 @@ import (
 
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 func openStore(t *testing.T) *store.Store {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +159,7 @@ func TestSinkFlushFailure(t *testing.T) {
 	t.Setenv("JOURNAL_STREAM", "8:1")
 	var buf bytes.Buffer
 	l := New(&buf, false)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

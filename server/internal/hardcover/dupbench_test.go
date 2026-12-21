@@ -16,13 +16,13 @@ import (
 
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 func dupPerfFixture(tb testing.TB, n int, missingEven bool) *Service {
 	tb.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(tb.TempDir(), "p.db"))
+	st, err := storetest.Open(ctx, filepath.Join(tb.TempDir(), "p.db"))
 	if err != nil {
 		tb.Fatal(err)
 	}

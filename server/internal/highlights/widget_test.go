@@ -6,13 +6,13 @@ import (
 	"testing"
 	"time"
 
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 func widgetSetup(t *testing.T) (*Service, time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestQuoteChangesByDayAndFavoursStarred(t *testing.T) {
 
 func TestWidgetEmpty(t *testing.T) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

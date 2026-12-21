@@ -21,6 +21,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 // Convert writes the KEPUB atomically: a valid EPUB zip (mimetype first)
@@ -116,7 +117,7 @@ func newHarness(t *testing.T) *harness {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), paths.DB)
+	st, err := storetest.Open(context.Background(), paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

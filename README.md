@@ -37,7 +37,7 @@ Go (single binary, SQLite) and a React + TypeScript web UI, behind a documented 
 
 ## Run with Docker
 
-Every push to `main` builds an image for 64-bit Raspberry Pi (`linux/arm64`) and PCs (`linux/amd64`) and publishes it to the GitHub Container Registry as `ghcr.io/weisseteetasse/bookserver`, tagged `latest` and with the short commit id.
+Every push to `main` builds an image for 64-bit Raspberry Pi (`linux/arm64`) and publishes it to the GitHub Container Registry as `ghcr.io/weisseteetasse/bookserver`, tagged `latest` and with the short commit id.
 
 ```bash
 docker run -d --name bookserver --restart unless-stopped \

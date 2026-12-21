@@ -9,6 +9,7 @@ import (
 	_ "time/tzdata" // Europe/Vienna on any machine
 
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // The owner lives in Vienna; widgets work in that time zone.
@@ -25,7 +26,7 @@ func vienna(t *testing.T) *time.Location {
 // (in now's location).
 func newService(t *testing.T, now time.Time) (*Service, *store.Store) {
 	t.Helper()
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

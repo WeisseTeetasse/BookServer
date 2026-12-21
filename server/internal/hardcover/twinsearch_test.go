@@ -117,6 +117,9 @@ func twinSearchCases(seed uint64, n int) (shelf, targets []Book) {
 }
 
 func TestTwinSearchSameAnswersAsReference(t *testing.T) {
+	// Pure computation, no database or shared state: let it overlap the
+	// package's other tests, since it is the slowest one under -race.
+	t.Parallel()
 	seeds, n := []uint64{45, 46}, 400
 	if raceEnabled { // the reference is very slow under the race detector
 		seeds, n = []uint64{45}, 200

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 func TestAutomaticSource(t *testing.T) {
@@ -170,7 +170,7 @@ func TestListSourceOrderAndTotals(t *testing.T) {
 //	go test ./internal/hardcover -run '^$' -bench HomeList -benchmem
 func BenchmarkHomeList(b *testing.B) {
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(b.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(b.TempDir(), "t.db"))
 	if err != nil {
 		b.Fatal(err)
 	}

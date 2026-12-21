@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // A journal line is the sentence, then the code, ids and details in brackets.
@@ -41,7 +42,7 @@ func TestLineIsReadable(t *testing.T) {
 func TestSinkStoresEntries(t *testing.T) {
 	var buf bytes.Buffer
 	l := New(&buf, false)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +80,7 @@ func TestSinkStoresEntries(t *testing.T) {
 func TestLevelSetting(t *testing.T) {
 	var buf bytes.Buffer
 	l := New(&buf, false)
-	st, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
+	st, err := storetest.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

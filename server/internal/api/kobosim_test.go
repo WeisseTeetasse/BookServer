@@ -21,7 +21,7 @@ import (
 	"bookserver/internal/kobosim"
 	"bookserver/internal/offline"
 	"bookserver/internal/review"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // The pretend Kobo against a whole BookServer: link, paged first sync with
@@ -46,7 +46,7 @@ func TestKoboSimulator(t *testing.T) {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(context.Background(), paths.DB)
+	st, err := storetest.Open(context.Background(), paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

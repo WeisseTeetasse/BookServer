@@ -19,6 +19,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/offline"
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // ---- plan: pure decisions ----
@@ -430,7 +431,7 @@ func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
 	offline.Watch(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

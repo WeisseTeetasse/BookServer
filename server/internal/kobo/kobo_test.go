@@ -26,6 +26,7 @@ import (
 	"bookserver/internal/epub/epubtest"
 	"bookserver/internal/offline"
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // ---- test environment ----
@@ -128,7 +129,7 @@ func newEnv(t *testing.T) *env {
 	if err := e.paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(e.ctx, e.paths.DB)
+	st, err := storetest.Open(e.ctx, e.paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -31,6 +31,7 @@ import (
 	"bookserver/internal/review"
 	"bookserver/internal/search"
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // apiEnv is the whole server wired the way cmd/bookserver/main.go wires it,
@@ -54,7 +55,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	st, err := store.Open(ctx, paths.DB)
+	st, err := storetest.Open(ctx, paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

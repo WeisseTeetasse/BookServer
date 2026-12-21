@@ -17,6 +17,7 @@ import (
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 type harness struct {
@@ -34,7 +35,7 @@ func newHarness(t *testing.T) *harness {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, paths.DB)
+	st, err := storetest.Open(ctx, paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

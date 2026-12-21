@@ -14,7 +14,7 @@ import (
 
 	"bookserver/internal/config"
 	"bookserver/internal/events"
-	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 // bands paints horizontal bands of the given heights, top to bottom.
@@ -170,7 +170,7 @@ func TestWorkerFill(t *testing.T) {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, paths.DB)
+	st, err := storetest.Open(ctx, paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestWorkerRun(t *testing.T) {
 	if err := paths.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	st, err := store.Open(ctx, paths.DB)
+	st, err := storetest.Open(ctx, paths.DB)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ import (
 	"bookserver/internal/offline"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
+	"bookserver/internal/store/storetest"
 )
 
 // mockHardcover answers our GraphQL operations with fixtures shaped like
@@ -137,7 +138,7 @@ func newFixture(t *testing.T) *fixture {
 	offline.Watch(t)
 	fakeCovers(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

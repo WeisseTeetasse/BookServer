@@ -7,12 +7,13 @@ import (
 	"time"
 
 	"bookserver/internal/store"
+	"bookserver/internal/store/storetest"
 )
 
 func setup(t *testing.T) (*Service, *store.Store, time.Time) {
 	t.Helper()
 	ctx := context.Background()
-	st, err := store.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
+	st, err := storetest.Open(ctx, filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
