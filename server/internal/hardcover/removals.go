@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"bookserver/internal/store/dbq"
@@ -102,7 +103,11 @@ func (s *Service) removeEntry(ctx context.Context, r removal) error {
 			_, err = tx.ExecContext(ctx, `INSERT INTO hc_sync_log(at,book_id,hc_book_id,title,field,direction,old_value,new_value,outcome,message)
  VALUES(?,0,?,?,'book','toHardcover','','',?,?)`, now(), r.book, r.title, outcome, message)
 			if err == nil {
-				slog.Info("Hardcover shelf removal", "code", "HCS-140", "book", r.book, "outcome", outcome)
+				if outcome == "done" {
+					slog.Info(fmt.Sprintf("%q was removed from your Hardcover shelves.", r.title), "code", "HCS-170", "hcBook", r.book)
+				} else {
+					slog.Info(fmt.Sprintf("%q was not removed from Hardcover: its shelf entry changed meanwhile.", r.title), "code", "HCS-171", "hcBook", r.book)
+				}
 			}
 			return err
 		})
