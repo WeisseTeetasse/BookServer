@@ -137,6 +137,33 @@ type CoverPalette struct {
 	Colors       string
 }
 
+type EditionDirty struct {
+	BookID int64
+}
+
+type EditionKey struct {
+	BookID int64
+	Title  string
+	Author string
+}
+
+type EditionLink struct {
+	Seq    int64
+	BookID int64
+	HcID   int64
+}
+
+type EditionPair struct {
+	Newer     int64
+	Older     int64
+	Reason    string
+	DecidedAt sql.NullTime
+}
+
+type EditionSkip struct {
+	BookID int64
+}
+
 type HcBook struct {
 	ID             int64
 	Title          string
@@ -450,6 +477,10 @@ type ReviewItem struct {
 	OtherBookID sql.NullInt64
 	Reason      string
 	CreatedAt   time.Time
+}
+
+type SecondaryEdition struct {
+	BookID int64
 }
 
 type Series struct {

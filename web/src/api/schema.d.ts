@@ -68,6 +68,7 @@ export interface paths {
          * @description For maintenance jobs that are not started by another endpoint.
          *     Kinds available now: `demo` (counts through `steps` steps, about one
          *     per `delayMs`; used to test progress reporting).
+         *     `editionScan` checks existing books for other editions. Keeping both is remembered per pair.
          *     `thumbnails` rebuilds every cover thumbnail from the stored originals
          *     (for example after the thumbnail size changed).
          */
@@ -2074,6 +2075,8 @@ export interface components {
             publishedDate?: string;
             isbn?: string;
             pageCount?: number;
+            /** @description Shares a Hardcover link for metadata only */
+            otherEdition?: boolean;
             /** Format: int64 */
             hardcoverId?: number;
             metadataSource?: components["schemas"]["MetadataSource"];
@@ -2333,14 +2336,22 @@ export interface components {
             file: string;
             error: string;
         };
+        EditionFacts: {
+            reading: boolean;
+            highlights: number;
+            shelves: number;
+            linked: boolean;
+        };
         ReviewItem: {
             /** Format: int64 */
             id: number;
             /** @description duplicate, hardcover.match, hardcover.conflict, reading.rate, ... */
             kind: string;
             book: components["schemas"]["BookSummary"];
+            edition?: components["schemas"]["EditionFacts"];
+            otherEdition?: components["schemas"]["EditionFacts"];
             otherBook?: components["schemas"]["BookSummary"];
-            /** @description Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent */
+            /** @description Kind-specific: sameIsbn, sameHardcoverBook or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent */
             reason?: string;
             /** @description What resolve accepts for this item, in the order to offer them */
             actions: string[];

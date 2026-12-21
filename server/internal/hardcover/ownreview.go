@@ -256,7 +256,7 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT o.book_id, o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
 			COALESCE(u.user_book_id, 0), COALESCE(u.review, '')
 		FROM own_reviews o JOIN books b ON b.id = o.book_id LEFT JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
-		WHERE o.state = 'pending' AND b.hardcover_id IS NOT NULL`+where, args...)
+		WHERE o.state = 'pending' AND b.hardcover_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)`+where, args...)
 	if err != nil {
 		return nil, err
 	}

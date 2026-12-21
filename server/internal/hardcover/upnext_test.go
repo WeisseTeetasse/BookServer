@@ -326,7 +326,7 @@ func TestPreviewUpNextUsesStatusAfterSync(t *testing.T) {
 	f.expectLists(t, "sync", "10:103")
 }
 
-// Two library books of one Hardcover book: one entry, gone once one of them can go.
+// Only the first linked copy can cause a shelf write, even if it is waiting.
 func TestUpNextTwoCopies(t *testing.T) {
 	f := upNextFixture(t)
 	f.linked(t, 4, 100, 200)
@@ -334,7 +334,7 @@ func TestUpNextTwoCopies(t *testing.T) {
 	execSQL(t, f.st, `UPDATE reading_states SET status = 'reading' WHERE book_id IN (1, 4)`)
 	f.onList(t, 10, 100)
 	execSQL(t, f.st, `DELETE FROM hc_sync_queue WHERE book_id = 4`)
-	wantLines(t, "preview", f.listLines(t, nil), "4/100 Book 4: Up Next, started reading")
+	wantLines(t, "preview", f.listLines(t, nil), "1/100 Book 1: Up Next, started reading; "+waitPush)
 }
 
 // Only the Up next lists' books are read (pass 5): a long unrelated own list,

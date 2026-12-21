@@ -11,6 +11,7 @@ import (
 
 	"bookserver/internal/covers"
 	"bookserver/internal/review"
+	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
 
@@ -31,20 +32,44 @@ func (im *Importer) DuplicateKind() review.Kind {
 }
 
 func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, d review.Decision) (int64, error) {
+	if !item.OtherBookID.Valid {
+		return 0, review.ErrStale
+	}
 	switch d.Action {
 	case ActionKeepBoth:
-		return 0, nil
+		var ids []int64
+		err := im.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO edition_pairs(newer,older,reason,decided_at) VALUES(?,?,?,?)
+ ON CONFLICT(newer,older) DO UPDATE SET decided_at=excluded.decided_at`, item.BookID, item.OtherBookID.Int64, item.Reason, time.Now().UTC())
+			if err != nil {
+				return err
+			}
+			if err = q.DeleteReviewItem(ctx, item.ID); err != nil {
+				return err
+			}
+			ids, err = store.OfferEditions(ctx, tx)
+			return err
+		})
+		if err == nil && im.Review != nil {
+			im.Review.Added(ids...)
+		}
+		return 0, err
 	case ActionKeepOld:
-		if err := im.DeleteBook(ctx, item.BookID); err != nil {
+		var queued bool
+		if err := im.deleteBook(ctx, item.BookID, &queued, item.ID, item.OtherBookID.Int64); err != nil {
 			return 0, err
 		}
+		if queued && im.RemovalQueued != nil {
+			im.RemovalQueued()
+		}
+		im.notify("updated", []int64{item.OtherBookID.Int64})
 		return item.OtherBookID.Int64, nil
 	case ActionReplaceOld:
-		if !item.OtherBookID.Valid {
-			return 0, errors.New("the other book is gone")
-		}
-		if err := im.moveFile(ctx, item.BookID, item.OtherBookID.Int64); err != nil {
+		if err := im.moveFile(ctx, item.BookID, item.OtherBookID.Int64, item.ID); err != nil {
 			return 0, err
+		}
+		if im.EditionChanged != nil {
+			im.EditionChanged(item.OtherBookID.Int64)
 		}
 		return item.OtherBookID.Int64, nil
 	}
@@ -55,16 +80,16 @@ func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, d
 // review items go with it), authors, series and tags no other book uses,
 // and its files and covers.
 func (im *Importer) DeleteBook(ctx context.Context, id int64) error {
-	return im.deleteBook(ctx, id, nil)
+	return im.deleteBook(ctx, id, nil, 0, 0)
 }
 
 func (im *Importer) RemoveBook(ctx context.Context, id int64) (bool, error) {
 	var queued bool
-	err := im.deleteBook(ctx, id, &queued)
+	err := im.deleteBook(ctx, id, &queued, 0, 0)
 	return queued && err == nil, err
 }
 
-func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool) error {
+func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool, item, older int64) error {
 	im.commit.Lock()
 	defer im.commit.Unlock()
 	var bookUUID string
@@ -74,6 +99,11 @@ func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool) erro
 		if files, err = q.BookFilePaths(ctx, id); err != nil {
 			return err
 		}
+		if item != 0 {
+			if err := mergeReading(ctx, tx, item, id, older); err != nil {
+				return err
+			}
+		}
 		if queued != nil {
 			*queued, err = prepareRemoval(ctx, tx, id)
 			if err != nil {
@@ -81,6 +111,9 @@ func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool) erro
 			}
 		}
 		if bookUUID, err = q.DeleteBookRow(ctx, id); err != nil {
+			return err
+		}
+		if _, err := store.OfferEditions(ctx, tx); err != nil {
 			return err
 		}
 		return prune(ctx, q)
@@ -98,9 +131,9 @@ func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool) erro
 }
 
 // moveFile gives oldID the EPUB of newID and deletes newID. The old book
-// keeps its metadata, cover, reading state and links; a KEPUB made from its
+// keeps its identity and link; a KEPUB made from its
 // previous file is dropped (it is stale).
-func (im *Importer) moveFile(ctx context.Context, newID, oldID int64) error {
+func (im *Importer) moveFile(ctx context.Context, newID, oldID, item int64) error {
 	im.commit.Lock()
 	defer im.commit.Unlock()
 
@@ -131,9 +164,23 @@ func (im *Importer) moveFile(ctx context.Context, newID, oldID int64) error {
 		return err
 	}
 
+	replacement, err := im.stageEdition(filepath.Join(im.Paths.Root, rel), oldInfo.Uuid)
+	if err != nil {
+		os.Remove(filepath.Join(im.Paths.Root, rel))
+		return err
+	}
 	var newUUID string
 	var stale []string
-	err = im.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	err = im.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
+		if err := mergeReading(ctx, tx, item, newID, oldID); err != nil {
+			return err
+		}
+		if _, err := prepareRemoval(ctx, tx, newID); err != nil {
+			return err
+		}
+		if err := replacement.write(ctx, tx, q, newID, oldID); err != nil {
+			return err
+		}
 		now := time.Now().UTC()
 		n, err := q.ReplaceEpubFile(ctx, dbq.ReplaceEpubFileParams{
 			Path: rel, Size: newFile.Size, Sha256: newFile.Sha256, CreatedAt: now, BookID: oldID,
@@ -157,8 +204,12 @@ func (im *Importer) moveFile(ctx context.Context, newID, oldID int64) error {
 		if newUUID, err = q.DeleteBookRow(ctx, newID); err != nil {
 			return err
 		}
+		if _, err := store.OfferEditions(ctx, tx); err != nil {
+			return err
+		}
 		return prune(ctx, q)
 	})
+	replacement.finish(err == nil)
 	if err != nil {
 		os.Remove(filepath.Join(im.Paths.Root, rel))
 		return err

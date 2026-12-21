@@ -166,6 +166,7 @@ export function startEventStream(qc: QueryClient): () => void {
   // Hardcover cache changed (matches, lists, statuses): refetch what is shown, but not searches.
   const hardcoverChanged = throttled<HardcoverEvent>(BURST_MS, (batch) => {
     qc.invalidateQueries({ queryKey: keys.hardcover, predicate: (q) => q.queryKey[1] !== "search" });
+    if (batch.some((ev) => ev.what === "matches")) qc.invalidateQueries({ queryKey: keys.review });
     // The sync preview compares every book: not again after each book a
     // run compared, only once the run ends (an event without books).
     if (batch.some((ev) => !(ev.what === "sync" && ev.bookIds?.length))) qc.invalidateQueries({ queryKey: keys.hcSyncPreview });

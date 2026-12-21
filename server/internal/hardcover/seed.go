@@ -34,7 +34,7 @@ func seedAllowed(st SyncSettings) bool { return st.Progress != DirOff }
 func seedRule(status, progress string) string {
 	return status + ` = 'reading'
   AND COALESCE(` + progress + `, 0) = 0
-  AND rs.progress_seeded_at IS NULL
+  AND rs.progress_seeded_at IS NULL AND NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)
   AND ub.status IN ('reading', 'paused')
   AND ub.progress > 0 AND ub.progress < 1
   AND NOT EXISTS (SELECT 1 FROM kobo_reading kr WHERE kr.book_id = b.id AND kr.progress_percent > 0)`

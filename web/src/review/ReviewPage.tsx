@@ -221,6 +221,7 @@ function usePrefetch(next: ReviewItem | undefined) {
 // ---- duplicates ----
 
 const REASONS: Record<string, string> = {
+  sameHardcoverBook: "Both link to the same Hardcover book.",
   sameIsbn: "Both have the same ISBN.",
   sameTitleAuthor: "Both have the same title and author.",
 };
@@ -267,8 +268,12 @@ function DuplicateReview({
       </div>
     );
   }
+  const editionFacts = (f: ReviewItem["edition"]) =>
+    f ? [f.reading ? "Reading data" : "No reading data", f.highlights + " highlights", f.shelves + " manual shelves"].join(" · ") : undefined;
   const a = facts(old);
   const b = facts(fresh);
+  a.push(["Library", editionFacts(item.otherEdition)]);
+  b.push(["Library", editionFacts(item.edition)]);
   const shownKeys = a.map(([k]) => k).filter((_, i) => a[i][1] || b[i][1]);
   const val = (rows: [string, string | undefined][], k: string) => rows.find(([x]) => x === k)?.[1];
   const differs = (k: string) => k !== "Added" && k !== "File" && val(a, k) !== val(b, k);
@@ -284,7 +289,7 @@ function DuplicateReview({
       <div className="rv-spread rv-dup">
         {[
           { label: "In your library", b: old, rows: a },
-          { label: "Just uploaded", b: fresh, rows: b },
+          { label: "Newer edition", b: fresh, rows: b },
         ].map(({ label, b, rows }) => (
           <section key={label} className="rv-page" style={{ ["--cc" as string]: b.coverColor ?? "#8c7f6a" }}>
             <span className="kick">{label}</span>
@@ -304,15 +309,20 @@ function DuplicateReview({
           </section>
         ))}
       </div>
+      <p>Keeping one combines shelves and uses the latest reading state. The original library entry stays.</p>
+      {!!item.edition?.highlights && <p role="alert">Keeping one permanently deletes the newer entry’s highlights, even if you use its file.</p>}
+      {(item.otherEdition?.highlights || item.otherEdition?.reading || item.edition?.reading) ?
+        <p>Changing files can move Kobo positions and highlight anchors.</p> : null}
+      {item.edition?.linked && <p>Deleting the last link also removes the Hardcover entry, including reads and yearly goal credit. Lists and quotes stay.</p>}
       <div className="rv-choices">
         <Choice icon="x" title="Keep the one I had" onClick={() => decide("keepOld")}>
           The upload is removed.
         </Choice>
-        <Choice icon="upload" title="Use the new file" onClick={() => decide("replaceOld")}>
-          The book you had gets the uploaded file and keeps its details and reading progress.
+        <Choice icon="upload" title="Keep the new edition" onClick={() => decide("replaceOld")}>
+          Replace the original file and cover with the newer edition.
         </Choice>
-        <Choice icon="stack" title="Keep both" onClick={() => decide("keepBoth")}>
-          They are different books or editions.
+        <Choice icon="stack" title="Keep both editions" onClick={() => decide("keepBoth")}>
+          For a shared Hardcover record, only the first linked edition syncs reading data.
         </Choice>
         {skip && (
           <button type="button" className="rv-skip" onClick={skip}>

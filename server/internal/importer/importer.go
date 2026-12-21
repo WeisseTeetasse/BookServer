@@ -67,7 +67,9 @@ type Importer struct {
 	// `library` event.
 	Library func(action string, ids []int64)
 	// Review receives suspected duplicates.
-	Review *review.Queue
+	Review         *review.Queue
+	EditionChanged func(int64)
+	RemovalQueued  func()
 
 	// commit serialises the final duplicate check and insert, so two
 	// uploads of the same book running at once cannot both get in.
@@ -396,7 +398,7 @@ func (im *Importer) importOne(ctx context.Context, p Batch, f StagedFile, res *R
 		covers.Remove(im.Paths, bookUUID)
 	}
 
-	id, itemID, err := im.insert(ctx, bookUUID, md, hasCover, cover.Color, f, rel, dupOf, dupReason)
+	id, itemID, err := im.insert(ctx, bookUUID, md, hasCover, cover.Color, f, rel, dupOf, dupReason, p.Duplicates == DuplicatesAdd)
 	if err != nil {
 		undo()
 		return 0, err
@@ -424,23 +426,17 @@ func (im *Importer) findDuplicate(ctx context.Context, md epub.Metadata) (int64,
 		}
 	}
 	if len(md.Authors) > 0 {
-		id, err := im.Store.RQ.FindBookByTitleAuthor(ctx, dbq.FindBookByTitleAuthorParams{Title: md.Title, Author: md.Authors[0].Name})
-		if err == nil {
-			return id, ReasonSameTitleAuthor, nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return 0, "", err
-		}
+		return im.normalizedMatch(ctx, md.Title, md.Authors[0].Name)
 	}
 	return 0, "", nil
 }
 
 // insert writes the book, and its review item when it looks like dupOf,
 // in one transaction.
-func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadata, hasCover bool, color string, f StagedFile, rel string, dupOf int64, dupReason string) (int64, int64, error) {
+func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadata, hasCover bool, color string, f StagedFile, rel string, dupOf int64, dupReason string, skip bool) (int64, int64, error) {
 	now := time.Now().UTC()
 	var id, itemID int64
-	err := im.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	err := im.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		var seriesID sql.NullInt64
 		if md.Series != "" {
 			sid, err := q.UpsertSeries(ctx, dbq.UpsertSeriesParams{Name: md.Series, SortName: SortTitle(md.Series, md.Language)})
@@ -489,7 +485,15 @@ func (im *Importer) insert(ctx context.Context, bookUUID string, md epub.Metadat
 		}); err != nil {
 			return err
 		}
+		if skip {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO edition_skip VALUES(?)", id); err != nil {
+				return err
+			}
+		}
 		if dupOf != 0 {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO edition_pairs(newer,older,reason) VALUES(?,?,?)", id, dupOf, dupReason); err != nil {
+				return err
+			}
 			item, err := review.AddTx(ctx, q, review.Item{Kind: KindDuplicate, BookID: id, OtherBookID: dupOf, Reason: dupReason})
 			if err != nil {
 				return err

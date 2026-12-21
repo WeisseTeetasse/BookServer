@@ -398,7 +398,7 @@ func TestResolveDuplicate(t *testing.T) {
 			t.Fatal("previous file kept")
 		}
 	}
-	if b, _ := e.st.RQ.GetBook(ctx, old); b.Uuid != oldBook.Uuid || b.CoverVersion != oldBook.CoverVersion {
+	if b, _ := e.st.RQ.GetBook(ctx, old); b.Uuid != oldBook.Uuid || b.CoverVersion <= oldBook.CoverVersion {
 		t.Fatalf("old book changed: %+v", b)
 	}
 	if _, err := e.st.RQ.GetBook(ctx, n.BookID); err == nil {
@@ -596,5 +596,67 @@ func TestRefusesEPUBThatCannotBeConverted(t *testing.T) {
 	e.st.R.QueryRow("SELECT count(*) FROM books").Scan(&n)
 	if n != 1 {
 		t.Fatalf("%d books in the library", n)
+	}
+}
+
+func TestEditionNormalization(t *testing.T) {
+	for _, s := range []string{"Fool’s Quest (Fitz and the Fool, Book 2)", "The Fool's Quest: subtitle", "FOOL’S QUEST [Volume 2]"} {
+		if editionTitle(s) != editionTitle("Fool's Quest") {
+			t.Error(s)
+		}
+	}
+	if editionTitle("FF3 Assassin’s Fate") == editionTitle("Assassin's Fate") {
+		t.Fatal("stripped series code")
+	}
+	if editionAuthor("Hobb, Robin") != editionAuthor("Robin Hobb") || editionAuthor("Hobb Robin") != editionAuthor("Róbin Hobb") {
+		t.Fatal("author order")
+	}
+}
+
+func TestEditionScanAndDecision(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	add := func(title, author string) Imported {
+		return e.importFiles(t, "", upload{"book.epub", epubtest.Make(epubtest.Book{Title: title, Authors: []string{author}})}).Imported[0]
+	}
+	a := add("Fool's Quest", "Hobb, Robin")
+	b := add("Fool’s Quest (Fitz and the Fool, Book 2)", "Robin Hobb")
+	if b.ReviewItemID == 0 {
+		t.Fatal("no duplicate review")
+	}
+	if _, err := e.rq.Resolve(ctx, b.ReviewItemID, ActionKeepBoth, nil); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if n, err := e.im.scanEditions(ctx); err != nil || n != 0 {
+			t.Fatal("asked again", n, err)
+		}
+	}
+	c := add("Other", "Other Author")
+	if _, err := e.st.W.Exec("UPDATE books SET hardcover_id=88 WHERE id IN (?,?)", a.BookID, c.BookID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.im.scanEditions(ctx); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	if n, err := e.im.scanEditions(ctx); err != nil || n != 0 {
+		t.Fatal(n, err)
+	}
+	if _, err := e.st.W.Exec("INSERT INTO reading_states(book_id,status,progress,updated_at) VALUES(?,'reading',0.42,current_timestamp)", c.BookID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateShelf(ctx, store.ShelfInput{Name: "Travel", BookIDs: []int64{c.BookID}}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	if err := e.st.R.QueryRow("SELECT id FROM review_items WHERE kind='duplicate' AND book_id=?", c.BookID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.rq.Resolve(ctx, id, ActionKeepOld, nil); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := e.st.R.QueryRow("SELECT count(*) FROM shelf_books JOIN reading_states USING(book_id) WHERE book_id=? AND progress=0.42 AND NOT EXISTS(SELECT 1 FROM hc_removals)", a.BookID).Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
 	}
 }

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import type { Job, JobTask } from "../api/client";
-import { useCancelJob, useJobTasks, useRunningJobs } from "../api/hooks";
+import { useCreateJob, useCancelJob, useJobTasks, useRunningJobs } from "../api/hooks";
 import { Icon } from "../components/Icon";
 import { ProgressBar } from "../components/Progress";
 import { ago, duration, until } from "./time";
@@ -74,6 +74,7 @@ const waitText = (t: JobTask) => (t.waitingFor ? `Starts after “${t.waitingFor
 function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
   const [open, setOpen] = useState(false);
   const cancel = useCancelJob();
+  const start = useCreateJob();
   const tone = runs.length > 0 ? "running" : toneOf(t);
   const last = t.lastRun;
   const lastText = last
@@ -122,6 +123,10 @@ function TaskRow({ t, runs }: { t: JobTask; runs: Job[] }) {
         <div className="task-bar" aria-hidden="true">
           <ProgressBar value={runs[0].progress} />
         </div>
+      )}
+      {t.kind === "editionScan" && (
+        <button type="button" className="btn-soft" disabled={!!t.active || start.isPending}
+          onClick={() => start.mutate({ kind: t.kind })}>Check for other editions</button>
       )}
       {open && <TaskDetails t={t} runs={runs} onCancel={(id) => cancel.mutate(id)} />}
     </div>

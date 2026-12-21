@@ -399,8 +399,9 @@ func (s *Service) pushQuotes(ctx context.Context) {
 		return
 	}
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT a.id FROM annotations a JOIN books b ON b.id = a.book_id
-		WHERE a.hc_journal_id IS NOT NULL
-			OR (a.purged = 0 AND (? != 'off' OR a.hc_choice = 'send') AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL)`,
+		WHERE NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)
+ AND (a.hc_journal_id IS NOT NULL
+			OR (a.purged = 0 AND (? != 'off' OR a.hc_choice = 'send') AND a.kind != 'bookmark' AND a.deleted_at IS NULL AND b.hardcover_id IS NOT NULL))`,
 		st.HardcoverQuotes)
 	if err != nil {
 		return

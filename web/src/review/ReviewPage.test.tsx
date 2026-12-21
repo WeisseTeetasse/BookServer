@@ -143,7 +143,7 @@ describe("review page counts", () => {
 describe("review decisions", () => {
   it.each([
     ["Keep the one I had", "keepOld"],
-    ["Use the new file", "replaceOld"],
+    ["Keep the new edition", "replaceOld"],
     ["Keep both", "keepBoth"],
   ])("duplicate: %s sends %s for that item", async (label, action) => {
     const { user } = setup([dup(1, "Lighthouse", "Lighthouse (old)")]);
@@ -349,4 +349,13 @@ describe("a review decision that fails", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("nothing was done");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
   });
+});
+
+it("warns before discarding annotations and lets the reader skip the pair", async () => {
+  const { user } = setup([{ ...dup(1, "First", "Older"), reason: "sameHardcoverBook",
+    edition: { highlights: 3, reading: true, shelves: 2, linked: true } }, dup(2, "Second", "Other")]);
+  await screen.findByText(/Both link to the same Hardcover book/);
+  expect(screen.getByText(/permanently deletes/)).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Decide later" }));
+  expect(resolved()).toEqual([]);
 });

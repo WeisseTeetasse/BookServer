@@ -1243,9 +1243,13 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		}
 		if d == DecideAuto && (!row.HardcoverID.Valid || row.HardcoverID.Int64 != ranked[0].BookID) {
 			linked = true
-			return q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{
+			if err := q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{
 				HardcoverID: sql.NullInt64{Int64: ranked[0].BookID, Valid: true}, UpdatedAt: now(), ID: id,
-			})
+			}); err != nil {
+				return err
+			}
+			added, err = store.LinkedEditions(ctx, tx, id)
+			return err
 		}
 		return nil
 	})
@@ -1699,21 +1703,26 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 		m.HcBookID = sql.NullInt64{Int64: hcBookID, Valid: true}
 		link = m.HcBookID
 	}
-	var resolved []int64
-	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	var resolved, editions []int64
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		if err := q.UpsertHCMatch(ctx, m); err != nil {
 			return err
 		}
 		if resolved, err = review.RemoveTx(ctx, q, ReviewKind, bookID); err != nil {
 			return err
 		}
-		return q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID})
+		if err := q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID}); err != nil {
+			return err
+		}
+		editions, err = store.LinkedEditions(ctx, tx, bookID)
+		return err
 	})
 	if err != nil {
 		return MatchView{}, err
 	}
 	if s.Review != nil {
 		s.Review.Resolved(resolved...)
+		s.Review.Added(editions...)
 	}
 	// Apply (or take back) Hardcover's details in the background.
 	s.applySoon([]int64{bookID})

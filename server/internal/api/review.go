@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -58,6 +59,39 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 		}
 	}
 
+	var dupIDs []int64
+	for _, row := range rows {
+		if row.Kind == "duplicate" && row.OtherBookID.Valid {
+			dupIDs = append(dupIDs, row.BookID, row.OtherBookID.Int64)
+		}
+	}
+	facts := map[int64]*EditionFacts{}
+	if len(dupIDs) > 0 {
+		js, err := json.Marshal(dupIDs)
+		if err != nil {
+			return nil, err
+		}
+		ed, err := s.Store.R.QueryContext(ctx, `SELECT b.id, b.hardcover_id IS NOT NULL,
+ EXISTS(SELECT 1 FROM reading_states r WHERE r.book_id=b.id AND (r.status<>'want' OR r.progress IS NOT NULL OR r.rating IS NOT NULL OR r.started_at IS NOT NULL OR r.finished_at IS NOT NULL)),
+ (SELECT count(*) FROM annotations a WHERE a.book_id=b.id AND a.purged=0),
+ (SELECT count(*) FROM shelf_books x WHERE x.book_id=b.id)
+ FROM books b WHERE b.id IN (SELECT value FROM json_each(?))`, string(js))
+		if err != nil {
+			return nil, err
+		}
+		defer ed.Close()
+		for ed.Next() {
+			var id int64
+			f := &EditionFacts{}
+			if err = ed.Scan(&id, &f.Linked, &f.Reading, &f.Highlights, &f.Shelves); err != nil {
+				return nil, err
+			}
+			facts[id] = f
+		}
+		if err = ed.Err(); err != nil {
+			return nil, err
+		}
+	}
 	out := ListReviewItems200JSONResponse{Items: []ReviewItem{}, ByKind: counts.ByKind, Total: counts.Total}
 	for _, r := range rows {
 		b, ok := books[r.BookID]
@@ -68,6 +102,9 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 		if r.OtherBookID.Valid {
 			if o, ok := books[r.OtherBookID.Int64]; ok {
 				it.OtherBook = &o
+				if r.Kind == "duplicate" {
+					it.Edition, it.OtherEdition = facts[r.BookID], facts[o.Id]
+				}
 			}
 		}
 		out.Items = append(out.Items, it)

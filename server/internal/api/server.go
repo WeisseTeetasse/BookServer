@@ -240,6 +240,13 @@ func (s *Server) GetBook(ctx context.Context, req GetBookRequestObject) (GetBook
 	}
 	if r.HardcoverID.Valid {
 		b.HardcoverId = &r.HardcoverID.Int64
+		var other bool
+		if err := s.Store.R.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM secondary_editions WHERE book_id=?)", r.ID).Scan(&other); err != nil {
+			return nil, err
+		}
+		if other {
+			b.OtherEdition = &other
+		}
 	}
 	if s.Hardcover != nil {
 		src := MetadataSource(s.Hardcover.MetadataSource(ctx, r.ID))

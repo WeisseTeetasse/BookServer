@@ -62,7 +62,7 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 			EXISTS (SELECT 1 FROM hc_sync_queue q WHERE q.book_id = b.id)
 		FROM hc_lists l JOIN hc_list_books lb ON lb.list_id = l.id
 		LEFT JOIN hc_books hb ON hb.id = lb.hc_book_id
-		LEFT JOIN books b ON b.hardcover_id = lb.hc_book_id
+		LEFT JOIN books b ON b.hardcover_id = lb.hc_book_id AND NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)
 		LEFT JOIN reading_states r ON r.book_id = b.id
 		LEFT JOIN hc_user_books ub ON ub.hc_book_id = lb.hc_book_id
 		WHERE l.own = 1 AND NOT EXISTS (SELECT 1 FROM hc_removals r WHERE r.hc_book_id=lb.hc_book_id)

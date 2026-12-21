@@ -110,6 +110,7 @@ paths:
         For maintenance jobs that are not started by another endpoint.
         Kinds available now: `demo` (counts through `steps` steps, about one
         per `delayMs`; used to test progress reporting).
+        `editionScan` checks existing books for other editions. Keeping both is remembered per pair.
         `thumbnails` rebuilds every cover thumbnail from the stored originals
         (for example after the thumbnail size changed).
       requestBody:
@@ -2736,6 +2737,7 @@ components:
             publishedDate: { type: string, description: "YYYY, YYYY-MM or YYYY-MM-DD" }
             isbn: { type: string }
             pageCount: { type: integer }
+            otherEdition: { type: boolean, description: Shares a Hardcover link for metadata only }
             hardcoverId: { type: integer, format: int64 }
             metadataSource:
               $ref: "#/components/schemas/MetadataSource"
@@ -3008,6 +3010,14 @@ components:
         error: { type: string }
 
     # ---- review queue (feat/import) ----
+    EditionFacts:
+      type: object
+      required: [reading, highlights, shelves, linked]
+      properties:
+        reading: { type: boolean }
+        highlights: { type: integer }
+        shelves: { type: integer }
+        linked: { type: boolean }
     ReviewItem:
       type: object
       required: [id, kind, book, actions, createdAt]
@@ -3015,11 +3025,13 @@ components:
         id: { type: integer, format: int64 }
         kind: { type: string, description: "duplicate, hardcover.match, hardcover.conflict, reading.rate, ..." }
         book: { $ref: "#/components/schemas/BookSummary" }
+        edition: { $ref: "#/components/schemas/EditionFacts" }
+        otherEdition: { $ref: "#/components/schemas/EditionFacts" }
         otherBook:
           $ref: "#/components/schemas/BookSummary"
         reason:
           type: string
-          description: "Kind-specific: sameIsbn or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent"
+          description: "Kind-specific: sameIsbn, sameHardcoverBook or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent"
         actions:
           type: array
           items: { type: string }

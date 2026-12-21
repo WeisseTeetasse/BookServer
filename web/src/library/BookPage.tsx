@@ -374,6 +374,7 @@ function About({ b }: { b: Book }) {
       )}
       <div className="bp-fine">
         <span>{facts.join(" · ")}</span>
+        {b.otherEdition && <span>Other edition · Hardcover metadata only</span>}
         <Downloads b={b} />
         <DeleteBooks ids={[b.id]} />
         {shelves && shelves.length > 0 && (

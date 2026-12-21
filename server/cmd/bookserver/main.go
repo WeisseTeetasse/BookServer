@@ -117,6 +117,16 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	srv.Hardcover = hardcover.New(st, hardcover.NewClient(os.Getenv("BOOKSERVER_HARDCOVER_URL")), jm, broker)
 	srv.Hardcover.DataDir = paths.Root
 	srv.Hardcover.Review = srv.Review
+	if err := srv.Importer.RegisterEditions(ctx, jm); err != nil {
+		return err
+	}
+	srv.Importer.RemovalQueued = srv.Hardcover.RemovalQueued
+	srv.Importer.EditionChanged = func(id int64) {
+		srv.Hardcover.RemovalQueued()
+		if _, err := srv.Hardcover.EnqueueApply(ctx, hardcover.ApplyParams{BookIDs: []int64{id}, Force: true}); err != nil {
+			slog.Warn("Could not queue edition metadata", "err", err)
+		}
+	}
 	srv.Review.Register(hardcover.ReviewKind, srv.Hardcover.ReviewQueueKind())
 	srv.Review.Register(hardcover.KindConflict, srv.Hardcover.ConflictKind()) // two-way sync conflicts
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {

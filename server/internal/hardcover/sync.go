@@ -197,7 +197,7 @@ LEFT JOIN reading_states rs ON rs.book_id = b.id
 LEFT JOIN hc_user_books ub ON ub.hc_book_id = b.hardcover_id
 LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
 LEFT JOIN hc_sync_base sb ON sb.book_id = b.id
-WHERE b.hardcover_id IS NOT NULL%s
+WHERE b.hardcover_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)%s
 ORDER BY b.sort_title, b.id`
 
 // loadRow reads everything the comparison needs (ok false: book gone or
