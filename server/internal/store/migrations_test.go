@@ -465,3 +465,48 @@ func TestMigrationHighlightRestored(t *testing.T) {
 	}
 	check("up again", marks, "one:-:0 two:kobo:0")
 }
+
+// 20261221110000 turns an author list stored as a JSON string (the broken
+// "keep the new edition" snapshot) back into an array, and leaves good
+// rows, other strings and non-JSON rows as they were.
+func TestMigrationRepairFileAuthors(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261221110000
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[int]string{
+		1: `{"title":"FF3 Assassin’s Fate","authors":"[\"Hobb Robin\"]","series":"","hadCover":true}`,
+		2: `{"title":"Fool's Assassin","authors":["Robin Hobb"],"hadCover":true}`,
+		3: `{"title":"Odd","authors":"Robin Hobb","hadCover":false}`,
+		4: `{"title":"Two","authors":"[\"A\",\"B\"]"}`,
+		5: `not json`,
+	}
+	for id, fv := range rows {
+		for _, q := range []string{
+			`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES (?1, 'u' || ?1, 'T', 't', '2026-12-01', '2026-12-01')`,
+			`INSERT INTO book_metadata (book_id, source, file_values, applied_at) VALUES (?1, 'hardcover', ?2, '2026-12-01')`,
+		} {
+			if _, err := db.ExecContext(ctx, q, id, fv); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]string{
+		1: `{"title":"FF3 Assassin’s Fate","authors":["Hobb Robin"],"series":"","hadCover":true}`,
+		2: rows[2],
+		3: rows[3],
+		4: `{"title":"Two","authors":["A","B"]}`,
+		5: rows[5],
+	}
+	for id, w := range want {
+		var got string
+		if err := db.QueryRowContext(ctx, `SELECT file_values FROM book_metadata WHERE book_id = ?`, id).Scan(&got); err != nil || got != w {
+			t.Fatalf("book %d: %s %v, want %s", id, got, err, w)
+		}
+	}
+}

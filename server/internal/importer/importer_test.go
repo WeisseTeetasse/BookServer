@@ -705,3 +705,45 @@ func TestEditionOtherVolumes(t *testing.T) {
 		t.Fatalf("scan asked %d time(s) about different Hardcover books or series numbers: %v", n, err)
 	}
 }
+
+// "Keep the new edition" on a book that already shows Hardcover's details
+// keeps a fresh snapshot of the new file whose author list is a JSON array,
+// the shape the Hardcover details job reads (it failed on a string, HC-240).
+func TestReplaceOldSnapshotAuthorsArray(t *testing.T) {
+	ctx := context.Background()
+	e := setup(t)
+	old := e.importFiles(t, "", upload{"Dune.epub", dune("a")}).Imported[0].BookID
+	if _, err := e.st.W.Exec(`INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, applied_at)
+		VALUES (?, 'hardcover', 5, '{"title":"Dune","authors":["Frank Herbert"],"hadCover":true}', ?)`, old, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	n := e.importFiles(t, "", upload{"Dune2.epub", dune("b")}).Imported[0]
+	if n.ReviewItemID == 0 {
+		t.Fatalf("no review item: %+v", n)
+	}
+	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionReplaceOld, nil); err != nil {
+		t.Fatal(err)
+	}
+	var raw string
+	var hc *int64
+	if err := e.st.R.QueryRow(`SELECT file_values, hc_book_id FROM book_metadata WHERE book_id = ?`, old).Scan(&raw, &hc); err != nil {
+		t.Fatal(err)
+	}
+	var fv struct {
+		Title       string   `json:"title"`
+		Authors     []string `json:"authors"`
+		Series      string   `json:"series"`
+		SeriesIndex *float64 `json:"seriesIndex"`
+		HadCover    bool     `json:"hadCover"`
+	}
+	if err := json.Unmarshal([]byte(raw), &fv); err != nil {
+		t.Fatalf("snapshot does not decode: %v\n%s", err, raw)
+	}
+	if fv.Title != "Dune" || len(fv.Authors) != 1 || fv.Authors[0] != "Frank Herbert" || fv.Series != "Dune" ||
+		fv.SeriesIndex == nil || *fv.SeriesIndex != 1 || !fv.HadCover {
+		t.Fatalf("snapshot: %+v\n%s", fv, raw)
+	}
+	if hc != nil {
+		t.Fatalf("hc_book_id kept: %d (the details job must apply again)", *hc)
+	}
+}

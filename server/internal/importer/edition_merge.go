@@ -164,8 +164,11 @@ func (x *replacement) write(ctx context.Context, tx *sql.Tx, q *dbq.Queries, new
 		return err
 	}
 	// Keep an explicit file preference with a new snapshot, never an old file backup.
+	// A subquery's result loses its JSON type in SQLite, so json() makes the
+	// author list an array again; without it json_object stores it as a string,
+	// which the Hardcover details job cannot read (HC-240).
 	if _, err := tx.ExecContext(ctx, `UPDATE book_metadata SET file_values=json_object('title',?2,'sortTitle',?3,'authors',
- (SELECT json_group_array(name) FROM (SELECT a.name FROM authors a JOIN book_authors ba ON a.id=ba.author_id WHERE ba.book_id=?1 ORDER BY ba.position)),
+ json((SELECT json_group_array(name) FROM (SELECT a.name FROM authors a JOIN book_authors ba ON a.id=ba.author_id WHERE ba.book_id=?1 ORDER BY ba.position))),
  'subtitle',?4,'description',?5,'published',?6,'series',?7,'seriesIndex',?8,'pages',(SELECT page_count FROM books WHERE id=?1),'hadCover',json(?9)),
  hc_book_id=NULL,file_cover=0,hc_cover=0,applied_at=?10 WHERE book_id=?1`, older, md.Title, md.SortTitle, md.Subtitle, md.Description, md.Date, md.Series, nullFloat(md.SeriesIndex), map[bool]string{true: "true", false: "false"}[x.color != ""], t); err != nil {
 		return err
