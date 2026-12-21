@@ -55,14 +55,30 @@ func (im *Importer) resolveDuplicate(ctx context.Context, item dbq.ReviewItem, d
 // review items go with it), authors, series and tags no other book uses,
 // and its files and covers.
 func (im *Importer) DeleteBook(ctx context.Context, id int64) error {
+	return im.deleteBook(ctx, id, nil)
+}
+
+func (im *Importer) RemoveBook(ctx context.Context, id int64) (bool, error) {
+	var queued bool
+	err := im.deleteBook(ctx, id, &queued)
+	return queued && err == nil, err
+}
+
+func (im *Importer) deleteBook(ctx context.Context, id int64, queued *bool) error {
 	im.commit.Lock()
 	defer im.commit.Unlock()
 	var bookUUID string
 	var files []dbq.BookFilePathsRow
-	err := im.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+	err := im.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		var err error
 		if files, err = q.BookFilePaths(ctx, id); err != nil {
 			return err
+		}
+		if queued != nil {
+			*queued, err = prepareRemoval(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 		}
 		if bookUUID, err = q.DeleteBookRow(ctx, id); err != nil {
 			return err

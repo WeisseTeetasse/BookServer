@@ -147,8 +147,9 @@ export function startEventStream(qc: QueryClient): () => void {
   let lastSeen = Date.now();
   let lastId = 0;
 
-  const libraryChanged = throttled<undefined>(BURST_MS, () => {
+  const libraryChanged = throttled<boolean>(BURST_MS, (removed) => {
     qc.invalidateQueries({ queryKey: keys.books });
+    if (removed.some(Boolean)) qc.invalidateQueries({ queryKey: keys.review }); // deleted books lose review items
     qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
     qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
   });
@@ -218,7 +219,7 @@ export function startEventStream(qc: QueryClient): () => void {
     // home, search, each book's detail and page), so no per-book pass is needed.
     es.addEventListener("library", (e) => {
       seen(e);
-      libraryChanged(undefined);
+      libraryChanged(parse<{ action: string }>(e as MessageEvent).action === "removed");
     });
     es.addEventListener("prefs", (e) => {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });

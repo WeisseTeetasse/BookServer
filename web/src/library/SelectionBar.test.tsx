@@ -24,20 +24,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("SelectionBar delete", () => {
   it("deletes the picked books after a yes", async () => {
-    serve({ "POST /api/books/delete": { deleted: [3, 4] } });
-    const ask = vi.fn((_message?: string) => true);
-    vi.stubGlobal("confirm", ask);
+    serve({ "POST /api/books/delete-preview": { linked: true, read: true }, "POST /api/books/delete": { deleted: [3, 4] } });
     renderAt(<Picked ids={[3, 4]} />);
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
-    expect(ask.mock.calls[0][0]).toMatch(/^Delete these 2 books/);
+    expect(await screen.findByText(/yearly goal/)).toBeTruthy();
+    expect(screen.getByText(/last linked copy/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     await screen.findByText("not selecting");
     expect(sent("POST", "/api/books/delete").map((r) => r.body)).toEqual([{ bookIds: [3, 4] }]);
   });
 
   it("sends nothing after a no", async () => {
-    vi.stubGlobal("confirm", vi.fn(() => false));
+    serve({ "POST /api/books/delete-preview": { linked: false, read: false } });
     renderAt(<Picked ids={[3]} />);
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(sent("POST", "/api/books/delete")).toEqual([]));
     expect(screen.getByRole("toolbar")).toBeTruthy();
   });

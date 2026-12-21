@@ -1503,6 +1503,10 @@ func (s *Service) drain(ctx context.Context, st SyncSettings, settledBefore time
 	if !s.cacheReadyFor(ctx, fp) {
 		return
 	}
+	if !s.drainRemovals(ctx) {
+		failed++
+		return
+	}
 	type item struct {
 		id int64
 		// queuedAt is the stored text, not a time.Time: the link trigger
@@ -1717,12 +1721,12 @@ func (s *Service) SyncStatus(ctx context.Context) (SyncStatusView, error) {
 	v := SyncStatusView{Settings: st, RequestsLeft: -1}
 	var lastErr sql.NullString
 	err = s.Store.R.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM hc_sync_queue),
-		(SELECT count(*) FROM hc_sync_queue WHERE attempts > 0),
-		(SELECT last_error FROM hc_sync_queue WHERE attempts > 0 ORDER BY next_at DESC LIMIT 1),
+		(SELECT count(*) FROM hc_sync_queue)+(SELECT count(*) FROM hc_removals),
+		(SELECT count(*) FROM hc_sync_queue WHERE attempts > 0)+(SELECT count(*) FROM hc_removals WHERE attempts>0),
+		(SELECT last_error FROM (SELECT last_error,next_at FROM hc_sync_queue WHERE attempts > 0 UNION ALL SELECT last_error,next_at FROM hc_removals WHERE attempts>0) ORDER BY next_at DESC LIMIT 1),
 		(SELECT count(DISTINCT book_id) FROM hc_sync_conflicts),
 		(SELECT count(*) FROM books WHERE hardcover_id IS NOT NULL),
-		(SELECT count(*) FROM hc_user_books ub WHERE ub.status <> 'ignored'
+		(SELECT count(*) FROM hc_user_books ub WHERE ub.status <> 'ignored' AND NOT EXISTS (SELECT 1 FROM hc_removals d WHERE d.hc_book_id=ub.hc_book_id)
 			AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = ub.hc_book_id)),
 		(SELECT count(*) FROM books WHERE hardcover_id IS NULL)`).Scan(
 		&v.Queued, &v.Retrying, &lastErr, &v.Conflicts, &v.Linked, &v.HardcoverOnly, &v.LibraryOnly)
@@ -1884,7 +1888,7 @@ func (s *Service) OneSided(ctx context.Context, limit int) (hc, lib []OneSidedBo
 	if st.HardcoverOnly == "list" {
 		rows, err := s.Store.R.QueryContext(ctx, `SELECT ub.hc_book_id, coalesce(hb.title, ''), coalesce(hb.authors, '[]'), ub.status
 			FROM hc_user_books ub LEFT JOIN hc_books hb ON hb.id = ub.hc_book_id
-			WHERE ub.status <> 'ignored' AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = ub.hc_book_id)
+			WHERE ub.status <> 'ignored' AND NOT EXISTS (SELECT 1 FROM hc_removals d WHERE d.hc_book_id=ub.hc_book_id) AND NOT EXISTS (SELECT 1 FROM books b WHERE b.hardcover_id = ub.hc_book_id)
 			ORDER BY ub.remote_updated_at DESC LIMIT ?`, limit)
 		if err != nil {
 			return nil, nil, err

@@ -198,6 +198,17 @@ type HcMatch struct {
 	UpdatedAt  time.Time
 }
 
+type HcRemoval struct {
+	ID         int64
+	HcBookID   int64
+	UserBookID sql.NullInt64
+	Title      string
+	QueuedAt   time.Time
+	NextAt     time.Time
+	Attempts   int64
+	LastError  sql.NullString
+}
+
 type HcSearchCache struct {
 	Key       string
 	HcBookIds string
@@ -418,6 +429,18 @@ type ReadingState struct {
 	UpdatedAt        time.Time
 	ProgressSeed     sql.NullFloat64
 	ProgressSeededAt sql.NullTime
+}
+
+type RemovedMinute struct {
+	BookID  int64
+	Minutes int64
+}
+
+type RemovedReading struct {
+	BookID  int64
+	At      time.Time
+	Pages   float64
+	Minutes int64
 }
 
 type ReviewItem struct {

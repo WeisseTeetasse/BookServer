@@ -177,11 +177,29 @@ export interface paths {
          * @description Removes the book for good: its files, KEPUB, covers, reading state,
          *     reading history, highlights, shelf places and review items, and its
          *     text from the search index. Authors and series no other book uses
-         *     go too. Each Kobo drops the book on its next sync. Hardcover is not
-         *     touched: a linked book stays there and is listed as one-sided.
+         *     go too. Each Kobo drops the book on its next sync. Kobo reading totals remain.
+         *     For the last link, queue Hardcover shelf removal including reads,
+         *     rating and dates. Lists and published quotes are left alone.
          *     Publishes a `library` event with action `removed`.
          */
         delete: operations["deleteBook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/delete-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check the effect of deleting books without changing anything */
+        post: operations["previewDeleteBooks"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3694,6 +3712,35 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    previewDeleteBooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    bookIds: number[];
+                };
+            };
+        };
+        responses: {
+            /** @description Affected books */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        linked: boolean;
+                        read: boolean;
+                    };
+                };
+            };
+        };
+    };
     deleteBooks: {
         parameters: {
             query?: never;
@@ -3716,6 +3763,8 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description Local ids that queued removal of a Hardcover shelf entry */
+                        hardcoverQueued: number[];
                         deleted: number[];
                     };
                 };

@@ -71,3 +71,35 @@ func remarshal(t *testing.T, in, out any) {
 		t.Fatal(err)
 	}
 }
+
+func TestDeleteLinkedBookStats(t *testing.T) {
+	e := newAPIEnv(t)
+	_, err := e.st.W.Exec(`INSERT INTO books(id,uuid,title,sort_title,hardcover_id,page_count,added_at,updated_at)
+ VALUES(101,'a','A','A',18,200,current_timestamp,current_timestamp),(102,'b','B','B',18,200,current_timestamp,current_timestamp);
+ INSERT INTO reading_states(book_id,status,progress,updated_at) VALUES(101,'read',0.25,current_timestamp);
+ INSERT INTO kobo_reading(book_id,status,spent_minutes,last_modified) VALUES(101,'Reading',40,current_timestamp);
+ INSERT INTO reading_log(source,book_id,minutes,at) VALUES('library',101,12,current_timestamp)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var preview PreviewDeleteBooks200JSONResponse
+	e.must(200, "POST", "/api/books/delete-preview", map[string]any{"bookIds": []int{101}}, &preview)
+	if !preview.Linked || !preview.Read {
+		t.Fatal(preview)
+	}
+	before, err := e.srv.Home.Stats(t.Context(), 30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out DeleteBooks200JSONResponse
+	for _, id := range []int{101, 102, 102} {
+		e.must(200, "POST", "/api/books/delete", map[string]any{"bookIds": []int{id}}, &out)
+		if (len(out.HardcoverQueued) > 0) != (id == 102 && len(out.Deleted) > 0) {
+			t.Fatal(out)
+		}
+	}
+	after, err := e.srv.Home.Stats(t.Context(), 30)
+	if err != nil || after.KoboMinutesAll != 40 || fmt.Sprint(before.Days) != fmt.Sprint(after.Days) {
+		t.Fatal(before.Days, after.Days, after.KoboMinutesAll, err)
+	}
+}

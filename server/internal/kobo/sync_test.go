@@ -998,3 +998,22 @@ func TestFirstReportUnreadChangesNothing(t *testing.T) {
 		t.Errorf("read book: %q", st)
 	}
 }
+
+func TestDeletedBookLeavesCollection(t *testing.T) {
+	e := newEnv(t)
+	e.settings(false, true)
+	a := e.addBook(bookSpec{Title: "Alpha"})
+	b := e.addBook(bookSpec{Title: "Beta"})
+	_, err := e.st.CreateShelf(e.ctx, store.ShelfInput{Name: "Both", BookIDs: []int64{a.ID, b.ID}}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dev := e.device("Libra")
+	_, tok, _ := e.sync(dev, "")
+	e.exec("DELETE FROM books WHERE id = ?", a.ID)
+	changes, _, _ := e.sync(dev, tok)
+	expect(t, "deleted", changes, "removed "+a.UUID, "changedtag Both")
+	if !slices.Equal(tagItems(entry(changes, "ChangedTag", "Both")), []string{b.UUID}) {
+		t.Fatal(changes)
+	}
+}

@@ -65,7 +65,8 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 		LEFT JOIN books b ON b.hardcover_id = lb.hc_book_id
 		LEFT JOIN reading_states r ON r.book_id = b.id
 		LEFT JOIN hc_user_books ub ON ub.hc_book_id = lb.hc_book_id
-		WHERE l.own = 1 AND l.id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
+		WHERE l.own = 1 AND NOT EXISTS (SELECT 1 FROM hc_removals r WHERE r.hc_book_id=lb.hc_book_id)
+          AND l.id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)
 		ORDER BY l.id, lb.position, lb.hc_book_id, b.id`, args...)
 	if err != nil {
 		return nil, err

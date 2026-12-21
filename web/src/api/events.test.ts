@@ -111,6 +111,15 @@ describe("what each event refreshes", () => {
     );
   });
 
+  it("refreshes Review when a removal is part of a library burst", () => {
+    es().emit("library", { action: "updated", bookIds: [1] }, 5);
+    expect(invalidated()).not.toContain("review");
+    es().emit("library", { action: "removed", bookIds: [2] }, 6);
+    es().emit("library", { action: "updated", bookIds: [3] }, 7);
+    vi.advanceTimersByTime(events.BURST_MS);
+    expect(invalidated()).toContain("review");
+  });
+
   // PERF-05: the books prefix already covers every book's detail, so a
   // 1,000-book event is three invalidations, not 1,003.
   it("library: one pass for any number of books, no per-book invalidation", () => {

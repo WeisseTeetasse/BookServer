@@ -900,7 +900,13 @@ func (c *Client) DeleteUserBook(ctx context.Context, id int64) error {
 			ID *flexInt `json:"id"`
 		} `json:"delete_user_book"`
 	}
-	return c.Do(ctx, Background, "BookServerDeleteUserBook", mDeleteUserBook, map[string]any{"id": id}, &out)
+	if err := c.DoOnce(ctx, Background, "BookServerDeleteUserBook", mDeleteUserBook, map[string]any{"id": id}, &out); err != nil {
+		return err
+	}
+	if out.R.ID == nil || int64(*out.R.ID) != id {
+		return fmt.Errorf("hardcover: unconfirmed shelf removal")
+	}
+	return nil
 }
 
 // InsertUserBookRead adds a read (DatesReadInput: started_at, finished_at

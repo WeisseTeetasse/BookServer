@@ -243,6 +243,9 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else {
 			list()
 		}
+	case "BookServerDeleteUserBook":
+		delete(f.ubs, id("id"))
+		fmt.Fprintf(w, `{"data":{"delete_user_book":{"id":%d}}}`, id("id"))
 	case "BookServerUserBookByBook":
 		for _, ub := range f.ubs {
 			if ub.BookID == id("bookId") {

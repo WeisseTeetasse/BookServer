@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -170,9 +171,9 @@ func seriesFromStore(it store.SeriesItem) SeriesSummary {
 }
 
 // DeleteBook removes a book and everything that belongs to it (see the
-// importer's DeleteBook). Hardcover is left alone.
+// importer's DeleteBook). Last links queue remote removal.
 func (s *Server) DeleteBook(ctx context.Context, req DeleteBookRequestObject) (DeleteBookResponseObject, error) {
-	title, err := s.deleteBook(ctx, req.BookId)
+	title, _, err := s.deleteBook(ctx, req.BookId)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DeleteBook404JSONResponse{NotFoundJSONResponse(errBody("book %d not found", req.BookId))}, nil
 	}
@@ -188,33 +189,56 @@ func (s *Server) DeleteBooks(ctx context.Context, req DeleteBooksRequestObject) 
 		return DeleteBooks400JSONResponse{BadRequestJSONResponse(errBody("bookIds is empty"))}, nil
 	}
 	deleted := []int64{}
+	queued := []int64{}
 	seen := map[int64]bool{}
 	for _, id := range req.Body.BookIds {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		if _, err := s.deleteBook(ctx, id); errors.Is(err, sql.ErrNoRows) {
+		_, pending, err := s.deleteBook(ctx, id)
+		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		} else if err != nil {
 			return nil, err
+		}
+		if pending {
+			queued = append(queued, id)
 		}
 		deleted = append(deleted, id)
 	}
 	if len(deleted) > 0 {
 		slog.Info(fmt.Sprintf("You deleted %d book(s).", len(deleted)), "code", "LIB-003", "books", deleted)
 	}
-	return DeleteBooks200JSONResponse{Deleted: deleted}, nil
+	return DeleteBooks200JSONResponse{Deleted: deleted, HardcoverQueued: queued}, nil
 }
 
 // deleteBook returns the deleted book's title, or sql.ErrNoRows.
-func (s *Server) deleteBook(ctx context.Context, id int64) (string, error) {
+func (s *Server) deleteBook(ctx context.Context, id int64) (string, bool, error) {
 	b, err := s.Store.RQ.GetBook(ctx, id)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	if err := s.Importer.DeleteBook(ctx, id); err != nil {
-		return "", err
+	pending, err := s.Importer.RemoveBook(ctx, id)
+	if pending && s.Hardcover != nil {
+		s.Hardcover.RemovalQueued()
 	}
-	return b.Title, nil
+	return b.Title, pending, err
+}
+
+// Selections can include books on pages the browser no longer has.
+func (s *Server) PreviewDeleteBooks(ctx context.Context, req PreviewDeleteBooksRequestObject) (PreviewDeleteBooksResponseObject, error) {
+	var out PreviewDeleteBooks200JSONResponse
+	if req.Body == nil {
+		return out, nil
+	}
+	ids, err := json.Marshal(req.Body.BookIds)
+	if err != nil {
+		return nil, err
+	}
+	err = s.Store.R.QueryRowContext(ctx, `SELECT coalesce(max(b.hardcover_id IS NOT NULL),0),
+ coalesce(max(r.status='read' OR u.status='read'),0) FROM books b
+ LEFT JOIN reading_states r ON r.book_id=b.id LEFT JOIN hc_user_books u ON u.hc_book_id=b.hardcover_id
+ WHERE b.id IN (SELECT value FROM json_each(?))`, string(ids)).Scan(&out.Linked, &out.Read)
+	return out, err
 }

@@ -296,6 +296,13 @@ export function useDeleteBooks() {
   return useMutation({
     meta: { failed: "The books were not deleted", inline: useShownHere() },
     mutationFn: async (bookIds: number[]) => unwrap(await api.POST("/books/delete", { body: { bookIds } })).deleted,
+    onSuccess: (deleted) => {
+      for (const id of deleted) {
+        for (const key of [keys.book(id), keys.bookStats(id), keys.bookRelated(id), keys.ownReview(id)]) {
+          qc.removeQueries({ queryKey: key, exact: true });
+        }
+      }
+    },
     onSettled: () => {
       qc.invalidateQueries({ queryKey: keys.books });
       qc.invalidateQueries({ queryKey: keys.review });

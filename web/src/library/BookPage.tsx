@@ -1,3 +1,4 @@
+import { DeleteBooks } from "./DeleteBooks";
 // /books/:id, the "Quote" design (owner, 2026-12-18): a banner washed in the
 // cover's colours that fades out downward, the reading figures standing in
 // the fade, the series row and more by the author on the page below, the
@@ -374,6 +375,7 @@ function About({ b }: { b: Book }) {
       <div className="bp-fine">
         <span>{facts.join(" · ")}</span>
         <Downloads b={b} />
+        <DeleteBooks ids={[b.id]} />
         {shelves && shelves.length > 0 && (
           <span className="bp-shelves">
             On{" "}

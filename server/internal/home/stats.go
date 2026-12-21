@@ -132,6 +132,28 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		return nil, err
 	}
 
+	archived, err := s.Store.R.QueryContext(ctx, `SELECT book_id,at,pages,minutes FROM removed_reading WHERE at>=?`, from.Add(-36*time.Hour).UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer archived.Close()
+	for archived.Next() {
+		var id int64
+		var at time.Time
+		var pages float64
+		var minutes int
+		if err := archived.Scan(&id, &at, &pages, &minutes); err != nil {
+			return nil, err
+		}
+		if day := at.In(loc).Format(time.DateOnly); day >= start {
+			a := get(key{fmt.Sprintf("gone%d", id), day})
+			a.minutes += minutes
+			a.lib += pages
+		}
+	}
+	if err := archived.Err(); err != nil {
+		return nil, err
+	}
 	out := map[string]*Day{}
 	for k, sd := range acc {
 		dd := out[k.day]
@@ -372,7 +394,7 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		st.RatingAverage = &avg
 	}
 
-	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(spent_minutes), 0) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
+	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(spent_minutes), 0) + (SELECT coalesce(sum(minutes),0) FROM removed_minutes) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
 		return st, err
 	}
 

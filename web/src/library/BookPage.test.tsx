@@ -25,6 +25,10 @@ function setup(b: Partial<Book> | null, opts: Opts = {}) {
   const server = b && fullBook({ id: 7, title: "Quiet Harbour", authors: [{ id: 2, name: "Ada Example" }], ...b });
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
+      case "POST /api/books/delete-preview":
+        return json({ linked: false, read: false });
+      case "POST /api/books/delete":
+        return json({ deleted: [7], hardcoverQueued: [] });
       case "GET /api/books/7":
         return server ? json(server) : apiError(404, "book not found");
       case "GET /api/books/7/stats":
@@ -472,4 +476,13 @@ describe("book page formatting", () => {
     expect(tintOf({ coverPalette: ["#fefefe", "#020202"] })).toBe("#5d594f");
     expect(tintOf({ coverPalette: ["#808080", "#7a7a7a"] })).toBe("#5d594f");
   });
+});
+
+it("deletes from the book page through the shared confirmation", async () => {
+  const { user, router } = setup({});
+  await user.click(await screen.findByRole("button", { name: "Delete" }));
+  await user.click(await screen.findByRole("button", { name: "Delete permanently" }));
+  await screen.findByTestId("elsewhere");
+  expect(router.state.location.pathname).toBe("/library");
+  expect(sent("POST", "/api/books/delete").map(r => r.body)).toEqual([{ bookIds: [7] }]);
 });

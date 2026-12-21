@@ -34,6 +34,7 @@ var ErrAccountPending = errors.New("hardcover: waiting for the first full sync w
 // accountTables hold data of one Hardcover account; they are emptied when
 // the account changes. hc_list_books goes with hc_lists (ON DELETE CASCADE).
 var accountTables = []string{
+	"hc_removals",
 	"hc_lists",
 	"hc_list_books",
 	"hc_user_books",
