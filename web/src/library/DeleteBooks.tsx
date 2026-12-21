@@ -38,7 +38,7 @@ function DeleteBooksDialog({ ids, close, done }: { ids: number[]; close: () => v
   const what = ids.length === 1 ? "this book" : `these ${ids.length} books`;
   return (
     <Dialog role="alertdialog" title={`Delete ${what}?`} onClose={() => { if (!del.isPending) close(); }}>
-      <p>Files, reading state, highlights and shelf memberships are permanently deleted. Kobo removes the books on its next sync. Reading time stays in Stats.</p>
+      <p>Files, reading state, highlights and shelf memberships are permanently deleted. Kobo removes {ids.length === 1 ? "it" : "them"} on its next sync. Reading time stays in Stats.</p>
       {preview.isPending && <p>Checking linked books…</p>}
       {preview.isError && <p role="alert">Could not check these books. <button onClick={() => void preview.refetch()}>Retry</button></p>}
       {preview.data?.linked && <p>When the last linked copy goes, Hardcover removal is queued, including status, rating and dates. Lists and published quotes stay.</p>}
