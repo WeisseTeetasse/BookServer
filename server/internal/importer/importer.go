@@ -426,7 +426,7 @@ func (im *Importer) findDuplicate(ctx context.Context, md epub.Metadata) (int64,
 		}
 	}
 	if len(md.Authors) > 0 {
-		return im.normalizedMatch(ctx, md.Title, md.Authors[0].Name)
+		return im.normalizedMatch(ctx, md)
 	}
 	return 0, "", nil
 }

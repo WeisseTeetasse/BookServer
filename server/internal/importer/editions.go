@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"bookserver/internal/epub"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
@@ -98,13 +99,32 @@ func indexEditions(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-func (im *Importer) normalizedMatch(ctx context.Context, title, author string) (int64, string, error) {
+// otherVolume is true for two books that a title and author match pairs but
+// that are different books after all: linked to different Hardcover books,
+// or in the same series with different numbers ("Battle Mage" and
+// "Battle Mage: Aquila", books 1 and 2). x and y are aliases of books.
+func otherVolume(x, y string) string {
+	return fmt.Sprintf(`((%[1]s.hardcover_id IS NOT NULL AND %[2]s.hardcover_id IS NOT NULL AND %[1]s.hardcover_id<>%[2]s.hardcover_id)
+ OR (%[1]s.series_id=%[2]s.series_id AND %[1]s.series_index IS NOT NULL AND %[2]s.series_index IS NOT NULL AND %[1]s.series_index<>%[2]s.series_index))`, x, y)
+}
+
+// normalizedMatch finds a library book with the same normalized title and
+// author. A candidate in the same series under another number is skipped.
+func (im *Importer) normalizedMatch(ctx context.Context, md epub.Metadata) (int64, string, error) {
 	var id int64
+	var index any
+	if md.SeriesIndex != nil {
+		index = *md.SeriesIndex
+	}
 	err := im.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
 		if err := indexEditions(ctx, tx); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, "SELECT coalesce(min(book_id),0) FROM edition_keys WHERE title=? AND author=?", editionTitle(title), editionAuthor(author)).Scan(&id)
+		return tx.QueryRowContext(ctx, `SELECT coalesce(min(k.book_id),0) FROM edition_keys k JOIN books b ON b.id=k.book_id
+ LEFT JOIN series s ON s.id=b.series_id
+ WHERE k.title=?1 AND k.author=?2 AND NOT (?3 <> '' AND ?4 IS NOT NULL AND b.series_index IS NOT NULL
+   AND s.name=?3 COLLATE NOCASE AND b.series_index<>?4)`,
+			editionTitle(md.Title), editionAuthor(md.Authors[0].Name), md.Series, index).Scan(&id)
 	})
 	if err != nil || id == 0 {
 		return 0, "", err
@@ -145,7 +165,8 @@ func (im *Importer) scanEditions(ctx context.Context) (int, error) {
  WHERE NOT EXISTS(SELECT 1 FROM edition_skip WHERE book_id=a.book_id)`,
 			`INSERT OR IGNORE INTO edition_pairs(newer,older,reason)
  SELECT a.book_id,b.book_id,'sameTitleAuthor' FROM edition_keys a JOIN edition_keys b ON a.title=b.title AND a.author=b.author AND b.book_id<a.book_id
- WHERE NOT EXISTS(SELECT 1 FROM edition_skip WHERE book_id=a.book_id)`,
+ JOIN books ba ON ba.id=a.book_id JOIN books bb ON bb.id=b.book_id
+ WHERE NOT EXISTS(SELECT 1 FROM edition_skip WHERE book_id=a.book_id) AND NOT ` + otherVolume("ba", "bb"),
 			`INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES('editions.scanned','true',CURRENT_TIMESTAMP)`,
 		} {
 			if _, err := tx.ExecContext(ctx, q); err != nil {

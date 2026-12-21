@@ -660,3 +660,48 @@ func TestEditionScanAndDecision(t *testing.T) {
 		t.Fatal(n, err)
 	}
 }
+
+// Seen on a real library: "Battle Mage" and "Battle Mage: Aquila" (books 1
+// and 2 of a series), and "Exodus: The Archimedes Engine" / "Exodus: The
+// Helium Sea" (two Hardcover books) are not editions of each other.
+func TestEditionOtherVolumes(t *testing.T) {
+	e := setup(t)
+	ctx := t.Context()
+	add := func(b epubtest.Book) Imported {
+		b.Authors = []string{"Peter Flannery"}
+		return e.importFiles(t, "", upload{"book.epub", epubtest.Make(b)}).Imported[0]
+	}
+	one := add(epubtest.Book{Title: "Battle Mage", Series: "The Souls of Wrath", SeriesIndex: "1"})
+	two := add(epubtest.Book{Title: "Battle Mage: Aquila", Series: "The Souls of Wrath", SeriesIndex: "2"})
+	if two.ReviewItemID != 0 {
+		t.Fatal("book 2 of the series asked as an edition of book 1")
+	}
+	again := add(epubtest.Book{Title: "Battle Mage (The Souls of Wrath, Book 1)", Series: "The Souls of Wrath", SeriesIndex: "1"})
+	if again.ReviewItemID == 0 || again.DuplicateOf != one.BookID {
+		t.Fatalf("another edition of book 1 not asked: %+v", again)
+	}
+	if _, err := e.rq.Resolve(ctx, again.ReviewItemID, ActionKeepBoth, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// Without series numbers, different Hardcover links tell them apart.
+	a := add(epubtest.Book{Title: "Exodus: The Archimedes Engine"})
+	b := add(epubtest.Book{Title: "Exodus: The Helium Sea", Extra: "b"})
+	if b.ReviewItemID == 0 {
+		t.Fatal("expected the import to ask (nothing tells them apart yet)")
+	}
+	if _, err := e.rq.Resolve(ctx, b.ReviewItemID, ActionKeepBoth, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Forget that decision, as if the pair had never been asked, and link
+	// the two books to different Hardcover books.
+	if _, err := e.st.W.Exec("DELETE FROM edition_pairs WHERE newer=?", b.BookID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.W.Exec("UPDATE books SET hardcover_id=CASE id WHEN ? THEN 501 ELSE 502 END WHERE id IN (?,?)", a.BookID, a.BookID, b.BookID); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := e.im.scanEditions(ctx); err != nil || n != 0 {
+		t.Fatalf("scan asked %d time(s) about different Hardcover books or series numbers: %v", n, err)
+	}
+}
