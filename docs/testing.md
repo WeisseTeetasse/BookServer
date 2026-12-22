@@ -126,7 +126,8 @@ A plain `go test ./...` never talks to a real service.
 - **Fakes refuse what they don't know.** A GraphQL operation that the shared
   Hardcover fakes have no answer for fails the test: add the answer to the
   fake. The Kobo store fakes keep answering 404 or 401 to unknown paths,
-  because the server passes on whatever the Kobo asks.
+  because the server passes on whatever the Kobo asks. The fake Kobo cloud
+  for highlights answers 401 without the Kobo's own sign-in.
 
 ### Conventions
 
@@ -162,6 +163,8 @@ A plain `go test ./...` never talks to a real service.
   fetches of an entry after an update show it as it was (Hardcover does
   that for a few seconds). The fake gives reviews back as plain text, as
   Hardcover does, so Markdown in a review is tested by default.
+- Measurements that check nothing are not tests: they sit behind a build tag
+  (`go test -tags measure ./internal/kobo -run TestMeasureSyncLock -v`).
 - Tests that run on optional real files (`BOOKSERVER_SAMPLE_EPUBS`) skip
   when the variable is unset, and fail when it names a folder with no books
   (a test that checks nothing must not pass).
@@ -179,6 +182,7 @@ A plain `go test ./...` never talks to a real service.
 - For a change the user makes, compare the whole list of `writes()` with the
   expected `write(method, path, body)` entries: that also catches a repeated
   or extra request, a key sent as null instead of left out, and a wrong query.
+  An upload form arrives as an object of its fields.
 - Web tests are type-checked by `npm run typecheck:test`
   (`web/tsconfig.test.json`) and excluded from the app's `tsc -b`, so a test
   can never break the production build.
@@ -202,10 +206,13 @@ A plain `go test ./...` never talks to a real service.
 - A matching schema is not enough: every call that changes something is
   followed by a read that checks the change was stored (and refused calls
   are checked to have changed nothing). Jobs the run starts must end
-  `done` (`c.waitDone`), not merely end.
+  `done` (`c.waitDone`), not merely end. Change to a value that differs
+  from the default, or a call that saves nothing passes.
 - Every live event published during the run is validated against its
   `*Event` schema, and the main event kinds must have been sent at least once
-  (the UI never polls).
+  (the UI never polls). Each change also expects its own message: take
+  `c.mark()` before the call and `c.sent(mark, event, ...)` after it, so a
+  change that stops telling open pages is noticed.
 - `events_http_test.go`: the SSE stream (hello, increasing ids,
   Last-Event-ID replay, resync, end on shutdown), JSON 404/400 for unknown or
   malformed requests, `/api/openapi.json`.

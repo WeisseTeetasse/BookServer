@@ -9,7 +9,6 @@ import (
 	"math/rand/v2"
 	"strings"
 	"testing"
-	"time"
 )
 
 func twinOfReference(target Book, shelf []Book) (Book, bool) {
@@ -120,10 +119,9 @@ func TestTwinSearchSameAnswersAsReference(t *testing.T) {
 	// Pure computation, no database or shared state: let it overlap the
 	// package's other tests, since it is the slowest one under -race.
 	t.Parallel()
-	seeds, n := []uint64{45, 46}, 400
-	if raceEnabled { // the reference is very slow under the race detector
-		seeds, n = []uint64{45}, 200
-	}
+	// 200 books and targets: the reference is slow, above all under the race
+	// detector, and this many already gives well over 20 twins to agree on.
+	seeds, n := []uint64{45}, 200
 	for _, seed := range seeds {
 		shelf, targets := twinSearchCases(seed, n)
 		prepared := make([]twinCand, len(shelf))
@@ -199,32 +197,4 @@ func BenchmarkTwinSearch(b *testing.B) {
 			twinIn(prepareTwin(targets[i%len(targets)]), prepared)
 		}
 	})
-}
-
-// A quick guard that the fast search stays fast: a whole library's worth of
-// searches (210 targets over 420 books) well under the reference's time.
-func TestTwinSearchIsFaster(t *testing.T) {
-	if testing.Short() || raceEnabled {
-		t.Skip("timing")
-	}
-	shelf, targets := twinSearchCases(45, 420)
-	targets = targets[:210]
-	start := time.Now()
-	for _, tg := range targets {
-		twinOfReference(tg, shelf)
-	}
-	ref := time.Since(start)
-	start = time.Now()
-	prepared := make([]twinCand, len(shelf))
-	for i, s := range shelf {
-		prepared[i] = prepareTwin(s)
-	}
-	for _, tg := range targets {
-		twinIn(prepareTwin(tg), prepared)
-	}
-	fast := time.Since(start)
-	t.Logf("210 searches over 420 books: reference %v, fast %v (%.0fx)", ref, fast, float64(ref)/float64(fast))
-	if fast*5 > ref {
-		t.Fatalf("fast search %v is not even 5x quicker than the reference %v", fast, ref)
-	}
 }

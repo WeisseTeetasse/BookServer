@@ -1,8 +1,12 @@
+//go:build measure
+
+// A measurement, not a test: it prints numbers and checks nothing about
+// them, so it is left out of every test run unless asked for by its tag.
+
 package kobo
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"testing"
 	"time"
@@ -13,14 +17,10 @@ import (
 )
 
 // How long a library sync keeps other writers out, and how much of that is
-// finding the books of the smart shelves. Prints numbers, so it only runs
-// when asked for:
+// finding the books of the smart shelves:
 //
-//	BOOKSERVER_MEASURE=1 go test ./internal/kobo -run TestMeasureSyncLock -v
+//	go test -tags measure ./internal/kobo -run TestMeasureSyncLock -v
 func TestMeasureSyncLock(t *testing.T) {
-	if os.Getenv("BOOKSERVER_MEASURE") == "" {
-		t.Skip("set BOOKSERVER_MEASURE=1 to measure")
-	}
 	for _, size := range []struct{ books, smart int }{{420, 5}, {420, 20}, {2000, 5}, {2000, 20}} {
 		t.Run(fmt.Sprintf("books=%d,smart=%d", size.books, size.smart), func(t *testing.T) { measureSyncLock(t, size.books, size.smart) })
 	}
