@@ -11,7 +11,8 @@ export function keyAction(e: Key): KeyAction | null {
   // Cmd+arrows, Cmd+F and the like belong to the browser.
   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return null;
   const target = e.target as Element | null;
-  if (target?.closest?.(TYPING)) return null;
+  // Escape still closes the panel the field is in.
+  if (e.key !== "Escape" && target?.closest?.(TYPING)) return null;
   switch (e.key) {
     case "ArrowRight":
     case "PageDown":

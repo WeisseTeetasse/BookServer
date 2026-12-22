@@ -31,6 +31,7 @@ describe("keys", () => {
   it("leaves fields their keys, and buttons the space bar", () => {
     for (const html of ["<input>", "<textarea></textarea>", "<select></select>"])
       expect(press("ArrowRight", { target: element(html) })).toBeNull();
+    expect(press("Escape", { target: element("<input>") })).toBe("escape");
     const button = element("<button><b>x</b></button>");
     expect(press(" ", { target: button.firstElementChild })).toBeNull();
     expect(press("ArrowRight", { target: button })).toBe("next");

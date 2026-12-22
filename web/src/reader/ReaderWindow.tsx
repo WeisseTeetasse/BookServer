@@ -71,6 +71,12 @@ function Reading({ bookId }: { bookId: number }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [finished, setFinished] = useState(false);
+  /** The question about two places is still to be answered. */
+  const asking = useRef(false);
+  /** A lookup asked for meanwhile: it runs after the answer. */
+  const held = useRef<Target | null>(null);
+  /** The jump to the chosen place, so that a held lookup starts from there. */
+  const moving = useRef<Promise<void> | undefined>(undefined);
   const [waiting, setWaiting] = useState(false);
   const [openError, setOpenError] = useState<string | null>(null);
 
@@ -153,9 +159,13 @@ function Reading({ bookId }: { bookId: number }) {
     const e = engineRef.current;
     const at = pageRef.current;
     if (!e || !at) return;
+    if (window.innerWidth <= PHONE) setPanel(null);
+    if (asking.current) {
+      held.current = t;
+      return;
+    }
     if (!homeRef.current) setHome(at);
     tracker.setLookup(true);
-    if (window.innerWidth <= PHONE) setPanel(null);
     setOffer(null);
     void e.goTo(t);
   }, [tracker, setHome]);
@@ -172,7 +182,7 @@ function Reading({ bookId }: { bookId: number }) {
     if (homeRef.current) endLookup();
     else tracker.jumped();
     setOffer(null);
-    void e.goTo(targetOf(book, p));
+    moving.current = e.goTo(targetOf(book, p));
   }, [book, endLookup, tracker]);
 
   const turn = (by: 1 | -1) => (by > 0 ? engineRef.current?.next() : engineRef.current?.prev());
@@ -188,8 +198,21 @@ function Reading({ bookId }: { bookId: number }) {
     else turn(zone === "next" ? 1 : -1);
   };
 
-  const other = start && engine ? (places?.otherPlace ?? null) : null;
-  const question = other && other.at !== dismissed && places?.place ? { newest: places.place, other } : null;
+  const other = start ? (places?.otherPlace ?? null) : null;
+  const asked = other && other.at !== dismissed && places?.place ? { newest: places.place, other } : null;
+  asking.current = !!asked;
+  const question = engine ? asked : null;
+
+  // Answered or put away: now the lookup that had to wait, from the place chosen.
+  const answered = !asked;
+  useEffect(() => {
+    if (!answered || !held.current) return;
+    void Promise.resolve(moving.current).then(() => {
+      const t = held.current;
+      held.current = null;
+      if (t) lookUp(t);
+    });
+  }, [answered, lookUp]);
 
   const key = (e: KeyboardEvent) => {
     const action = keyAction(e);

@@ -358,3 +358,31 @@ test("a tap with text selected puts the selection away and turns no page", async
   await expect(bar).toBeHidden();
   expect(await shown(page), "the tap only put the selection away").toEqual(before);
 });
+
+test("a jump asked for while the two-places question is open waits for the answer", async ({ page, request }) => {
+  const { id, chapters } = await voyage(request);
+  const at = (chapter: number, percent: number, from: "web" | "kobo", when: string): Place => ({
+    file: chapters[chapter - 1].file, span: "", share: 0, percent, at: when, from,
+  });
+  const server = await places(page, id, {
+    place: at(2, 26, "web", "2026-12-22T07:12:00Z"),
+    otherPlace: at(3, 51, "kobo", "2026-12-21T21:40:00Z"),
+    lookupMinutes: 5,
+  });
+  await open(page, id);
+  const dialog = page.getByRole("dialog", { name: "Two places" });
+  await expect(dialog).toBeVisible();
+
+  // As a search link does it by itself: past the question's shade.
+  await page.getByRole("button", { name: "Contents" }).dispatchEvent("click");
+  await page.getByRole("button", { name: /Landfall/ }).dispatchEvent("click");
+  await still(page);
+  expect((await shown(page))[0].chapter, "not before the answer").toBe(2);
+
+  await dialog.getByRole("button", { name: /Place on the Kobo/ }).click();
+  await expect.poll(async () => (await shown(page))[0]?.chapter).toBe(4);
+  await expect(page.getByRole("button", { name: "Back to your place" })).toBeVisible();
+  await page.getByRole("button", { name: "Back to your place" }).click();
+  await expect.poll(async () => (await shown(page))[0]?.chapter, "back is the chosen place").toBe(3);
+  expect(server.reports, "nothing was read").toEqual([]);
+});
