@@ -152,7 +152,8 @@ describe("search inside the books", () => {
     expect(await screen.findByText("Paper Moons")).toBeInTheDocument();
     expect(screen.getByText("the grey sea")).toBeInTheDocument();
     expect(screen.getByText("Inside the books")).toBeInTheDocument();
-    expect(qOf("/api/search/text")).toContain("grey sea");
+    // Slow typing may search for the first words too; the whole text follows.
+    await waitFor(() => expect(qOf("/api/search/text")).toContain("grey sea"));
     expect(sent("GET", "/api/search")).toHaveLength(0);
   });
 
