@@ -2,9 +2,24 @@ import { useState } from "react";
 import { useNavigate } from "react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
+import type { components } from "../api/schema";
 import { useDeleteBooks } from "../api/library";
 import { Dialog } from "./overlay";
 import { Icon } from "./icons";
+import { fmtIndex, languageName } from "./parts";
+
+/** The details the server sends for books whose title and authors read the same. */
+function details(d: components["schemas"]["BookDistinction"]): string {
+  return [
+    d.series && (d.series.index === undefined ? d.series.name : `${d.series.name}, book ${fmtIndex(d.series.index)}`),
+    d.year,
+    d.publisher,
+    d.isbn && `ISBN ${d.isbn}`,
+    d.language && languageName(d.language),
+    d.addedAt && `added ${new Date(d.addedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}`,
+    d.copy !== undefined && `copy ${d.copy}`,
+  ].filter(Boolean).join(" · ");
+}
 
 /** Freeze the ids being confirmed even if a pending shift-click completes. */
 export function DeleteBooks({ ids, onDeleted }: { ids: number[]; onDeleted?: () => void }) {
@@ -43,7 +58,11 @@ function DeleteBooksDialog({ ids, close, done }: { ids: number[]; close: () => v
       {preview.data && (
         <ul className="del-list" aria-label="Books to delete">
           {preview.data.books.map((b) => (
-            <li key={b.id}><b>{b.title}</b>{b.authors.length > 0 && <small>{b.authors.join(", ")}</small>}</li>
+            <li key={b.id}>
+              <b>{b.title}</b>
+              {b.authors.length > 0 && <small>{b.authors.join(", ")}</small>}
+              {b.distinguish && <small>{details(b.distinguish)}</small>}
+            </li>
           ))}
         </ul>
       )}

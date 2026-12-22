@@ -244,30 +244,6 @@ func (s *Server) PreviewDeleteBooks(ctx context.Context, req PreviewDeleteBooksR
 		return nil, err
 	}
 	// Named one by one: a selection may hold books the person cannot see now.
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT b.id, b.title,
- (SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba JOIN authors a ON a.id=ba.author_id
-  WHERE ba.book_id=b.id ORDER BY ba.position))
- FROM books b WHERE b.id IN (SELECT value FROM json_each(?)) ORDER BY b.sort_title, b.id`, string(ids))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	type named = struct {
-		Authors []string `json:"authors"`
-		Id      int64    `json:"id"`
-		Title   string   `json:"title"`
-	}
-	out.Books = []named{}
-	for rows.Next() {
-		var b named
-		var authors string
-		if err := rows.Scan(&b.Id, &b.Title, &authors); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(authors), &b.Authors); err != nil {
-			return nil, err
-		}
-		out.Books = append(out.Books, b)
-	}
-	return out, rows.Err()
+	out.Books, err = s.doomedBooks(ctx, string(ids))
+	return out, err
 }

@@ -37,6 +37,21 @@ describe("SelectionBar delete", () => {
     expect(sent("POST", "/api/books/delete").map((r) => r.body)).toEqual([{ bookIds: [3, 4] }]);
   });
 
+  it("says what sets two books of the same name apart", async () => {
+    const twin = { title: "Tide", authors: ["Ada Example"] };
+    serve({ "POST /api/books/delete-preview": { linked: false, read: false, books: [
+      { id: 3, ...twin, distinguish: { year: "2002", isbn: "9780306406157", publisher: "Gull Press", language: "de" } },
+      { id: 4, ...twin, distinguish: { series: { name: "Coast Stories", index: 2 }, addedAt: "2026-12-02T11:30:00", copy: 2 } },
+    ] } });
+    renderAt(<Picked ids={[3, 4]} />);
+    fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
+    const named = within(await screen.findByRole("list", { name: "Books to delete" })).getAllByRole("listitem");
+    expect(named.map((li) => li.textContent)).toEqual([
+      "TideAda Example2002 · Gull Press · ISBN 9780306406157 · German",
+      "TideAda ExampleCoast Stories, book 2 · added 2 Dec 2026, 11:30 · copy 2",
+    ]);
+  });
+
   it("sends nothing after a no", async () => {
     serve({ "POST /api/books/delete-preview": { linked: false, read: false, books: [{ id: 3, title: "Salt Road", authors: [] }] } });
     renderAt(<Picked ids={[3]} />);

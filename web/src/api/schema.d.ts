@@ -2132,6 +2132,30 @@ export interface components {
             /** Format: date-time */
             addedAt: string;
         };
+        DeletePreviewBook: {
+            /** Format: int64 */
+            id: number;
+            title: string;
+            authors: string[];
+            distinguish?: components["schemas"]["BookDistinction"];
+        };
+        /**
+         * @description Only on a book whose title and authors read the same as another's in
+         *     the same list: what tells them apart. Show every field present; no two
+         *     such books get the same ones.
+         */
+        BookDistinction: {
+            series?: components["schemas"]["BookSeriesPlace"];
+            /** @description Year of publication */
+            year?: string;
+            publisher?: string;
+            isbn?: string;
+            language?: string;
+            /** Format: date-time */
+            addedAt?: string;
+            /** @description Numbers books that nothing else separates, in the order they were added */
+            copy?: number;
+        };
         Book: components["schemas"]["BookSummary"] & {
             subtitle?: string;
             /** @description HTML allowed (sanitised by the server) */
@@ -3912,12 +3936,7 @@ export interface operations {
                 content: {
                     "application/json": {
                         /** @description The books that would go, by title; ids that do not exist are left out */
-                        books: {
-                            /** Format: int64 */
-                            id: number;
-                            title: string;
-                            authors: string[];
-                        }[];
+                        books: components["schemas"]["DeletePreviewBook"][];
                         linked: boolean;
                         read: boolean;
                     };

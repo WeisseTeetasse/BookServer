@@ -93,7 +93,7 @@ func TestDeleteLinkedBookStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.must(200, "POST", "/api/books/delete-preview", map[string]any{"bookIds": []int{102, 999999, 101}}, &preview)
-	if got := fmt.Sprint(preview.Books); got != "[{[] 101 A} {[Zoe First Abe Second] 102 B}]" {
+	if got := fmt.Sprint(preview.Books); got != "[{[] <nil> 101 A} {[Zoe First Abe Second] <nil> 102 B}]" {
 		t.Fatal(got)
 	}
 	before, err := e.srv.Home.Stats(t.Context(), 30)

@@ -57,6 +57,24 @@ test("picked books survive a search, and Delete names them even when hidden", as
   await deleteNames(page, "Harbour Lights");
 });
 
+test("Delete shows what sets two copies of the same book apart", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  await addBooks(request, "lighthouse.epub", "lighthouse-again.epub");
+  await page.goto("/library");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const n of [0, 1]) await page.getByTitle(/^The Lighthouse Keeper/).nth(n).click();
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await page.getByRole("toolbar", { name: "Selected books" }).getByRole("button", { name: "Delete" }).click();
+  const named = page.getByRole("alertdialog").getByRole("list", { name: "Books to delete" }).getByRole("listitem");
+  await expect(named).toHaveCount(2);
+  const [first, second] = await named.allTextContents();
+  expect(first).not.toBe(second);
+  await expect(named.filter({ hasText: "Coast Stories, book 1" })).toHaveCount(1);
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT });
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  errors.expectNone();
+});
+
 test("the library search keeps every letter at any typing speed", async ({ page, request }) => {
   await addBooks(request, "harbour.epub");
   await page.goto("/library");
