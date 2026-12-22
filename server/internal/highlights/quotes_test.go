@@ -27,6 +27,9 @@ type fakeQuotes struct {
 	there      map[string][]int64
 	failFind   bool
 	failDelete bool
+	// gone: quotes deleted on Hardcover; failExists: asking about one fails.
+	gone       map[int64]bool
+	failExists bool
 	slow       time.Duration
 	// pending: the account is not loaded yet (Begin refuses). switched: the
 	// account changed after Begin (Commit refuses). begun, records count calls.
@@ -64,6 +67,15 @@ func (f *fakeQuotes) FindQuotes(_ context.Context, _ int64, text string) ([]int6
 		return nil, errors.New("hardcover is down")
 	}
 	return f.there[text], nil
+}
+
+func (f *fakeQuotes) QuoteExists(_ context.Context, journalID int64) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failExists {
+		return false, errors.New("hardcover is down")
+	}
+	return !f.gone[journalID], nil
 }
 
 func (f *fakeQuotes) Ready() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.ready }

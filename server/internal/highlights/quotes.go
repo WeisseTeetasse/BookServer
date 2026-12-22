@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -31,6 +32,9 @@ type QuoteSink interface {
 	Commit(ctx context.Context, record func() error) error
 	// SaveQuote adds (journalID 0) or changes a quote; page 0 = unknown.
 	SaveQuote(ctx context.Context, journalID, hcBookID int64, text string, page int, privacy int) (int64, error)
+	// QuoteExists: the quote was not deleted on Hardcover. A change to a
+	// deleted one is answered as if it had worked, so this is asked first.
+	QuoteExists(ctx context.Context, journalID int64) (bool, error)
 	// FindQuotes lists the account's quotes of that book with exactly that text.
 	FindQuotes(ctx context.Context, hcBookID int64, text string) ([]int64, error)
 	DeleteQuote(ctx context.Context, journalID int64) error
@@ -182,14 +186,14 @@ type quoteRow struct {
 	sentBook        int64 // the Hardcover book the quote was added to; 0 = unknown
 	entry           string
 	page            int
-	hash, choice    string
-	isQuote         bool // a highlight or note with text, not deleted
-	purged          bool // gone for good from the trash; only its quote may still need removing
-	byRule          bool // the setting wants it on Hardcover
+	hash, choice    string // hash: see sentHash and goneHash
+	isQuote         bool   // a highlight or note with text, not deleted
+	purged          bool   // gone for good from the trash; only its quote may still need removing
+	byRule          bool   // the setting wants it on Hardcover
 }
 
 func (r quoteRow) want() bool {
-	return r.isQuote && r.hcBook != 0 && (r.choice == choiceSend || (r.choice == "" && r.byRule))
+	return r.isQuote && r.hcBook != 0 && !r.gone() && (r.choice == choiceSend || (r.choice == "" && r.byRule))
 }
 
 // moved: the quote is on another Hardcover book than the one the library
@@ -203,13 +207,49 @@ func (r quoteRow) moved(privacy int) bool {
 	if r.sentBook != 0 {
 		return r.sentBook != r.hcBook
 	}
-	return r.hash != r.newHash(privacy)
+	return !r.upToDate(privacy)
 }
 
-func (r quoteRow) newHash(privacy int) string {
-	h := sha256.Sum256([]byte(fmt.Sprintf("%d|%s|%d|%d", r.hcBook, r.entry, r.page, privacy)))
+// annotations.hc_hash is one of:
+//
+//	<all>:<text>  what was last sent: all of it, and its words alone
+//	<all>         the same, from before the words were kept
+//	gone:<text>   the quote was deleted on Hardcover; these were its words
+//
+// The words are kept apart because a quote deleted on Hardcover comes back
+// only when the highlight itself is changed here, like a book; a new page
+// number or privacy setting alone does not bring it back.
+const goneMark = "gone"
+
+func shortHash(text string) string {
+	h := sha256.Sum256([]byte(text))
 	return hex.EncodeToString(h[:12])
 }
+
+func (r quoteRow) allHash(privacy int) string {
+	return shortHash(fmt.Sprintf("%d|%s|%d|%d", r.hcBook, r.entry, r.page, privacy))
+}
+
+func (r quoteRow) sentHash(privacy int) string {
+	return r.allHash(privacy) + ":" + shortHash(r.entry)
+}
+
+func (r quoteRow) goneHash() string { return goneMark + ":" + shortHash(r.entry) }
+
+// upToDate: Hardcover was last sent exactly this.
+func (r quoteRow) upToDate(privacy int) bool {
+	all, _, _ := strings.Cut(r.hash, ":")
+	return all == r.allHash(privacy)
+}
+
+// sameWords: the words are those last sent; false when that is not known.
+func (r quoteRow) sameWords() bool {
+	_, text, _ := strings.Cut(r.hash, ":")
+	return text == shortHash(r.entry)
+}
+
+// gone: deleted on Hardcover, and not changed here since.
+func (r quoteRow) gone() bool { return r.journal == 0 && r.hash == r.goneHash() }
 
 func (s *Service) quoteRow(ctx context.Context, id int64, st Settings) (quoteRow, error) {
 	var r quoteRow
@@ -240,18 +280,41 @@ func (s *Service) lockQuote(id int64) (unlock func()) {
 	return mu.Unlock
 }
 
-// saveQuote adds or changes one quote on Hardcover and records it. The
-// highlight must be locked.
+// errQuoteGone: the quote was deleted on Hardcover and stays off it.
+var errQuoteGone = errors.New("the quote was deleted on Hardcover")
+
+// saveQuote adds or changes one quote on Hardcover and records it. One that
+// was deleted there is added again if its words changed here, else it is
+// noted as no longer there (errQuoteGone). The highlight must be locked.
 func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy int, choice string) error {
-	if r.moved(privacy) {
-		if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
+	if r.journal != 0 {
+		there, err := s.Quotes.QuoteExists(ctx, r.journal)
+		if err != nil {
 			return err
 		}
-		if err := s.commit(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = NULL, hc_book_id = NULL,
-			hc_sent_at = NULL WHERE id = ?`, id); err != nil {
-			return err
+		forget := func(hash any) error {
+			return s.commit(ctx, `UPDATE annotations SET hc_journal_id = NULL, hc_hash = ?, hc_book_id = NULL,
+				hc_sent_at = NULL WHERE id = ?`, hash, id)
 		}
-		r.journal, r.sentBook = 0, 0
+		switch {
+		case !there && r.sameWords():
+			if err := forget(r.goneHash()); err != nil {
+				return err
+			}
+			return errQuoteGone
+		case !there:
+			slog.Info("A quote was deleted on Hardcover, but its highlight was changed here since; it is added again", "code", "HIL-112", "highlight", id)
+		case r.moved(privacy):
+			if err := s.Quotes.DeleteQuote(ctx, r.journal); err != nil {
+				return err
+			}
+		}
+		if !there || r.moved(privacy) {
+			if err := forget(nil); err != nil {
+				return err
+			}
+			r.journal, r.sentBook = 0, 0
+		}
 	}
 	journal := r.journal
 	if journal == 0 {
@@ -278,7 +341,7 @@ func (s *Service) saveQuote(ctx context.Context, id int64, r quoteRow, privacy i
 	}
 	return s.commit(ctx, `UPDATE annotations SET hc_journal_id = ?, hc_hash = ?, hc_book_id = ?, hc_choice = NULLIF(?, ''),
 		hc_sent_at = CASE WHEN hc_journal_id IS NULL THEN ? ELSE hc_sent_at END WHERE id = ?`,
-		journal, r.newHash(privacy), r.hcBook, choice, time.Now().UTC(), id)
+		journal, r.sentHash(privacy), r.hcBook, choice, time.Now().UTC(), id)
 }
 
 // commit records what a request of the current quote operation did, unless
@@ -458,12 +521,20 @@ func (s *Service) pushQuote(ctx context.Context, id int64) (sent, removed int, o
 	}
 	privacy := privacyIDs[st.HardcoverPrivacy]
 	switch {
-	case r.want() && (r.journal == 0 || r.hash != r.newHash(privacy)):
-		if err := s.saveQuote(ctx, id, r, privacy, r.choice); err != nil {
+	case r.want() && (r.journal == 0 || !r.upToDate(privacy)):
+		err := s.saveQuote(ctx, id, r, privacy, r.choice)
+		if errors.Is(err, errQuoteGone) {
+			slog.Info("A quote was deleted on Hardcover; it stays off until its highlight is changed or sent again", "code", "HIL-111", "highlight", id)
+			return 0, 1, true
+		}
+		if err != nil {
 			slog.Warn("Could not send a highlight to Hardcover as a quote; it is tried again later", "code", "HIL-210", "highlight", id, "err", err)
 			return 0, 0, !errors.Is(err, ErrHardcoverPending)
 		}
 		return 1, 0, true
+	case r.want() && r.hash != r.sentHash(privacy):
+		// Sent before its words were kept: note them while they are known.
+		_ = s.commit(ctx, `UPDATE annotations SET hc_hash = ? WHERE id = ?`, r.sentHash(privacy), id)
 	case !r.want() && r.journal != 0:
 		if err := s.removeQuote(ctx, id, r, r.choice); err != nil {
 			slog.Warn("Could not remove a quote from Hardcover; it is tried again later", "code", "HIL-211", "highlight", id, "err", err)

@@ -424,6 +424,11 @@ found by `x-kobo-deviceid`).
   sends it), `hc_journal_id` and `hc_sent_at` what is on Hardcover. No
   duplicates: one sender per highlight at a time, an existing entry with the
   same text is taken over, and adding is not repeated after a lost answer.
+  A quote deleted on Hardcover is noticed when it would be changed (asked
+  first: Hardcover answers a change to a deleted entry as if it had worked).
+  It is added again only if the highlight's text or note changed here; for a
+  new page number or privacy setting it is marked as not on Hardcover
+  (`hc_hash` = `gone:...`) until the text changes or it is sent by hand.
 - API: `/api/highlights*`; live updates: the `highlights` event.
 
 

@@ -83,7 +83,7 @@ func (q Quotes) SaveQuote(ctx context.Context, journalID, hcBookID int64, text s
 		// No error and no entry. Added again only when it really is gone, or
 		// the quote would be there twice. (Checked live 2026-12-22: Hardcover
 		// answers a change to a deleted entry as if it had worked.)
-		there, err := q.quoteExists(ctx, journalID)
+		there, err := q.QuoteExists(ctx, journalID)
 		if err != nil {
 			return 0, err
 		}
@@ -107,8 +107,9 @@ func (q Quotes) SaveQuote(ctx context.Context, journalID, hcBookID int64, text s
 	return out.Res.ID, nil
 }
 
-// quoteExists asks whether a reading journal entry is still on Hardcover.
-func (q Quotes) quoteExists(ctx context.Context, journalID int64) (bool, error) {
+// QuoteExists asks whether a reading journal entry is still on Hardcover.
+// The answer to a change does not say so: see SaveQuote.
+func (q Quotes) QuoteExists(ctx context.Context, journalID int64) (bool, error) {
 	var out struct {
 		Found []struct {
 			ID int64 `json:"id"`
