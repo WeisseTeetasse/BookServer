@@ -4,7 +4,10 @@
 
 A self-hosted book server for one reader: a cover-first library for your EPUBs, two-way reading sync with [Hardcover](https://hardcover.app), and wireless sync to Kobo e-readers.
 
-![BookServer home page: the current book over a landscape in its cover's colours, with up next and reading goal widgets](docs/screenshots/home.jpg)
+![BookServer home page: the current book over a landscape in its cover's colours, with up next and stats widgets](docs/screenshots/home.jpg)
+
+**New: read in the browser.** *Open book* picks up at the exact sentence where your Kobo stopped and hands your place back, on Mac, iPhone and iPad.
+Pages turn like on the Kobo, with contents, search, highlights and notes, in light, sepia or dark.
 
 ## Stand-out features
 
@@ -18,6 +21,15 @@ A self-hosted book server for one reader: a cover-first library for your EPUBs, 
 - **Small and fast:** one Go program with SQLite that runs on a Raspberry Pi. Heavy work happens in the background with live progress. There is no login, so keep it on your home network.
 
 ## Screenshots
+
+**Reading in the browser**
+
+![The web reader on a computer: two pages of an open book](docs/screenshots/reader.jpg)
+
+<p>
+  <img src="docs/screenshots/reader-phone-light.jpg" width="300" alt="The reader on a phone, with its toolbar and page slider">
+  <img src="docs/screenshots/reader-phone-dark.jpg" width="300" alt="The reader on a phone in dark mode">
+</p>
 
 **Library**
 
