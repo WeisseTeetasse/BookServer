@@ -35,6 +35,10 @@ const files: Record<string, { type: string; body: string }> = {
     type: "application/xhtml+xml",
     body: `<?xml version="1.0" encoding="utf-8"?><html ${XHTML}>${HEAD("Cover")}<body><div><img src="../Images/cover.svg" alt="Cover"/></div></body></html>`,
   },
+  "OEBPS/kepubify-titlepage-dummy.xhtml": {
+    type: "application/xhtml+xml",
+    body: `<!DOCTYPE html><html ${XHTML}><head><title></title></head><body><p>Page intentionally left blank by kepubify.</p></body></html>`,
+  },
   // The words "<head>" in a comment, a byte order mark, scripts, a picture
   // from elsewhere, and all kinds of links.
   "OEBPS/Text/one.xhtml": {
@@ -70,6 +74,10 @@ ${paragraphs("Three", 15, 28).replaceAll(/id="kobo\.(1[5-9]|2\d)\./g, (_, p: str
     type: "application/xhtml+xml",
     body: `<html ${XHTML}>${HEAD("Pictures")}<body>${paragraphs("Pic", 1, 4)}<p><img src="../Images/late.svg" alt=""/></p>${paragraphs("Pic", 5, 25)}</body></html>`,
   },
+  "OEBPS/Text/drawn.xhtml": {
+    type: "application/xhtml+xml",
+    body: `<html ${XHTML}><head><title>Drawn</title></head><body><div><svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100%" height="100%" viewBox="0 0 400 600" preserveAspectRatio="none"><image width="400" height="600" xlink:href="../Images/late.svg"/></svg></div></body></html>`,
+  },
   // Not well-formed: an open <br>, a bare ampersand, <a/>.
   "OEBPS/Text/broken.html": {
     type: "text/html",
@@ -87,7 +95,7 @@ ${paragraphs("Three", 15, 28).replaceAll(/id="kobo\.(1[5-9]|2\d)\./g, (_, p: str
   "OEBPS/Images/late.svg": { type: "image/svg+xml", body: picture(600, 2400, "#775533") },
 };
 
-export const CHAPTERS = ["cover.xhtml", "one.xhtml", "ch two.xhtml", "three.xml", "plain.xhtml", "pictures.xhtml", "broken.html"]
+export const CHAPTERS = ["cover.xhtml", "one.xhtml", "ch two.xhtml", "three.xml", "plain.xhtml", "pictures.xhtml", "drawn.xhtml", "broken.html"]
   .map((f) => `OEBPS/Text/${f}`)
   .map((file) => ({ file, mediaType: files[file].type, size: Buffer.byteLength(files[file].body) }));
 

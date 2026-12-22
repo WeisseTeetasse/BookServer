@@ -18,11 +18,16 @@ type Cause = PageInfo["cause"];
 const IDLE_MS = 250;
 const RESIZE_MS = 60;
 
+/** A page that kepubify puts in front of some books. It is in the file, but not part of the book. */
+const FILLER = /(^|\/)kepubify-titlepage-dummy\.xhtml$/;
+
 export function createEngine(box: HTMLElement, book: Book, look: Look): Engine {
   return new PageEngine(box, book, look);
 }
 
 class PageEngine implements Engine {
+  /** The book without the filler page. */
+  private book: Book;
   private source: BookSource;
   private look: Look;
   private layout: Layout;
@@ -43,9 +48,10 @@ class PageEngine implements Engine {
   private calm = window.matchMedia("(prefers-reduced-motion: reduce)");
   private listeners: { [K in keyof EngineEvents]?: Set<(e: EngineEvents[K]) => void> } = {};
 
-  constructor(private box: HTMLElement, private book: Book, look: Look) {
+  constructor(private box: HTMLElement, whole: Book, look: Look) {
+    this.book = { chapters: whole.chapters.filter((c) => !FILLER.test(c.file)), url: (f) => whole.url(f) };
     this.look = structuredClone(look);
-    this.source = new BookSource(book);
+    this.source = new BookSource(this.book);
     if (getComputedStyle(box).position === "static") box.style.position = "relative";
     box.style.overflow = "hidden";
     this.layout = this.newLayout(0);
@@ -63,6 +69,8 @@ class PageEngine implements Engine {
   }
 
   private async jump(t: Target, cause: Cause): Promise<void> {
+    // The Kobo can name the filler page as the place of a book just begun.
+    if (t.kind !== "start" && t.kind !== "range" && FILLER.test(t.file)) t = { kind: "start" };
     const file = t.kind === "start" ? this.book.chapters[0]?.file : t.kind === "range" ? t.range.file : t.file;
     const i = this.book.chapters.findIndex((c) => c.file === file);
     if (i < 0) {

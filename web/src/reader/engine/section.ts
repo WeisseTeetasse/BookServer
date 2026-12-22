@@ -51,6 +51,10 @@ export class Section {
     this.units = this.spans.length ? this.spans : textPieces(doc);
     this.style = doc.getElementById(LOOK_ID) as unknown as HTMLStyleElement;
     for (const img of doc.querySelectorAll('img[loading="lazy"]')) img.setAttribute("loading", "eager");
+    // Cover pages often stretch their picture to the page. It keeps its shape here.
+    for (const svg of doc.querySelectorAll('svg[preserveAspectRatio="none"]')) {
+      if (svg.querySelector("image")) svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+    }
     this.fit(layout, true);
   }
 

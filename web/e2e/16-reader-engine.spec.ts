@@ -337,6 +337,31 @@ test.describe("places and layout", () => {
     expect((await info(page)).file).toBe(BROKEN);
   });
 
+  test("the filler page of kepubify is never shown", async ({ page }) => {
+    const filler = { file: "OEBPS/kepubify-titlepage-dummy.xhtml", mediaType: "application/xhtml+xml", size: 245 };
+    await open(page, {}, [filler, ...CHAPTERS.slice(1)]);
+    await go(page, { kind: "start" });
+    expect((await shown(page))[0].text).toBe("Chapter One");
+    await page.evaluate(() => window.E.prev());
+    await page.waitForTimeout(300);
+    // A book just begun on the Kobo.
+    await go(page, { kind: "place", file: filler.file, span: "", from: "kobo" });
+    expect(await page.evaluate(() => window.log.page.map((p) => [p.file, p.page]))).toEqual([[ONE, 1], [ONE, 1]]);
+    expect(await page.evaluate(() => window.log.error)).toEqual([]);
+    expect(server.asked).not.toContain(filler.file);
+  });
+
+  test("a stretched cover drawing keeps its shape", async ({ page }) => {
+    await open(page);
+    await go(page, { kind: "href", file: `${T}drawn.xhtml` });
+    const shape = await page.evaluate(() => {
+      const svg = window.leaf().contentDocument!.querySelector("svg")!;
+      const b = svg.querySelector("image")!.getBoundingClientRect();
+      return Math.round((b.width / b.height) * 100);
+    });
+    expect(shape).toBe(67); // 400 to 600
+  });
+
   test("the last of several jumps wins", async ({ page }) => {
     server.delay.set(TWO, 400);
     await open(page);
