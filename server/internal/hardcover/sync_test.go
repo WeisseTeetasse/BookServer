@@ -400,6 +400,12 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":{"me":[{"lists":[]}]}}`)
 	case "BookServerFollowedLists":
 		io.WriteString(w, `{"data":{"followed_lists":[]}}`)
+	case "BookServerLinks":
+		var links []string
+		for _, id := range req.Variables["ids"].([]any) {
+			links = append(links, fmt.Sprintf(`{"id":%.0f,"canonical_id":null}`, id))
+		}
+		fmt.Fprintf(w, `{"data":{"books":[%s]}}`, strings.Join(links, ","))
 	case "BookServerBooks":
 		io.WriteString(w, `{"data":{"books":[]}}`)
 	case "BookServerSearch":

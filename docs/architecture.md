@@ -147,6 +147,7 @@ open on a Kobo for longer: is it being read again? See "Looks" below.
 |------|--------|---------|
 | `duplicate` | `sameIsbn`, `sameTitleAuthor` | `keepOld`, `replaceOld`, `keepBoth` |
 | `hardcover.match` | `uncertain`, `notFound` | `link` (choice = Hardcover book id), `noMatch` |
+| `hardcover.gone` | `merged`, `deleted` | `link` (choice = Hardcover book id), `keep` |
 | `reading.rate` | `hardcoverChanged` or none | `skip` |
 | `reading.reread` | none | `reread`, `justLooking` |
 

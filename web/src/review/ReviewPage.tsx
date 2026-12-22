@@ -13,6 +13,7 @@ import type { SeenValue } from "../api/hcsync";
 import { useBook } from "../api/library";
 import {
   KIND_DUPLICATE,
+  KIND_GONE,
   KIND_MATCH,
   KIND_RATE,
   KIND_REREAD,
@@ -40,11 +41,11 @@ const FILTERS = [
   { key: KIND_RATE, label: "To rate" },
   { key: KIND_REREAD, label: "Rereads" },
   { key: KIND_DUPLICATE, label: "Duplicates" },
-  { key: KIND_MATCH, label: "Hardcover" },
+  { key: `${KIND_MATCH},${KIND_GONE}`, label: "Hardcover" },
   { key: KIND_CONFLICT, label: "Sync conflicts" },
 ] as const;
 
-const SHOWN: string[] = [KIND_RATE, KIND_REREAD, KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
+const SHOWN: string[] = [KIND_RATE, KIND_REREAD, KIND_DUPLICATE, KIND_MATCH, KIND_GONE, KIND_CONFLICT];
 
 export function ReviewPage() {
   const [params, setParams] = useSearchParams();
@@ -106,8 +107,7 @@ export function ReviewPage() {
   });
 
   // "All" is every kind this page shows (the same ones the list holds).
-  const count = (k: string) =>
-    k ? (data?.byKind[k] ?? 0) : SHOWN.reduce((n, kk) => n + (data?.byKind[kk] ?? 0), 0);
+  const count = (k: string) => (k ? k.split(",") : SHOWN).reduce((n, kk) => n + (data?.byKind[kk] ?? 0), 0);
   return (
     <div className="lib rv">
       <header className="lib-head rv-head">
@@ -206,7 +206,7 @@ function usePrefetch(next: ReviewItem | undefined) {
     const preload = (url?: string, full = false) => {
       if (url) new Image().src = absoluteUrl(full ? `${url}${url.includes("?") ? "&" : "?"}size=full` : url);
     };
-    if (next.kind === KIND_MATCH) {
+    if (next.kind === KIND_MATCH || next.kind === KIND_GONE) {
       preload(next.book.coverUrl, true);
       void prefetchHardcoverMatch(qc, next.book.id).then(() => {
         const m = qc.getQueryData<{ candidates: { book: { imageUrl?: string } }[] }>(keys.hcMatch(next.book.id));

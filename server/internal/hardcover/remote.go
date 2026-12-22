@@ -63,11 +63,16 @@ const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: time
 
 const qBooks = `query BookServerBooks($ids: [Int!]!) {
   books(where: {id: {_in: $ids}}) {
-    id title subtitle slug release_year pages description rating users_count
+    id canonical_id title subtitle slug release_year pages description rating users_count
     image { url }
     contributions { contribution author { name } }
     book_series { position series { name } }
   }
+}`
+
+// Which of these books exist, and which were merged into another one.
+const qLinks = `query BookServerLinks($ids: [Int!]!) {
+  books(where: {id: {_in: $ids}}) { id canonical_id }
 }`
 
 const qEditionsByISBN = `query BookServerEditionsByISBN($isbns: [String!]!) {
@@ -113,8 +118,9 @@ type Book struct {
 	Rating         *float64
 	UsersCount     int
 	ISBNs          []string
-	Compilation    bool // an omnibus / collection of several books
-	Complete       bool // from the book itself: no subtitle, description, pages or series here means none on Hardcover
+	Compilation    bool  // an omnibus / collection of several books
+	CanonicalID    int64 // merged into this book (0: not merged)
+	Complete       bool  // from the book itself: no subtitle, description, pages or series here means none on Hardcover
 }
 
 // URL is the book's page on hardcover.app.
@@ -337,6 +343,7 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 	var out struct {
 		Books []struct {
 			ID          flexInt  `json:"id"`
+			CanonicalID flexInt  `json:"canonical_id"`
 			Title       string   `json:"title"`
 			Subtitle    string   `json:"subtitle"`
 			Slug        string   `json:"slug"`
@@ -370,7 +377,8 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 		b := Book{
 			ID: int64(r.ID), Title: r.Title, Subtitle: r.Subtitle, Slug: r.Slug,
 			ReleaseYear: int(r.ReleaseYear), Pages: int(r.Pages), Description: r.Description,
-			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount), Complete: true,
+			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount), CanonicalID: int64(r.CanonicalID),
+			Complete: r.CanonicalID == 0, // a merged one may have lost details with its editions
 		}
 		if r.Image != nil {
 			b.ImageURL = r.Image.URL
@@ -403,6 +411,25 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 		books = append(books, b)
 	}
 	return books, nil
+}
+
+// Links looks up to 100 books up by id: which exist, each with the book it
+// was merged into (0: none). What is not in the answer is not there.
+func (c *Client) Links(ctx context.Context, ids []int64) (map[int64]int64, error) {
+	var out struct {
+		Books []struct {
+			ID          flexInt `json:"id"`
+			CanonicalID flexInt `json:"canonical_id"`
+		} `json:"books"`
+	}
+	if err := c.Do(ctx, Background, "BookServerLinks", qLinks, map[string]any{"ids": ids}, &out); err != nil {
+		return nil, err
+	}
+	links := make(map[int64]int64, len(out.Books))
+	for _, b := range out.Books {
+		links[int64(b.ID)] = int64(b.CanonicalID)
+	}
+	return links, nil
 }
 
 // Cover is a cover picture on Hardcover's servers.

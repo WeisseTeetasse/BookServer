@@ -122,6 +122,8 @@ func kindText(kind string) string {
 		return "possible duplicate"
 	case "hardcover.match":
 		return "uncertain Hardcover match"
+	case "hardcover.gone":
+		return "linked book is gone on Hardcover"
 	case "hardcover.conflict":
 		return "Hardcover sync conflict"
 	case KindRate:

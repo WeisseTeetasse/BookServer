@@ -195,6 +195,9 @@ type HcBook struct {
 	UsersCount     sql.NullInt64
 	Isbns          string
 	FetchedAt      time.Time
+	CanonicalID    sql.NullInt64
+	MissingSince   sql.NullTime
+	Gone           int64
 }
 
 type HcGoal struct {
@@ -238,6 +241,7 @@ type HcMatch struct {
 	Method     string
 	Candidates string
 	UpdatedAt  time.Time
+	KeptHcID   sql.NullInt64
 }
 
 type HcRemoval struct {

@@ -279,7 +279,11 @@ func (s *Service) linkedDetails(ctx context.Context, id int64, fv fileValues, hc
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return details{}, err
 	}
-	return merge(fv, bookFromRow(hc), set, m.State == "confirmed"), nil
+	b := bookFromRow(hc)
+	if b.Title == placeholderTitle(b.ID) {
+		b.Title = "" // not its title
+	}
+	return merge(fv, b, set, m.State == "confirmed"), nil
 }
 
 // needsApply: d, with the owner's edits, is not what the book shows, or its
@@ -417,9 +421,14 @@ func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) map[int64
 	var want []int64
 	for _, id := range bookIDs {
 		b, err := s.Store.RQ.BookForMetadata(ctx, id)
-		if err == nil && b.HardcoverID.Valid && !slices.Contains(want, b.HardcoverID.Int64) {
-			want = append(want, b.HardcoverID.Int64)
+		if err != nil || !b.HardcoverID.Valid || slices.Contains(want, b.HardcoverID.Int64) {
+			continue
 		}
+		// Of a merged or deleted record, what is known stays (gone.go).
+		if r, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64); err == nil && (r.CanonicalID.Valid || r.Gone == 1) {
+			continue
+		}
+		want = append(want, b.HardcoverID.Int64)
 	}
 	if len(want) == 0 {
 		return complete

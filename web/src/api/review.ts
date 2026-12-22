@@ -21,6 +21,8 @@ export type MetadataSource = components["schemas"]["MetadataSource"];
 /** Review kinds the UI knows how to show. */
 export const KIND_DUPLICATE = "duplicate";
 export const KIND_MATCH = "hardcover.match";
+/** A book whose Hardcover record was merged into another one or deleted. */
+export const KIND_GONE = "hardcover.gone";
 /** A book finished on the Kobo that wants stars and a review. */
 export const KIND_RATE = "reading.rate";
 /** A read or given-up book that was open on the Kobo for longer: a reread? */

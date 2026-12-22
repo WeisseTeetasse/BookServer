@@ -226,7 +226,7 @@ describe("rating a finished book", () => {
     await screen.findByRole("heading", { name: "Quiet Harbour" });
     await waitFor(() => expect(sent("GET", "/api/review/counts")).toHaveLength(1));
     // The one items request is the page's own, for the kinds it shows.
-    expect(sent("GET", "/api/review").map((r) => r.query.get("kind"))).toEqual(["reading.rate,reading.reread,duplicate,hardcover.match,hardcover.conflict"]);
+    expect(sent("GET", "/api/review").map((r) => r.query.get("kind"))).toEqual(["reading.rate,reading.reread,duplicate,hardcover.match,hardcover.gone,hardcover.conflict"]);
   });
 
   it("starts from the rating and review there are", async () => {

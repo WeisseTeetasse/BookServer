@@ -37,7 +37,7 @@ const ITEM: ReviewItem = {
 function setup(candidates: HardcoverCandidate[], search: HardcoverBook[] = [], item: ReviewItem = ITEM) {
   serve((r) => {
     if (r.method === "GET" && r.path === "/api/review")
-      return json({ items: [item], total: 1, byKind: { "hardcover.match": 1 } });
+      return json({ items: [item], total: 1, byKind: { [item.kind]: 1 } });
     if (r.method === "GET" && r.path === "/api/books/70") return json(fullBook({ ...item.book, isbn: "9780306406157" }));
     if (r.method === "GET" && r.path === "/api/hardcover/matches/70")
       return json({ bookId: 70, state: "review", score: candidates[0]?.score ?? 0, method: "search", candidates, updatedAt: "2026-12-17T10:00:00Z" });
@@ -138,6 +138,32 @@ describe("Hardcover match review", () => {
     setup([cand(hc(501, "The Lighthouse", { libraryBookIds: [70] }), 0.6)]);
     const group = await candidates();
     expect(within(group).queryByText("Already linked to another book of yours")).toBeNull();
+  });
+
+  it("suggests the entry a merged one went into, and links it", async () => {
+    const gone = { ...ITEM, kind: "hardcover.gone", reason: "merged", actions: ["link", "keep"] };
+    const { user } = setup([cand(hc(501, "The Lighthouse"), 1, { reasons: ["merged"] })], [], gone);
+    const group = await candidates();
+    expect(screen.getByText("Hardcover merged this book’s entry into another one.")).toBeInTheDocument();
+    expect(within(group).getByText("Replaces the old entry")).toBeInTheDocument();
+    expect(within(group).queryByText("100 %")).toBeNull();
+    expect(screen.getByRole("button", { name: /^Hardcover/ })).toHaveTextContent("1"); // the filter counts it
+    await user.click(linkButton());
+    await waitFor(() => expect(resolved()).toHaveLength(1));
+    expect(writes()).toEqual([write("POST", "/api/review/9/resolve", { action: "link", choice: 501 })]);
+  });
+
+  it("a deleted entry: the old one is not offered again, and the book can stay as it is", async () => {
+    const gone = { ...ITEM, kind: "hardcover.gone", reason: "deleted", actions: ["link", "keep"] };
+    const { user } = setup([], [hc(500, "Old entry", { libraryBookIds: [70] }), hc(777, "The Lighthouse")], gone);
+    expect(await screen.findByText("This book’s entry on Hardcover is gone.")).toBeInTheDocument();
+    await user.type(await screen.findByPlaceholderText(/Search Hardcover/), "lighthouse");
+    const results = await screen.findByRole("radiogroup", { name: "Search results" });
+    expect(within(results).getAllByRole("radio")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Not on Hardcover/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Keep as it is/ }));
+    await waitFor(() => expect(resolved()).toHaveLength(1));
+    expect(writes()).toEqual([write("POST", "/api/review/9/resolve", { action: "keep", choice: null })]);
   });
 
   it("with nothing found, says so and offers the search", async () => {

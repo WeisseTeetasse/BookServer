@@ -726,6 +726,14 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		s.publish(Event{What: "userBooks"})
 	}
 
+	if full {
+		if err := s.checkLinks(ctx); err != nil {
+			if ctx.Err() != nil || isAccountError(err) {
+				return res, err
+			}
+			slog.WarnContext(ctx, "Could not check whether the linked books are still on Hardcover", "code", "HC-280", "err", err)
+		}
+	}
 	n, err := s.fetchMissingBooks(ctx, func(done int) {
 		progress(0.6+0.35*min(float64(done)/500, 1), fmt.Sprintf("Fetched details for %d books", done))
 	})
@@ -968,20 +976,25 @@ func (s *Service) fetchMissingBooks(ctx context.Context, progress func(int)) (in
 		for _, b := range books {
 			found[b.ID] = true
 		}
-		// Ids Hardcover no longer knows get a placeholder so we stop asking.
-		for _, id := range ids {
-			if !found[id] {
-				books = append(books, Book{ID: id, Title: fmt.Sprintf("Hardcover book %d", id)})
-			}
-		}
 		if err := s.saveBooks(ctx, books); err != nil {
 			return done, err
+		}
+		// Ids Hardcover does not know get a placeholder so we stop asking.
+		for _, id := range ids {
+			if !found[id] {
+				if err := s.Store.WQ.AddHCPlaceholder(ctx, dbq.AddHCPlaceholderParams{ID: id, Title: placeholderTitle(id), FetchedAt: now()}); err != nil {
+					return done, err
+				}
+			}
 		}
 		done += len(ids)
 		progress(done)
 	}
 	return done, nil
 }
+
+// placeholderTitle stands in for the title of a book we know only by id.
+func placeholderTitle(id int64) string { return fmt.Sprintf("Hardcover book %d", id) }
 
 func (s *Service) saveBooks(ctx context.Context, books []Book) error {
 	if len(books) == 0 {
@@ -1266,11 +1279,9 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 		}
 		// Uncertain and missing matches wait in the review queue.
 		if d == DecideAuto {
-			ids, err := review.RemoveTx(ctx, q, ReviewKind, id)
-			if err != nil {
+			if removed, err = removeQuestions(ctx, q, id); err != nil {
 				return err
 			}
-			removed = ids
 		} else {
 			reason := ReasonUncertain
 			if d == DecideNone {
@@ -1749,7 +1760,7 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 		if err := q.UpsertHCMatch(ctx, m); err != nil {
 			return err
 		}
-		if resolved, err = review.RemoveTx(ctx, q, ReviewKind, bookID); err != nil {
+		if resolved, err = removeQuestions(ctx, q, bookID); err != nil {
 			return err
 		}
 		if err := q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID}); err != nil {

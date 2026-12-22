@@ -47,6 +47,22 @@ Hardcover book id, or `noMatch`. Both go through `SetMatch` (state
 `confirmed` / `rejected`, which later runs keep). The web review screen is
 `/review` (`web/src/review/`).
 
+**Records that are gone** (`gone.go`, kind `hardcover.gone`, owner,
+2026-12-22). Hardcover merges duplicates: the old record stays, but its
+editions and shelf entries move to the one its `canonical_id` names. A deleted
+record is only missing from the answers. Every full refresh asks for the ids of
+all linked records (`BookServerLinks`, one request per 100).
+
+- `merged`: the record has a `canonical_id`; that book is the suggestion.
+- `deleted`: missing for at least an hour, in every answer since (`missing_since`,
+  then `gone`). A failed answer, or one with none of the books in it, counts for nothing.
+- The library book keeps everything it shows (its record's details are not
+  fetched or cleared any more) and is left out of the two-way sync, already
+  while its record is only missing. When the record is back, the question goes
+  away and the book is compared again.
+- `link` goes through `SetMatch`, for all editions linked to the old record;
+  `keep` is remembered in `hc_matches.kept_hc_id`, for that record only.
+
 ## Metadata from Hardcover
 
 `apply.go`. A linked book shows its Hardcover book's title, subtitle,

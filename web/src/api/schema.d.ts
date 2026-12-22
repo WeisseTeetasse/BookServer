@@ -381,6 +381,9 @@ export interface paths {
          *     produced it: `duplicate` (an imported book looks like one already in
          *     the library), `hardcover.match` (uncertain or missing Hardcover
          *     match; `choice` is the picked Hardcover book or null for none),
+         *     `hardcover.gone` (the Hardcover book this one is linked to was merged
+         *     into another one or deleted; it keeps its details and is not synced
+         *     until decided; suggestions: `GET /hardcover/matches/{bookId}`),
          *     `reading.rate` (a book finished on a Kobo wants stars and a review:
          *     answer with `PUT /books/{bookId}/review`, or `skip`; it goes away by
          *     itself when the book is rated elsewhere or is no longer Read), and
@@ -436,7 +439,9 @@ export interface paths {
          *     (which keeps its metadata, cover, reading state and links) and
          *     deletes the new book. For `hardcover.match`: `link` with `choice` =
          *     the Hardcover book id links the book (and applies Hardcover's
-         *     details); `noMatch` says no Hardcover book fits. For `reading.rate`:
+         *     details); `noMatch` says no Hardcover book fits. For `hardcover.gone`:
+         *     `link` like above, for all books linked to the old one; `keep` leaves
+         *     the book as it is, unsynced, and does not ask again. For `reading.rate`:
          *     `skip` leaves the book unrated (after `hardcoverChanged`: keeps
          *     Hardcover's review and drops ours). For `hardcover.conflict`:
          *     `keepLibrary` or `keepHardcover` gives both sides that side's values;
@@ -2506,13 +2511,13 @@ export interface components {
         ReviewItem: {
             /** Format: int64 */
             id: number;
-            /** @description duplicate, hardcover.match, hardcover.conflict, reading.rate, reading.reread, ... */
+            /** @description duplicate, hardcover.match, hardcover.gone, hardcover.conflict, reading.rate, reading.reread, ... */
             kind: string;
             book: components["schemas"]["BookSummary"];
             edition?: components["schemas"]["EditionFacts"];
             otherEdition?: components["schemas"]["EditionFacts"];
             otherBook?: components["schemas"]["BookSummary"];
-            /** @description Kind-specific: sameIsbn, sameHardcoverBook or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent */
+            /** @description Kind-specific: sameIsbn, sameHardcoverBook or sameTitleAuthor for duplicate; uncertain or notFound for hardcover.match; merged or deleted for hardcover.gone; hardcoverChanged for reading.rate when the review changed on Hardcover before ours was sent */
             reason?: string;
             /** @description What resolve accepts for this item, in the order to offer them */
             actions: string[];
@@ -2716,6 +2721,7 @@ export interface components {
             /** Format: double */
             score: number;
             /**
+             * @description Why it fits; merged: Hardcover merged the book linked before into this one
              * @example [
              *       "title 100%",
              *       "author 95%",

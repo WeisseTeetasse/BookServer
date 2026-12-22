@@ -35,6 +35,10 @@ type mockHardcover struct {
 	books map[int64]string
 	// booksAnswer, when set, is the answer to every request for books.
 	booksAnswer string
+	// gone: books merged into another one, or (0) deleted.
+	gone map[int64]int64
+	// linksAnswer, when set, is the answer to every question about links.
+	linksAnswer string
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -83,6 +87,24 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			{"id":7,"book_id":99,"status_id":42,"rating":null,"user_book_reads":[]}]}}`)
 	case "BookServerUserBooksSince":
 		io.WriteString(w, `{"data":{"user_books":[]}}`)
+	case "BookServerLinks":
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.linksAnswer != "" {
+			io.WriteString(w, m.linksAnswer)
+			return
+		}
+		var links []string
+		for _, v := range req.Variables["ids"].([]any) {
+			canonical, is := m.gone[int64(v.(float64))]
+			switch {
+			case !is:
+				links = append(links, fmt.Sprintf(`{"id":%.0f,"canonical_id":null}`, v))
+			case canonical != 0:
+				links = append(links, fmt.Sprintf(`{"id":%.0f,"canonical_id":%d}`, v, canonical))
+			}
+		}
+		fmt.Fprintf(w, `{"data":{"books":[%s]}}`, strings.Join(links, ","))
 	case "BookServerBooks":
 		m.mu.Lock()
 		answer := m.booksAnswer
@@ -97,6 +119,10 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			m.mu.Lock()
 			if changed, is := m.books[int64(id.(float64))]; is {
 				b, ok = changed, true
+			}
+			if canonical, is := m.gone[int64(id.(float64))]; is {
+				ok = canonical != 0
+				b = strings.Replace(b, `{`, fmt.Sprintf(`{"canonical_id":%d,`, canonical), 1)
 			}
 			m.mu.Unlock()
 			if ok {

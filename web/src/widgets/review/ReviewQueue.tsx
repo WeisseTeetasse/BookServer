@@ -1,9 +1,9 @@
 import { Link } from "react-router";
-import { KIND_DUPLICATE, KIND_MATCH, KIND_RATE, KIND_REREAD, useReviewQueue } from "../../api/review";
+import { KIND_DUPLICATE, KIND_GONE, KIND_MATCH, KIND_RATE, KIND_REREAD, useReviewQueue } from "../../api/review";
 import { defineWidget, type WidgetProps } from "../types";
 import { BookCover, WidgetEmpty, WidgetHeader, WidgetLoading, MoreLink, failed, WidgetError } from "../shared";
 
-const WIDGET_KINDS = [KIND_RATE, KIND_REREAD, KIND_DUPLICATE, KIND_MATCH].join(",");
+const WIDGET_KINDS = [KIND_RATE, KIND_REREAD, KIND_DUPLICATE, KIND_MATCH, KIND_GONE].join(",");
 
 // How many decisions wait, what kind, and the covers of the next few books.
 function ReviewQueue({ arranging }: WidgetProps) {
@@ -12,7 +12,7 @@ function ReviewQueue({ arranging }: WidgetProps) {
   const { data, isPending } = q;
   if (isPending) return <WidgetLoading />;
   const dup = data?.byKind[KIND_DUPLICATE] ?? 0;
-  const hc = data?.byKind[KIND_MATCH] ?? 0;
+  const hc = (data?.byKind[KIND_MATCH] ?? 0) + (data?.byKind[KIND_GONE] ?? 0);
   const rate = data?.byKind[KIND_RATE] ?? 0;
   const again = data?.byKind[KIND_REREAD] ?? 0;
   const total = rate + again + dup + hc;

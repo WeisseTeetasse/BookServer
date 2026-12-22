@@ -128,6 +128,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 		}
 	}
 	srv.Review.Register(hardcover.ReviewKind, srv.Hardcover.ReviewQueueKind())
+	srv.Review.Register(hardcover.GoneKind, srv.Hardcover.GoneQueueKind())
 	srv.Review.Register(hardcover.KindConflict, srv.Hardcover.ConflictKind()) // two-way sync conflicts
 	if err := srv.Hardcover.LoadToken(ctx); err != nil {
 		return err

@@ -1,11 +1,13 @@
 // One uncertain (or missing) Hardcover match: the library book on the left,
 // Hardcover's candidates and a search on the right. Picking a book links it,
 // and Hardcover's details (title, authors, series, cover, …) are applied in
-// the background.
+// the background. The same screen asks about a linked book whose Hardcover
+// record was merged or deleted: link another one, or keep the book as it is.
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { useBook } from "../api/library";
 import {
+  KIND_GONE,
   useHardcoverMatch,
   useHardcoverSearch,
   type HardcoverBook,
@@ -44,9 +46,13 @@ export function MatchReview({
     if (picked == null && best && best.score >= 0.5) setPicked(best.book.id);
   }, [best?.book.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const gone = item.kind === KIND_GONE;
   const cands: Row[] = (match?.candidates ?? []).map((c) => ({ book: c.book, cand: c }));
   const candIds = new Set(cands.map((r) => r.book.id));
-  const found: Row[] = (search.data ?? []).filter((h) => !candIds.has(h.id)).map((h) => ({ book: h }));
+  const found: Row[] = (search.data ?? [])
+    // Not the gone record it is linked to; the search may still know that one.
+    .filter((h) => !candIds.has(h.id) && !(gone && h.libraryBookIds.includes(b.id)))
+    .map((h) => ({ book: h }));
   const all = [...cands, ...found];
   const pickedBook = all.find((r) => r.book.id === picked)?.book;
   const notFound = item.reason === "notFound";
@@ -57,8 +63,20 @@ export function MatchReview({
       <p className="rv-lead">
         <Icon name={notFound ? "search" : "alert"} size={18} />
         <span>
-          <b>Which book is this on Hardcover?</b>{" "}
-          {notFound ? "Hardcover found nothing that fits." : "Hardcover found books that might be it, but none for sure."}
+          {!gone ? (
+            <>
+              <b>Which book is this on Hardcover?</b>{" "}
+              {notFound ? "Hardcover found nothing that fits." : "Hardcover found books that might be it, but none for sure."}
+            </>
+          ) : item.reason === "merged" ? (
+            <>
+              <b>Hardcover merged this book’s entry into another one.</b> Link the book to it, or keep it as it is.
+            </>
+          ) : (
+            <>
+              <b>This book’s entry on Hardcover is gone.</b> Link the book to another one, or keep it as it is.
+            </>
+          )}
         </span>
       </p>
       <div className="rv-spread rv-match">
@@ -150,9 +168,15 @@ export function MatchReview({
         >
           Its title, authors, series, cover and description come from Hardcover.
         </Choice>
-        <Choice icon="x" title="Not on Hardcover" onClick={() => decide("noMatch", null)}>
-          The book keeps the details from its file and is not asked about again.
-        </Choice>
+        {gone ? (
+          <Choice icon="x" title="Keep as it is" onClick={() => decide("keep", null)}>
+            The book keeps all its details, but no longer syncs with Hardcover. It is not asked about again.
+          </Choice>
+        ) : (
+          <Choice icon="x" title="Not on Hardcover" onClick={() => decide("noMatch", null)}>
+            The book keeps the details from its file and is not asked about again.
+          </Choice>
+        )}
         {skip && (
           <button type="button" className="rv-skip" onClick={skip}>
             Decide later
@@ -177,6 +201,7 @@ function HCRow({
   link: (id: number) => void;
 }) {
   const { book: h, cand } = row;
+  const replaces = cand?.reasons.includes("merged");
   const others = h.libraryBookIds.filter((id) => id !== self);
   const series = h.seriesName ? `${h.seriesName}${h.seriesPosition != null ? ` #${h.seriesPosition}` : ""}` : undefined;
   return (
@@ -211,6 +236,7 @@ function HCRow({
         </small>
         {series && <small className="ser">{series}</small>}
         <span className="chips">
+          {replaces && <i className="good">Replaces the old entry</i>}
           {cand?.isbnSource === "printed" && <i className="good">ISBN printed in the book</i>}
           {cand?.isbnSource === "metadata" && <i>Same ISBN</i>}
           {others.length > 0 && <i className="warn">Already linked to another book of yours</i>}
@@ -218,7 +244,7 @@ function HCRow({
         </span>
       </span>
       <span className="rv-row-end">
-        {cand && <span className="score">{Math.round(cand.score * 100)} %</span>}
+        {cand && !replaces && <span className="score">{Math.round(cand.score * 100)} %</span>}
         {h.url && (
           <a href={h.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} title="Open on hardcover.app">
             hardcover.app

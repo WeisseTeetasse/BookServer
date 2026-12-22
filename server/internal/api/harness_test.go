@@ -295,6 +295,8 @@ func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			`"date_added":"2026-12-15","updated_at":"2026-12-15T16:32:51+00:00","user_book_reads":[]}]}}`)
 	case "BookServerUserBooksSince", "BookServerUserBook", "BookServerUserBookByBook":
 		io.WriteString(w, `{"data":{"user_books":[]}}`)
+	case "BookServerLinks":
+		io.WriteString(w, `{"data":{"books":[{"id":501,"canonical_id":null}]}}`)
 	case "BookServerBooks":
 		io.WriteString(w, `{"data":{"books":[`+book+`]}}`)
 	case "BookServerCovers":

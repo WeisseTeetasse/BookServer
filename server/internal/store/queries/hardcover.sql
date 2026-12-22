@@ -24,6 +24,12 @@ ON CONFLICT (id) DO UPDATE SET
   isbns = CASE WHEN excluded.isbns = '[]' THEN hc_books.isbns ELSE excluded.isbns END,
   fetched_at = excluded.fetched_at;
 
+-- name: AddHCPlaceholder :exec
+-- A book Hardcover's answer left out, so it is not asked for again at once.
+-- What is known about it stays.
+INSERT INTO hc_books (id, title, fetched_at) VALUES (?, ?, ?)
+ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at;
+
 -- name: SetHCBookRemovable :exec
 -- The details that can be removed on Hardcover as a full answer has them,
 -- none included (UpsertHCBook keeps what is there when it gets none: search
@@ -38,13 +44,14 @@ SELECT * FROM hc_books WHERE id IN (sqlc.slice('ids'));
 
 -- name: HCBookIDsMissingDetails :many
 -- Books on lists or shelves, or linked to a library book, that we know only
--- by id or whose details are old.
+-- by id or whose details are old. Those of a merged or deleted one stay as
+-- they are (gone.go).
 SELECT DISTINCT x.id FROM (
   SELECT hc_book_id AS id FROM hc_list_books
   UNION SELECT hc_book_id AS id FROM hc_user_books
   UNION SELECT hardcover_id AS id FROM books WHERE hardcover_id IS NOT NULL
 ) x LEFT JOIN hc_books b ON b.id = x.id
-WHERE b.id IS NULL OR b.fetched_at < sqlc.arg('stale_before')
+WHERE b.id IS NULL OR b.fetched_at < sqlc.arg('stale_before') AND b.canonical_id IS NULL AND b.gone = 0
 LIMIT sqlc.arg('lim');
 
 -- name: UpsertHCList :exec
