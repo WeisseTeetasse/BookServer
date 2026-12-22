@@ -31,7 +31,7 @@ export function Shell() {
       )}
       <header className="topbar">
         <NavLink to="/" className="brand">
-          <img src="/favicon.svg" alt="" width={28} height={28} />
+          <img src="/icons/tab.svg" alt="" width={28} height={28} />
           <span>BookServer</span>
         </NavLink>
         {/* aria-labels: narrow windows show only the icons. */}
