@@ -54,7 +54,7 @@ func TestSnippetsChooses(t *testing.T) {
 		ss, n := q.snippetsIn(c.text, c.max, c.inOrder)
 		var got []string
 		for _, s := range ss {
-			got = append(got, render(s))
+			got = append(got, render(s.parts))
 		}
 		if n != c.count || !slices.Equal(got, c.want) {
 			t.Errorf("%s: count %d, want %d\n got %q\nwant %q", c.name, n, c.count, got, c.want)

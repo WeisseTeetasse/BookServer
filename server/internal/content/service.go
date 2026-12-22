@@ -360,11 +360,12 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 	if err != nil {
 		return nil, 0, err
 	}
-	paths := map[int64]string{}
+	paths, readable := map[int64]string{}, map[int64]bool{}
 	for _, m := range metas {
 		if f, ok := m.Files["epub"]; ok {
 			paths[m.ID] = filepath.Join(s.Paths.Root, f.Path)
 		}
+		_, readable[m.ID] = m.Files["kepub"]
 	}
 	out := make([]BookResult, len(hits))
 	var wg sync.WaitGroup
@@ -387,7 +388,7 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 				return
 			}
 			// Best pages first; one snippet from each of the two best.
-			ss, _, err := Snippets(ctx, p, pq, ps, SnippetOpts{Limit: 2, PerPage: 1})
+			ss, _, err := Snippets(ctx, p, pq, ps, SnippetOpts{Limit: 2, PerPage: 1, Places: readable[h.BookID]})
 			if err == nil {
 				out[i].Snippets = ss
 			}
@@ -420,8 +421,9 @@ func (s *Service) SearchBook(ctx context.Context, bookID int64, q string, limit 
 	if !ok {
 		return []Snippet{}, 0, nil
 	}
+	_, readable := metas[0].Files["kepub"]
 	ss, n, err := Snippets(ctx, filepath.Join(s.Paths.Root, f.Path), pq, pages,
-		SnippetOpts{Limit: limit, PerPage: limit, InOrder: true, Count: true})
+		SnippetOpts{Limit: limit, PerPage: limit, InOrder: true, Count: true, Places: readable})
 	if ss == nil {
 		ss = []Snippet{}
 	}

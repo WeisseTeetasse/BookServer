@@ -275,13 +275,13 @@ func TestSnippetParts(t *testing.T) {
 		t.Fatalf("%d matches, %d snippets", n, len(ss))
 	}
 	want := []Part{{Text: "First line. "}, {Text: "She said", Hit: true}, {Text: " nothing at all, then "}, {Text: "left", Hit: true}, {Text: "!"}}
-	if !reflect.DeepEqual(ss[0], want) {
-		t.Fatalf("parts %+v", ss[0])
+	if !reflect.DeepEqual(ss[0].parts, want) {
+		t.Fatalf("parts %+v", ss[0].parts)
 	}
 	// A prefix being typed marks the whole word.
 	ss, _ = ParseQuery("noth").snippetsIn(text, 1, false)
-	if len(ss) != 1 || !strings.Contains(render(ss[0]), "[nothing]") {
-		t.Fatalf("prefix: %q", render(ss[0]))
+	if len(ss) != 1 || !strings.Contains(render(ss[0].parts), "[nothing]") {
+		t.Fatalf("prefix: %q", render(ss[0].parts))
 	}
 	// No match: no snippet.
 	if ss, n := ParseQuery("dragon").snippetsIn(text, 3, false); ss != nil || n != 0 {
@@ -294,7 +294,7 @@ func TestSnippetsBestFirst(t *testing.T) {
 	filler := strings.Repeat("filler ", 50)
 	text := "sea once. " + filler + "the sea and the ship together. " + filler + "ship alone."
 	ss, n := ParseQuery("sea ship ").snippetsIn(text, 1, false)
-	if n != 4 || len(ss) != 1 || !strings.Contains(render(ss[0]), "[sea] and the [ship] together") {
+	if n != 4 || len(ss) != 1 || !strings.Contains(render(ss[0].parts), "[sea] and the [ship] together") {
 		t.Fatalf("best: %d %+v", n, ss)
 	}
 	ss, _ = ParseQuery("sea ship ").snippetsIn(text, 3, false)

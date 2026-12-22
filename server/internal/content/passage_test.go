@@ -56,6 +56,15 @@ func TestFindPassage(t *testing.T) {
 		{"over a paragraph end", `"stood dark über"`, 0, spot("kobo.1.2", 15), spot("kobo.2.1", 4)},
 		{"accents and case do not matter", "uber", 0, spot("kobo.2.1", 0), spot("kobo.2.1", 4)},
 		{"a word being typed", "keep", 0, spot("kobo.1.1", 4), spot("kobo.1.1", 10)},
+		// Words typed without quotes that stand together are marked together,
+		// whichever of them the match number names.
+		{"two words side by side", "keeper climbed ", 0, spot("kobo.1.1", 4), spot("kobo.1.1", 18)},
+		{"named by the second of them", "keeper climbed ", 1, spot("kobo.1.1", 4), spot("kobo.1.1", 18)},
+		{"typed the other way round", "climbed keeper ", 0, spot("kobo.1.1", 4), spot("kobo.1.1", 18)},
+		{"a phrase and the word after it", `"the keeper" climbed `, 0, spot("kobo.1.1", 0), spot("kobo.1.1", 18)},
+		// "the lighthouse, the LIGHTHOUSE": two pairs, kept apart by the comma.
+		{"a comma ends the run", "lighthouse the ", 3, spot("kobo.2.1", 8), spot("kobo.2.1", 22)},
+		{"and the run after it", "lighthouse the ", 6, spot("kobo.2.1", 24), spot("kobo.2.1", 38)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := content.FindPassage(page, content.ParseQuery(c.q), c.n)

@@ -38,16 +38,16 @@ func TestSnippets(t *testing.T) {
 	if n != 2 || len(ss) != 1 {
 		t.Fatalf("got %d matches, %d snippets", n, len(ss))
 	}
-	if got := render(ss[0]); got != "It was late. The [dragon] slept on its gold, and nobody said anything. [Dragons], she said nothing more." {
+	if got := render(ss[0].parts); got != "It was late. The [dragon] slept on its gold, and nobody said anything. [Dragons], she said nothing more." {
 		t.Errorf("snippet %q", got)
 	}
 	ss, n = ParseQuery(`"she said nothing"`).snippetsIn(text, 2, false)
-	if n != 1 || !strings.Contains(render(ss[0]), "[she said nothing]") {
-		t.Errorf("phrase: %d %q", n, render(ss[0]))
+	if n != 1 || !strings.Contains(render(ss[0].parts), "[she said nothing]") {
+		t.Errorf("phrase: %d %q", n, render(ss[0].parts))
 	}
 	long := strings.Repeat("word ", 50) + "needle " + strings.Repeat("hay ", 50)
 	ss, _ = ParseQuery("needle ").snippetsIn(long, 1, false)
-	got := render(ss[0])
+	got := render(ss[0].parts)
 	if !strings.HasPrefix(got, "… word") || !strings.HasSuffix(got, "hay …") || !strings.Contains(got, "[needle]") {
 		t.Errorf("long: %q", got)
 	}

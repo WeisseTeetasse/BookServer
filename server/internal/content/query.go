@@ -391,19 +391,26 @@ const (
 	after  = 24 // and after
 )
 
+// passage is one snippet's text and the match it was cut around: its number
+// among the page's matches, from 0, as FindPassage counts them.
+type passage struct {
+	parts []Part
+	match int
+}
+
 // snippetsIn cuts up to max snippets out of a page's text and returns
 // the number of matches on it. A snippet is the words around a match; the
 // best ones hold the most of the query's words. inOrder: every passage
 // that holds all of them, in text order (or the best one when none does);
 // otherwise the best passages first.
-func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, count int) {
+func (q Query) snippetsIn(text string, max int, inOrder bool) (out []passage, count int) {
 	ws := words(text)
 	ms := q.matches(ws)
 	count = len(ms)
 	if len(ms) == 0 {
 		return nil, 0
 	}
-	type window struct{ from, to, score int }
+	type window struct{ from, to, score, match int }
 	wins := make([]window, len(ms))
 	all := len(q.Phrases)
 	seen := make([]int, all) // seen[p] == i+1: phrase p is in window i
@@ -426,7 +433,7 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, cou
 				}
 			}
 		}
-		wins[i] = window{from, to, score}
+		wins[i] = window{from, to, score, i}
 	}
 	var pick []window
 	if inOrder {
@@ -472,7 +479,7 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out [][]Part, cou
 		}
 	}
 	for _, w := range taken {
-		out = append(out, cut(text, ws, ms, w.from, w.to))
+		out = append(out, passage{cut(text, ws, ms, w.from, w.to), w.match})
 	}
 	return out, count
 }
@@ -555,6 +562,9 @@ type SnippetOpts struct {
 	// reading stops once Limit snippets are cut, and the count covers only
 	// the pages read.
 	Count bool
+	// Places says where each snippet is, so that a reader can open it there:
+	// only for a book with a KEPUB, whose chapters keep the EPUB's paths.
+	Places bool
 }
 
 // Snippets reads the given pages of a book and cuts snippets, in the order
@@ -582,10 +592,14 @@ func Snippets(ctx context.Context, epubPath string, q Query, pages []PageHit, o 
 			continue
 		}
 		room := max(0, min(o.PerPage, o.Limit-len(out)))
-		parts, n := q.snippetsIn(pg.Text, room, o.InOrder)
+		found, n := q.snippetsIn(pg.Text, room, o.InOrder)
 		total += n
-		for _, ps := range parts {
-			out = append(out, Snippet{Page: p.Index, Title: p.Title, Parts: ps})
+		for _, f := range found {
+			sn := Snippet{Page: p.Index, Title: p.Title, Parts: f.parts}
+			if o.Places {
+				sn.File, sn.Match = pg.Href, f.match
+			}
+			out = append(out, sn)
 		}
 	}
 	return out, total, nil
