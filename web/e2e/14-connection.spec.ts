@@ -45,3 +45,29 @@ test("the library's covers stay through a dropped connection", async ({ page, re
   await net.givenUp("/api/books");
   await expect(tile).toBeVisible();
 });
+
+test("the Highlights page stops asking for more while the server is down", async ({ page }) => {
+  const quote = (id: number) => ({
+    id, bookId: 1, bookTitle: "Quiet Harbour", authors: ["Ada Example"], coverVersion: 1, kind: "highlight", text: `Made-up line ${id}`,
+    starred: false, deviceName: "Kobo", createdAt: "2026-12-10T10:00:00Z", updatedAt: "2026-12-10T10:00:00Z", onHardcover: false, hardcoverLinked: false,
+  });
+  let down = true;
+  let asked = 0;
+  await page.route("**/api/highlights?**", (r) => {
+    const offset = Number(new URL(r.request().url()).searchParams.get("offset") ?? 0);
+    if (offset > 0) asked++;
+    if (offset > 0 && down) return r.abort();
+    return r.fulfill({ json: { items: [1, 2, 3].map((n) => quote(offset + n)), total: 9 } });
+  });
+  await page.goto("/highlights");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Could not load more", { timeout: 15_000 });
+  expect(asked).toBe(3); // once and two retries
+  await page.waitForTimeout(4000);
+  expect(asked).toBe(3);
+  await expect(page.getByText("Made-up line 1")).toBeVisible();
+  down = false;
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("Made-up line 9")).toBeVisible();
+  await expect(alert).toHaveCount(0);
+});

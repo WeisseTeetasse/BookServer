@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { Icon } from "../library/icons";
-import { Empty, Seg } from "../library/parts";
+import { failed, reason } from "../api/queryClient";
+import { Empty, LoadFailed, Seg } from "../library/parts";
 import {
   useHighlightSettings,
   useHighlightSummary,
@@ -34,17 +35,21 @@ export function HighlightsPage() {
   const items = useMemo(() => list.data?.pages.flatMap((p) => p.items) ?? [], [list.data]);
   const total = list.data?.pages[0]?.total ?? 0;
 
-  // Load more when the end comes into view.
+  // Load more when the end comes into view. Not after a failure: the end is
+  // still in view then, so it would ask again without a pause for as long as
+  // the server is down. The live stream's return, or Try again, goes on.
+  const { hasNextPage, isFetching, isError, fetchNextPage } = list;
+  const more = hasNextPage && !isFetching && !isError;
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = end.current;
-    if (!el) return;
+    if (!el || !more) return;
     const io = new IntersectionObserver((e) => {
-      if (e[0].isIntersecting && list.hasNextPage && !list.isFetchingNextPage) list.fetchNextPage();
+      if (e.some((x) => x.isIntersecting)) void fetchNextPage();
     }, { rootMargin: "800px" });
     io.observe(el);
     return () => io.disconnect();
-  }, [list]);
+  }, [more, items, fetchNextPage]); // `items`: a new observer after each page, in case the end is still in view
 
   return (
     <div className="lib hl-page">
@@ -109,7 +114,7 @@ export function HighlightsPage() {
         </p>
       )}
 
-      {list.isError && <p className="error">Could not load the highlights.</p>}
+      {failed(list) && <LoadFailed what="The highlights" error={list.error} retry={list.refetch} />}
       {list.isSuccess && items.length === 0 && <EmptyState view={view} searching={!!dq} hasAny={(sum?.highlights ?? 0) > 0} />}
 
       {sort === "book" && view !== "trash" ? <ByBook items={items} /> : (
@@ -120,7 +125,18 @@ export function HighlightsPage() {
         </div>
       )}
       <div ref={end} />
-      {list.isFetchingNextPage && <p className="muted small">Loading more…</p>}
+      {list.isFetchingNextPage ? (
+        <p className="muted small">Loading more…</p>
+      ) : (
+        isError && hasNextPage && (
+          <p className="muted small hl-end" role="alert">
+            Could not load more: {reason(list.error)}.{" "}
+            <button type="button" className="lnk" onClick={() => void fetchNextPage()}>
+              Try again
+            </button>
+          </p>
+        )
+      )}
       {items.length > 0 && items.length >= total && total > 12 && <p className="muted small hl-end">That's all {total}.</p>}
     </div>
   );

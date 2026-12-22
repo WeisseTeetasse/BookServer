@@ -34,7 +34,7 @@ export function useHighlights(f: HighlightFilter) {
       unwrap(await api.GET("/highlights", { params: { query: { ...f, limit: PAGE, offset: pageParam } } })),
     getNextPageParam: (last, all) => {
       const n = all.reduce((s, p) => s + p.items.length, 0);
-      return n < last.total ? n : undefined;
+      return n < last.total && last.items.length > 0 ? n : undefined;
     },
     staleTime: 60_000,
     placeholderData: (prev) => prev,

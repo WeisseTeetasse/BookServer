@@ -1,9 +1,9 @@
 // The Highlights page: quote cards from the Kobo with search, starred, by
 // book and the 30-day trash; starring, deleting and restoring are optimistic;
 // Hardcover quotes are off by default and set here.
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { HighlightsPage } from "./HighlightsPage";
 import type { Highlight, HighlightSettings } from "../api/highlights";
 import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
@@ -181,7 +181,7 @@ describe("highlights page", () => {
 
   it("says so when the list cannot be loaded", async () => {
     setup({ list: () => apiError(500, "database is locked") });
-    expect(await screen.findByText("Could not load the highlights.")).toBeInTheDocument();
+    expect(await screen.findByText("The highlights could not be loaded")).toBeInTheDocument();
   });
 
   it("quote settings are saved one after the other, so the last pick is the one kept (BS-49)", async () => {
@@ -282,5 +282,60 @@ describe("highlights page", () => {
       const trashed = within((await screen.findByText("Made-up line number 4")).closest("figure") as HTMLElement);
       expect(trashed.queryByRole("button", { name: /Hardcover/ })).toBeNull();
     });
+  });
+});
+
+describe("loading more at the end of the list", () => {
+  // The end of a short list is always in view, as a browser reports it to every new observer.
+  class InView {
+    constructor(private cb: IntersectionObserverCallback) {}
+    observe(target: Element) {
+      setTimeout(() => this.cb([{ isIntersecting: true, target } as IntersectionObserverEntry], this as unknown as IntersectionObserver));
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  const pages = (fails: () => boolean) => {
+    vi.stubGlobal("IntersectionObserver", InView);
+    return setup({
+      list: (r) => {
+        const offset = Number(r.query.get("offset") ?? 0);
+        if (offset > 0 && fails()) return Promise.reject(new TypeError("Load failed"));
+        return json({ items: [hl(offset + 1), hl(offset + 2)], total: 6 });
+      },
+    });
+  };
+  const more = () => sent("GET", "/api/highlights").filter((r) => Number(r.query.get("offset") ?? 0) > 0);
+  const pause = () => act(() => new Promise((r) => setTimeout(r, 150)));
+
+  it("loads page after page while the end is in view, each once", async () => {
+    pages(() => false);
+    expect(await screen.findByText("Made-up line number 6")).toBeInTheDocument();
+    await pause();
+    expect(more().map((r) => r.query.get("offset"))).toEqual(["2", "4"]);
+  });
+
+  it("asks once while the server is down, keeps the list, and goes on after Try again", async () => {
+    let down = true;
+    const { user } = pages(() => down);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load more: the server did not answer.");
+    await pause();
+    expect(more()).toHaveLength(1);
+    expect(screen.getByText("Made-up line number 1")).toBeInTheDocument();
+    down = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Made-up line number 6")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("goes on by itself once the live stream is back", async () => {
+    let down = true;
+    const { qc } = pages(() => down);
+    await screen.findByRole("alert");
+    down = false;
+    await act(() => qc.invalidateQueries()); // what the stream's return does
+    expect(await screen.findByText("Made-up line number 6")).toBeInTheDocument();
   });
 });
