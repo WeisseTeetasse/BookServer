@@ -479,9 +479,43 @@ func (q Query) snippetsIn(text string, max int, inOrder bool) (out []passage, co
 		}
 	}
 	for _, w := range taken {
-		out = append(out, passage{cut(text, ws, ms, w.from, w.to), w.match})
+		match := w.match
+		if all > 1 {
+			match = together(ms, w.from, w.to, all, match)
+		}
+		out = append(out, passage{cut(text, ws, ms, w.from, w.to), match})
 	}
 	return out, count
+}
+
+// together is the match at which a reader opens a passage of the words
+// [from, to): the start of the shortest stretch in it that holds the most of
+// the query's phrases. The match the window was cut around can be far from
+// there.
+func together(ms []match, from, to, phrases, fallback int) int {
+	best, most, length := fallback, 0, 0
+	seen := make([]int, phrases) // seen[p] == j+1: phrase p is in the stretch from j
+	for j := sort.Search(len(ms), func(j int) bool { return ms[j].a >= from }); j < len(ms) && ms[j].a < to; j++ {
+		n, end := 0, 0
+		for _, m := range ms[j:] {
+			if m.a >= to {
+				break
+			}
+			if m.b > to {
+				continue
+			}
+			end = max(end, m.b)
+			if seen[m.phrase] == j+1 {
+				continue
+			}
+			seen[m.phrase] = j + 1
+			n++
+			if l := end - ms[j].a; n > most || n == most && l < length {
+				best, most, length = j, n, l
+			}
+		}
+	}
+	return best
 }
 
 // cut builds the parts of words [from, to), marking matches.

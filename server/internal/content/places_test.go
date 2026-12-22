@@ -43,6 +43,28 @@ func TestSnippetsMatchNumbers(t *testing.T) {
 	}
 }
 
+// With several words a passage is opened where they come together, not at the
+// match it happened to be cut around.
+func TestSnippetsMatchWhereWordsComeTogether(t *testing.T) {
+	for _, c := range []struct {
+		name, text, q string
+		want          int
+	}{
+		// Matches: sea 0, sea 1, ship 2. The passage is cut around match 0.
+		{"the later pair is closer", "sea " + fill(1, 3) + " sea ship", "sea ship ", 1},
+		{"in either order", "sea " + fill(1, 3) + " ship sea", "sea ship ", 1},
+		{"the first of two equally close ones", "sea ship " + fill(1, 3) + " sea ship", "sea ship ", 0},
+		// Matches: sea 0, ship 1, sea 2, rope 3, ship 4.
+		{"all words before fewer closer ones", "sea ship " + fill(1, 3) + " sea x rope x ship", "sea ship rope ", 2},
+		{"one word keeps its own match", "sea " + fill(1, 3) + " sea sea", "sea ", 0},
+	} {
+		found, _ := ParseQuery(c.q).snippetsIn(c.text, 1, true)
+		if len(found) != 1 || found[0].match != c.want {
+			t.Errorf("%s: %+v, want match %d", c.name, found, c.want)
+		}
+	}
+}
+
 // A passage names a place only in a book with a KEPUB: its chapter file and
 // the match's number there, in the global search and in the book's own.
 func TestSearchGivesPlaces(t *testing.T) {

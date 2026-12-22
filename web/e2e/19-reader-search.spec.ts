@@ -50,7 +50,7 @@ test("a passage of the app's search opens the reader at those words", async ({ p
   const [reader] = await Promise.all([context.waitForEvent("page"), link.click()]);
   const readerErrors = watchErrors(reader);
   await expect(reader.getByText("Looking something up")).toBeVisible();
-  await expect.poll(() => marked(reader)).toMatchObject({ words: "sentence 25,", seen: true });
+  await expect.poll(() => marked(reader)).toMatchObject({ words: "sentence 25", seen: true });
   expect(await where(reader)).toBe(`Chapter ${chapter}, sentence 25`);
   // The hit has left the address: a reload opens at the place again.
   expect(new URL(reader.url()).search).toBe("");
@@ -89,13 +89,15 @@ test("the reader's own search lists the places and steps through them", async ({
   const panel = page.getByRole("complementary", { name: "Search in this book" });
   const field = panel.getByRole("textbox", { name: "Search in this book" });
   await expect(field).toBeFocused();
+  // Two words: each passage opens where they stand together, not at the
+  // "sentence" of the line before.
   await field.fill("sentence 47,");
   await expect(panel.getByRole("status")).toHaveText("4 places");
   await expect(panel.locator(".reader-hit small")).toHaveText(["Setting out", "Open water", "The calm", "Landfall"]);
 
   await panel.locator(".reader-hit").nth(2).click();
   await expect.poll(() => where(page)).toBe("Chapter 3, sentence 47");
-  expect(await marked(page)).toMatchObject({ words: "sentence 47,", seen: true });
+  expect(await marked(page)).toMatchObject({ words: "sentence 47", seen: true });
   await expect(panel.locator(".reader-hit").nth(2)).toHaveAttribute("aria-current", "true");
 
   await field.press("Enter");
