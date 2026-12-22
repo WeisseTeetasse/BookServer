@@ -17,10 +17,7 @@ export type Target =
 
 export interface PageInfo {
   file: string; firstSpan: string | null;
-  /**
-   * Single pages of the chapter, counted from 1. With two columns `page` is
-   * the left one, and the right one is `page + 1` if that is not above `pages`.
-   */
+  /** The screen within the chapter, counted from 1, and how many there are. */
   page: number; pages: number; atEnd: boolean;
   /** Why this page is shown, so only a turn of the page counts as reading on. */
   cause: "turn" | "jump" | "link" | "layout";
