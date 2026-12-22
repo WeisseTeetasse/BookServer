@@ -255,6 +255,12 @@ export class Section {
     }
   }
 
+  /** The screen an anchor is on; null if this chapter has no such. */
+  screenOfAnchor(id: string): number | null {
+    const e = this.doc.getElementById(id) ?? this.doc.getElementsByName(id)[0];
+    return e ? this.screenOfElement(e) : null;
+  }
+
   private unitOf(id: string): number {
     const e = id ? this.doc.getElementById(id) : null;
     return e ? this.spans.indexOf(e) : -1;

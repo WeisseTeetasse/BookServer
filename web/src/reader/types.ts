@@ -33,6 +33,8 @@ export interface Engine {
   setMarks(m: Mark[]): void;
   selection(): (TextRange & { text: string }) | null;
   clearSelection(): void;
+  /** The screen (from 1) an anchor of the chapter shown is on; null if it has none such. */
+  anchorPage(id: string): number | null;
   on<K extends keyof EngineEvents>(k: K, f: (e: EngineEvents[K]) => void): () => void;
   destroy(): void;
 }

@@ -25,6 +25,8 @@ const MISSING = [
   "/api/logs/settings",
   "/api/prefs/web.home.featured",
   "/api/prefs/web.home.layout",
+  "/api/reader/42",
+  "/api/reader/42/place",
   "/api/shelves",
 ];
 

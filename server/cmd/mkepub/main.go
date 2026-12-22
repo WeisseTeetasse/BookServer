@@ -6,19 +6,23 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"image/color"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"bookserver/internal/epub/epubtest"
 )
 
 // Books are the e2e fixtures. The tests refer to them by title and file name.
-var books = []struct {
+type fixture struct {
 	file string
 	book epubtest.Book
-}{
+}
+
+var books = []fixture{
 	{"lighthouse.epub", epubtest.Book{Title: "The Lighthouse Keeper", Authors: []string{"Ada Example"}, ISBN: "9780306406157",
 		Series: "Coast Stories", SeriesIndex: "1", Language: "en", Date: "2001", Extra: "the gulls counted every wave",
 		Cover: epubtest.JPEG(300, 450, color.RGBA{30, 60, 120, 255})}},
@@ -39,6 +43,27 @@ var books = []struct {
 		Extra: "sun on the sill", Cover: epubtest.JPEG(300, 450, color.RGBA{160, 120, 40, 255})}},
 }
 
+// voyage is a book long enough to read in the web reader: every sentence says
+// where it is ("Chapter 2, sentence 14 …"), so a test can tell what a page shows.
+var voyage = epubtest.Book{Title: "The Long Voyage", Authors: []string{"Fay Fictive"}, Language: "en", Date: "2015",
+	Extra: "salt and rope", Cover: epubtest.JPEG(300, 450, color.RGBA{20, 80, 90, 255}), Chapters: chapters("Setting out", "Open water", "The calm", "Landfall")}
+
+func chapters(titles ...string) []epubtest.Chapter {
+	var out []epubtest.Chapter
+	for c, title := range titles {
+		var body strings.Builder
+		for p := 0; p < 10; p++ {
+			body.WriteString("<p>")
+			for n := 1; n <= 6; n++ {
+				fmt.Fprintf(&body, "Chapter %d, sentence %d, where the sail stands full and the water goes by. ", c+1, p*6+n)
+			}
+			body.WriteString("</p>")
+		}
+		out = append(out, epubtest.Chapter{Title: title, Body: body.String()})
+	}
+	return out
+}
+
 func main() {
 	out := flag.String("out", "", "folder to write the EPUBs to")
 	flag.Parse()
@@ -48,6 +73,7 @@ func main() {
 	if err := os.MkdirAll(*out, 0o755); err != nil {
 		log.Fatal(err)
 	}
+	books = append(books, fixture{"voyage.epub", voyage})
 	for _, b := range books {
 		if err := os.WriteFile(filepath.Join(*out, b.file), epubtest.Make(b.book), 0o644); err != nil {
 			log.Fatal(err)

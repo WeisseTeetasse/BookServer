@@ -30,6 +30,15 @@ type Book struct {
 	Cover       []byte // image bytes; nil = no cover
 	CoverExt    string // "jpg" (default) or "png"
 	Extra       string // a unique marker in the content, to make the file's hash unique
+	// Chapters, when given, are the reading order, each a file of its own with
+	// a line in the table of contents. Extra then stands before the first.
+	Chapters []Chapter
+}
+
+// Chapter is one chapter of a test book.
+type Chapter struct {
+	Title string
+	Body  string // XHTML after the heading
 }
 
 // Make returns the EPUB's bytes.
@@ -53,7 +62,22 @@ func Make(b Book) []byte {
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
   <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
 </container>`))
-	add("OEBPS/text.xhtml", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><body><p>`+html.EscapeString(b.Extra)+`</p></body></html>`))
+	if len(b.Chapters) == 0 {
+		add("OEBPS/text.xhtml", []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><body><p>`+html.EscapeString(b.Extra)+`</p></body></html>`))
+	} else {
+		var ncx strings.Builder
+		for i, c := range b.Chapters {
+			name := fmt.Sprintf("chapter%d.xhtml", i+1)
+			before := ""
+			if i == 0 {
+				before = `<p>` + html.EscapeString(b.Extra) + `</p>`
+			}
+			add("OEBPS/"+name, []byte(`<html xmlns="http://www.w3.org/1999/xhtml"><head><title>`+html.EscapeString(c.Title)+`</title></head><body>`+
+				before+`<h2>`+html.EscapeString(c.Title)+`</h2>`+c.Body+`</body></html>`))
+			fmt.Fprintf(&ncx, `<navPoint id="n%d" playOrder="%d"><navLabel><text>%s</text></navLabel><content src="%s"/></navPoint>`, i+1, i+1, html.EscapeString(c.Title), name)
+		}
+		add("OEBPS/toc.ncx", []byte(`<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><navMap>`+ncx.String()+`</navMap></ncx>`))
+	}
 	if b.Cover != nil {
 		add("OEBPS/images/front."+b.CoverExt, b.Cover)
 	}
@@ -117,8 +141,19 @@ func opf(b Book) string {
 		m.WriteString(`<dc:subject>` + e(s) + `</dc:subject>`)
 	}
 
-	var man strings.Builder
-	man.WriteString(`<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>`)
+	var man, spine strings.Builder
+	if len(b.Chapters) == 0 {
+		man.WriteString(`<item id="text" href="text.xhtml" media-type="application/xhtml+xml"/>`)
+		spine.WriteString(`<spine><itemref idref="text"/></spine>`)
+	} else {
+		man.WriteString(`<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`)
+		spine.WriteString(`<spine toc="ncx">`)
+		for i := range b.Chapters {
+			fmt.Fprintf(&man, `<item id="ch%d" href="chapter%d.xhtml" media-type="application/xhtml+xml"/>`, i+1, i+1)
+			fmt.Fprintf(&spine, `<itemref idref="ch%d"/>`, i+1)
+		}
+		spine.WriteString(`</spine>`)
+	}
 	if b.Cover != nil {
 		mt := "image/jpeg"
 		if b.CoverExt == "png" {
@@ -134,7 +169,7 @@ func opf(b Book) string {
 <package xmlns="http://www.idpf.org/2007/opf" version="` + b.Version + `" unique-identifier="uid">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">` + m.String() + `</metadata>
   <manifest>` + man.String() + `</manifest>
-  <spine><itemref idref="text"/></spine>
+  ` + spine.String() + `
 </package>`
 }
 

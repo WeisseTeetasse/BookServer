@@ -298,6 +298,11 @@ class PageEngine implements Engine {
 
   // ---- selection and links ----
 
+  anchorPage(id: string): number | null {
+    const screen = this.cur?.screenOfAnchor(id);
+    return screen === undefined || screen === null ? null : screen + 1;
+  }
+
   selection(): (TextRange & { text: string }) | null {
     const s = this.cur?.selection();
     return s ? { file: this.book.chapters[this.cur!.index].file, ...s } : null;
