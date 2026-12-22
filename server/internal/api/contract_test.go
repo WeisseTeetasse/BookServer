@@ -11,11 +11,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
 	"time"
+
+	"bookserver/internal/kepub"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
@@ -246,7 +249,17 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/series?sort=books", nil)
 	c.call(200, "GET", fmt.Sprintf("/series/%d", seriesID), nil)
 	c.call(404, "GET", "/series/999999", nil)
-	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading", "rating": 4.5})
+	// Every change tells the open pages which book it was.
+	lighthouseChanged := func(since int64) {
+		t.Helper()
+		c.sent(since, "library", `{"action":"updated","bookIds":[%d]}`, lighthouse)
+	}
+	at := c.mark()
+	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading"})
+	lighthouseChanged(at)
+	at = c.mark()
+	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"rating": 4.5})
+	lighthouseChanged(at)
 	// The change is stored: a fresh read returns it.
 	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Status != "reading" || b.Rating == nil || *b.Rating != 4.5 {
 		t.Errorf("reading state after PATCH: status %q rating %v, want reading 4.5", b.Status, b.Rating)
@@ -262,7 +275,12 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", fmt.Sprintf("/books/%d/review", lighthouse), nil)
 	c.call(400, "PUT", fmt.Sprintf("/books/%d/review", lighthouse), map[string]any{"rating": 4})
 	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "read"})
-	c.call(200, "PUT", fmt.Sprintf("/books/%d/review", lighthouse), map[string]any{"rating": 4.5, "text": "Bright.", "hardcoverText": "", "hardcoverSpoilers": false})
+	at = c.mark()
+	c.call(200, "PUT", fmt.Sprintf("/books/%d/review", lighthouse), map[string]any{"rating": 4, "text": "Bright.", "hardcoverText": "", "hardcoverSpoilers": false})
+	lighthouseChanged(at)
+	if o := decode[OwnReview](t, c.call(200, "GET", fmt.Sprintf("/books/%d/review", lighthouse), nil)); o.Text != "Bright." || o.Rating == nil || *o.Rating != 4 {
+		t.Errorf("review read back: %+v, want \"Bright.\" with 4 stars", o)
+	}
 	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading"})
 	// The book page's own data.
 	if st := decode[BookStats](t, c.call(200, "GET", fmt.Sprintf("/books/%d/stats", lighthouse), nil)); st.Status != "reading" || st.Days == nil || *st.Days != 1 {
@@ -276,7 +294,9 @@ func TestAPIContract(t *testing.T) {
 
 	// ---- prefs ----
 	c.call(404, "GET", "/prefs/web.test.unset", nil)
+	at = c.mark()
 	c.call(200, "PUT", "/prefs/web.test.layout", map[string]any{"value": map[string]any{"widgets": []string{"a"}}})
+	c.sent(at, "prefs", `{"key":"web.test.layout"}`)
 	if p := decode[Pref](t, c.call(200, "GET", "/prefs/web.test.layout", nil)); fmt.Sprint(p.Value) != "map[widgets:[a]]" {
 		t.Errorf("pref read back: %#v, want the stored {widgets: [a]}", p.Value)
 	}
@@ -297,7 +317,9 @@ func TestAPIContract(t *testing.T) {
 		t.Fatalf("review counts: %+v", n)
 	}
 	c.call(400, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "noSuchAction"})
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/review/%d/resolve", dupItem), map[string]any{"action": "keepBoth"})
+	c.sent(at, "review", `{"action":"resolved","itemIds":[%d]}`, dupItem)
 	// keepBoth: the item leaves the queue, both books stay.
 	for _, it := range decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review", nil)).Items {
 		if it.Id == dupItem {
@@ -310,7 +332,14 @@ func TestAPIContract(t *testing.T) {
 	c.call(404, "POST", "/review/999999/resolve", map[string]any{"action": "keepBoth"})
 
 	// ---- shelves ----
+	shelfSent := func(since int64, action string, ids ...int64) {
+		t.Helper()
+		list, _ := json.Marshal(ids)
+		c.sent(since, "shelves", `{"action":%q,"shelfIds":%s}`, action, list)
+	}
+	at = c.mark()
 	manual := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Beach", "kind": "manual", "bookIds": []int64{harbour}}))
+	shelfSent(at, "created", manual.Id)
 	smart := decode[Shelf](t, c.call(201, "POST", "/shelves", map[string]any{"name": "Reading now", "kind": "smart",
 		"filter": map[string]any{"status": "reading"}}))
 	c.call(400, "POST", "/shelves", map[string]any{"name": "", "kind": "manual"})
@@ -326,10 +355,27 @@ func TestAPIContract(t *testing.T) {
 	c.call(204, "DELETE", fmt.Sprintf("/shelves/%d", listed.Id), nil)
 	c.call(400, "POST", "/shelves", map[string]any{"name": "Beach", "kind": "manual"}) // names are unique
 	c.call(200, "GET", "/shelves", nil)
+	shelfOrder := func() string {
+		var names []string
+		for _, s := range decode[struct{ Items []Shelf }](t, c.call(200, "GET", "/shelves", nil)).Items {
+			names = append(names, s.Name)
+		}
+		return strings.Join(names, ", ")
+	}
+	if got := shelfOrder(); got != "Beach, Reading now" {
+		t.Errorf("shelves as created: %s", got)
+	}
+	at = c.mark()
 	c.call(200, "PUT", "/shelves/order", map[string]any{"shelfIds": []int64{smart.Id, manual.Id}})
+	shelfSent(at, "order", smart.Id, manual.Id)
+	if got := shelfOrder(); got != "Reading now, Beach" {
+		t.Errorf("shelves after PUT order: %s, want Reading now, Beach", got)
+	}
 	c.call(200, "GET", fmt.Sprintf("/shelves/%d", smart.Id), nil)
 	c.call(404, "GET", "/shelves/999999", nil)
+	at = c.mark()
 	c.call(200, "PATCH", fmt.Sprintf("/shelves/%d", manual.Id), map[string]any{"description": "Holiday reads", "sort": "shelf"})
+	shelfSent(at, "updated", manual.Id)
 	if sh := decode[Shelf](t, c.call(200, "GET", fmt.Sprintf("/shelves/%d", manual.Id), nil)); sh.Description == nil || *sh.Description != "Holiday reads" {
 		t.Errorf("shelf description after PATCH: %v", sh.Description)
 	}
@@ -341,15 +387,21 @@ func TestAPIContract(t *testing.T) {
 		return ids
 	}
 	c.call(404, "PATCH", "/shelves/999999", map[string]any{"name": "x"})
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	shelfSent(at, "books", manual.Id)
 	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{harbour, lighthouse}) {
 		t.Errorf("shelf after add: %s, want [harbour lighthouse] = %v", got, []int64{harbour, lighthouse})
 	}
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/move", manual.Id), map[string]any{"bookIds": []int64{lighthouse}, "before": harbour})
+	shelfSent(at, "books", manual.Id)
 	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{lighthouse, harbour}) {
 		t.Errorf("shelf after move: %s, want lighthouse before harbour", got)
 	}
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/shelves/%d/books/remove", manual.Id), map[string]any{"bookIds": []int64{lighthouse}})
+	shelfSent(at, "books", manual.Id)
 	if got := fmt.Sprint(shelfBooks()); got != fmt.Sprint([]int64{harbour}) {
 		t.Errorf("shelf after remove: %s, want only harbour", got)
 	}
@@ -366,7 +418,9 @@ func TestAPIContract(t *testing.T) {
 	c.call(409, "POST", "/hardcover/refresh", nil) // no token yet
 	c.call(409, "POST", fmt.Sprintf("/hardcover/duplicates/%d/check", lighthouse), nil)
 	c.call(400, "PUT", "/hardcover/token", map[string]any{"token": ""})
+	at = c.mark()
 	tokenJob := decode[Job](t, c.call(202, "PUT", "/hardcover/token", map[string]any{"token": "Bearer good-token"}))
+	c.sent(at, "hardcover", `{"what":"status"}`)
 	if j := env.waitJob(tokenJob.Id); j.Status != Done {
 		t.Fatalf("Hardcover refresh after setting the token: %+v", j)
 	}
@@ -388,7 +442,10 @@ func TestAPIContract(t *testing.T) {
 	c.waitDone(match.Id, "Hardcover match")
 	c.call(200, "GET", fmt.Sprintf("/hardcover/matches/%d", lighthouse), nil)
 	c.call(404, "GET", "/hardcover/matches/999999", nil)
+	at = c.mark()
 	c.call(200, "PUT", fmt.Sprintf("/hardcover/matches/%d", lighthouse), map[string]any{"hardcoverBookId": 501})
+	c.sent(at, "hardcover", `{"what":"matches","bookIds":[%d]}`, lighthouse)
+	lighthouseChanged(at)
 	if m := decode[HardcoverMatch](t, c.call(200, "GET", fmt.Sprintf("/hardcover/matches/%d", lighthouse), nil)); m.State != "confirmed" || m.HardcoverBookId == nil || *m.HardcoverBookId != 501 {
 		t.Errorf("match after choosing 501: state %q book %v, want confirmed 501", m.State, m.HardcoverBookId)
 	}
@@ -409,9 +466,11 @@ func TestAPIContract(t *testing.T) {
 	if len(before.Edited) != 0 || before.Values.Title == nil {
 		t.Errorf("details before any edit: %+v", before)
 	}
+	at = c.mark()
 	edited := decode[BookDetails](t, c.call(200, "PATCH", detailsPath, map[string]any{"set": map[string]any{
 		"title": "By Hand", "authors": []string{"Ada Example", "Ben Sample"}, "series": map[string]any{"name": "Coast", "index": 2.5}, "pageCount": 321,
 		"subtitle": "Sub", "description": "<b>Bold</b>", "publishedDate": "1999-05", "publisher": "Pub", "language": "de", "isbn": "0547773749"}}))
+	lighthouseChanged(at)
 	if len(edited.Edited) != 10 || *edited.Automatic.Title != *before.Values.Title {
 		t.Errorf("after an edit: %+v", edited)
 	}
@@ -453,7 +512,9 @@ func TestAPIContract(t *testing.T) {
 	_ = json.Unmarshal(settings, &set)
 	set["enabled"] = true
 	set["push"] = "manual"
+	at = c.mark()
 	c.call(200, "PUT", "/hardcover/sync/settings", set)
+	c.sent(at, "hardcover", `{"what":"sync"}`)
 	if got := decode[HardcoverSyncSettings](t, c.call(200, "GET", "/hardcover/sync/settings", nil)); !got.Enabled || got.Push != "manual" {
 		t.Errorf("sync settings after PUT: enabled %v push %q, want true manual", got.Enabled, got.Push)
 	}
@@ -508,9 +569,14 @@ func TestAPIContract(t *testing.T) {
 
 	// ---- Kobo ----
 	c.call(200, "GET", "/kobo", nil)
-	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "highlights": true})
-	if ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings; ks.ProxyStore || ks.Highlights == nil || !*ks.Highlights {
-		t.Errorf("kobo settings after PUT: %+v, want proxyStore false, highlights true", ks)
+	// Away from the defaults (both on) first, then highlights on again.
+	for _, highlights := range []bool{false, true} {
+		at = c.mark()
+		c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "highlights": highlights})
+		c.sent(at, "kobo", `{"what":"settings"}`)
+		if ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings; ks.ProxyStore || ks.Highlights == nil || *ks.Highlights != highlights {
+			t.Errorf("kobo settings after PUT: %+v, want proxyStore false, highlights %v", ks, highlights)
+		}
 	}
 	marks := func(want ...int) {
 		t.Helper()
@@ -544,13 +610,23 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("after yes: status %v at %v, want reading at 0.2", b.Status, b.Progress)
 	}
 
+	devicesSent := func(since int64) {
+		t.Helper()
+		c.sent(since, "kobo", `{"what":"devices"}`)
+	}
+	at = c.mark()
 	dev := decode[KoboDevice](t, c.call(201, "POST", "/kobo/devices", map[string]any{"name": "Test Kobo"}))
+	devicesSent(at)
+	at = c.mark()
 	c.call(200, "PATCH", fmt.Sprintf("/kobo/devices/%d", dev.Id), map[string]any{"name": "Renamed Kobo"})
+	devicesSent(at)
 	if ds := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Devices; len(ds) != 1 || ds[0].Name != "Renamed Kobo" {
 		t.Errorf("kobo devices after rename: %+v", ds)
 	}
 	c.call(404, "PATCH", "/kobo/devices/999999", map[string]any{"name": "x"})
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/kobo/devices/%d/reset", dev.Id), nil)
+	devicesSent(at)
 	c.call(404, "POST", "/kobo/devices/999999/reset", nil)
 	c.call(200, "GET", "/kobo/activity?books=5&log=5", nil)
 	c.call(202, "POST", "/kobo/kepub/convert", map[string]any{"force": false})
@@ -573,27 +649,49 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/highlights/widget?mode=quote", nil)
 	c.call(200, "GET", "/highlights/widget?mode=stats", nil)
 	c.call(200, "GET", "/highlights/settings", nil)
+	// Away from the defaults (off, private), and back before a highlight is
+	// starred, so that nothing is sent by itself below.
+	hlSettings := func(quotes, privacy string) {
+		t.Helper()
+		if hs := decode[HighlightSettings](t, c.call(200, "GET", "/highlights/settings", nil)); string(hs.HardcoverQuotes) != quotes || string(hs.HardcoverPrivacy) != privacy {
+			t.Errorf("highlight settings: %+v, want %s/%s", hs, quotes, privacy)
+		}
+	}
+	hlSettings("off", "private")
+	at = c.mark()
+	c.call(200, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "starred", "hardcoverPrivacy": "followers"})
+	c.sent(at, "highlights", `{"bookIds":[]}`)
+	hlSettings("starred", "followers")
+	c.call(400, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "loud", "hardcoverPrivacy": "public"})
+	hlSettings("starred", "followers")
 	c.call(200, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "off", "hardcoverPrivacy": "private"})
-	c.call(400, "PUT", "/highlights/settings", map[string]any{"hardcoverQuotes": "loud", "hardcoverPrivacy": "private"})
-	if hs := decode[HighlightSettings](t, c.call(200, "GET", "/highlights/settings", nil)); hs.HardcoverQuotes != "off" || hs.HardcoverPrivacy != "private" {
-		t.Errorf("highlight settings: %+v, want off/private", hs)
+	hlSettings("off", "private")
+	highlightSent := func(since int64) {
+		t.Helper()
+		c.sent(since, "highlights", `{"bookIds":[%d]}`, lighthouse)
 	}
 	listHL := func(query string) []Highlight {
 		return decode[struct{ Items []Highlight }](t, c.call(200, "GET", "/highlights"+query, nil)).Items
 	}
+	at = c.mark()
 	c.call(200, "PATCH", fmt.Sprintf("/highlights/%d", hid), map[string]any{"starred": true})
+	highlightSent(at)
 	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 1 || !h[0].Starred {
 		t.Errorf("highlight after starring: %+v", h)
 	}
 	c.call(404, "PATCH", "/highlights/999999", map[string]any{"starred": true})
+	at = c.mark()
 	c.call(204, "DELETE", fmt.Sprintf("/highlights/%d", hid), nil)
+	highlightSent(at)
 	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 0 {
 		t.Errorf("deleted highlight still listed: %+v", h)
 	}
 	if h := listHL("?trash=true"); len(h) != 1 || h[0].Id != hid {
 		t.Errorf("trash after delete: %+v, want the deleted highlight", h)
 	}
+	at = c.mark()
 	c.call(200, "POST", fmt.Sprintf("/highlights/%d/restore", hid), nil)
+	highlightSent(at)
 	if h := listHL(fmt.Sprintf("?bookId=%d", lighthouse)); len(h) != 1 || h[0].Id != hid {
 		t.Errorf("highlight not back after restore: %+v", h)
 	}
@@ -663,19 +761,33 @@ func TestAPIContract(t *testing.T) {
 	}
 
 	// ---- uploads (multipart) ----
+	at = c.mark()
+	env.uploadBooks(map[string][]byte{"tide.epub": sampleBook("Tide Tables", "Cara Case", "", color.RGBA{5, 90, 90, 255})})
+	var uploaded BookPage
+	env.must(200, "GET", "/api/books?q=Tide", nil, &uploaded)
+	if len(uploaded.Items) != 1 {
+		t.Fatalf("the new upload: %+v", uploaded)
+	}
+	c.sent(at, "library", `{"action":"added","bookIds":[%d]}`, uploaded.Items[0].Id)
 	ct, body = multipartBody("files", map[string][]byte{"notes.txt": []byte("plain text")})
 	c.send(202, "POST", "/uploads?duplicates=review", ct, body)
 	c.send(400, "POST", "/uploads", "multipart/form-data; boundary=x", []byte("--x--\r\n"))
 
 	// ---- deletions last ----
+	at = c.mark()
 	c.call(204, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
+	shelfSent(at, "deleted", manual.Id)
 	c.call(404, "GET", fmt.Sprintf("/shelves/%d", manual.Id), nil)
 	c.call(404, "DELETE", fmt.Sprintf("/shelves/%d", manual.Id), nil)
+	at = c.mark()
 	c.call(204, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
+	devicesSent(at)
 	c.call(404, "DELETE", fmt.Sprintf("/kobo/devices/%d", dev.Id), nil)
 	c.call(200, "DELETE", "/hardcover/token", nil)
 	c.call(409, "POST", "/hardcover/refresh", nil) // the token is gone
+	at = c.mark()
 	c.call(204, "DELETE", fmt.Sprintf("/books/%d", harbour), nil)
+	c.sent(at, "library", `{"action":"removed","bookIds":[%d]}`, harbour)
 	c.call(404, "DELETE", fmt.Sprintf("/books/%d", harbour), nil)
 	c.call(200, "POST", "/books/delete-preview", map[string]any{"bookIds": []int64{lighthouse, 999999}})
 	c.call(200, "POST", "/books/delete", map[string]any{"bookIds": []int64{lighthouse, 999999}})
@@ -730,6 +842,56 @@ func (c *contract) checkEvents(since int64, required ...string) {
 			c.t.Errorf("no %q event was published during the contract run", name)
 		}
 	}
+}
+
+// mark waits until no job is waiting or running and every KEPUB is current,
+// so that background work cannot send the message a change should send, and
+// returns the id of the newest live event.
+func (c *contract) mark() int64 {
+	c.t.Helper()
+	ctx := context.Background()
+	c.env.waitFor("the background work to end", func() bool {
+		var jobs struct{ Items []Job }
+		c.env.must(200, "GET", "/api/jobs?status=queued,running", nil, &jobs)
+		if len(jobs.Items) > 0 {
+			return false
+		}
+		ids, err := c.env.st.BookIDs(ctx)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		books, err := c.env.st.LoadBookMeta(ctx, ids)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		return !slices.ContainsFunc(books, kepub.Stale)
+	})
+	return c.env.srv.Events.LastID()
+}
+
+// sent requires a live event with this name and data since mark: the UI never
+// polls, so a change it is not told about stays stale on every open page.
+func (c *contract) sent(mark int64, name, data string, args ...any) {
+	c.t.Helper()
+	data = fmt.Sprintf(data, args...)
+	replay, _, _, cancel := c.env.srv.Events.Subscribe(mark)
+	cancel()
+	var want any
+	if err := json.Unmarshal([]byte(data), &want); err != nil {
+		c.t.Fatalf("expected event data %s: %v", data, err)
+	}
+	var got []string
+	for _, ev := range replay {
+		if ev.Name != name {
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(ev.Data, &v); err == nil && reflect.DeepEqual(v, want) {
+			return
+		}
+		got = append(got, string(ev.Data))
+	}
+	c.t.Errorf("no %q event %s; %q events sent: %s", name, data, name, got)
 }
 
 // waitDone waits for a job and requires it to have succeeded: a job that
