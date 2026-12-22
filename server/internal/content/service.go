@@ -32,6 +32,10 @@ type Service struct {
 	pending map[int64]bool
 	removed map[int64]bool
 	kick    chan struct{}
+
+	// storing, if set, runs in a job after it read a book and before its
+	// text goes into the index. Tests use it to hold a job right there.
+	storing func(bookID int64)
 }
 
 func (s *Service) Kind() jobs.Kind { return jobs.Kind{Title: "Index book text", Run: s.run} }
@@ -254,14 +258,28 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		r.Progress(float64(i)/float64(len(p.BookIDs)), fmt.Sprintf("%d of %d: %s", i+1, len(p.BookIDs), b.Title))
 		f := b.Files["epub"]
 		pages, xerr := Extract(filepath.Join(s.Paths.Root, f.Path))
-		if xerr != nil {
-			slog.Warn("Could not read the text of "+b.Title, "code", "SRC-101", "bookId", b.ID, "err", xerr)
-			res.Failed = append(res.Failed, b.Title)
+		if s.storing != nil {
+			s.storing(id)
 		}
 		if err := s.Index.Put(ctx, id, f.SHA256, pages, xerr); err != nil {
 			return res, err
 		}
-		if xerr == nil {
+		// A book deleted since it was loaded may have been taken out of the
+		// index before the Put above brought it back. Looking after the Put
+		// misses none: a later deletion is taken out by Start.
+		if books, err = s.Store.LoadBookMeta(ctx, []int64{id}); err != nil {
+			return res, err
+		}
+		if len(books) == 0 {
+			if err := s.Index.Remove(ctx, id); err != nil {
+				return res, err
+			}
+			continue
+		}
+		if xerr != nil {
+			slog.Warn("Could not read the text of "+b.Title, "code", "SRC-101", "bookId", b.ID, "err", xerr)
+			res.Failed = append(res.Failed, b.Title)
+		} else {
 			res.Indexed++
 		}
 	}
