@@ -292,6 +292,19 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 	return res, nil
 }
 
+// newKepubPath is where a book's new KEPUB goes: next to its EPUB, under a
+// name the current KEPUB (inUse, "" if none) does not have. So the current
+// file stays whole until the database names the new one, and is still there
+// if that write fails. With just two names in turn, a file left behind by a
+// crash is overwritten by the next conversion.
+func newKepubPath(epub, inUse string) string {
+	base := strings.TrimSuffix(epub, filepath.Ext(epub))
+	if p := base + ".kepub.epub"; p != inUse {
+		return p
+	}
+	return base + " (2).kepub.epub"
+}
+
 // convert makes one book's KEPUB. It returns false when the book could not
 // be converted (recorded on the book), and an error only for failures that
 // should stop the job.
@@ -299,7 +312,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 	epub := b.Files["epub"]
 	md := MetadataOf(b)
 	st := store.KepubStatus{SourceSHA256: epub.SHA256, MetaHash: MetaHash(md), Converter: ConverterVersion}
-	rel := strings.TrimSuffix(epub.Path, filepath.Ext(epub.Path)) + ".kepub.epub"
+	rel := newKepubPath(epub.Path, b.Files["kepub"].Path)
 	dst := filepath.Join(s.Paths.Root, rel)
 	now := time.Now().UTC()
 
@@ -314,14 +327,17 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil // book deleted meanwhile
 		}
+		if err != nil {
+			return false, err // nothing recorded: the KEPUB is still in use
+		}
 		if old != "" {
 			os.Remove(filepath.Join(s.Paths.Root, old))
 		}
-		return false, err
+		return false, nil
 	}
 	old, err := s.Store.SetKepub(ctx, b.ID, store.MetaFile{Path: rel, Size: res.Size, SHA256: res.SHA256}, st, now)
 	if err != nil {
-		os.Remove(dst)
+		os.Remove(dst) // never the file the library names, see newKepubPath
 		if errors.Is(err, sql.ErrNoRows) {
 			return true, nil
 		}
