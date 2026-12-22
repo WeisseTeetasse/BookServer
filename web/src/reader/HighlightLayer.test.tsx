@@ -107,12 +107,12 @@ function server(saved: ReaderHighlight[] = [], over: (r: Req) => Answer | undefi
   return items;
 }
 
-function show(opts: { panel?: Panel | null } = {}) {
+function show(opts: { panel?: Panel | null; open?: boolean } = {}) {
   const fake = fakeEngine();
   const setMarks = vi.fn<Reader["setMarks"]>();
   const lookUp = vi.fn<Reader["lookUp"]>();
   const openPanel = vi.fn<Reader["openPanel"]>();
-  const reader: Reader = { bookId: 7, engine: fake.engine, panel: opts.panel ?? null, openPanel, lookUp, setMarks };
+  const reader: Reader = { bookId: 7, engine: opts.open === false ? null : fake.engine, panel: opts.panel ?? null, openPanel, lookUp, setMarks };
   const qc = testQueryClient();
   const view = render(
     <QueryClientProvider client={qc}>
@@ -159,6 +159,13 @@ describe("marks in the text", () => {
     await waitFor(() => expect(sent("GET", list)).toHaveLength(1));
     expect(t.marks().map((m) => m.id)).toEqual([`hl:new:${waiting().id}`]);
     expect(screen.getAllByText(WORDS)).toHaveLength(1);
+  });
+
+  it("asks for nothing until the book is open", async () => {
+    server([hl(1)]);
+    show({ open: false, panel: "highlights" });
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(sent("GET", list)).toEqual([]);
   });
 
   it("stops listening when it goes", async () => {

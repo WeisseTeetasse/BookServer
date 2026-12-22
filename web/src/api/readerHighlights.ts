@@ -10,8 +10,10 @@ import type { components } from "./schema";
 
 export type ReaderHighlight = components["schemas"]["ReaderHighlight"];
 
-export function useReaderHighlights(bookId: number) {
+/** `open`: the book is on screen; before that there is nothing to mark. */
+export function useReaderHighlights(bookId: number, open: boolean) {
   return useQuery({
+    enabled: open,
     queryKey: keys.readerHighlights(bookId),
     queryFn: async () => unwrap(await api.GET("/reader/{bookId}/highlights", { params: { path: { bookId } } })).items,
     staleTime: 60_000,

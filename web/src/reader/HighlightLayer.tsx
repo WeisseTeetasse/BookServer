@@ -55,7 +55,7 @@ export function HighlightLayer() {
   const reader = useReader();
   const { engine, bookId, panel } = reader;
   const qc = useQueryClient();
-  const list = useReaderHighlights(bookId);
+  const list = useReaderHighlights(bookId, engine !== null);
   const allWaiting = useUnsent((s) => s.list);
   const items = useMemo(
     () => merge(list.data ?? [], allWaiting.filter((u) => u.bookId === bookId)),
