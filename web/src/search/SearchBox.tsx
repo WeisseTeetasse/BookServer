@@ -7,9 +7,9 @@
 // Searching inside the books is separate, so common words don't flood the
 // list: the last line offers it, `in:` or "quotes" run it at once, and it
 // runs by itself when nothing is found by name.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { useLocation, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { absoluteUrl } from "../api/client";
 import { useRefreshHardcover, useRunSync } from "../api/hcsync";
 import { usePref } from "../api/hooks";
@@ -22,6 +22,8 @@ import { Icon, type IconName } from "../components/Icon";
 import { defaultItems, LAYOUT_KEY, type HomeLayout } from "../home/layout";
 import { widgetList } from "../widgets/registry";
 import { ACTIONS, PAGES, scoreEntry, settingHref, textQuery } from "./local";
+import { passageHref } from "./passage";
+import { PassageLink } from "./PassageLink";
 import { Snippet } from "./Snippet";
 import "./search.css";
 
@@ -253,6 +255,14 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     return out;
   }, [res.data, moreGroup, moreRes.isFetching, more, nameQ, onHome]);
 
+  // The reader in a window of its own. Safari refuses one when the Enter was
+  // pressed before its row arrived: then the reader takes this window.
+  const openReader = (href: string) => {
+    const w = window.open(href, "_blank");
+    if (w) w.opener = null;
+    else void nav(href);
+  };
+
   // ---- inside the books ----
   const nameDone = nameQ !== "" && res.isSuccess && !res.isPlaceholderData && !res.isFetching;
   const nothing = nameDone && sections.length === 0;
@@ -262,9 +272,12 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
 
   // The passage link uses the text these results were found for, which may still be the previous one.
   const foundFor = text.data?.query ?? textQ;
-  const textRows: Row[] = (text.data?.items ?? []).map((it) =>
-    textRow(it, foundFor, () => done(`/books/${it.book.id}?find=${encodeURIComponent(foundFor)}`)),
-  );
+  const textRows: Row[] = (text.data?.items ?? []).map((it) => {
+    const bookPage = () => done(`/books/${it.book.id}?find=${encodeURIComponent(foundFor)}`);
+    // Enter, or a click beside the links: the reader at the first passage.
+    const first = it.snippets.map((s) => passageHref(it.book.id, foundFor, s)).find((href) => href !== null);
+    return textRow(it, foundFor, first ? () => openReader(first) : bookPage, bookPage);
+  });
   const shownText = textRows.length;
   const moreText = () => {
     input.current?.focus(); // a click took the focus; the arrows go on from here
@@ -648,20 +661,35 @@ function hitRow(h: SearchHit, key: string, done: (to?: string) => void): Row {
   return simpleRow(key, "gear", s.label, `${s.sectionLabel} · ${s.description}`, "Setting", () => done(settingHref(s)));
 }
 
-function textRow(it: TextSearchBook, q: string, go: () => void): Row {
+/** A book found by its text: its passages open the reader there, its cover and title the book page. */
+function textRow(it: TextSearchBook, q: string, go: () => void, bookPage: () => void): Row {
   const b = it.book;
+  const to = `/books/${b.id}?find=${encodeURIComponent(q)}`;
+  const toBook = (e: MouseEvent) => {
+    e.stopPropagation();
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return; // the browser opens it elsewhere
+    e.preventDefault();
+    bookPage();
+  };
   return {
     key: `text-${b.id}`,
     go,
     node: (a) => (
       <div className={`sr-row sr-trow ${a ? "on" : ""}`} data-q={q}>
-        <Thumb url={b.coverUrl} color={b.coverColor} />
+        <Link className="sr-bookcv" to={to} onClick={toBook} tabIndex={-1} aria-hidden="true">
+          <Thumb url={b.coverUrl} color={b.coverColor} />
+        </Link>
         <span className="sr-main">
           <span className="sr-title">
-            {b.title} <span className="sr-by">{b.authors.map((x) => x.name).join(", ")}</span>
+            <Link className="sr-booklink" to={to} onClick={toBook}>
+              {b.title}
+            </Link>{" "}
+            <span className="sr-by">{b.authors.map((x) => x.name).join(", ")}</span>
           </span>
           {it.snippets.map((s, i) => (
-            <Snippet key={i} s={s} className="sr-snip" />
+            <PassageLink key={i} className="sr-passage" href={passageHref(b.id, q, s)}>
+              <Snippet s={s} className="sr-snip" />
+            </PassageLink>
           ))}
         </span>
         <span className="sr-tag">{it.chapters} {it.chapters === 1 ? "chapter" : "chapters"}</span>

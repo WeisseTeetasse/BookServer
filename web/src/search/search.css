@@ -81,6 +81,14 @@
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
   font: 14px/1.45 var(--serif); color: var(--ink-2); margin-top: 3px;
 }
+/* A passage that opens the reader; the first one is what Enter opens. */
+.sr-passage, .bts-open { display: block; color: inherit; text-decoration: none; border-radius: 8px; }
+.sr-passage { margin: 0 -6px; padding: 0 6px; }
+.sr-passage:hover, .sr-row.on .sr-passage:first-of-type { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sr-passage:hover .sr-snip { color: var(--ink); }
+.sr-booklink { color: inherit; text-decoration: none; }
+.sr-booklink:hover { text-decoration: underline; }
+.sr-bookcv { flex: none; }
 .sr-snip mark, .bts mark {
   background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px;
 }
@@ -128,6 +136,8 @@
 .bts-meta { margin: 10px 0 6px; font-size: 13px; color: var(--ink-3); }
 .bts-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .bts-list li { padding: 10px 0; border-top: 1px solid var(--line); font: 15.5px/1.55 var(--serif); color: var(--ink-2); }
+.bts-open { margin: -6px -10px; padding: 6px 10px; }
+.bts-open:hover { background: var(--card); color: var(--ink); }
 .snip-ch { display: block; font: 600 11.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--ink-3); margin-bottom: 2px; }
 
 /* The open panel sits above sticky page bars. */

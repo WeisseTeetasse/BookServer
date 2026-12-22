@@ -1,9 +1,11 @@
 // Search inside one book (book page). Starts with ?find=… when coming from
-// the global search's results inside books.
+// the global search's results inside books. A passage opens the reader there.
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useBookTextSearch } from "../api/search";
 import { Icon } from "../components/Icon";
+import { passageHref } from "./passage";
+import { PassageLink } from "./PassageLink";
 import { Snippet } from "./Snippet";
 import "./search.css";
 
@@ -63,7 +65,9 @@ export function BookTextSearch({ bookId }: { bookId: number }) {
           <ul className="bts-list">
             {shown.items.map((s, i) => (
               <li key={i}>
-                <Snippet s={s} chapter />
+                <PassageLink className="bts-open" href={passageHref(bookId, shown.query, s)}>
+                  <Snippet s={s} chapter />
+                </PassageLink>
               </li>
             ))}
           </ul>

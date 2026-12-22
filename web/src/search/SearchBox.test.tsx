@@ -204,6 +204,79 @@ describe("search inside the books", () => {
   });
 });
 
+describe("passages open the reader", () => {
+  /** One book with two passages the reader can open. */
+  const places = (r: Req): Response =>
+    json({
+      query: r.query.get("q") ?? "",
+      total: 1,
+      offset: 0,
+      items: [
+        {
+          book: book({ id: 3, title: "Paper Moons" }),
+          chapters: 2,
+          snippets: [
+            { page: 3, file: "OEBPS/c3.xhtml", match: 1, parts: [{ text: "first passage", hit: true }] },
+            { page: 5, file: "OEBPS/c5.xhtml", match: 0, parts: [{ text: "second passage", hit: true }] },
+          ],
+        },
+      ],
+      index: { books: 3, indexed: 3, failed: 0, pages: 30, textBytes: 1000, sizeBytes: 100 },
+    } satisfies TextSearchResult);
+  const first = "/read/3?q=grey+sea&file=OEBPS%2Fc3.xhtml&match=1";
+  const second = "/read/3?q=grey+sea&file=OEBPS%2Fc5.xhtml&match=0";
+
+  async function search() {
+    const view = setup({ "GET /api/search": byName([]), "GET /api/search/text": places });
+    await view.user.type(view.field(), "in:grey sea");
+    await screen.findByText("first passage");
+    await waitFor(() => expect(qOf("/api/search/text")).toContain("grey sea"));
+    await waitFor(() => expect(screen.getByText("first passage").closest("a")).toHaveAttribute("href", first));
+    return view;
+  }
+  const windows = () => vi.spyOn(window, "open").mockReturnValue({ opener: window } as unknown as Window);
+
+  it("links each passage to the reader at that hit, in a window of its own", async () => {
+    const { user, router } = await search();
+    const link = screen.getByText("second passage").closest("a")!;
+    expect(link).toHaveAttribute("href", second);
+    expect(link).toHaveAttribute("target", "_blank");
+    await user.click(screen.getByText("second passage"));
+    // The app stays where it is, and the hits stay up for the next one.
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByText("first passage")).toBeInTheDocument();
+  });
+
+  it("opens the first passage on Enter", async () => {
+    const open = windows();
+    const { user, router } = await search();
+    await user.keyboard("{Enter}");
+    expect(open.mock.calls).toEqual([[first, "_blank"]]);
+    expect((open.mock.results[0].value as Window).opener).toBeNull();
+    expect(router.state.location.pathname).toBe("/");
+    open.mockRestore();
+  });
+
+  it("takes this window when the browser allows no new one", async () => {
+    const open = vi.spyOn(window, "open").mockReturnValue(null);
+    const { user, router } = await search();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(router.state.location.pathname).toBe("/read/3"));
+    expect(router.state.location.search).toBe("?q=grey+sea&file=OEBPS%2Fc3.xhtml&match=1");
+    open.mockRestore();
+  });
+
+  it("still opens the book page from the title", async () => {
+    const open = windows();
+    const { user, router } = await search();
+    await user.click(screen.getByText("Paper Moons"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/books/3"));
+    expect(new URLSearchParams(router.state.location.search).get("find")).toBe("grey sea");
+    expect(open).not.toHaveBeenCalled();
+    open.mockRestore();
+  });
+});
+
 // BS-56: rows on screen may still be the previous text's while the next
 // results load (80 ms debounce, then the request). Enter must never run one
 // of them under the new text; it waits for the new rows and takes the best.
