@@ -138,7 +138,8 @@ export function TileSkeleton({ color }: { color?: string }) {
   );
 }
 
-export const fmtIndex = (i: number) => (Number.isInteger(i) ? String(i) : i.toFixed(1).replace(/\.0$/, ""));
+/** A place in a series: 2, 2.5, 1.75. */
+export const fmtIndex = (i: number) => String(Math.round(i * 100) / 100);
 
 /** Up to four covers fanned out, for author and series tiles. */
 export function CoverFan({ covers, size = "md" }: { covers: CoverRef[]; size?: "md" | "lg" }) {

@@ -1,0 +1,43 @@
+/* The author page sorted by series (SeriesPath.tsx). */
+.spath-row { display: flex; align-items: flex-start; min-width: 0; }
+.spath-run { flex: none; min-width: 0; }
+.spath-run header { display: flex; align-items: baseline; gap: 10px; height: 30px; margin-bottom: 8px; }
+.spath-run h2 { min-width: 0; font-size: 23px; line-height: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.spath-run h2 a { text-decoration: none; }
+.spath-run h2 a:hover { color: var(--l-acc); }
+.spath-run header small { flex: none; font-size: 13px; color: var(--l-ink3); }
+/* Room for a second line, with short names next to the covers all the same. */
+.spath.tall .spath-run header { height: 56px; align-items: last baseline; }
+.spath.tall .spath-run h2 { align-self: flex-end; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; text-wrap: balance; overflow-wrap: anywhere; }
+/* One cover is narrow for a name: smaller type fits most on two lines. */
+.spath.tall .spath-run.single h2 { font-size: 19px; line-height: 25px; text-wrap: wrap; }
+.spath-run.from-before h2 { font-size: 18px; font-weight: 500; font-style: italic; color: var(--l-ink2); }
+
+.spath-books { display: grid; }
+.spath .tile { text-align: center; }
+.spath .tile b { margin-top: 7px; }
+.spath .tile small.on { color: var(--l-acc); }
+
+/* The line: each book draws its half to either side of its circle. */
+.spath-mark { position: relative; display: grid; place-items: center; height: 28px; margin-top: 12px; }
+.spath-mark::before, .spath-mark::after { content: ""; position: absolute; top: 13px; height: 2px; background: var(--c); }
+.spath-mark::before { left: calc(var(--gap) / -2); right: 50%; }
+.spath-mark::after { left: 50%; right: calc(var(--gap) / -2); }
+.spath-run:not(.from-before) .tile:first-child .spath-mark::before,
+.spath-run:not(.goes-on) .tile:last-child .spath-mark::after,
+.spath-run.alone .spath-mark::before, .spath-run.alone .spath-mark::after { display: none; }
+/* A series that goes on in the next row runs off the page and comes back in. */
+.spath-run.goes-on .tile:last-child .spath-mark::after { right: calc((var(--px) + var(--rest)) * -1); }
+.spath-run.from-before .tile:first-child .spath-mark::before { left: calc(var(--px) * -1); }
+
+.spath-dot {
+  position: relative; z-index: 1; display: grid; place-items: center; min-width: 28px; height: 28px; padding: 0 7px;
+  border: 1.6px solid var(--c); border-radius: 99px; background: var(--paper); color: var(--c);
+  font: 700 13px var(--sans); font-variant-numeric: tabular-nums;
+}
+.spath-dot.read { padding: 0; background: var(--c); color: #fffdf8; }
+.spath-dot > i { width: 6px; height: 6px; background: currentColor; transform: rotate(45deg); }
+.spath-err { display: flex; align-items: center; gap: 14px; color: var(--l-ink2); }
+@media (max-width: 560px) {
+  .spath-run h2 { font-size: 19px; }
+}

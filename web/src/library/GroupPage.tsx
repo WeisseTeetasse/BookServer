@@ -5,6 +5,7 @@ import { CoverGrid } from "./CoverGrid";
 import { Icon } from "./icons";
 import { CoverFan, Empty } from "./parts";
 import { SeriesMeter, Toolbar, useBookFilterParams } from "./LibraryPage";
+import { SeriesPath } from "./SeriesPath";
 import { SaveSmartShelfButton } from "./ShelvesPage";
 import "./library.css";
 
@@ -58,7 +59,11 @@ export function AuthorPage() {
         byStatus={counts.data?.status}
         extra={<SaveSmartShelfButton filter={{ authorId: id, status: f.status }} sort={f.sort} order={f.order} />}
       />
-      <CoverGrid filter={{ authorId: id, sort: f.sort, order: f.order, status: f.status }} />
+      {f.sort === "series" ? (
+        <SeriesPath filter={{ authorId: id, sort: f.sort, order: f.order, status: f.status }} />
+      ) : (
+        <CoverGrid filter={{ authorId: id, sort: f.sort, order: f.order, status: f.status }} />
+      )}
     </div>
   );
 }
