@@ -1,3 +1,6 @@
 /* Search in this book: what the panel has beyond the other panels (reader.css). */
 .reader-count { margin: 0; padding: 2px 12px 6px; font-size: 13px; color: var(--ink3); }
+/* The whole field shows the focus, not a second box inside it. */
+.reader .reader-fi input:focus-visible { outline: none; }
+.reader .reader-fi:focus-within { box-shadow: 0 0 0 2px var(--accent); }
 .reader .reader-again { color: var(--accent); font-weight: 600; font-size: 13px; }

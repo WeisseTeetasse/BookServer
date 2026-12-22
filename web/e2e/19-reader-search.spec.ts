@@ -43,6 +43,8 @@ test("a passage of the app's search opens the reader at those words", async ({ p
   await expect(passages).toHaveCount(2);
   const link = passages.nth(1);
   const href = new URL((await link.getAttribute("href"))!, page.url()).searchParams;
+  // The cover in the row stays a thumbnail.
+  expect(await page.getByRole("listbox").locator(".sr-cv").boundingBox()).toMatchObject({ width: 30, height: 45 });
   // Which chapter the passage is from, as it shows it: "… Chapter 4, sentence 25, …".
   const chapter = /Chapter (\d), sentence 25,/.exec((await link.textContent())!)![1];
   expect(href.get("file")).toContain(".x");
@@ -109,4 +111,32 @@ test("the reader's own search lists the places and steps through them", async ({
   await field.press("Escape");
   await expect(panel).toBeHidden();
   errors.expectNone();
+});
+
+test("a hit behind the question about two places is opened after the answer", async ({ page, request }) => {
+  const id = await voyage(request);
+  const book = await (await request.get(`/api/reader/${id}`)).json();
+  const found = await (await request.get(`/api/books/${id}/text-search?q=sentence+47`)).json();
+  // Without the blank page kepubify puts in front: chapter 1 is chapters[0].
+  const chapters = book.chapters.filter((c: { file: string }) => !c.file.includes("titlepage-dummy"));
+  const hit = found.items.find((p: { file: string }) => p.file === chapters[1].file);
+  const place = (chapter: number, from: "web" | "kobo", percent: number) => ({
+    file: chapters[chapter - 1].file,
+    span: "", share: 0, percent, at: from === "web" ? "2026-12-22T07:12:00Z" : "2026-12-21T21:40:00Z", from,
+  });
+  const newest = place(3, "web", 50);
+  const kobo = place(4, "kobo", 75);
+  await page.route(`**/api/reader/${id}/place`, (r) => r.fulfill({ json: { place: newest, otherPlace: kobo, lookupMinutes: 5 } }));
+  await page.route(`**/api/reader/${id}/place/choose`, (r) => r.fulfill({ json: { place: kobo, otherPlace: null, lookupMinutes: 5 } }));
+  await asOnHomeNetwork(page);
+
+  await page.goto(`/read/${id}?${new URLSearchParams({ q: "sentence 47", file: hit.file, match: String(hit.match) })}`);
+  const dialog = page.getByRole("dialog", { name: "Two places" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: /Place on the Kobo/ }).click();
+  await expect.poll(() => where(page)).toBe("Chapter 2, sentence 47");
+  expect(await marked(page)).toMatchObject({ words: "sentence 47", seen: true });
+  // Back goes to the place that was chosen.
+  await page.getByRole("button", { name: "Back to your place" }).click();
+  await expect(page.locator(".reader-heads span").last()).toHaveText("Landfall");
 });

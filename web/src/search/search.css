@@ -88,7 +88,7 @@
 .sr-passage:hover .sr-snip { color: var(--ink); }
 .sr-booklink { color: inherit; text-decoration: none; }
 .sr-booklink:hover { text-decoration: underline; }
-.sr-bookcv { flex: none; }
+.sr-bookcv { flex: none; display: flex; }
 .sr-snip mark, .bts mark {
   background: color-mix(in srgb, #f2c94c 55%, transparent); color: inherit; border-radius: 3px; padding: 0 1px;
 }
