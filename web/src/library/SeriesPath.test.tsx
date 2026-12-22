@@ -40,7 +40,7 @@ describe("author page by series", () => {
     expect(within(alone).getByText("Novel")).toBeInTheDocument();
   });
 
-  it("says each book's place and state, and marks the read one with a check", async () => {
+  it("says each book's place and state, and marks the read and the DNF one with a check", async () => {
     setup();
     await screen.findByText("Low Tide");
     const at = (t: string) => screen.getByTitle(`${t}, Ada Example`);
@@ -50,7 +50,10 @@ describe("author page by series", () => {
     const dot = (t: string) => at(t).querySelector(".spath-dot")!;
     expect(dot("Low Tide").querySelector("svg")).not.toBeNull();
     expect(dot("Slack Water")).toHaveTextContent("1.75");
-    expect(dot("High Tide")).toHaveTextContent("2");
+    // DNF is behind you too: a check, while the caption still says DNF.
+    expect(dot("High Tide").querySelector("svg")).not.toBeNull();
+    expect(dot("Lamplight").querySelector("svg")).toBeNull();
+    expect(dot("Lamplight")).toHaveTextContent("1");
   });
 
   it("shows the plain grid on another sort", async () => {

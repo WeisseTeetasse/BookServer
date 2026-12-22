@@ -35,7 +35,7 @@
   border: 1.6px solid var(--c); border-radius: 99px; background: var(--paper); color: var(--c);
   font: 700 13px var(--sans); font-variant-numeric: tabular-nums;
 }
-.spath-dot.read { padding: 0; background: var(--c); color: #fffdf8; }
+.spath-dot.done { padding: 0; background: var(--c); color: #fffdf8; }
 .spath-dot > i { width: 6px; height: 6px; background: currentColor; transform: rotate(45deg); }
 .spath-err { display: flex; align-items: center; gap: 14px; color: var(--l-ink2); }
 @media (max-width: 560px) {

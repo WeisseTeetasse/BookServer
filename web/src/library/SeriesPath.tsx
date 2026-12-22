@@ -1,6 +1,6 @@
 // The author page sorted by series: the books of a series stand together
 // under its name, and a line under the covers joins them in reading order,
-// with a circle per book (its number, or a check once read). Series share a
+// with a circle per book (its number, or a check once read or given up). Series share a
 // row when they fit; the line of a series too long for one row runs off the
 // page's edge and goes on in the next row.
 import { memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
@@ -137,6 +137,7 @@ const PathTile = memo(function PathTile({ book }: { book: BookSummary }) {
   const index = book.series?.index;
   const place = !book.series ? "Novel" : index != null ? `Book ${fmtIndex(index)}` : "";
   const state = book.status === "want" ? "" : statusLabel(book.status);
+  const done = book.status === "read" || book.status === "dnf"; // behind you, finished or not
   return (
     <Link className="tile" to={`/books/${book.id}`} title={`${book.title}, ${authorsText(book)}`}>
       <span className="tile-cv">
@@ -149,8 +150,8 @@ const PathTile = memo(function PathTile({ book }: { book: BookSummary }) {
         )}
       </span>
       <span className="spath-mark" aria-hidden="true">
-        <span className={`spath-dot ${book.status === "read" ? "read" : ""}`}>
-          {book.status === "read" ? <Icon name="check" size={13} stroke={3} /> : index != null ? fmtIndex(index) : <i />}
+        <span className={`spath-dot ${done ? "done" : ""}`}>
+          {done ? <Icon name="check" size={13} stroke={3} /> : index != null ? fmtIndex(index) : <i />}
         </span>
       </span>
       <b>{book.title}</b>
