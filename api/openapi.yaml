@@ -329,8 +329,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [linked, read]
+                required: [linked, read, books]
                 properties:
+                  books:
+                    type: array
+                    description: The books that would go, by title; ids that do not exist are left out
+                    items:
+                      type: object
+                      required: [id, title, authors]
+                      properties:
+                        id: { type: integer, format: int64 }
+                        title: { type: string }
+                        authors:
+                          type: array
+                          items: { type: string }
                   linked: { type: boolean }
                   read: { type: boolean }
 

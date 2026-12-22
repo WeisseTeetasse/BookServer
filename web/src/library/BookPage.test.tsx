@@ -26,7 +26,7 @@ function setup(b: Partial<Book> | null, opts: Opts = {}) {
   serve((r) => {
     switch (`${r.method} ${r.path}`) {
       case "POST /api/books/delete-preview":
-        return json({ linked: false, read: false });
+        return json({ linked: false, read: false, books: [{ id: 7, title: "Quiet Harbour", authors: ["Ada Example"] }] });
       case "POST /api/books/delete":
         return json({ deleted: [7], hardcoverQueued: [] });
       case "GET /api/books/7":

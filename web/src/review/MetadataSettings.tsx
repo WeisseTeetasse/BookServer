@@ -2,6 +2,7 @@
 // review page, and a note on the book page to switch one book back to its
 // file's details. The server applies the choices; nothing is worked out here.
 import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router";
 import type { Book } from "../api/client";
 import {
   useMetadataSettings,
@@ -29,8 +30,19 @@ const MODES: { key: MetadataFieldMode; label: string; hint: string }[] = [
 ];
 
 export function MetadataSettingsButton() {
-  // ?metadata=1 (a link from search) opens it.
-  const [open, setOpen] = useState(() => new URLSearchParams(window.location.search).has("metadata"));
+  // ?metadata=1 (a link from search) opens it, also when this page is already
+  // shown. The mark then leaves the address, so Back and reload do not open it
+  // again; the hash stays, it says which setting to point at.
+  const [open, setOpen] = useState(false);
+  const loc = useLocation();
+  const nav = useNavigate();
+  useEffect(() => {
+    const sp = new URLSearchParams(loc.search);
+    if (!sp.has("metadata")) return;
+    setOpen(true);
+    sp.delete("metadata");
+    void nav({ search: sp.toString(), hash: loc.hash }, { replace: true });
+  }, [loc.search]);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;

@@ -175,6 +175,9 @@ a:hover > .spread .cv, .spread-lg:hover .cv { rotate: calc(var(--o) * 12deg); tr
 .dlg-wide { width: min(640px, 100%); }
 .dlg h2 { font-size: 26px; margin-bottom: 18px; }
 .dlg p { margin: -6px 0 18px; }
+.del-list { margin: 0 0 18px; padding: 10px 14px; max-height: min(260px, 34vh); overflow-y: auto; list-style: none; border-radius: 12px; background: var(--s-soft); }
+.del-list li { padding: 4px 0; font-size: 14px; line-height: 1.35; color: var(--s-ink); overflow-wrap: anywhere; }
+.del-list small { display: block; font-size: 12.5px; color: var(--s-ink2); }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 22px; }
 .sform { display: grid; gap: 14px; }
 .fld { display: grid; gap: 6px; }

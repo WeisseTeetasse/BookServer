@@ -1,7 +1,7 @@
 // Shelves (feat/shelves): the Shelves tab of the library (/library/shelves),
 // one shelf (/shelves/:id), the multi-select action bar, and a book's
 // shelves on its page.
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import { DeleteBooks } from "./DeleteBooks";
 import { useLibraryCounts, type BookSort, type ReadingStatus } from "../api/library";
@@ -45,9 +45,15 @@ export function ShelvesTab() {
   const order = useOrderShelves();
   // "New shelf" from search arrives with { newShelf: "manual" } in the location state.
   const loc = useLocation();
-  const [editor, setEditor] = useState<null | "manual" | "smart">(
-    () => (loc.state as { newShelf?: "manual" | "smart" } | null)?.newShelf ?? null,
-  );
+  // It is taken out of the history entry at once: Back and reload do not ask again.
+  const nav = useNavigate();
+  const [editor, setEditor] = useState<null | "manual" | "smart">(null);
+  const asked = (loc.state as { newShelf?: "manual" | "smart" } | null)?.newShelf;
+  useEffect(() => {
+    if (!asked) return;
+    setEditor(asked);
+    void nav(".", { replace: true, state: null });
+  }, [asked]);
   const [drag, setDrag] = useState<{ id: number; over?: number; after?: boolean } | null>(null);
   const items = data?.items ?? [];
   const lists = useHardcoverLists(items.some((s) => s.filter?.hardcoverListId));
@@ -207,8 +213,13 @@ function useFilterNames(s?: Shelf) {
   };
 }
 
+/** Each shelf is a page of its own: what is picked or open on one never carries over to the next. */
 export function ShelfPage() {
   const id = Number(useParams().shelfId);
+  return <OneShelf key={id} id={id} />;
+}
+
+function OneShelf({ id }: { id: number }) {
   const [confirmDel, setConfirmDel] = useState(false);
   const del = useDeleteShelf(useShownHere(confirmDel)); // the dialog shows its error while open
   // While it is being deleted the shelf is not asked for again: the server's

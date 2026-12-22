@@ -39,7 +39,14 @@ function DeleteBooksDialog({ ids, close, done }: { ids: number[]; close: () => v
   return (
     <Dialog role="alertdialog" title={`Delete ${what}?`} onClose={() => { if (!del.isPending) close(); }}>
       <p>Files, reading state, highlights and shelf memberships are permanently deleted. Kobo removes {ids.length === 1 ? "it" : "them"} on its next sync. Reading time stays in Stats.</p>
-      {preview.isPending && <p>Checking linked books…</p>}
+      {preview.isPending && <p>Checking these books…</p>}
+      {preview.data && (
+        <ul className="del-list" aria-label="Books to delete">
+          {preview.data.books.map((b) => (
+            <li key={b.id}><b>{b.title}</b>{b.authors.length > 0 && <small>{b.authors.join(", ")}</small>}</li>
+          ))}
+        </ul>
+      )}
       {preview.isError && <p role="alert">Could not check these books. <button onClick={() => void preview.refetch()}>Retry</button></p>}
       {preview.data?.linked && <p>When the last linked copy goes, Hardcover removal is queued, including status, rating and dates. Lists and published quotes stay.</p>}
       {preview.data?.read && <p>Removing a read book from Hardcover also removes its read history and contribution to your yearly goal.</p>}

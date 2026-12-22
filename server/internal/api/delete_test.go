@@ -87,6 +87,15 @@ func TestDeleteLinkedBookStats(t *testing.T) {
 	if !preview.Linked || !preview.Read {
 		t.Fatal(preview)
 	}
+	// Every book is named, by title, with its authors in order; unknown ids are left out.
+	if _, err := e.st.W.Exec(`INSERT INTO authors(id,name,sort_name) VALUES(901,'Zoe First','First'),(902,'Abe Second','Second');
+ INSERT INTO book_authors(book_id,author_id,position) VALUES(102,902,1),(102,901,0)`); err != nil {
+		t.Fatal(err)
+	}
+	e.must(200, "POST", "/api/books/delete-preview", map[string]any{"bookIds": []int{102, 999999, 101}}, &preview)
+	if got := fmt.Sprint(preview.Books); got != "[{[] 101 A} {[Zoe First Abe Second] 102 B}]" {
+		t.Fatal(got)
+	}
 	before, err := e.srv.Home.Stats(t.Context(), 30)
 	if err != nil {
 		t.Fatal(err)

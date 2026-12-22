@@ -1,7 +1,7 @@
 // Deleting picked books from the selection bar: asks first, then sends one
 // request for all of them and stops selecting.
 import { useEffect } from "react";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SelectionBar } from "./ShelvesPage";
 import { useSelection } from "./selection";
@@ -24,18 +24,21 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("SelectionBar delete", () => {
   it("deletes the picked books after a yes", async () => {
-    serve({ "POST /api/books/delete-preview": { linked: true, read: true }, "POST /api/books/delete": { deleted: [3, 4] } });
+    serve({ "POST /api/books/delete-preview": { linked: true, read: true, books: [{ id: 3, title: "Salt Road", authors: ["Ada Example", "Bo Sample"] }, { id: 4, title: "Tide", authors: [] }] }, "POST /api/books/delete": { deleted: [3, 4] } });
     renderAt(<Picked ids={[3, 4]} />);
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
     expect(await screen.findByText(/yearly goal/)).toBeTruthy();
     expect(screen.getByText(/last linked copy/)).toBeTruthy();
+    // Each book by name: some may be hidden by a search or filter by now.
+    const named = within(screen.getByRole("list", { name: "Books to delete" })).getAllByRole("listitem");
+    expect(named.map((li) => li.textContent)).toEqual(["Salt RoadAda Example, Bo Sample", "Tide"]);
     fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
     await screen.findByText("not selecting");
     expect(sent("POST", "/api/books/delete").map((r) => r.body)).toEqual([{ bookIds: [3, 4] }]);
   });
 
   it("sends nothing after a no", async () => {
-    serve({ "POST /api/books/delete-preview": { linked: false, read: false } });
+    serve({ "POST /api/books/delete-preview": { linked: false, read: false, books: [{ id: 3, title: "Salt Road", authors: [] }] } });
     renderAt(<Picked ids={[3]} />);
     fireEvent.click(await screen.findByRole("button", { name: /Delete/ }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));

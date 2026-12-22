@@ -145,7 +145,8 @@ export function SearchBox({ tucked = false }: { tucked?: boolean }) {
     dismiss();
     setQ("");
     input.current?.blur();
-    if (to) nav(to, { state });
+    // Already there: like a link to the page you are on, no second history entry.
+    if (to) nav(to, { state, replace: to === loc.pathname + loc.search + loc.hash });
   };
 
   const runAction = (id: string) => {

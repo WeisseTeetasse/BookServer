@@ -3911,6 +3911,13 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description The books that would go, by title; ids that do not exist are left out */
+                        books: {
+                            /** Format: int64 */
+                            id: number;
+                            title: string;
+                            authors: string[];
+                        }[];
                         linked: boolean;
                         read: boolean;
                     };
