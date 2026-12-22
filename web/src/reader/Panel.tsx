@@ -50,6 +50,8 @@ export function Dialog({ label, onClose, children }: { label: string; onClose():
       className="reader-shade"
       data-reader-ui
       onClick={(e) => e.target === e.currentTarget && onClose()}
+      // A press beside the box keeps the focus, and so the keys, in the dialog.
+      onMouseDown={(e) => e.target === e.currentTarget && e.preventDefault()}
       // Keys pressed here are not for the page behind.
       onKeyDown={(e) => {
         e.stopPropagation();

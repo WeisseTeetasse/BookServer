@@ -1,7 +1,8 @@
 // Highlights and notes: in the text, the selection bar and their panel.
 //
 // Both bars sit in the page-number strip at the bottom, so they cover no
-// text, and iOS has its own menu above a selection.
+// text, and iOS has its own menu above a selection. While one is up, the
+// window leaves taps and Escape to it (.hl-bar).
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDeleteInReader, useReaderHighlights, useSetWebNote, sendUnsent, type ReaderHighlight } from "../api/readerHighlights";
@@ -12,13 +13,12 @@ import { useConnection } from "../state/connection";
 import { useReader } from "./context";
 import "./highlights.css";
 import { NoteEditor } from "./NoteEditor";
+import { Panel } from "./Panel";
 import type { Mark, TextRange } from "./types";
 import { newHighlightId, rangeKey, unsent, useUnsent, type Unsent } from "./unsent";
 
 /** How often waiting highlights are tried again. */
 export const RESEND_MS = 10_000;
-/** Below this width a jump from the panel closes it, or it would hide the page. */
-const PHONE = 700;
 
 /** One highlight as this window shows it: saved, or still waiting. */
 interface Item {
@@ -84,6 +84,12 @@ export function HighlightLayer() {
 
   // ---- what happens on the page ----
 
+  const dismiss = useCallback(() => {
+    setOpen(null);
+    if (engine?.selection()) engine.clearSelection();
+    setSelection(null);
+  }, [engine]);
+
   useEffect(() => {
     if (!engine) return;
     const read = () => engine.selection();
@@ -95,14 +101,16 @@ export function HighlightLayer() {
       }),
       engine.on("mark", ({ id }) => id.startsWith("hl:") && setOpen(id.slice(3))),
       engine.on("tap", () => setOpen(null)),
-      engine.on("page", () => {
+      engine.on("page", ({ cause }) => {
         setOpen(null);
+        // Another page leaves the selected words behind; a new layout keeps them.
+        if (cause !== "layout" && read()) engine.clearSelection();
         setSelection(read());
       }),
-      engine.on("key", (e) => e.key === "Escape" && setOpen(null)),
+      engine.on("key", (e) => e.key === "Escape" && dismiss()),
     ];
     return () => off.forEach((f) => f());
-  }, [engine]);
+  }, [engine, dismiss]);
 
   // ---- sending what waits ----
 
@@ -194,6 +202,26 @@ export function HighlightLayer() {
 
   const bar = editing ? null : selection ? "selection" : current ? "mark" : null;
 
+  // A click or Escape in the window around the page puts the bar away too.
+  // (On the page itself the engine tells.)
+  useEffect(() => {
+    if (!bar) return;
+    const clicked = (e: MouseEvent) => {
+      if (!(e.target as Element).closest?.(".hl-bar, .hl-notice, .reader-shade")) dismiss();
+    };
+    const pressed = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault(); // the window leaves it alone
+      dismiss();
+    };
+    document.addEventListener("click", clicked);
+    window.addEventListener("keydown", pressed, true);
+    return () => {
+      document.removeEventListener("click", clicked);
+      window.removeEventListener("keydown", pressed, true);
+    };
+  }, [bar, dismiss]);
+
   return (
     <>
       {bar === "selection" && (
@@ -252,50 +280,36 @@ export function HighlightLayer() {
         <p className={`hl-notice ${bar ? "above" : ""}`} role="status">
           {del.isError ? `The highlight was not deleted: ${reason(del.error)}` : notice}
           {del.isError && (
-            <button type="button" className="hl-go" onClick={() => del.reset()}>
+            <button type="button" className="reader-go" onClick={() => del.reset()}>
               OK
             </button>
           )}
         </p>
       )}
       {panel === "highlights" && (
-        <aside className="hl-panel" aria-label="Highlights">
-          <div className="hl-ph">
-            <h3>Highlights</h3>
-            <button type="button" className="hl-ib" aria-label="Close" onClick={() => reader.openPanel(null)}>
-              <Icon name="x" size={20} />
-            </button>
-          </div>
-          <div className="hl-pb">
+        <Panel side="right" title="Highlights">
+          <div className="reader-pb">
             {list.isError && !list.data && (
-              <p className="hl-empty" role="alert">
+              <p className="reader-hl-empty" role="alert">
                 The highlights could not be loaded: {reason(list.error)}.{" "}
-                <button type="button" className="hl-go" onClick={() => void list.refetch()}>
+                <button type="button" className="reader-go" onClick={() => void list.refetch()}>
                   Try again
                 </button>
               </p>
             )}
-            {items.length === 0 && list.data && <p className="hl-empty">No highlights in this book yet. Select text to make one.</p>}
+            {items.length === 0 && list.data && <p className="reader-hl-empty">No highlights in this book yet. Select text to make one.</p>}
             {items.map((i) => (
-              <div key={i.key} className="hl-item">
-                <button
-                  type="button"
-                  className="hl-hit"
-                  disabled={!i.range}
-                  onClick={() => {
-                    reader.lookUp({ kind: "range", range: i.range! });
-                    if (window.innerWidth < PHONE) reader.openPanel(null);
-                  }}
-                >
+              <div key={i.key} className="reader-hl-item">
+                <button type="button" className="reader-hl-hit" disabled={!i.range} onClick={() => reader.lookUp({ kind: "range", range: i.range! })}>
                   <small>{[i.chapter, i.source === "kobo" ? "Kobo" : "Web reader", !i.range && "not found in the text"].filter(Boolean).join(" · ")}</small>
                   {i.text}
                   {i.note && <i>{i.note}</i>}
                 </button>
                 {i.waiting && (
-                  <p className="hl-waiting">
+                  <p className="reader-hl-waiting">
                     <span>{waitingText(i.waiting)}</span>
                     {i.waiting.refused && (
-                      <button type="button" className="hl-go" onClick={() => erase(i)}>
+                      <button type="button" className="reader-go" onClick={() => erase(i)}>
                         Delete
                       </button>
                     )}
@@ -304,7 +318,7 @@ export function HighlightLayer() {
               </div>
             ))}
           </div>
-        </aside>
+        </Panel>
       )}
       {editing && ("selection" in editing || editingItem) && (
         <NoteEditor

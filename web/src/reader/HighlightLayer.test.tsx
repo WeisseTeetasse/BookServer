@@ -249,7 +249,10 @@ describe("the selection bar", () => {
     await userEvent.type(screen.getByRole("textbox"), "a b{ArrowLeft}");
     expect(keys).not.toHaveBeenCalled();
     window.removeEventListener("keydown", keys);
-    fireEvent.pointerDown(document.querySelector(".hl-shade")!);
+    const shade = document.querySelector(".reader-shade")!;
+    // The press is stopped, so the focus and the keys stay in the window.
+    expect(fireEvent.mouseDown(shade)).toBe(false);
+    fireEvent.click(shade);
     expect(screen.getByRole("textbox")).toHaveValue("a b");
   });
 
@@ -372,6 +375,47 @@ describe("a tapped highlight", () => {
   });
 });
 
+describe("putting the bar away", () => {
+  it("drops the selection on another page, but not on a new layout", () => {
+    server();
+    const t = show();
+    const page = { file: "a", firstSpan: null, page: 2, pages: 3, atEnd: false } as const;
+    t.select(picked);
+    t.emit("page", { ...page, cause: "layout" });
+    screen.getByRole("toolbar", { name: "Selected text" });
+    t.emit("page", { ...page, cause: "turn" });
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(t.engine.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes with a click beside the page", () => {
+    server();
+    const t = show();
+    t.select(picked);
+    fireEvent.click(screen.getByRole("toolbar"));
+    screen.getByRole("toolbar", { name: "Selected text" });
+    fireEvent.click(document.body);
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(t.engine.clearSelection).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes with Escape from the window, which then leaves the key alone", () => {
+    server();
+    const t = show();
+    const seen: boolean[] = [];
+    // The window's own listener, added before the layer's.
+    const own = (e: KeyboardEvent) => seen.push(e.defaultPrevented);
+    window.addEventListener("keydown", own);
+    t.select(picked);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    // With no bar up, Escape is the window's.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    window.removeEventListener("keydown", own);
+    expect(seen).toEqual([true, false]);
+  });
+});
+
 describe("the panel", () => {
   const items = [
     hl(1, { source: "kobo", note: "from the sofa" }),
@@ -384,32 +428,22 @@ describe("the panel", () => {
     const t = show({ panel: "highlights" });
     const panel = screen.getByRole("complementary", { name: "Highlights" });
     await within(panel).findByText("Made-up line 1");
-    expect([...panel.querySelectorAll(".hl-hit small")].map((e) => e.textContent)).toEqual([
+    expect([...panel.querySelectorAll(".reader-hl-hit small")].map((e) => e.textContent)).toEqual([
       "The Harbour · Kobo",
       "Web reader",
       "Lost · Kobo · not found in the text",
     ]);
     within(panel).getByText("from the sofa");
-    await userEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    await userEvent.click(within(panel).getByRole("button", { name: "Close panel" }));
     expect(t.openPanel).toHaveBeenCalledWith(null);
   });
 
-  it("looks a highlight up and stays open on a wide window", async () => {
+  it("looks a highlight up", async () => {
     server(items);
-    vi.stubGlobal("innerWidth", 1400);
     const t = show({ panel: "highlights" });
     await userEvent.click(await screen.findByRole("button", { name: /Made-up line 2/ }));
     expect(t.lookUp).toHaveBeenCalledWith({ kind: "range", range: asServer(range(2, 7)) });
-    expect(t.openPanel).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: /Made-up line 3/ })).toBeDisabled();
-  });
-
-  it("closes after a jump on a phone", async () => {
-    server(items);
-    vi.stubGlobal("innerWidth", 390);
-    const t = show({ panel: "highlights" });
-    await userEvent.click(await screen.findByRole("button", { name: /Made-up line 2/ }));
-    expect(t.openPanel).toHaveBeenCalledWith(null);
   });
 
   it("says when there are none, and when they could not be loaded", async () => {
