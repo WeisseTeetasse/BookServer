@@ -21,7 +21,6 @@ type Range struct {
 // Errors the API answers with a status of their own. Wrap them to say what
 // happened: fmt.Errorf("%w: book %d has no KEPUB", ErrNotFound, id).
 var (
-	ErrNotBuilt = errors.New("not built yet") // 501, only while the reader is being built
 	ErrNotFound = errors.New("not found")     // 404
 	ErrInvalid  = errors.New("invalid")       // 400
 	ErrConflict = errors.New("conflict")      // 409

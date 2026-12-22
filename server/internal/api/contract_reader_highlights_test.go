@@ -8,8 +8,8 @@ import (
 )
 
 // readerHighlights calls the web reader's highlight operations on a book of
-// its own and returns those not built yet: none.
-func (c *contract) readerHighlights(int64) []string {
+// its own.
+func (c *contract) readerHighlights() {
 	c.t.Helper()
 	book, _ := readerBook(c.t, c, "Contract Marks")
 	base := fmt.Sprintf("/reader/%d/highlights", book)
@@ -76,5 +76,4 @@ func (c *contract) readerHighlights(int64) []string {
 	if got := list(); len(got) != 0 {
 		c.t.Errorf("after deleting: %+v", got)
 	}
-	return nil
 }

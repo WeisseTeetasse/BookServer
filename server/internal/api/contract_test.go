@@ -822,12 +822,10 @@ func TestAPIContract(t *testing.T) {
 	c.call(400, "POST", "/books/delete", map[string]any{"bookIds": []int64{}})
 
 	// ---- everything in the spec was exercised ----
-	// The web reader, one part per file. Each returns the calls not built yet.
-	unbuilt := []string{"streamEvents"} // the SSE stream has its own test
-	unbuilt = append(unbuilt, c.readerContent(harbour)...)
-	unbuilt = append(unbuilt, c.readerPlace(harbour)...)
-	unbuilt = append(unbuilt, c.readerHighlights(harbour)...)
-	c.requireAllOperations(unbuilt...)
+	c.readerContent()
+	c.readerPlace()
+	c.readerHighlights()
+	c.requireAllOperations("streamEvents") // the SSE stream has its own test
 }
 
 // eventSchemas maps the SSE event names to their payload schemas

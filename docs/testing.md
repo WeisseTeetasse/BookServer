@@ -265,6 +265,13 @@ the search). `jobsIdle` only waits; `jobDone` and `importedIds` check the
 outcome. `06-pages` waits on every page for something that only its loaded
 data shows, so a page stuck loading fails.
 
+The web reader's specs are `16-` to `20-`: the page engine alone (with its
+own small server), the button, the window, highlights and search, and in
+`20-reader-whole` the reader as a whole with nothing answered by the test:
+reading through a lost connection, and one book in turn on the web and on a
+Kobo (its state calls; the pretend Kobo makes the same trip in
+`internal/api/reader_kobo_test.go`).
+
 ## Safari benchmark
 
 `scripts/bench-safari.sh <commit>...` times the Library in **real Safari**,

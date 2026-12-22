@@ -271,7 +271,7 @@ describe("sending one report", () => {
   });
 
   it.each([
-    [400, "refused"], [404, "refused"], [409, "refused"], [501, "refused"],
+    [400, "refused"], [404, "refused"], [409, "refused"],
     [408, "later"], [429, "later"], [500, "later"], [503, "later"],
   ])("after %i it is %s", async (status, kind) => {
     expect(await answer(status)).toBe(kind);

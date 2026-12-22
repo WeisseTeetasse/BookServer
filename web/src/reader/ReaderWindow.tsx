@@ -128,10 +128,7 @@ function Reading({ bookId }: { bookId: number }) {
   const placesQuery = useQuery({
     queryKey: keys.readerPlace(bookId),
     enabled: sent,
-    queryFn: async () => {
-      const res = await api.GET("/reader/{bookId}/place", { params: { path: { bookId } } });
-      return res.response.status === 501 ? NOWHERE : unwrap(res);
-    },
+    queryFn: async () => unwrap(await api.GET("/reader/{bookId}/place", { params: { path: { bookId } } })),
     staleTime: 0,
     refetchOnMount: "always",
     retry,

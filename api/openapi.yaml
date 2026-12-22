@@ -2641,7 +2641,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReaderBook" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/files/{sha}/{path}:
     parameters:
@@ -2663,7 +2662,6 @@ paths:
             "*/*":
               schema: { type: string, format: binary }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/find:
     parameters:
@@ -2688,7 +2686,6 @@ paths:
               schema: { $ref: "#/components/schemas/ReaderRange" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/place:
     parameters:
@@ -2704,7 +2701,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReaderPlaces" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
     put:
       tags: [reader]
       operationId: reportReaderPlace
@@ -2727,7 +2723,6 @@ paths:
               schema: { $ref: "#/components/schemas/ReaderPlaces" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/place/choose:
     parameters:
@@ -2764,7 +2759,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/highlights:
     parameters:
@@ -2781,7 +2775,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ReaderHighlightList" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
     post:
       tags: [reader, highlights]
       operationId: createReaderHighlight
@@ -2810,7 +2803,6 @@ paths:
               schema: { $ref: "#/components/schemas/ReaderHighlight" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
   /reader/{bookId}/highlights/{highlightId}:
     parameters:
@@ -2843,7 +2835,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
-        "501": { $ref: "#/components/responses/NotBuilt" }
 
 components:
   parameters:
@@ -2876,12 +2867,6 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: Invalid request
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
-
-    NotBuilt:
-      description: Not built yet (only while the web reader is being built)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

@@ -203,8 +203,7 @@ export async function putReport({ bookId, report }: Unsent): Promise<Outcome> {
     });
     if (res.data) return { kind: "taken", places: res.data };
     const s = res.response.status;
-    // 501: a server without this part. Waiting would not change that.
-    return (s >= 500 && s !== 501) || s === 408 || s === 429 ? { kind: "later" } : { kind: "refused" };
+    return s >= 500 || s === 408 || s === 429 ? { kind: "later" } : { kind: "refused" };
   } catch {
     return { kind: "later" };
   } finally {

@@ -28,7 +28,6 @@ func TestReaderErrorAnswers(t *testing.T) {
 		status int
 		body   string
 	}{
-		{readertype.ErrNotBuilt, 501, "not built yet"},
 		{fmt.Errorf("%w: book 7 has no KEPUB", readertype.ErrNotFound), 404, "not found: book 7 has no KEPUB"},
 		{highlights.ErrNotFound, 404, "not found"},
 		{fmt.Errorf("%w: no session", readertype.ErrInvalid), 400, "invalid: no session"},

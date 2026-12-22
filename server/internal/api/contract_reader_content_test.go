@@ -7,18 +7,10 @@ import (
 	"strings"
 )
 
-// notBuilt checks the answer of a call that is not built yet.
-func (c *contract) notBuilt(data []byte) {
-	c.t.Helper()
-	if got := decode[Error](c.t, data).Error; got != "not built yet" {
-		c.t.Errorf("error of an unbuilt call: %q", got)
-	}
-}
-
-// readerContent calls the web reader's book operations on a book of its own
-// and returns those not built yet: none. TestReaderBook checks what they
-// answer; here each call is held against the spec.
-func (c *contract) readerContent(int64) []string {
+// readerContent calls the web reader's book operations on a book of its own.
+// TestReaderBook checks what they answer; here each call is held against the
+// spec.
+func (c *contract) readerContent() {
 	c.t.Helper()
 	id, _ := readerBook(c.t, c, "Contract Cove")
 	base := fmt.Sprintf("/reader/%d", id)
@@ -45,5 +37,4 @@ func (c *contract) readerContent(int64) []string {
 		c.t.Errorf("a file in a folder of the book: %d %s", res.StatusCode, clip(body))
 	}
 	c.hit["getReaderFile"] = true // answered, checked above and in TestReaderBook
-	return nil
 }

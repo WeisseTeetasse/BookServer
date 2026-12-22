@@ -45,9 +45,8 @@ func (e *apiEnv) uploadChapters(title string, sentences int) Book {
 	return b
 }
 
-// readerPlace calls the web reader's place operations and returns those not
-// built yet: none.
-func (c *contract) readerPlace(int64) []string {
+// readerPlace calls the web reader's place operations.
+func (c *contract) readerPlace() {
 	c.t.Helper()
 	book := c.env.uploadChapters("Two Lamps", 100)
 	base := fmt.Sprintf("/reader/%d/place", book.Id)
@@ -115,7 +114,6 @@ func (c *contract) readerPlace(int64) []string {
 	if p.Place == nil || p.Place.Span != "kobo.51.1" || p.Place.File != "OEBPS/two.xhtml" || p.OtherPlace != nil {
 		c.t.Errorf("after choosing the Kobo's place: %+v", p)
 	}
-	return nil
 }
 
 // koboReports is a Kobo saying it reads the book at a place.

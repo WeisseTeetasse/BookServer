@@ -505,6 +505,30 @@ Hot spots and how to avoid conflicts:
 | migrations                             | new timestamped file per change |
 | `web/src/router.tsx`                   | one route entry per page |
 
+## Web reader (feat/reader-p0 to p9)
+
+`/read/:bookId` is a window of its own, outside the app's shell, loaded only
+when one opens. It reads the **KEPUB**, so a place is the same sentence on
+the web and on a Kobo (rules under Places, above).
+
+- Server (`internal/reader`, `/api/reader/{bookId}`): the chapters and the
+  contents, the files of the book straight out of the zip (still compressed,
+  cached for good under the file's sha, with a CSP that allows no script; the
+  last 4 books stay open for 10 minutes), the place, highlights, and the
+  range of a search hit. The page reports facts (sentence, seconds); what
+  they count for is decided here.
+- Web (`web/src/reader`): `engine/` lays each chapter out in a frame with CSS
+  columns and keeps the previous and next one ready. It is plain TypeScript
+  behind `types.ts`; the window, bars, panels and highlights are React around
+  it.
+- Without a connection: the engine keeps the book's text (up to 10 MB), so
+  reading goes on across chapters. Reports and new highlights wait in
+  `localStorage` and go out when the connection is back, the reports of a
+  closed window when the next one opens, before it asks for the place.
+  Reloading or opening a window needs the server.
+- Plain http (the home network): no `crypto.randomUUID` or `crypto.subtle`,
+  no service worker.
+
 ## Commands
 
 ```sh
