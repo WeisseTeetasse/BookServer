@@ -332,3 +332,29 @@ test("the last page offers Finished, which is reported once", async ({ page, req
   await expect.poll(() => server.reports).toMatchObject([{ file: chapters[3].file, finished: true, lookup: false }]);
   await expect(page.getByRole("link", { name: "Rate it in Review" })).toHaveAttribute("href", "/review");
 });
+
+test("a tap with text selected puts the selection away and turns no page", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  await places(page, id);
+  await open(page, id);
+  await turn(page);
+  const before = await shown(page);
+  await page.evaluate((sentence) => {
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>(".reader-box iframe")].find((f) => f.style.visibility === "visible")!;
+    const doc = frame.contentDocument!;
+    const span = [...doc.querySelectorAll(".koboSpan")].find((e) => e.textContent!.includes(`sentence ${sentence},`))!;
+    const range = doc.createRange();
+    range.selectNodeContents(span);
+    doc.getSelection()!.removeAllRanges();
+    doc.getSelection()!.addRange(range);
+  }, before.find((s) => s.starts)!.sentence);
+  const bar = page.getByRole("toolbar", { name: "Selected text" });
+  await expect(bar).toBeVisible();
+  await expect(page.locator(".reader-folios")).toBeHidden();
+
+  const box = (await page.locator(".reader-box").boundingBox())!;
+  await page.mouse.click(box.x + box.width - 40, box.y + box.height / 2);
+  await still(page);
+  await expect(bar).toBeHidden();
+  expect(await shown(page), "the tap only put the selection away").toEqual(before);
+});

@@ -224,6 +224,8 @@ const same = (a: Unsent, b: Unsent) => a.bookId === b.bookId && a.report.session
 /** The reports that wait, oldest first, shared by all reader windows. */
 export class Outbox {
   private memory: Unsent[] = [];
+  /** localStorage took the last change not: what is in memory counts. */
+  private unstored = false;
   private busy = false;
   private pause = 5000;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -236,6 +238,7 @@ export class Outbox {
   ) {}
 
   list(): Unsent[] {
+    if (this.unstored) return this.memory;
     try {
       const stored = JSON.parse(localStorage.getItem(KEY) ?? "[]") as Unsent[];
       return Array.isArray(stored) ? stored : this.memory;
@@ -248,7 +251,9 @@ export class Outbox {
     this.memory = list;
     try {
       localStorage.setItem(KEY, JSON.stringify(list));
+      this.unstored = false;
     } catch {
+      this.unstored = true;
       // Private browsing or a full store: they wait in this window only.
     }
   }

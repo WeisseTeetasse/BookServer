@@ -177,7 +177,11 @@ function Reading({ bookId }: { bookId: number }) {
 
   const turn = (by: 1 | -1) => (by > 0 ? engineRef.current?.next() : engineRef.current?.prev());
 
+  /** A bar for selected text or a highlight is up: a tap or Escape is for it. */
+  const barUp = () => !!document.querySelector(".hl-bar");
+
   const tapped = (x: number, width: number) => {
+    if (barUp()) return;
     if (panel) return setPanel(null);
     const zone = tapZone(x, width);
     if (zone === "middle") setBars((on) => !on);
@@ -194,7 +198,7 @@ function Reading({ bookId }: { bookId: number }) {
     const at = pageRef.current;
     if (action === "escape") {
       if (panel) setPanel(null);
-      else setBars((on) => !on);
+      else if (!barUp()) setBars((on) => !on);
     } else if (question) return;
     else if (action === "next") turn(1);
     else if (action === "prev") turn(-1);
@@ -549,7 +553,13 @@ function Reading({ bookId }: { bookId: number }) {
               </button>
             </Pill>
           ) : home ? (
-            <Pill text="Looking something up">
+            <Pill
+              text={
+                <>
+                  Looking<span className="reader-wide"> something</span> up
+                </>
+              }
+            >
               <button
                 type="button"
                 className="reader-go"
@@ -571,7 +581,10 @@ function Reading({ bookId }: { bookId: number }) {
                   setMarks("search", []);
                 }}
               >
-                Read on<span className="reader-wide"> from here</span>
+                {/* One element, or the button would swallow the space. */}
+                <span>
+                  Read on<span className="reader-wide"> from here</span>
+                </span>
               </button>
             </Pill>
           ) : page.atEnd ? (
@@ -641,7 +654,7 @@ function Choice({ book, place, pick }: { book: ReaderBook; place: Place; pick():
   );
 }
 
-function Pill({ text, children }: { text: string; children: React.ReactNode }) {
+function Pill({ text, children }: { text: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="reader-pill reader-glass" data-reader-ui>
       <span role="status">{text}</span>

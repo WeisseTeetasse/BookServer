@@ -46,7 +46,16 @@ export function Dialog({ label, onClose, children }: { label: string; onClose():
     return () => before?.focus?.();
   }, []);
   return (
-    <div className="reader-shade" data-reader-ui onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="reader-shade"
+      data-reader-ui
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+      // Keys pressed here are not for the page behind.
+      onKeyDown={(e) => {
+        e.stopPropagation();
+        if (e.key === "Escape") onClose();
+      }}
+    >
       <div className="reader-dlg" role="dialog" aria-modal="true" aria-label={label} tabIndex={-1} ref={box}>
         {children}
       </div>
