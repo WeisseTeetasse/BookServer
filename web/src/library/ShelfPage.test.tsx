@@ -171,6 +171,16 @@ describe("the shelves tab", () => {
     expect(writes()).toEqual([write("PUT", "/api/shelves/order", { shelfIds: [...ids] })]);
   });
 
+  it("a shelf dropped back on itself keeps its place and saves nothing", async () => {
+    server(three);
+    renderAt(<ShelvesTab />, { url: "/library/shelves", path: "/library/shelves" });
+    await screen.findByText("Attic");
+    drag("Boat", "Boat", "right");
+    drag("Attic", "Cabin", "right"); // a later drop, so a request of the first would be here too
+    await waitFor(() => expect(names()).toEqual(["Boat", "Cabin", "Attic"]));
+    expect(writes()).toEqual([write("PUT", "/api/shelves/order", { shelfIds: [2, 3, 1] })]);
+  });
+
   it("a deleted shelf is gone from the list at once, before the list is read again", async () => {
     let asked = 0;
     const later = deferred<Response>();

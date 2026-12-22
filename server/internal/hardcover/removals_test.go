@@ -87,6 +87,32 @@ func TestShelfRemovalStopsWhenLinkedAgain(t *testing.T) {
 	}
 }
 
+// The answer to the removal is lost, and the book is added again on Hardcover
+// before the retry: the retry remembers which entry it was to remove and
+// leaves the new one alone.
+func TestShelfRemovalRetryKeepsABookAddedAgain(t *testing.T) {
+	f := newSyncFixture(t)
+	f.shelve(t, 100, hcEntry{status: 1, at: t0})
+	execSQL(t, f.st, `INSERT INTO hc_removals(hc_book_id,title,queued_at,next_at) VALUES (100,'Book',?1,?1)`, t0)
+	f.gate.LoseAnswer("BookServerDeleteUserBook", nil)
+	f.drain(t)
+	if f.remote(100) != nil || count(t, f.st, "SELECT count(*) FROM hc_removals WHERE attempts=1") != 1 {
+		t.Fatal("want the entry gone from Hardcover and the removal waiting for its retry")
+	}
+	f.shelf.mu.Lock()
+	f.shelf.nextID++
+	f.shelf.ubs[f.shelf.nextID] = &fakeUB{ID: f.shelf.nextID, BookID: 100, Status: 2, At: t0}
+	f.shelf.mu.Unlock()
+	execSQL(t, f.st, "UPDATE hc_removals SET next_at=?", t0)
+	f.drain(t)
+	if f.remote(100) == nil {
+		t.Fatal("the retry removed the book that was added again")
+	}
+	if count(t, f.st, "SELECT count(*) FROM hc_removals") != 0 {
+		t.Error("the removal is still waiting")
+	}
+}
+
 func (f *syncFixture) shelfCalls(op string) int {
 	f.shelf.mu.Lock()
 	defer f.shelf.mu.Unlock()

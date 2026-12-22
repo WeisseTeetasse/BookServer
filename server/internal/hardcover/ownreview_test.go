@@ -797,7 +797,12 @@ func TestSavedReviewIsQueuedAndSent(t *testing.T) {
 	if _, _, _, ok := f.queueRow(t, 1); !ok {
 		t.Fatal("the saved review is not queued for Hardcover")
 	}
-	// The sync loop's round, once the edit is old enough to go out.
+	// The sync loop's round: not at once, so that quick edits go out together,
+	// but as soon as the edit has settled.
+	f.svc.syncRound(context.Background(), now(), time.Time{})
+	if ub := f.remote(100); ub == nil || ub.Review != "" {
+		t.Fatalf("sent before the edit settled: %+v", ub)
+	}
 	f.svc.syncRound(context.Background(), now().Add(time.Minute), time.Time{})
 	if ub := f.remote(100); ub == nil || ub.Review != "Only words." {
 		t.Fatalf("on Hardcover: %+v", ub)

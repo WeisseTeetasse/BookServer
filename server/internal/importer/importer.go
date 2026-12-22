@@ -70,7 +70,8 @@ type Importer struct {
 	Review         *review.Queue
 	EditionChanged func(int64)
 	RemovalQueued  func()
-	// MaxFileSize is the largest file an upload may hold; 0 = MaxFileSize.
+	// MaxFileSize replaces the package's limit for one uploaded file (tests
+	// set a small one); 0 keeps it.
 	MaxFileSize int64
 
 	// commit serialises the final duplicate check and insert, so two

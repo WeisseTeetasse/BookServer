@@ -129,47 +129,66 @@ func TestMergeKeepsNewerReadingUpdate(t *testing.T) {
 	}
 }
 
-// "Keep the new edition" that fails after the new cover was put in place
-// leaves everything as it was: the old cover pictures and file, the new copy
-// and its question, and no leftover folders.
-func TestReplaceOldFailedKeepsOldCover(t *testing.T) {
-	e := setup(t)
-	ctx := t.Context()
-	old := e.importFiles(t, "", upload{"Dune.epub", dune("a")}).Imported[0].BookID
-	n := e.importFiles(t, "", upload{"b.epub", epubtest.Make(epubtest.Book{
-		Title: "Dune", Authors: []string{"Frank Herbert"}, ISBN: "9780441172719",
-		Cover: epubtest.JPEG(300, 450, color.RGBA{0, 200, 0, 255}), Extra: "b",
-	})}).Imported[0]
-	var oldUUID, oldFile string
-	if err := e.st.R.QueryRow("SELECT uuid, path FROM books JOIN book_files ON book_id=books.id AND format='epub' WHERE books.id=?", old).
-		Scan(&oldUUID, &oldFile); err != nil {
-		t.Fatal(err)
-	}
-	files := func() map[string]string {
-		t.Helper()
-		got := map[string]string{}
-		for _, path := range []string{e.paths.CoverPath(oldUUID, "full"), e.paths.CoverPath(oldUUID, "thumb"), filepath.Join(e.paths.Root, oldFile)} {
-			data, err := os.ReadFile(path)
-			if err != nil {
+// "Keep the new edition" that fails, before or after the new cover was put in
+// place, leaves everything as it was: the old cover pictures and file, the new
+// copy and its question, and no leftover folders.
+func TestReplaceOldFailedChangesNothing(t *testing.T) {
+	for name, failing := range map[string]string{
+		"before the new cover is in place": "UPDATE OF title ON books",
+		"after the new cover is in place":  "DELETE ON books", // the last step
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			old := e.importFiles(t, "", upload{"Dune.epub", dune("a")}).Imported[0].BookID
+			n := e.importFiles(t, "", upload{"b.epub", epubtest.Make(epubtest.Book{
+				Title: "Dune", Authors: []string{"Frank Herbert"}, ISBN: "9780441172719",
+				Cover: epubtest.JPEG(300, 450, color.RGBA{0, 200, 0, 255}), Extra: "b",
+			})}).Imported[0]
+			var oldUUID, oldFile string
+			if err := e.st.R.QueryRow("SELECT uuid, path FROM books JOIN book_files ON book_id=books.id AND format='epub' WHERE books.id=?", old).
+				Scan(&oldUUID, &oldFile); err != nil {
 				t.Fatal(err)
 			}
-			got[path] = string(data)
-		}
-		return got
+			files := func() map[string]string {
+				t.Helper()
+				got := map[string]string{}
+				for _, path := range []string{e.paths.CoverPath(oldUUID, "full"), e.paths.CoverPath(oldUUID, "thumb"), filepath.Join(e.paths.Root, oldFile)} {
+					data, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got[path] = string(data)
+				}
+				return got
+			}
+			before := files()
+			if _, err := e.st.W.Exec("CREATE TRIGGER test_fail BEFORE " + failing + " BEGIN SELECT RAISE(ABORT, 'test: disk full'); END"); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.rq.Resolve(t.Context(), n.ReviewItemID, ActionReplaceOld, nil); err == nil || !strings.Contains(err.Error(), "test: disk full") {
+				t.Fatalf("resolve: %v, want the failure", err)
+			}
+			for path, data := range files() {
+				if data != before[path] {
+					t.Errorf("%s changed although the replacement failed", filepath.Base(path))
+				}
+			}
+			e.noStagedCovers(t)
+			var books, asked int
+			if err := e.st.R.QueryRow("SELECT (SELECT count(*) FROM books), (SELECT count(*) FROM review_items WHERE id=?)", n.ReviewItemID).Scan(&books, &asked); err != nil {
+				t.Fatal(err)
+			}
+			if books != 2 || asked != 1 {
+				t.Errorf("%d books, question there %d; want both books and the question", books, asked)
+			}
+		})
 	}
-	before := files()
-	// The last step of the change fails, after the new cover is in place.
-	if _, err := e.st.W.Exec("CREATE TRIGGER test_fail BEFORE DELETE ON books BEGIN SELECT RAISE(ABORT, 'test: disk full'); END"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionReplaceOld, nil); err == nil || !strings.Contains(err.Error(), "test: disk full") {
-		t.Fatalf("resolve: %v, want the failure", err)
-	}
-	for path, data := range files() {
-		if data != before[path] {
-			t.Errorf("%s changed although the replacement failed", filepath.Base(path))
-		}
-	}
+}
+
+// noStagedCovers checks that replacing an edition left none of its working
+// folders among the covers.
+func (e *env) noStagedCovers(t *testing.T) {
+	t.Helper()
 	entries, err := os.ReadDir(e.paths.Covers)
 	if err != nil {
 		t.Fatal(err)
@@ -178,12 +197,5 @@ func TestReplaceOldFailedKeepsOldCover(t *testing.T) {
 		if strings.HasPrefix(d.Name(), "edition-") {
 			t.Errorf("left behind: %s", d.Name())
 		}
-	}
-	var books, asked int
-	if err := e.st.R.QueryRow("SELECT (SELECT count(*) FROM books), (SELECT count(*) FROM review_items WHERE id=?)", n.ReviewItemID).Scan(&books, &asked); err != nil {
-		t.Fatal(err)
-	}
-	if books != 2 || asked != 1 {
-		t.Errorf("%d books, question there %d; want both books and the question", books, asked)
 	}
 }

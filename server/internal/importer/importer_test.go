@@ -414,6 +414,7 @@ func TestResolveDuplicate(t *testing.T) {
 	if _, err := os.Stat(e.paths.CoverPath(oldBook.Uuid, "full")); err != nil {
 		t.Fatalf("replaceOld lost the old book's cover: %v", err)
 	}
+	e.noStagedCovers(t)
 	var kepubs int
 	e.st.R.QueryRow(`SELECT COUNT(*) FROM book_files WHERE book_id = ? AND format = 'kepub'`, old).Scan(&kepubs)
 	if kepubs != 0 {

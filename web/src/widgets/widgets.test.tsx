@@ -285,6 +285,28 @@ describe("Activity", () => {
   });
 });
 
+describe("Shelf", () => {
+  it("shows the newest books of the chosen status, with a link to all of them", async () => {
+    serve({ "GET /api/books": page([book({ id: 5, title: "Salt Road" })], 12) });
+    show("shelf", { opts: { status: "want", shelfId: 0 } });
+    expect((await screen.findByText("Salt Road")).closest("a")).toHaveAttribute("href", "/books/5");
+    expect(screen.getByText("Want to read")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /12/ })).toHaveAttribute("href", "/library?status=want");
+    expect(Object.fromEntries(sent("GET", "/api/books")[0].query)).toMatchObject({ status: "want", sort: "added", order: "desc" });
+  });
+
+  it("shows the books of one of your shelves in the shelf's own order", async () => {
+    serve({
+      "GET /api/shelves/3": { id: 3, name: "Beach", kind: "manual", sort: "shelf", order: "asc", bookCount: 1, readCount: 0, covers: [], createdAt: "2026-12-17T10:00:00Z", updatedAt: "2026-12-17T10:00:00Z" },
+      "GET /api/books": page([book({ id: 6, title: "Paper Moons" })], 1),
+    });
+    show("shelf", { opts: { shelfId: 3 } });
+    expect((await screen.findByText("Paper Moons")).closest("a")).toHaveAttribute("href", "/books/6");
+    expect(await screen.findByText("Beach")).toBeInTheDocument();
+    await waitFor(() => expect(Object.fromEntries(sent("GET", "/api/books").at(-1)!.query)).toMatchObject({ shelfId: "3", sort: "shelf", order: "asc" }));
+  });
+});
+
 describe("Hardcover list", () => {
   const source = { key: "list:4", kind: "list" as const, name: "Summer", booksCount: 2, ranked: true, own: true, listId: 4 };
 
@@ -304,6 +326,11 @@ describe("Hardcover list", () => {
     show("hclist", { opts: { source: "list:4" } });
     expect((await screen.findByTitle("Salt Road")).getAttribute("href")).toBe("/books/5");
     expect(screen.getByTitle("Far Shore (not in your library)").closest("a")).toBeNull();
+    // A ranked list shows each book's place on it.
+    expect([...document.querySelectorAll(".strip-item")].map((e) => `${e.querySelector(".hl-n")?.textContent} ${e.querySelector(".strip-cap b")?.textContent}`)).toEqual([
+      "1 Salt Road",
+      "2 Far Shore",
+    ]);
     expect(screen.getByText("Summer")).toBeInTheDocument();
     expect(screen.getByText("1 of 2 in library")).toBeInTheDocument();
     expect(screen.queryByText("This list is gone")).toBeNull();

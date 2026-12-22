@@ -87,8 +87,15 @@ func TestAPIAnswersWhatIsThere(t *testing.T) {
 	if got, want := counts(""), "total 3 want 0 reading 1 read 1 dnf 1"; got != want {
 		t.Errorf("counts: %s, want %s", got, want)
 	}
-	if got, want := counts("?authorId="+fmt.Sprint(authors["Ben Sample"])), "total 2 want 0 reading 0 read 1 dnf 1"; got != want {
-		t.Errorf("counts of one author: %s, want %s", got, want)
+	// The same filters as the list above, so the numbers fit the books shown.
+	for query, want := range map[string]string{
+		"?q=harbour": "total 1 want 0 reading 0 read 1 dnf 0",
+		"?authorId=" + fmt.Sprint(authors["Ben Sample"]): "total 2 want 0 reading 0 read 1 dnf 1",
+		"?seriesId=" + fmt.Sprint(series["Coast"]):       "total 1 want 0 reading 1 read 0 dnf 0",
+	} {
+		if got := counts(query); got != want {
+			t.Errorf("counts%s: %s, want %s", query, got, want)
+		}
 	}
 
 	var now struct{ Items []CurrentRead }
