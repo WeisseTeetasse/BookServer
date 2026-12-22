@@ -197,11 +197,18 @@ export function useImportKoboDB() {
   });
 }
 
-/** "p. 123", "p. ~123", or the chapter and percent. */
-export function whereLabel(h: Highlight): string {
+/** "p. 123", "p. ~123", or the percent. */
+export function placeLabel(h: Highlight): string {
   if (h.pageLabel) return h.pageSource === "estimate" ? `p. ~${h.pageLabel}` : `p. ${h.pageLabel}`;
-  const pct = h.position != null ? `${Math.round(h.position * 100)} %` : "";
-  return [h.chapterTitle, pct].filter(Boolean).join(" · ");
+  return h.position != null ? `${Math.round(h.position * 100)} %` : "";
+}
+
+/**
+ * The place and the chapter: "p. ~123 · Chapter One". The place comes first,
+ * so where the line is cut off it is the chapter that gets shorter.
+ */
+export function whereLabel(h: Highlight): string {
+  return [placeLabel(h), h.chapterTitle].filter(Boolean).join(" · ");
 }
 
 export function coverUrl(h: Highlight): string | undefined {

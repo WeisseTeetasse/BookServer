@@ -3308,8 +3308,8 @@ export interface components {
          * @description A highlight, note (a highlight with typed text) or bookmark made on
          *     a Kobo. `pageLabel` is the printed page when the book has a page
          *     list (`pageSource` print), else an estimate from the page count
-         *     (`estimate`, show it as "p. ~123"), else null: show the chapter and
-         *     `position` instead.
+         *     (`estimate`, show it as "p. ~123"), else null: show `position`
+         *     instead. The chapter can be shown with either.
          */
         Highlight: {
             /** Format: int64 */

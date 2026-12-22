@@ -32,6 +32,7 @@
   background: var(--l-soft); color: var(--l-ink2, #5d594f); font-size: 14.5px; line-height: 1.45; font-style: italic;
 }
 .hl-note .ic { flex: none; color: var(--l-ink3); transform: translateY(2px); }
+.hl-chapter { margin: 0 0 -4px; font-size: 13px; line-height: 1.4; color: var(--l-ink2, #5d594f); text-wrap: pretty; }
 .hl-foot { display: flex; align-items: center; gap: 12px; min-height: 36px; font-size: 13px; color: var(--l-ink3, #8c8679); }
 .hl-book { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; text-decoration: none; color: inherit; }
 .hl-book .hl-cv { width: 28px; flex: none; border-radius: 2px 4px 4px 2px; }
