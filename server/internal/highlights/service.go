@@ -133,6 +133,12 @@ func (s *Service) MergeFromKobo(ctx context.Context, deviceID int64, bookID int6
 	return s.upsert(ctx, deviceID, bookID, raws, nil, addListed)
 }
 
+// PartFromKobo stores one page of a longer list from the Kobo cloud: like
+// ReplaceFromKobo, but what is missing in it says nothing.
+func (s *Service) PartFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
+	return s.upsert(ctx, deviceID, bookID, raws, nil, addPart)
+}
+
 // ReplaceFromKobo stores the complete set of a book's annotations as the
 // Kobo cloud has them: a highlight a Kobo synced that is missing now is
 // deleted (into the trash). Three things stay, as the cloud's silence about
@@ -145,6 +151,7 @@ func (s *Service) MergeFromKobo(ctx context.Context, deviceID int64, bookID int6
 //   - everything, when the cloud has nothing at all for the book, as after a
 //     factory reset or for a book it does not know. Deleting the last
 //     highlight on a Kobo still arrives, by its id (DeletedOnKobo).
+//   - one the Kobo sent that the cloud has not confirmed (pending.go).
 func (s *Service) ReplaceFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
 	return s.upsert(ctx, deviceID, bookID, raws, nil, replaceAll)
 }
@@ -160,6 +167,7 @@ type upsertMode int
 
 const (
 	addSent    upsertMode = iota // sent just now: also brings back what a Kobo deleted
+	addPart                      // a page of a list: see PartFromKobo
 	addListed                    // a list that may be out of date: see MergeFromKobo
 	replaceAll                   // the complete set: what is missing was deleted
 )
@@ -175,6 +183,12 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 	var dev any
 	if deviceID > 0 {
 		dev = deviceID
+	}
+	var pending map[string]bool // what a list has no say about, see pending.go
+	if mode != addSent {
+		if pending, err = pendingOf(ctx, tx, bookID); err != nil {
+			return 0, err
+		}
 	}
 	changed := 0
 	seen := map[string]bool{}
@@ -203,6 +217,15 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
+		}
+		if removed, waiting := pending[a.ID]; waiting {
+			// The complete list confirms it with a copy as new as the one here.
+			if removed || mode != replaceAll || undated || !exists || mod.Before(oldMod) {
+				continue
+			}
+			if err := confirmed(ctx, tx, a.ID); err != nil {
+				return 0, err
+			}
 		}
 		if mode == addListed && deletedBy.String == "kobo" {
 			continue
@@ -281,6 +304,13 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		changed++
 	}
 	if mode == replaceAll && len(seen) > 0 {
+		for id, removed := range pending {
+			if removed && !seen[id] {
+				if err := confirmed(ctx, tx, id); err != nil {
+					return 0, err
+				}
+			}
+		}
 		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL AND restored = 0`, bookID)
 		if err != nil {
 			return 0, err
@@ -292,7 +322,7 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 				rows.Close()
 				return 0, err
 			}
-			if !seen[k] {
+			if _, waiting := pending[k]; !seen[k] && !waiting {
 				gone = append(gone, k)
 			}
 		}

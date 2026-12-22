@@ -406,7 +406,10 @@ found by `x-kobo-deviceid`).
   arrives by the highlight's id.
   A list that overlaps with an upload of the same book
   (`kobo/annotation_uploads.go`) is only merged, and the book is copied again
-  at a later sync.
+  at a later sync. A change the cloud refused or did not answer stays on
+  record (`annotation_pending`, `highlights/pending.go`) until an upload of it
+  succeeds or a complete list shows it; until then no list trashes, brings
+  back or overwrites that highlight.
 - Otherwise: uploads are kept, `checkforchanges` says "nothing changed" and
   downloads answer 401. A Kobo takes a download as the complete set for the
   book and deletes what is missing, so it is never sent one.

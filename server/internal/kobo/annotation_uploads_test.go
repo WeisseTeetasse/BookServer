@@ -162,7 +162,7 @@ func TestOvertakenDownloadUnmarks(t *testing.T) {
 	}
 	asked := e.svc.askList(b.ID)
 	e.svc.beginUpload(b.ID)()
-	if _, err := e.svc.storeDownload(e.ctx, dev, b.ID, []byte(`{"annotations":[{"id":"a"}]}`), "e2", false, asked); err != nil {
+	if _, err := e.svc.storeDownload(e.ctx, dev, b.ID, []byte(`{"annotations":[{"id":"a"}]}`), "e2", "", asked); err != nil {
 		t.Fatal(err)
 	}
 	if calls := hl.list(); len(calls) != 1 || !strings.HasPrefix(calls[0], "merge ") {
@@ -174,7 +174,7 @@ func TestOvertakenDownloadUnmarks(t *testing.T) {
 	// Another book's upload does not matter.
 	asked = e.svc.askList(b.ID)
 	e.svc.beginUpload(b.ID + 1)()
-	if _, err := e.svc.storeDownload(e.ctx, dev, b.ID, []byte(`{"annotations":[{"id":"a"}]}`), "e2", false, asked); err != nil {
+	if _, err := e.svc.storeDownload(e.ctx, dev, b.ID, []byte(`{"annotations":[{"id":"a"}]}`), "e2", "", asked); err != nil {
 		t.Fatal(err)
 	}
 	if calls := hl.list(); len(calls) != 2 || !strings.HasPrefix(calls[1], "replace ") || !e.copied(b.ID) {

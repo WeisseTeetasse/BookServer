@@ -16,9 +16,16 @@ import (
 // upload of its book overlaps with it.
 
 type bookUploads struct {
-	mu      sync.Mutex // also held while a list is stored
-	started int        // uploads ever begun
-	running int        // of those, not finished
+	mu      sync.Mutex         // also held while a list is stored
+	started int                // uploads ever begun
+	running int                // of those, not finished
+	next    map[int64]nextPage // by device id
+}
+
+// nextPage is what a Kobo asks for next when a list comes in pages.
+type nextPage struct {
+	token string
+	first listMark // of the list's first page: an upload since then overlaps
 }
 
 // listMark is the state of a book's uploads when a list was asked for.
@@ -69,7 +76,33 @@ func (s *Service) keepList(ctx context.Context, dev Device, bookID int64, raws [
 	case complete:
 		n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, bookID, raws)
 	default:
-		n, err = s.Highlights.FromKobo(ctx, dev.ID, bookID, raws)
+		n, err = s.Highlights.PartFromKobo(ctx, dev.ID, bookID, raws)
 	}
 	return n, true, err
+}
+
+// expectPage notes that the device's list of the book goes on at token
+// ("": that was all).
+func (s *Service) expectPage(bookID, deviceID int64, token string, first listMark) {
+	u := s.uploadsOf(bookID)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.next, deviceID)
+	if token == "" {
+		return
+	}
+	if u.next == nil {
+		u.next = map[int64]nextPage{}
+	}
+	u.next[deviceID] = nextPage{token, first}
+}
+
+// firstPage finds the list the page at token belongs to; false when it is
+// not the one that comes next (after a restart, or asked for twice).
+func (s *Service) firstPage(bookID, deviceID int64, token string) (listMark, bool) {
+	u := s.uploadsOf(bookID)
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	p, ok := u.next[deviceID]
+	return p.first, ok && p.token == token
 }

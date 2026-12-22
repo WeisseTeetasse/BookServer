@@ -52,6 +52,13 @@ type AnnotationLocation struct {
 	LocatedAt  time.Time
 }
 
+type AnnotationPending struct {
+	KoboID  string
+	BookID  int64
+	Upload  string
+	Removed int64
+}
+
 type Author struct {
 	ID          int64
 	Name        string

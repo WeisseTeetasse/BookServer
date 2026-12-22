@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 // Highlights, notes and bookmarks (feat/highlights).
@@ -55,7 +57,10 @@ const (
 type Annotations interface {
 	FromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
 	ReplaceFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
+	PartFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
 	MergeFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
+	Expect(ctx context.Context, bookID int64, upload string, updated []json.RawMessage, deleted []string) error
+	Arrived(ctx context.Context, upload string) error
 	DeletedOnKobo(ctx context.Context, bookID int64, koboIDs []string) (int, error)
 }
 
@@ -356,13 +361,25 @@ func parseAnnotationPage(data []byte) (annotationPage, error) {
 // answer the Kobo asked for. Only a complete answer (the first page, with no
 // further pages) replaces the book's set; any other page only adds. The book
 // counts as copied once the last page went through. asked is from before the
-// request; if an upload overtook the answer, the book is copied again later.
-func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool, asked listMark) (int, error) {
+// request; if an upload overtook the answer, or any page before it, the book
+// is copied again later. token is the page asked for, "" for the first.
+func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag, token string, asked listMark) (int, error) {
 	doc, err := parseAnnotationPage(data)
 	if err != nil {
 		return 0, err
 	}
-	n, current, err := s.keepList(ctx, dev, bookID, doc.annotations, !partial && doc.next == "", asked)
+	if token != "" {
+		first, ok := s.firstPage(bookID, dev.ID, token)
+		if !ok {
+			// The pages before it are not known: no word on the whole list.
+			return s.Highlights.MergeFromKobo(ctx, dev.ID, bookID, doc.annotations)
+		}
+		asked = first
+	}
+	n, current, err := s.keepList(ctx, dev, bookID, doc.annotations, token == "" && doc.next == "", asked)
+	if err == nil {
+		s.expectPage(bookID, dev.ID, doc.next, asked)
+	}
 	if err == nil && !current {
 		_, err = s.Store.W.ExecContext(ctx, "DELETE FROM annotation_books WHERE book_id = ?", bookID)
 		return n, err
@@ -401,8 +418,8 @@ func (c *call) getAnnotations(bookUUID string) {
 	if resp == nil || resp.StatusCode != http.StatusOK || c.s.Highlights == nil || err != nil || id == 0 {
 		return
 	}
-	partial := c.r.URL.Query().Get("pageOffsetToken") != ""
-	n, err := c.s.storeDownload(context.WithoutCancel(c.ctx()), c.dev, id, data, resp.Header.Get("ETag"), partial, asked)
+	token := c.r.URL.Query().Get("pageOffsetToken")
+	n, err := c.s.storeDownload(context.WithoutCancel(c.ctx()), c.dev, id, data, resp.Header.Get("ETag"), token, asked)
 	if err != nil {
 		slog.Warn("Could not keep the highlights a Kobo downloaded", "code", "KOB-254", "book", id, "err", err)
 	} else if n > 0 {
@@ -424,6 +441,7 @@ func (c *call) patchAnnotations(bookUUID string) {
 		http.Error(c.w, "bad annotations", http.StatusBadRequest)
 		return
 	}
+	arrived := func() {}
 	if c.s.Highlights != nil {
 		id, err := c.bookID(bookUUID)
 		if err != nil {
@@ -433,6 +451,18 @@ func (c *call) patchAnnotations(bookUUID string) {
 		if id > 0 {
 			defer c.s.beginUpload(id)() // until Kobo's cloud has it too
 			ctx := context.WithoutCancel(c.ctx())
+			if c.cloud() {
+				upload := uuid.NewString()
+				if err := c.s.Highlights.Expect(ctx, id, upload, req.Updated, req.Deleted); err != nil {
+					c.fail(err)
+					return
+				}
+				arrived = func() {
+					if err := c.s.Highlights.Arrived(ctx, upload); err != nil {
+						slog.Warn("Could not note that Kobo's cloud has the highlights a Kobo sent", "code", "KOB-255", "book", id, "err", err)
+					}
+				}
+			}
 			n, err := c.s.Highlights.FromKobo(ctx, c.dev.ID, id, req.Updated)
 			if err != nil {
 				c.fail(err)
@@ -450,7 +480,9 @@ func (c *call) patchAnnotations(bookUUID string) {
 		}
 	}
 	if c.cloud() {
-		c.toReadingServices(body)
+		if resp, _ := c.toReadingServices(body); resp != nil && resp.StatusCode/100 == 2 {
+			arrived()
+		}
 		return
 	}
 	c.w.WriteHeader(http.StatusNoContent)

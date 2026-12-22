@@ -169,7 +169,7 @@ func TestKoboPagingMarksAfterLastPage(t *testing.T) {
 	if !e.copied(a.ID) {
 		t.Fatal("not marked as copied after the last page")
 	}
-	sameCalls(t, "pages", hl.list(), fmt.Sprintf("from device=%d book=%d n=1", dev.ID, a.ID), fmt.Sprintf("from device=%d book=%d n=1", dev.ID, a.ID))
+	sameCalls(t, "pages", hl.list(), fmt.Sprintf("part device=%d book=%d n=1", dev.ID, a.ID), fmt.Sprintf("part device=%d book=%d n=1", dev.ID, a.ID))
 }
 
 func TestParseAnnotationPage(t *testing.T) {

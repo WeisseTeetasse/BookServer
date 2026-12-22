@@ -39,6 +39,17 @@ func (f *fakeAnnotations) reset() {
 	f.mu.Unlock()
 }
 
+func (f *fakeAnnotations) Expect(context.Context, int64, string, []json.RawMessage, []string) error {
+	return nil
+}
+
+func (f *fakeAnnotations) Arrived(context.Context, string) error { return nil }
+
+func (f *fakeAnnotations) PartFromKobo(_ context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error) {
+	f.add(fmt.Sprintf("part device=%d book=%d n=%d", deviceID, bookID, len(raws)))
+	return len(raws), nil
+}
+
 func (f *fakeAnnotations) FromKobo(_ context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error) {
 	f.add(fmt.Sprintf("from device=%d book=%d n=%d", deviceID, bookID, len(raws)))
 	return len(raws), nil
@@ -191,11 +202,12 @@ func TestHighlightsCloudMode(t *testing.T) {
 	if etag(a.ID) != `"v1"` {
 		t.Fatalf("etag kept: %q", etag(a.ID))
 	}
-	// A later page, or an answer with more pages to come, only adds.
+	// A later page of an unknown list only merges, and an answer with more
+	// pages to come only adds.
 	hl.reset()
 	e.do("GET", content+a.UUID+"/annotations?pageOffsetToken=abc", "", auth...)
 	e.do("GET", content+b.UUID+"/annotations", "", auth...)
-	sameCalls(t, "pages", hl.list(), fmt.Sprintf("from device=%d book=%d n=2", dev.ID, a.ID), fmt.Sprintf("from device=%d book=%d n=1", dev.ID, b.ID))
+	sameCalls(t, "pages", hl.list(), fmt.Sprintf("merge device=%d book=%d n=2", dev.ID, a.ID), fmt.Sprintf("part device=%d book=%d n=1", dev.ID, b.ID))
 	if got := rs.last(); got.Query != "" || got.Path != "/api/v3/content/"+b.UUID+"/annotations" {
 		t.Fatalf("reading services got %+v", got)
 	}
