@@ -9,7 +9,7 @@
 // following the window's scroll and loads nothing; it measures itself again
 // when it shows. A tab whose filter changed while it was hidden is dropped
 // instead of kept, and leaving the library drops them all.
-import { Activity, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { Activity, useDeferredValue, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router";
 import { useUploadBooks } from "../api/uploads";
 import {
@@ -24,6 +24,7 @@ import {
 } from "../api/library";
 import { CoverGrid } from "./CoverGrid";
 import { VirtualGrid, type VirtualGridProps } from "./VirtualGrid";
+import { useAddressText } from "../components/useAddressText";
 import { Icon } from "./icons";
 import { useOnHide } from "./overlay";
 import { CoverFan, Empty, STATUS, Seg } from "./parts";
@@ -96,15 +97,9 @@ function tabKeys(q: string, search: string): Record<CoverTab, string> {
 
 export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "shelves" }) {
   const f = useBookFilterParams();
-  const [text, setText] = useState(f.q);
-  const q = useDeferredValue(text.trim());
   // Typing updates the URL a moment later, without adding history entries.
-  useEffect(() => {
-    if (q === f.q) return;
-    const t = window.setTimeout(() => f.update({ q: q || undefined }), 150);
-    return () => window.clearTimeout(t);
-  }, [q]);
-  useEffect(() => setText((t) => (t.trim() === f.q ? t : f.q)), [f.q]);
+  const [text, setText] = useAddressText(f.q, (v) => f.update({ q: v || undefined }), 150);
+  const q = useDeferredValue(text.trim());
 
   const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays, hardcoverListId: f.hardcoverListId });
   const loc = useLocation();

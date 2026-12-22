@@ -1,11 +1,12 @@
 // The server log: what BookServer did and what went wrong, newest first,
 // following along live. Filtering happens on the server (GET /api/logs).
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useLogSettings, useLogs, useSetLogLevel, type LogEntry, type LogLevel } from "../api/logs";
 import { HardcoverDuplicates } from "./HardcoverDuplicates";
 import { Icon } from "../components/Icon";
 import { copyText } from "../components/clipboard";
+import { useAddressText } from "../components/useAddressText";
 import "../settings/settings.css"; // .seg, .btn-quiet
 import "./activity.css";
 
@@ -29,7 +30,6 @@ export function LogPage() {
   const areas = params.get("area")?.split(",").filter(Boolean) ?? [];
   const bookId = Number(params.get("book")) || undefined;
   const jobId = Number(params.get("job")) || undefined;
-  const [text, setText] = useState(params.get("q") ?? "");
   const q = params.get("q") ?? "";
 
   const set = (patch: Record<string, string | undefined>) =>
@@ -45,11 +45,7 @@ export function LogPage() {
       { replace: true },
     );
 
-  useEffect(() => {
-    if (text.trim() === q) return;
-    const t = window.setTimeout(() => set({ q: text.trim() || undefined }), 200);
-    return () => window.clearTimeout(t);
-  }, [text]);
+  const [text, setText] = useAddressText(q, (v) => set({ q: v || undefined }), 200);
 
   const logs = useLogs({ level, areas, q, bookId, jobId });
   const settings = useLogSettings();
