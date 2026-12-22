@@ -692,3 +692,92 @@ func TestRatingAfterStatusPushIgnoresLateAnswer(t *testing.T) {
 		t.Errorf("library status %q, want read", got)
 	}
 }
+
+// Only the spoiler mark changed on Hardcover since the form was opened: it
+// is not overwritten unseen either.
+func TestOwnReviewSpoilerMarkChangedOnHardcover(t *testing.T) {
+	// setup: "Same words." is on Hardcover with the mark was; the form showed
+	// that, then the mark was turned over on the website.
+	setup := func(t *testing.T, was bool, in ReviewInput) *syncFixture {
+		f := newSyncFixture(t)
+		f.finished(t, 1, 100)
+		f.drain(t)
+		f.onHardcover(100, func(ub *fakeUB) { ub.Review, ub.Spoilers = "Same words.", was })
+		f.refresh(t)
+		f.onHardcover(100, func(ub *fakeUB) { ub.Spoilers = !was })
+		f.save(t, 1, in)
+		f.drain(t)
+		return f
+	}
+	asked := func(t *testing.T, f *syncFixture, theirs bool) {
+		t.Helper()
+		if ub := f.remote(100); ub.Review != "Same words." || ub.Spoilers != theirs {
+			t.Fatalf("overwritten: %q spoilers %v", ub.Review, ub.Spoilers)
+		}
+		if reason, _, ok := f.prompt(t, 1); !ok || reason != review.ReasonHardcoverChanged {
+			t.Fatalf("prompt: %v %q", ok, reason)
+		}
+		if o := f.own(t, 1); o.State != ReviewConflict || o.HardcoverSpoilers != theirs || o.Spoilers == theirs {
+			t.Fatalf("form: %+v", o)
+		}
+	}
+	for _, was := range []bool{false, true} {
+		t.Run("new text, mark was "+map[bool]string{false: "off", true: "on"}[was], func(t *testing.T) {
+			f := setup(t, was, ReviewInput{Rating: 4, Text: "New words.", Spoilers: was, HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(was)})
+			asked(t, f, !was)
+			// Seen now: ours goes out.
+			f.save(t, 1, ReviewInput{Rating: 4, Text: "New words.", Spoilers: was, HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(!was)})
+			f.drain(t)
+			if ub := f.remote(100); ub.Review != "New words." || ub.Spoilers != was {
+				t.Fatalf("after the answer: %q spoilers %v", ub.Review, ub.Spoilers)
+			}
+		})
+	}
+	t.Run("the server's last seen mark counts when the form sends none", func(t *testing.T) {
+		asked(t, setup(t, false, ReviewInput{Rating: 4, Text: "New words."}), true)
+	})
+	t.Run("the cache already has the new mark, the form does not", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.finished(t, 1, 100)
+		f.drain(t)
+		f.onHardcover(100, func(ub *fakeUB) { ub.Review, ub.Spoilers = "Same words.", true })
+		f.refresh(t)
+		f.save(t, 1, ReviewInput{Rating: 4, Text: "Same words.", HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(false)})
+		f.drain(t)
+		asked(t, f, true)
+	})
+	t.Run("ours says the same: sent", func(t *testing.T) {
+		f := setup(t, false, ReviewInput{Rating: 4, Text: "New words.", Spoilers: true, HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(false)})
+		if ub := f.remote(100); ub.Review != "New words." || !ub.Spoilers {
+			t.Fatalf("not sent: %q spoilers %v", ub.Review, ub.Spoilers)
+		}
+	})
+	t.Run("stars alone leave the mark", func(t *testing.T) {
+		f := setup(t, false, ReviewInput{Rating: 2, Text: "Same words.", HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(false)})
+		if ub := f.remote(100); ub.Review != "Same words." || !ub.Spoilers || *ub.Rating != 2 {
+			t.Fatalf("on Hardcover: %+v", ub)
+		}
+	})
+	t.Run("a review taken away has no mark to keep", func(t *testing.T) {
+		f := setup(t, false, ReviewInput{Rating: 4, HardcoverText: ptr("Same words."), HardcoverSpoilers: ptr(false)})
+		if ub := f.remote(100); ub.Review != "" {
+			t.Fatalf("not cleared: %q", ub.Review)
+		}
+	})
+	t.Run("saved before the mark was kept: only the text counts", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.finished(t, 1, 100)
+		f.drain(t)
+		f.onHardcover(100, func(ub *fakeUB) { ub.Review = "Same words." })
+		f.refresh(t)
+		f.save(t, 1, ReviewInput{Rating: 4, Text: "New words."})
+		if _, err := f.st.W.Exec(`UPDATE own_reviews SET hc_spoilers = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		f.onHardcover(100, func(ub *fakeUB) { ub.Spoilers = true })
+		f.drain(t)
+		if ub := f.remote(100); ub.Review != "New words." {
+			t.Fatalf("not sent: %q", ub.Review)
+		}
+	})
+}

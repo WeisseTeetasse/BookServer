@@ -1855,7 +1855,7 @@ func previewBook(r syncRow, st SyncSettings, pv previewInputs) []SyncChange {
 	if ok && (w.ubID != 0 || syncPlan{Changes: changes}.has(DirTo, "planned")) {
 		c := w.change(r.BookID, w.there, "planned")
 		c.Message = "your review waits to be sent"
-		if w.clashes(w.there) {
+		if w.clashes(w.there, w.thereSpoilers) {
 			c.Direction, c.Outcome, c.Message = "none", "conflict", "changed on Hardcover; you will be asked"
 		}
 		out = append(out, c)

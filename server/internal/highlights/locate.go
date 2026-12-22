@@ -8,9 +8,12 @@ import (
 	"math"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"bookserver/internal/epub"
 )
 
 // Where a Kobo annotation sits in a book, and its page number.
@@ -25,6 +28,9 @@ import (
 //     page-list or the NCX pageList): the last page break before the quote;
 //  2. otherwise an estimate: position × the book's page count;
 //  3. otherwise none (UIs show the chapter and percent).
+//
+// The chapter is the last table-of-contents entry before the quote, so a
+// chapter split over several files keeps its title in all of them.
 
 // bookIndex is what locating needs from one book file.
 type bookIndex struct {
@@ -34,8 +40,11 @@ type bookIndex struct {
 	ids    map[string]int // "file#id" -> text offset in the whole book
 	total  int            // text length of the book
 	pages  []pageMark     // printed page breaks, in book order
+
+	chapters []pageMark // table of contents, in book order
 }
 
+// pageMark is where a printed page or a chapter starts.
 type pageMark struct {
 	pos   int
 	label string
@@ -46,6 +55,7 @@ type Location struct {
 	Position   *float64 // 0..1 through the book
 	PageLabel  string
 	PageSource string // print | estimate | ""
+	Chapter    string // from the table of contents; "" = not known
 }
 
 // locate finds an annotation in a book. pageCount is the book's page count
@@ -74,6 +84,14 @@ func (ix *bookIndex) locate(chapterFile, startID string, startChar int, chapterP
 	if pos >= 0 && ix.total > 0 {
 		p := clamp01(float64(pos) / float64(ix.total))
 		loc.Position = &p
+	}
+	if pos >= 0 {
+		for _, m := range ix.chapters {
+			if m.pos > pos {
+				break
+			}
+			loc.Chapter = m.label
+		}
 	}
 	if pos >= 0 && len(ix.pages) > 0 {
 		label := ""
@@ -113,6 +131,25 @@ func (ix *bookIndex) match(name string) string {
 		}
 	}
 	return ""
+}
+
+var htmlFile = regexp.MustCompile(`(?i)\.(?:x?html?|xml)(?:#.*)?$`)
+
+// isFileName tells whether a chapter title is only the chapter's file name:
+// a Kobo names the files its table of contents does not list that way.
+func isFileName(title, file string) bool {
+	return htmlFile.MatchString(title) || file != "" && (title == file || title == path.Base(file))
+}
+
+// chapterTitle is the title to show for an annotation in a chapter file: the
+// Kobo's own, or the book's when the Kobo has none but a file name.
+func (a KoboAnnotation) chapterTitle(file string, loc Location) string {
+	for _, t := range []string{a.ChapterTitle, a.Location.Span.ChapterTitle} {
+		if t = strings.TrimSpace(t); t != "" && !isFileName(t, file) {
+			return t
+		}
+	}
+	return loc.Chapter
 }
 
 func clamp01(f float64) float64 { return math.Min(math.Max(f, 0), 1) }
@@ -265,7 +302,33 @@ func indexBook(name string) (*bookIndex, error) {
 		}
 	}
 	ix.pages = sorted
+	ix.chapters = ix.readChapters(name)
 	return ix, nil
+}
+
+// readChapters places the table of contents in the book. A book without a
+// readable one has no chapters.
+func (ix *bookIndex) readChapters(name string) []pageMark {
+	b, err := epub.Open(name)
+	if err != nil {
+		return nil
+	}
+	defer b.Close()
+	var out []pageMark
+	for _, e := range b.TOC() {
+		start, ok := ix.start[e.File]
+		if !ok || isFileName(e.Label, e.File) {
+			continue
+		}
+		if off, ok := ix.ids[e.File+"#"+e.ID]; ok && e.ID != "" {
+			start = off
+		}
+		out = append(out, pageMark{pos: start, label: e.Label})
+	}
+	// Some list the copyright page or a map out of order. At one place the
+	// later entry, the deeper level, comes last and counts.
+	slices.SortStableFunc(out, func(a, b pageMark) int { return a.pos - b.pos })
+	return out
 }
 
 type pageTarget struct{ file, id, label string }

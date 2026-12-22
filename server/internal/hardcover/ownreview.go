@@ -153,6 +153,8 @@ type ReviewInput struct {
 	// HardcoverText is the Hardcover review the form showed; sending replaces
 	// only that one. nil: the one last seen.
 	HardcoverText *string
+	// HardcoverSpoilers is that review's spoiler mark. nil: the one last seen.
+	HardcoverSpoilers *bool
 }
 
 // SaveOwnReview stores stars and review together, settles the rating prompt
@@ -182,17 +184,22 @@ func (s *Service) SaveOwnReview(ctx context.Context, bookID int64, in ReviewInpu
 		if in.HardcoverText != nil {
 			seen = *in.HardcoverText
 		}
+		seen = cleanReview(seen)
+		seenSpoilers := cur.HardcoverSpoilers
+		if in.HardcoverSpoilers != nil {
+			seenSpoilers = *in.HardcoverSpoilers
+		}
 		// Nothing to send when Hardcover has exactly this (its formatting
 		// would be lost for nothing).
-		if text == cleanReview(cur.HardcoverText) && (text == "" || in.Spoilers == cur.HardcoverSpoilers) && cleanReview(seen) == text {
+		if text == cleanReview(cur.HardcoverText) && (text == "" || in.Spoilers == cur.HardcoverSpoilers) && seen == text {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM own_reviews WHERE book_id = ?`, bookID); err != nil {
 				return err
 			}
-		} else if _, err := tx.ExecContext(ctx, `INSERT INTO own_reviews (book_id, body, spoilers, hc_text, state, written_at)
-			VALUES (?, ?, ?, ?, 'pending', ?)
+		} else if _, err := tx.ExecContext(ctx, `INSERT INTO own_reviews (book_id, body, spoilers, hc_text, hc_spoilers, state, written_at)
+			VALUES (?, ?, ?, ?, ?, 'pending', ?)
 			ON CONFLICT (book_id) DO UPDATE SET body = excluded.body, spoilers = excluded.spoilers,
-				hc_text = excluded.hc_text, state = 'pending', written_at = excluded.written_at, sent_at = NULL`,
-			bookID, text, in.Spoilers && text != "", cleanReview(seen), t); err != nil {
+				hc_text = excluded.hc_text, hc_spoilers = excluded.hc_spoilers, state = 'pending', written_at = excluded.written_at, sent_at = NULL`,
+			bookID, text, in.Spoilers && text != "", seen, seenSpoilers && seen != "", t); err != nil {
 			return err
 		}
 		resolved, err = review.RemoveTx(ctx, q, review.KindRate, bookID)
@@ -224,11 +231,13 @@ var emptySlate = map[string]any{"document": map[string]any{"object": "document",
 type waitingReview struct {
 	text, seen, title string // seen: Hardcover's review when ours was written
 	spoilers          bool
+	seenSpoilers      sql.NullBool // the mark of seen; not valid: not known
 	written           time.Time
 	hcBook            int64
 	// The book's entry on the Hardcover shelves, as cached (ubID 0: none).
-	ubID  int64
-	there string
+	ubID          int64
+	there         string
+	thereSpoilers bool
 }
 
 // reviewWaiting returns the book's review that the rules let go out (ok
@@ -253,8 +262,8 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 	if bookID != 0 {
 		where, args = " AND o.book_id = ?", []any{bookID}
 	}
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT o.book_id, o.body, o.hc_text, o.spoilers, o.written_at, b.title, b.hardcover_id,
-			COALESCE(u.user_book_id, 0), COALESCE(u.review, '')
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT o.book_id, o.body, o.hc_text, o.spoilers, o.hc_spoilers, o.written_at, b.title, b.hardcover_id,
+			COALESCE(u.user_book_id, 0), COALESCE(u.review, ''), COALESCE(u.review_spoilers, 0)
 		FROM own_reviews o JOIN books b ON b.id = o.book_id LEFT JOIN hc_user_books u ON u.hc_book_id = b.hardcover_id
 		WHERE o.state = 'pending' AND b.hardcover_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM secondary_editions se WHERE se.book_id=b.id)`+where, args...)
 	if err != nil {
@@ -264,7 +273,7 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 	for rows.Next() {
 		var id int64
 		var w waitingReview
-		if err := rows.Scan(&id, &w.text, &w.seen, &w.spoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.there); err != nil {
+		if err := rows.Scan(&id, &w.text, &w.seen, &w.spoilers, &w.seenSpoilers, &w.written, &w.title, &w.hcBook, &w.ubID, &w.there, &w.thereSpoilers); err != nil {
 			return nil, err
 		}
 		w.there = cleanReview(w.there)
@@ -273,12 +282,17 @@ func (s *Service) reviewsWaiting(ctx context.Context, bookID int64, st SyncSetti
 	return out, rows.Err()
 }
 
-// clashes tells whether Hardcover's review (there) is one the owner did not
-// see when writing ours. Ours may be there already, in Hardcover's plain
-// copy (a retry after a lost or unconfirmed answer): that is no change made
-// on Hardcover.
-func (w waitingReview) clashes(there string) bool {
-	return !sameReview(there, w.seen) && !sameWords(there, w.text)
+// clashes tells whether Hardcover's review (there, with its spoiler mark) is
+// one the owner did not see when writing ours. Ours may be there already, in
+// Hardcover's plain copy (a retry after a lost or unconfirmed answer): that is
+// no change made on Hardcover. A mark changed there counts too, unless ours
+// says the same or there is no text left to mark.
+func (w waitingReview) clashes(there string, spoilers bool) bool {
+	if !sameReview(there, w.seen) && !sameWords(there, w.text) {
+		return true
+	}
+	return w.seenSpoilers.Valid && there != "" && w.text != "" &&
+		spoilers != w.seenSpoilers.Bool && spoilers != w.spoilers
 }
 
 // change is the review as one line of the preview or the history.
@@ -312,7 +326,7 @@ func (s *Service) pushReview(ctx context.Context, bookID int64, st SyncSettings,
 	}
 	there := cleanReview(ub.Review)
 	same := there == text && (text == "" || ub.ReviewSpoiler == spoilers)
-	if w.clashes(there) {
+	if w.clashes(there, ub.ReviewSpoiler) {
 		return false, s.reviewConflict(ctx, bookID, hcBook, w.title, written, ub)
 	}
 	change := w.change(bookID, there, "done")

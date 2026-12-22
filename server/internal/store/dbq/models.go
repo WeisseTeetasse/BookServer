@@ -411,13 +411,14 @@ type NamesFt struct {
 }
 
 type OwnReview struct {
-	BookID    int64
-	Body      string
-	Spoilers  int64
-	HcText    string
-	State     string
-	WrittenAt time.Time
-	SentAt    sql.NullTime
+	BookID     int64
+	Body       string
+	Spoilers   int64
+	HcText     string
+	State      string
+	WrittenAt  time.Time
+	SentAt     sql.NullTime
+	HcSpoilers sql.NullInt64
 }
 
 type Pref struct {

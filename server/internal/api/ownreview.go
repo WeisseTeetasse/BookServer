@@ -36,7 +36,7 @@ func (s *Server) SaveOwnReview(ctx context.Context, req SaveOwnReviewRequestObje
 	if req.Body == nil {
 		return SaveOwnReview400JSONResponse{BadRequestJSONResponse(errBody("missing body"))}, nil
 	}
-	in := hardcover.ReviewInput{Rating: req.Body.Rating, HardcoverText: req.Body.HardcoverText}
+	in := hardcover.ReviewInput{Rating: req.Body.Rating, HardcoverText: req.Body.HardcoverText, HardcoverSpoilers: req.Body.HardcoverSpoilers}
 	if req.Body.Text != nil {
 		in.Text = *req.Body.Text
 	}

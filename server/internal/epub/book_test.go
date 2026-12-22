@@ -146,6 +146,37 @@ func TestSpineNavAndPages(t *testing.T) {
 	if pg, err := b.Page(0); err != nil || pg.Text != "" || pg.Index != 0 {
 		t.Fatalf("cover page: %+v %v", pg, err)
 	}
+	// The whole table of contents keeps its order and where in a file an entry starts.
+	toc := []epub.TOCEntry{
+		{File: "OEBPS/text/ch2.xhtml", ID: "start", Label: "Chapter Two"},
+		{File: "OEBPS/text/ch1.xhtml", Label: "Chapter One"},
+		{File: "OEBPS/text/ch1.xhtml", ID: "s2", Label: "A later section"},
+	}
+	if got := b.TOC(); !reflect.DeepEqual(got, toc) {
+		t.Fatalf("table of contents:\n got %+v\nwant %+v", got, toc)
+	}
+}
+
+// A page list is no table of contents; a nav that does not say what it is is.
+func TestNavWithoutTOCType(t *testing.T) {
+	manifest := `<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+		<item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>`
+	pageList := `<nav epub:type="page-list" xmlns:epub="http://www.idpf.org/2007/ops"><ol><li><a href="ch1.xhtml">17</a></li></ol></nav>`
+	for name, c := range map[string]struct {
+		nav  string
+		want int
+	}{
+		"page list only": {pageList, 0},
+		"untyped":        {pageList + `<nav><ol><li><a href="ch1.xhtml">One</a></li></ol></nav>`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := openOPF(t, opfWith("3.0", "", manifest, `<spine><itemref idref="c1"/></spine>`, ""), map[string]string{
+				"OEBPS/nav.xhtml": page(c.nav), "OEBPS/ch1.xhtml": page(`<p>Text.</p>`)})
+			if got := b.TOC(); len(got) != c.want || c.want == 1 && got[0].Label != "One" {
+				t.Fatalf("table of contents: %+v", got)
+			}
+		})
+	}
 }
 
 // EPUB 2: page titles from the NCX, found by its media type or by the

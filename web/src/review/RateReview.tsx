@@ -35,7 +35,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   const save = useSaveOwnReview(b.id);
   const finishedAt = useBook(b.id).data?.finishedAt;
   // What the form was opened with; later refetches do not change it under
-  // the person's hands. The server compares hardcoverText when saving.
+  // the person's hands.
   const [start] = useState(latest);
   const current = { hardcoverText: start.hardcoverText, hardcoverSpoilers: start.hardcoverSpoilers };
   const [kept] = useState(() => readDraft(b.id));
@@ -58,16 +58,16 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
   const moved = !changed && (form.hardcoverText !== current.hardcoverText || form.hardcoverSpoilers !== current.hardcoverSpoilers);
   const showTheirs = changed || moved;
 
-  // hardcoverText is the review the form shows: the one there now, shown
-  // beside the draft when it changed since (the server refuses to replace
-  // any other).
+  // The Hardcover review the form shows goes along, with its spoiler mark
+  // (current): the one there now, shown beside the draft when it changed
+  // since. The server refuses to replace any other.
   // The draft goes once this request succeeded, even if the form is gone by
   // then; a failure keeps it (the mutation shows the error).
   const submitted = rev;
   const dropDraft = () => clearDraft(b.id, submitted);
   const ok = () =>
     void save
-      .mutateAsync({ rating: form.rating, text: form.text, spoilers: form.spoilers, hardcoverText: start.hardcoverText })
+      .mutateAsync({ rating: form.rating, text: form.text, spoilers: form.spoilers, ...current })
       .then(dropDraft, () => {});
 
   return (
@@ -130,6 +130,9 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
             <div className="rv-theirs">
               <span className="kick">On Hardcover now</span>
               <blockquote>{start.hardcoverText || "No review."}</blockquote>
+              {start.hardcoverText && form.spoilers && !start.hardcoverSpoilers && (
+                <p className="rv-none">Not marked as containing spoilers.</p>
+              )}
               {start.hardcoverText && start.hardcoverSpoilers && <p className="rv-none">Marked as containing spoilers.</p>}
               {moved && (
                 <button
