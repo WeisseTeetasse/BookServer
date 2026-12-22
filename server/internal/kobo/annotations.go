@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookserver/internal/highlights"
 )
 
 // Highlights, notes and bookmarks (feat/highlights).
@@ -34,12 +36,13 @@ import (
 //     server keeps a copy of what passes: uploads (PATCH) and full downloads
 //     (GET). Kobo's cloud stays what the Kobo syncs against, so the Kobo
 //     never loses a highlight because of us. Existing highlights of our
-//     books are fetched from the cloud once (backfill).
+//     books are fetched from the cloud once (backfill). Highlights made in
+//     the web reader can be sent there too (web_highlights.go).
 //   - Without (no Kobo account, "local" mode), the server keeps the uploads
 //     and answers checkforchanges with "nothing changed" and downloads with
 //     401: the Kobo treats a download as the complete set for a book and
-//     deletes what is missing, so it is never sent one. Highlights only go
-//     Kobo -> server anyway.
+//     deletes what is missing, so it is never sent one. Web highlights stay
+//     here then.
 //
 // The Kobo may drop the path of reading_services_host and call
 // /api/v3/content/... at the server's root, without its sync token; it is
@@ -62,6 +65,14 @@ type Annotations interface {
 	Expect(ctx context.Context, bookID int64, upload string, updated []json.RawMessage, deleted []string) error
 	Arrived(ctx context.Context, upload string) error
 	DeletedOnKobo(ctx context.Context, bookID int64, koboIDs []string) (int, error)
+
+	// Web highlights for the Kobo (web_highlights.go).
+	WaitingForKobo(ctx context.Context) ([]int64, error)
+	ToKobo(ctx context.Context, bookID int64) ([]highlights.KoboChange, error)
+	InCloud(ctx context.Context, c highlights.KoboChange) error
+	Refused(ctx context.Context, c highlights.KoboChange, why string) error
+	OnKobo(ctx context.Context, bookID int64, koboIDs []string) error
+	RetryToKobo(ctx context.Context) error
 }
 
 // RootHandler serves /api/v3/content/ for Kobos that call reading services
@@ -185,13 +196,16 @@ func copyHeaders(dst, src http.Header) {
 func (c *call) checkForChanges() {
 	body, _ := io.ReadAll(io.LimitReader(c.r.Body, 4<<20))
 	if c.cloud() {
+		if c.s.Highlights != nil {
+			c.sendWebHighlights(body) // first, so that the answer already names their books
+		}
 		resp, _ := c.toReadingServices(body)
 		if resp != nil && resp.StatusCode < 300 && c.s.Highlights != nil {
 			c.backfill(body)
 		}
 		return
 	}
-	// Local: nothing here is new to the Kobo (highlights only go one way).
+	// Local: nothing here is new to the Kobo (web highlights go through the cloud only).
 	c.json(http.StatusOK, []string{})
 }
 
@@ -271,56 +285,63 @@ const backfillMaxPages = 200
 // books now (cloud unreachable or the sign-in refused).
 func (s *Service) backfillBook(ctx context.Context, h http.Header, base string, dev Device, b bookRef) (n int, stop bool, err error) {
 	asked := s.askList(b.bookID)
-	var all []json.RawMessage
-	etag, token := "", ""
-	for page := 0; ; page++ {
-		if page == backfillMaxPages {
-			// Endless paging: keep what came, but leave the book unmarked so
-			// that nothing is taken as the complete set.
-			n, _, err := s.keepList(ctx, dev, b.bookID, all, false, asked)
-			return n, false, err
-		}
-		u := base + "/api/v3/content/" + b.uuid + "/annotations?limit=1000"
+	l, stop, err := cloudCaller{s: s, base: base, header: h}.list(ctx, b)
+	if err != nil || l == nil {
+		return 0, stop, err
+	}
+	// Endless paging: keep what came, but leave the book unmarked so that
+	// nothing is taken as the complete set.
+	n, current, err := s.keepList(ctx, dev, b.bookID, l.annotations, l.complete, asked)
+	if err != nil || !current || !l.complete {
+		return n, false, err // not marked: a later sync copies the book again
+	}
+	return n, false, s.markCopied(ctx, b.bookID, l.etag)
+}
+
+// list fetches all pages of a book's highlights; nil when the cloud gave none
+// (logged). stop: no use asking for other books now.
+func (cl cloudCaller) list(ctx context.Context, b bookRef) (l *cloudList, stop bool, err error) {
+	l = &cloudList{}
+	token := ""
+	for page := 0; page < backfillMaxPages; page++ {
+		u := cl.url(b) + "?limit=1000"
 		if token != "" {
 			u += "&pageOffsetToken=" + url.QueryEscape(token)
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
-			return 0, true, err
+			return nil, true, err
 		}
-		req.Header = h.Clone()
-		resp, err := s.client().Do(req)
+		req.Header = cl.header.Clone()
+		resp, err := cl.s.client().Do(req)
 		if err != nil {
 			slog.Warn("Could not fetch existing highlights from Kobo's cloud", "code", "KOB-251", "err", err)
-			return 0, true, nil
+			return nil, true, nil
 		}
 		data, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
 			slog.Debug(fmt.Sprintf("Kobo's cloud answered %s for the highlights of a book.", resp.Status), "code", "KOB-252", "book", b.bookID)
-			return 0, resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden, nil
+			return nil, resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden, nil
 		}
 		if rerr != nil {
-			return 0, false, rerr
+			return nil, false, rerr
 		}
 		doc, err := parseAnnotationPage(data)
 		if err != nil {
-			return 0, false, err
+			return nil, false, err
 		}
 		if page == 0 {
-			etag = resp.Header.Get("ETag")
+			l.etag = resp.Header.Get("ETag")
 		}
-		all = append(all, doc.annotations...)
+		l.annotations = append(l.annotations, doc.annotations...)
 		if doc.next == "" {
-			break
+			l.complete = true
+			return l, false, nil
 		}
 		token = doc.next
 	}
-	n, current, err := s.keepList(ctx, dev, b.bookID, all, true, asked)
-	if err != nil || !current {
-		return n, false, err // not marked: a later sync copies the book again
-	}
-	return n, false, s.markCopied(ctx, b.bookID, etag)
+	return l, false, nil
 }
 
 type bookRef struct {
@@ -424,6 +445,10 @@ func (c *call) getAnnotations(bookUUID string) {
 		slog.Warn("Could not keep the highlights a Kobo downloaded", "code", "KOB-254", "book", id, "err", err)
 	} else if n > 0 {
 		slog.Info(fmt.Sprintf("Kobo %q: %d highlight change(s) copied from Kobo's cloud.", c.dev.Name, n), "code", "KOB-161", "device", c.dev.ID, "book", id)
+	}
+	// After the copy: that is what notes that the cloud has them.
+	if err := c.s.noteOnKobo(context.WithoutCancel(c.ctx()), id, data); err != nil {
+		slog.Warn("Could not note which web highlights a Kobo has", "code", "KOB-264", "book", id, "err", err)
 	}
 }
 

@@ -153,10 +153,12 @@ export function startEventStream(qc: QueryClient): () => void {
     qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
     qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
   });
-  // Highlights changed for these books (none = any book): the lists, and the
-  // count on those books' pages, which lives with the book's figures (BS-53).
+  // Highlights changed for these books (none = any book): the lists, the
+  // count on those books' pages, which lives with the book's figures (BS-53),
+  // and how many web highlights wait for the Kobo.
   const highlightsChanged = throttled<readonly number[]>(BURST_MS, (batch) => {
     qc.invalidateQueries({ queryKey: keys.highlights });
+    qc.invalidateQueries({ queryKey: keys.kobo, exact: true });
     const ids = batch.some((b) => b.length === 0) ? [] : [...new Set(batch.flat())];
     refreshBookPages(qc, ids, keys.bookStats);
   });

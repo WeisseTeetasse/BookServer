@@ -47,6 +47,16 @@ type AnnotationBook struct {
 	FetchedAt time.Time
 }
 
+type AnnotationCloud struct {
+	AnnotationID int64
+	InCloud      int64
+	Note         sql.NullString
+	SentAt       sql.NullTime
+	OnKoboAt     sql.NullTime
+	Refused      int64
+	Problem      sql.NullString
+}
+
 type AnnotationLocation struct {
 	BookID     int64
 	LocatedKey string
@@ -369,6 +379,7 @@ type KoboDeviceBook struct {
 	SyncedAt   time.Time
 	OpenedAt   sql.NullTime
 	FileSha256 sql.NullString
+	PlaceAt    sql.NullTime
 }
 
 type KoboDeviceCover struct {
@@ -414,6 +425,7 @@ type KoboReading struct {
 	LastModified     time.Time
 	LookMinutes      int64
 	WebMinutes       int64
+	SourceKey        sql.NullInt64
 }
 
 type KoboSyncPending struct {
@@ -427,6 +439,7 @@ type KoboSyncPending struct {
 	SentAt     time.Time
 	OpenedAt   sql.NullTime
 	FileSha256 sql.NullString
+	PlaceAt    sql.NullTime
 }
 
 type LogEntry struct {
@@ -484,14 +497,15 @@ type ReadingLog struct {
 }
 
 type ReadingPlace struct {
-	BookID    int64
-	SourceKey int64
-	File      string
-	Span      string
-	Share     sql.NullFloat64
-	Percent   sql.NullFloat64
-	At        time.Time
-	Offered   int64
+	BookID     int64
+	SourceKey  int64
+	File       string
+	Span       string
+	Share      sql.NullFloat64
+	Percent    sql.NullFloat64
+	At         time.Time
+	Offered    int64
+	ReportedAt sql.NullTime
 }
 
 type ReadingState struct {
@@ -582,4 +596,7 @@ type WebReadingSession struct {
 	LastAt        time.Time
 	Seconds       int64
 	LookupSeconds int64
+	File          string
+	Span          string
+	Share         sql.NullFloat64
 }

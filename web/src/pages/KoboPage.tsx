@@ -12,6 +12,8 @@ import {
   useResetKobo,
   useUpdateKobo,
   type KoboDevice,
+  type KoboSettings,
+  type KoboWebHighlights,
 } from "../api/kobo";
 import { useImportKoboDB } from "../api/highlights";
 import { KoboActivity } from "./KoboActivity";
@@ -114,12 +116,67 @@ export function KoboPage() {
               On: what you highlight on the Kobo shows up under <Link to="/highlights">Highlights</Link> and on each book's
               page after the next sync. Nothing changes on the Kobo.
             </p>
+            {data && <WebHighlights settings={data.settings} state={data.webHighlights} onChange={(s) => settings.mutate({ ...data.settings, ...s })} />}
             <KoboImport />
           </div>
 
           {data && <KepubCard kepub={data.kepub} />}
         </aside>
       </div>
+    </div>
+  );
+}
+
+type WebChoice = Pick<KoboSettings, "webHighlights" | "webHighlightsBookId">;
+
+/** Whether highlights made in the web reader go to the Kobo, and how far they are. */
+function WebHighlights({ settings: s, state, onChange }: { settings: KoboSettings; state: KoboWebHighlights; onChange: (c: WebChoice) => void }) {
+  const mode = s.webHighlights ?? "off";
+  const book = mode === "book" ? s.webHighlightsBookId : undefined;
+  const possible = s.proxyStore && s.highlights !== false;
+  const progress = [
+    state.waiting > 0 && `${state.waiting} waiting for the next sync`,
+    state.sent > 0 && `${state.sent} sent`,
+    state.onKobo > 0 && `${state.onKobo} on the Kobo`,
+  ].filter(Boolean);
+  return (
+    <div className="kobo-web" id="setting-kobo.webHighlights">
+      <label>
+        <span>Send web reader highlights to the Kobo</span>
+        <select
+          value={mode === "book" ? String(book) : mode}
+          disabled={!possible && mode === "off"}
+          onChange={(e) => {
+            const v = e.target.value;
+            onChange(v === "off" || v === "all" ? { webHighlights: v, webHighlightsBookId: undefined } : { webHighlights: "book", webHighlightsBookId: Number(v) });
+          }}
+        >
+          <option value="off">Off</option>
+          <option value="all">All books</option>
+          {(state.books.length > 0 || mode === "book") && (
+            <optgroup label="Only one book">
+              {state.books.map((b) => (
+                <option key={b.bookId} value={b.bookId}>
+                  {b.title}
+                </option>
+              ))}
+              {mode === "book" && !state.books.some((b) => b.bookId === book) && <option value={String(book)}>A book without web highlights</option>}
+            </optgroup>
+          )}
+        </select>
+      </label>
+      <p className="muted small">
+        {possible
+          ? "They arrive with the Kobo's next sync, through your Kobo account. Highlights you made on the Kobo stay as they are."
+          : "This needs “Keep the Kobo store working” and “Collect highlights, notes and bookmarks” to be on."}
+      </p>
+      {mode !== "off" && progress.length > 0 && <p className="small">{progress.join(" · ")}</p>}
+      {mode !== "off" && state.failed > 0 && (
+        <p className="error small">
+          {state.failed} could not be sent{state.problem && `: ${state.problem}`}.
+        </p>
+      )}
+      {state.stopped && <p className="error small">Turned off by itself. {state.stopped}</p>}
     </div>
   );
 }

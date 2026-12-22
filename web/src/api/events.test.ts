@@ -257,19 +257,19 @@ describe("what each event refreshes", () => {
   // BS-53: the book page's highlight count lives with the book's figures, under "books".
   it("highlights for one book: everything under highlights and that book's figures", () => {
     es().emit("highlights", { bookIds: [7] }, 5);
-    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "kobo", "readerHighlights", "stats7"] as Name[]).sort());
   });
 
   it("highlights for any book: every book page's figures, but no book lists", () => {
     es().emit("highlights", { bookIds: [] }, 5);
-    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "kobo", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("highlights for many books: one pass over the figures instead of one per book", () => {
     const spy = vi.spyOn(qc, "invalidateQueries");
     es().emit("highlights", { bookIds: Array.from({ length: events.PER_BOOK_MAX + 1 }, (_, i) => i + 1) }, 5);
-    expect(spy).toHaveBeenCalledTimes(2);
-    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
+    expect(spy).toHaveBeenCalledTimes(3);
+    expect(invalidated().sort()).toEqual((["highlights", "kobo", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("highlights: a burst gathers the books of every event", () => {
@@ -280,7 +280,7 @@ describe("what each event refreshes", () => {
     es().emit("highlights", { bookIds: [8] }, 7);
     expect(invalidated()).toEqual([]);
     vi.advanceTimersByTime(events.BURST_MS);
-    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "kobo", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("shelves: shelves and book lists (they live under books)", () => {

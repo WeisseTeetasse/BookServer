@@ -4,6 +4,7 @@
 // Rules (decided by the user, 2026-12-16):
 //   - A Kobo's go one way: they are never changed on it from here. Notes can
 //     be starred and deleted here; that never changes the Kobo.
+//   - Web highlights can go to the Kobo (tokobo.go; off by default).
 //   - Deleted on the Kobo: deleted here too, into a trash kept 30 days.
 //   - Page numbers: the printed page when the book has a page list, else an
 //     estimate from the page count, else none (chapter and percent).
@@ -213,9 +214,10 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 			deletedBy sql.NullString
 			oldDev    sql.NullInt64
 			restored  bool
+			source    string
 		)
-		err := tx.QueryRowContext(ctx, `SELECT id, book_id, kobo_modified_at, deleted_by, device_id, restored FROM annotations WHERE kobo_id = ?`, a.ID).
-			Scan(&id, &oldBook, &oldMod, &deletedBy, &oldDev, &restored)
+		err := tx.QueryRowContext(ctx, `SELECT id, book_id, kobo_modified_at, deleted_by, device_id, restored, source FROM annotations WHERE kobo_id = ?`, a.ID).
+			Scan(&id, &oldBook, &oldMod, &deletedBy, &oldDev, &restored, &source)
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
@@ -231,6 +233,15 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		}
 		if mode == addListed && deletedBy.String == "kobo" {
 			continue
+		}
+		if source == "web" && created == nil && mode != addListed {
+			skip, err := webCopy(ctx, tx, id, a.noteOf(), mode != addSent)
+			if err != nil {
+				return 0, err
+			}
+			if skip {
+				continue
+			}
 		}
 		if exists && restored && dev != nil {
 			// Back on the Kobo side, whichever copy this is: from now on its
@@ -375,6 +386,9 @@ func deleteOnKobo(ctx context.Context, tx *sql.Tx, bookID int64, ids []string, n
 		}
 		c, _ := res.RowsAffected()
 		n += int(c)
+		if err := goneFromCloud(ctx, tx, k); err != nil {
+			return n, err
+		}
 	}
 	return n, nil
 }

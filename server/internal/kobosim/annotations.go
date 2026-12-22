@@ -9,6 +9,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,8 +21,9 @@ import (
 //
 // Like a real Kobo, it keeps them itself and syncs them with its "reading
 // services" (reading_services_host from start-up) after the library sync:
-// checkforchanges, then PATCH for books with changes made on the device,
-// then GET for books the server says changed. The GET answer replaces the
+// PATCH for books with changes made on the device, then checkforchanges, a
+// hundred books at a time, then GET for books the server says changed (the
+// order seen from firmware 4.38). The GET answer replaces the
 // book's set on the device, as on a real Kobo, so a server that sends too
 // little makes it lose highlights; the pretend Kobo reports that loudly.
 
@@ -250,6 +252,9 @@ type AnnotationResult struct {
 	Sent, Deleted, Received, Lost int
 }
 
+// checkBatch is how many books a Kobo asks about at a time.
+const checkBatch = 100
+
 // syncAnnotations runs after the library sync (with d.mu held).
 func (d *Device) syncAnnotations() (AnnotationResult, error) {
 	var res AnnotationResult
@@ -260,28 +265,7 @@ func (d *Device) syncAnnotations() (AnnotationResult, error) {
 	host = strings.TrimRight(host, "/")
 	books := d.st.Sorted()
 
-	// 1. Which books changed on the server?
-	var check []map[string]string
-	for _, b := range books {
-		etag := d.st.AnnotationETags[b.UUID]
-		if etag == "" {
-			etag = `W/"0"`
-		}
-		check = append(check, map[string]string{"ContentId": b.UUID, "etag": etag})
-	}
-	var changed []string
-	if len(check) > 0 {
-		resp, body, err := d.request(http.MethodPost, host+"/api/v3/content/checkforchanges", check)
-		if err != nil {
-			return res, fmt.Errorf("checking highlights failed: %w", err)
-		}
-		if resp.StatusCode != http.StatusOK {
-			return res, fmt.Errorf("checking highlights answered %s", resp.Status)
-		}
-		changed = contentIDList(body)
-	}
-
-	// 2. Upload what changed here.
+	// 1. Upload what changed here.
 	for _, b := range books {
 		var up []map[string]any
 		for _, a := range d.st.AnnotationsOf(b.UUID) {
@@ -293,14 +277,14 @@ func (d *Device) syncAnnotations() (AnnotationResult, error) {
 		if len(up) == 0 && len(del) == 0 {
 			continue
 		}
-		if del == nil {
-			del = []string{}
+		send := map[string]any{} // without what is empty
+		if len(up) > 0 {
+			send["updatedAnnotations"] = up
 		}
-		if up == nil {
-			up = []map[string]any{}
+		if len(del) > 0 {
+			send["deletedAnnotationIds"] = del
 		}
-		resp, _, err := d.request(http.MethodPatch, host+"/api/v3/content/"+b.UUID+"/annotations",
-			map[string]any{"updatedAnnotations": up, "deletedAnnotationIds": del})
+		resp, _, err := d.request(http.MethodPatch, host+"/api/v3/content/"+b.UUID+"/annotations", send)
 		if err != nil {
 			return res, fmt.Errorf("uploading highlights of %q failed: %w", b.Title, err)
 		}
@@ -314,6 +298,27 @@ func (d *Device) syncAnnotations() (AnnotationResult, error) {
 		delete(d.st.DeletedAnnotations, b.UUID)
 		res.Sent += len(up)
 		res.Deleted += len(del)
+	}
+
+	// 2. Which books changed on the server?
+	var changed []string
+	for part := range slices.Chunk(books, checkBatch) {
+		var check []map[string]string
+		for _, b := range part {
+			etag := d.st.AnnotationETags[b.UUID]
+			if etag == "" {
+				etag = `W/"0"`
+			}
+			check = append(check, map[string]string{"ContentId": b.UUID, "etag": etag})
+		}
+		resp, body, err := d.request(http.MethodPost, host+"/api/v3/content/checkforchanges", check)
+		if err != nil {
+			return res, fmt.Errorf("checking highlights failed: %w", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return res, fmt.Errorf("checking highlights answered %s", resp.Status)
+		}
+		changed = append(changed, contentIDList(body)...)
 	}
 
 	// 3. Download books the server says changed; that set replaces ours.

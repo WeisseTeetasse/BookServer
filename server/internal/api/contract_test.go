@@ -592,6 +592,31 @@ func TestAPIContract(t *testing.T) {
 	c.call(400, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "rereadMinutes": 241})
 	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false}) // left out: unchanged
 	marks(10, 45)
+	webHighlights := func(mode string, book int64) {
+		t.Helper()
+		ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings
+		var id int64
+		if ks.WebHighlightsBookId != nil {
+			id = *ks.WebHighlightsBookId
+		}
+		if ks.WebHighlights == nil || string(*ks.WebHighlights) != mode || id != book {
+			t.Errorf("web highlights to the Kobo: %v for book %d, want %s for %d", ks.WebHighlights, id, mode, book)
+		}
+	}
+	webHighlights("off", 0)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": true, "webHighlights": "all"})
+	webHighlights("all", 0)
+	for _, bad := range []map[string]any{{"webHighlights": "some"}, {"webHighlights": "book"}, {"webHighlights": "book", "webHighlightsBookId": 999999}} {
+		bad["proxyStore"] = true
+		c.call(400, "PUT", "/kobo/settings", bad)
+	}
+	webHighlights("all", 0)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": true, "webHighlights": "book", "webHighlightsBookId": lighthouse})
+	webHighlights("book", lighthouse)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false}) // left out: unchanged
+	webHighlights("book", lighthouse)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "webHighlights": "off"})
+	webHighlights("off", 0)
 
 	// A longer look into a read book asks whether it is read again.
 	exec(`UPDATE reading_states SET status = 'read', progress = 1, finished_at = '2026-06-01 10:00:00+00:00' WHERE book_id = ?`, lighthouse)

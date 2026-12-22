@@ -92,7 +92,7 @@ newer and at another place, the Kobo asks whether to go there: `yes` or `no`.
 Highlights: `highlight <#> [words]` (a sentence with those words, or a
 random one, taken from the book's KEPUB), `note <#> <your note>`,
 `bookmark <#>`, `unhighlight <id>`, `highlights [#]`. They go to
-BookServer on the next `sync`, like a real Kobo: checkforchanges, PATCH,
+BookServer on the next `sync`, like a real Kobo: PATCH, checkforchanges,
 then GET for books the server says changed. A GET answer replaces the
 book's set on the device, so a server that sends too little makes it lose
 highlights; the pretend Kobo logs that as "LOST" (the test fails on it).

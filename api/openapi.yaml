@@ -3894,10 +3894,25 @@ components:
             Kobo. After this long on one day (default 30) a `reading.reread`
             review item asks whether it is being read again. Left out:
             unchanged.
+        webHighlights:
+          type: string
+          enum: ["off", "book", "all"]
+          description: |
+            Which highlights made in the web reader go to the Kobo, with their
+            notes: none (default), those of one book
+            (`webHighlightsBookId`), or all. They go through Kobo's cloud
+            when a Kobo syncs, so `highlights` and `proxyStore` must be on.
+            Highlights made on a Kobo are never changed there. The server sets
+            this back to `off` when Kobo's cloud loses a highlight meanwhile
+            (see `webHighlights.stopped` in KoboStatus). Left out: unchanged.
+        webHighlightsBookId:
+          type: integer
+          format: int64
+          description: The book, with `webHighlights` = `book`; else left out.
 
     KoboStatus:
       type: object
-      required: [settings, devices, setupSteps, kepub]
+      required: [settings, devices, setupSteps, kepub, webHighlights]
       properties:
         settings: { $ref: "#/components/schemas/KoboSettings" }
         devices:
@@ -3908,6 +3923,31 @@ components:
           description: How to point a Kobo at this server, one step per item (plain text)
           items: { type: string }
         kepub: { $ref: "#/components/schemas/KepubSummary" }
+        webHighlights: { $ref: "#/components/schemas/KoboWebHighlights" }
+
+    KoboWebHighlights:
+      description: |
+        How far the highlights made in the web reader are on their way to the
+        Kobo, for the books `settings.webHighlights` covers (all while off).
+      type: object
+      required: [waiting, sent, onKobo, failed, books]
+      properties:
+        waiting: { type: integer, description: "Changes (new, changed note, deleted) for the Kobo's next sync" }
+        sent: { type: integer, description: "In Kobo's cloud, not yet fetched by a Kobo" }
+        onKobo: { type: integer, description: Fetched by a Kobo }
+        failed: { type: integer, description: Changes that could not be sent }
+        problem: { type: string, description: "Why, for the latest of those (plain text)" }
+        stopped: { type: string, description: "Why sending turned itself off (plain text); gone once the setting is changed" }
+        books:
+          type: array
+          description: Every book with highlights made in the web reader, by title
+          items:
+            type: object
+            required: [bookId, title, highlights]
+            properties:
+              bookId: { type: integer, format: int64 }
+              title: { type: string }
+              highlights: { type: integer }
 
     KepubSummary:
       type: object

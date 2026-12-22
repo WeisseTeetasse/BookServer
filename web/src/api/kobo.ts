@@ -9,6 +9,7 @@ import type { components } from "./schema";
 export type KoboStatus = components["schemas"]["KoboStatus"];
 export type KoboDevice = components["schemas"]["KoboDevice"];
 export type KoboSettings = components["schemas"]["KoboSettings"];
+export type KoboWebHighlights = components["schemas"]["KoboWebHighlights"];
 
 export function useKobo() {
   return useQuery({

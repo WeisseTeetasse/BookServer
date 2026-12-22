@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"bookserver/internal/highlights"
 )
 
 // fakeAnnotations records what the Kobo protocol hands the highlights service.
@@ -69,6 +71,20 @@ func (f *fakeAnnotations) DeletedOnKobo(_ context.Context, bookID int64, ids []s
 	f.add(fmt.Sprintf("deleted book=%d ids=%s", bookID, strings.Join(ids, ",")))
 	return len(ids), nil
 }
+
+func (f *fakeAnnotations) WaitingForKobo(context.Context) ([]int64, error) { return nil, nil }
+
+func (f *fakeAnnotations) ToKobo(context.Context, int64) ([]highlights.KoboChange, error) {
+	return nil, nil
+}
+
+func (f *fakeAnnotations) InCloud(context.Context, highlights.KoboChange) error { return nil }
+
+func (f *fakeAnnotations) Refused(context.Context, highlights.KoboChange, string) error { return nil }
+
+func (f *fakeAnnotations) OnKobo(context.Context, int64, []string) error { return nil }
+
+func (f *fakeAnnotations) RetryToKobo(context.Context) error { return nil }
 
 func sameCalls(t *testing.T, label string, got []string, want ...string) {
 	t.Helper()

@@ -223,7 +223,7 @@ The rule each test checks is in a one-line comment above it. In short:
 
 | Package | Covers |
 |---------|--------|
-| `api` | contract (above); end to end: upload (`import_test`), Kobo life cycle with a fake store (`kobo_test`), highlights with kobosim (`highlights_test`, `kobosim_test`) |
+| `api` | contract (above); end to end: upload (`import_test`), Kobo life cycle with a fake store (`kobo_test`), highlights with kobosim (`highlights_test`, `kobosim_test`), web highlights to the pretend Kobo and back (`web_highlights_kobo_test`) |
 | `cmd/bookserver` | CORS for other UIs, request logging keeps status and Flush, data-folder lock, env defaults |
 | `store` | migrations (unique timestamps, up/down), library filters, sorts and counts, shelves (manual order, smart filters, loops), reading-state triggers |
 | `jobs` | persist, run, fail, panic, cancel (also right after a claim), resume after restart, progress throttling, task rows |
@@ -236,7 +236,7 @@ The rule each test checks is in a one-line comment above it. In short:
 | `kepub` | conversion, OPF patch, staleness, conversions of one book never overlap |
 | `covers`, `palette` | cover/thumbnail files, colours |
 | `content`, `search` | text index and query syntax (incl. FTS escaping); search by name, scores |
-| `kobo` | sync tokens and receipts (lost answers and rounds, old and unknown tokens, overlapping syncs; `fakekobo_test.go` is a Kobo that keeps its token), entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store; places shared by the Kobos and the web reader (`places_test.go`: who wins, late reports, looks, clocks, what a Kobo is sent) |
+| `kobo` | sync tokens and receipts (lost answers and rounds, old and unknown tokens, overlapping syncs; `fakekobo_test.go` is a Kobo that keeps its token), entitlements, KEPUB vs EPUB, collections from shelves, removal on the Kobo, reading state rules, annotations without the store; places shared by the Kobos and the web reader (`places_test.go`: who wins, late reports, looks, clocks, what a Kobo is sent); web highlights into Kobo's cloud (`web_highlights_test.go` against `kobotest.Cloud`, which keeps, stamps and pages highlights like the real one: refusals, lost answers, a cloud that loses one, and that nothing else changes) |
 | `kobosim` | screen and command helpers; opening a book and answering the question about a newer place |
 | `offline` | the guard itself: local only, redirects, the run fails on a refused request |
 | `hardcover` | client (auth, 429, quota, timeouts), matching thresholds, two-way sync rules (plan), settings defaults, queue, metadata merge, one-sided books, own reviews (sent only once Hardcover shows them, old and lost answers, plain-text copies) |

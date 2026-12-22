@@ -531,14 +531,16 @@ func tagItems(v map[string]any) []string {
 
 // ---- settings and devices ----
 
-// Settings: the store proxy and highlight sync are on until turned off (kobo.go Settings docs).
+// Settings: the store proxy and highlight sync are on until turned off, web
+// highlights stay off the Kobo until turned on (kobo.go Settings docs).
 func TestSettingsDefaults(t *testing.T) {
 	e := newEnv(t)
 	st, err := e.svc.Settings(e.ctx)
-	if err != nil || st != (Settings{ProxyStore: true, Highlights: true, ReadingMinutes: 5, RereadMinutes: 30}) {
+	if err != nil || st != (Settings{ProxyStore: true, Highlights: true, ReadingMinutes: 5, RereadMinutes: 30, WebHighlights: "off"}) {
 		t.Fatalf("defaults: %+v %v", st, err)
 	}
-	for _, want := range []Settings{{false, false, 1, 240}, {true, false, 5, 30}, {false, true, 240, 1}, {true, true, 10, 45}} {
+	book := e.addBook(bookSpec{Title: "Alpha"})
+	for _, want := range []Settings{{false, false, 1, 240, "all", 0}, {true, false, 5, 30, "off", 0}, {false, true, 240, 1, "book", book.ID}, {true, true, 10, 45, "all", 0}} {
 		if err := e.svc.SetSettings(e.ctx, want); err != nil {
 			t.Fatal(err)
 		}
@@ -547,13 +549,31 @@ func TestSettingsDefaults(t *testing.T) {
 		}
 	}
 	// A mark of no minutes, or one no day reaches, is refused and changes nothing.
-	for _, bad := range []Settings{{true, true, 0, 30}, {true, true, 5, 0}, {true, true, 241, 30}, {true, true, 5, -1}} {
+	for _, bad := range []Settings{{true, true, 0, 30, "off", 0}, {true, true, 5, 0, "off", 0}, {true, true, 241, 30, "off", 0}, {true, true, 5, -1, "off", 0}} {
 		if err := e.svc.SetSettings(e.ctx, bad); !errors.Is(err, ErrBadMinutes) {
 			t.Errorf("set %+v: %v, want ErrBadMinutes", bad, err)
 		}
 	}
-	if got, _ := e.svc.Settings(e.ctx); got.ReadingMinutes != 10 || got.RereadMinutes != 45 {
+	// So is a choice of web highlights that names no book here.
+	for _, bad := range []Settings{{true, true, 7, 7, "some", 0}, {true, true, 7, 7, "book", 0}, {true, true, 7, 7, "book", book.ID + 1}} {
+		if err := e.svc.SetSettings(e.ctx, bad); !errors.Is(err, ErrBadWebHighlights) {
+			t.Errorf("set %+v: %v, want ErrBadWebHighlights", bad, err)
+		}
+	}
+	if got, _ := e.svc.Settings(e.ctx); got != (Settings{true, true, 10, 45, "all", 0}) {
 		t.Errorf("after refused ones: %+v", got)
+	}
+	// The chosen book was deleted since: other settings can still be changed.
+	if err := e.svc.SetSettings(e.ctx, Settings{true, true, 10, 45, "book", book.ID}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec("DELETE FROM books WHERE id = ?", book.ID)
+	want := Settings{true, true, 20, 45, "book", book.ID}
+	if err := e.svc.SetSettings(e.ctx, want); err != nil {
+		t.Errorf("another setting while the chosen book is gone: %v", err)
+	}
+	if got, _ := e.svc.Settings(e.ctx); got != want {
+		t.Errorf("with the chosen book gone: %+v, want %+v", got, want)
 	}
 }
 

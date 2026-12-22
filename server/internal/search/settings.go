@@ -67,6 +67,8 @@ var Settings = []Setting{
 	setting("kobo", "readingMinutes", "When an opened book is being read", "How many minutes a day a book must be open on the Kobo to become Reading.", "look", "peek", "start", "threshold"),
 	setting("kobo", "rereadMinutes", "When to ask about a reread", "How many minutes a day a read book must be open on the Kobo before Review asks whether you are rereading it.", "reread", "look", "again", "threshold"),
 
+	setting("kobo", "webHighlights", "Web highlights on the Kobo", "Send highlights made in the web reader to the Kobo: none, one book's, or all.", "highlight", "highlights", "notes", "reader", "send"),
+
 	setting("logs", "level", "Recording level", "How much the server writes to the activity log.", "log", "logging", "debug", "detailed", "errors"),
 }
 

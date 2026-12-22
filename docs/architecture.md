@@ -419,7 +419,9 @@ no Finished is sent to it and it keeps its place.
 
 ## Highlights (feat/highlights)
 
-Highlights, notes and bookmarks come only from the Kobo (one way). Start-up
+Highlights, notes and bookmarks come from the Kobo, highlights and notes also
+from the web reader. Those go to the Kobo only when that is turned on (below);
+nothing made on a Kobo is ever changed or deleted there from here. Start-up
 points the Kobo's `reading_services_host` at the sync address, so the Kobo
 sends its annotation calls (`/api/v3/content/checkforchanges`,
 `/api/v3/content/<book>/annotations` GET/PATCH) to the server; a Kobo that
@@ -461,6 +463,28 @@ found by `x-kobo-deviceid`).
   It is added again only if the highlight's text or note changed here; for a
   new page number or privacy setting it is marked as not on Hardcover
   (`hc_hash` = `gone:...`) until the text changes or it is sent by hand.
+- Web highlights to the Kobo (`kobo/web_highlights.go`, setting
+  `kobo.webHighlights`: off by default, one book, or all): the server puts
+  them into Kobo's cloud and the Kobo fetches them from there. It is never
+  handed a list made here, because it deletes whatever a list lacks. They go
+  when the Kobo asks about a book (`checkforchanges`), before its question is
+  passed on, with the sign-in of that request, which is never kept or logged.
+  Without a signed-in Kobo and the store proxy they stay here.
+  - `annotation_cloud` (`highlights/tokobo.go`) has what the cloud has of
+    each; whatever differs from the highlight itself is still to be sent, so
+    changed notes, deletions and restores follow. Contents are compared, never
+    times: the cloud puts its own time on what it takes.
+  - The cloud's list is fetched before (nothing is sent without it; it shows
+    what an earlier try got through although its answer was lost) and after.
+    Should it then lack a highlight it had before, that one is put back and
+    the setting turns itself off, with the reason on the Kobo page.
+  - A Kobo waits at most 10 seconds for it; the rest goes with the next sync.
+    A change the cloud turns down five times waits for a new change of the
+    highlight or of the setting. A highlight whose words are not in the
+    book's KEPUB is not sent.
+  - Coming back from the Kobo it is the same highlight, by its id, and stays
+    one from the web reader. Changed on both sides between two syncs, the
+    note written here wins.
 - API: `/api/highlights*`; live updates: the `highlights` event.
 
 

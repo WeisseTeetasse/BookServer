@@ -40,6 +40,15 @@
 .kobo-failed a { color: var(--accent); }
 
 /* Highlights card (feat/highlights) */
+.kobo-web { display: grid; gap: 6px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.kobo-web p { margin: 0; }
+.kobo-web label { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-weight: 600; }
+.kobo-web label span { flex: 1 1 200px; }
+.kobo-web select {
+  font: 500 14px var(--sans); color: var(--ink); max-width: 100%; min-width: 0; flex: 0 1 auto;
+  padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
+}
+.kobo-web select:disabled { opacity: .5; }
 .kobo-import { display: grid; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .kobo-import code { font-size: 12px; }
 .kobo-import-btn { justify-self: start; cursor: pointer; }

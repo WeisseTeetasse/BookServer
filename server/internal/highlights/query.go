@@ -188,7 +188,8 @@ func (s *Service) SetStarred(ctx context.Context, id int64, starred bool) (Highl
 	return s.Get(ctx, id)
 }
 
-// Delete moves a highlight to the trash. It stays on the Kobo.
+// Delete moves a highlight to the trash. One made on a Kobo stays there; a web
+// highlight that went to the Kobo is taken off it again (tokobo.go).
 func (s *Service) Delete(ctx context.Context, id int64) error {
 	h, err := s.Get(ctx, id)
 	if err != nil {
@@ -199,6 +200,9 @@ func (s *Service) Delete(ctx context.Context, id int64) error {
 	}
 	now := time.Now().UTC()
 	if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET deleted_at = ?, deleted_by = 'user', updated_at = ? WHERE id = ?`, now, now, id); err != nil {
+		return err
+	}
+	if err := tryAgain(ctx, s.Store.W, id); err != nil {
 		return err
 	}
 	s.changed(h.BookID)
@@ -216,6 +220,9 @@ func (s *Service) Restore(ctx context.Context, id int64) (Highlight, error) {
 	if _, err := s.Store.W.ExecContext(ctx, `UPDATE annotations SET deleted_at = NULL, deleted_by = NULL,
 		restored = CASE WHEN deleted_by = 'kobo' THEN 1 ELSE restored END, updated_at = ? WHERE id = ?`,
 		time.Now().UTC(), id); err != nil {
+		return h, err
+	}
+	if err := tryAgain(ctx, s.Store.W, id); err != nil {
 		return h, err
 	}
 	s.changed(h.BookID)

@@ -24,6 +24,8 @@
 //     (e.g. marked read on Hardcover).
 //   - Opening a book is not reading it (2026-12-22): see looks.go.
 //   - Shelves go to the Kobo as collections, one way.
+//   - Highlights made in the web reader can go to the Kobo (web_highlights.go);
+//     off until the owner turns it on.
 //   - Removing a book on the Kobo never deletes it from the library; a book
 //     deleted from the library is removed from the Kobo.
 //   - Each Kobo has its own token and sync state.
@@ -92,10 +94,14 @@ type Service struct {
 	StoreURL string
 	Client   *http.Client
 
+	// WebSendTime replaces how long a sync waits for web highlights (tests).
+	WebSendTime time.Duration
+
 	measures measures // page files places were last looked up in (places.go)
 
-	syncMu  sync.Map // device id -> *sync.Mutex: one sync per device at a time
-	uploads sync.Map // book id -> *bookUploads: highlight uploads, see beginUpload
+	syncMu  sync.Map   // device id -> *sync.Mutex: one sync per device at a time
+	uploads sync.Map   // book id -> *bookUploads: highlight uploads, see beginUpload
+	webSend sync.Mutex // held while web highlights go to Kobo's cloud
 }
 
 func (s *Service) storeURL() string {
@@ -129,6 +135,10 @@ type Settings struct {
 	// RereadMinutes is how long a read or given-up book has to be open on one
 	// day before the review page asks whether it is being read again.
 	RereadMinutes int64 `json:"rereadMinutes"`
+	// WebHighlights: which highlights made in the web reader go to the Kobo
+	// (WebHighlightsOff by default), and of which book with WebHighlightsBook.
+	WebHighlights     string `json:"webHighlights"`
+	WebHighlightsBook int64  `json:"webHighlightsBook"`
 }
 
 // How long a look into a book may last (owner, 2026-12-22), and what can be set.
@@ -160,6 +170,11 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 			*to = n
 		}
 	}
+	w, err := s.setting(ctx, settingWebHighlights)
+	if err != nil {
+		return Settings{}, err
+	}
+	st.WebHighlights, st.WebHighlightsBook = parseWebHighlights(w)
 	return st, nil
 }
 
@@ -167,6 +182,16 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) error {
 	for _, n := range []int64{st.ReadingMinutes, st.RereadMinutes} {
 		if n < 1 || n > MaxLookMinutes {
 			return ErrBadMinutes
+		}
+	}
+	cur, err := s.Settings(ctx)
+	if err != nil {
+		return err
+	}
+	// The chosen book may be gone by now: that is no reason to refuse another setting.
+	if st.WebHighlights != cur.WebHighlights || st.WebHighlightsBook != cur.WebHighlightsBook {
+		if err := s.checkWebHighlights(ctx, st.WebHighlights, st.WebHighlightsBook); err != nil {
+			return err
 		}
 	}
 	for key, n := range map[string]int64{settingReading: st.ReadingMinutes, settingReread: st.RereadMinutes} {
@@ -183,7 +208,10 @@ func (s *Service) SetSettings(ctx context.Context, st Settings) error {
 	if err := s.putSetting(ctx, settingProxy, onOff(st.ProxyStore)); err != nil {
 		return err
 	}
-	return s.putSetting(ctx, settingHighlights, onOff(st.Highlights))
+	if err := s.putSetting(ctx, settingHighlights, onOff(st.Highlights)); err != nil {
+		return err
+	}
+	return s.setWebHighlights(ctx, st.WebHighlights, st.WebHighlightsBook)
 }
 
 func (s *Service) setting(ctx context.Context, key string) (string, error) {

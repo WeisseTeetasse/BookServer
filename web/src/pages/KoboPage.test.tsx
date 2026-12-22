@@ -1,17 +1,19 @@
 // The Kobo settings page: its buttons, and the minutes until an opened book counts as being read.
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { KoboPage } from "./KoboPage";
-import type { KoboDevice, KoboSettings } from "../api/kobo";
+import type { KoboDevice, KoboSettings, KoboWebHighlights } from "../api/kobo";
 import { json, noAnswer, serve, write, writes } from "../test/http";
 import { renderAt } from "../test/render";
 
-function setup() {
-  let settings: KoboSettings = { proxyStore: true, highlights: true, readingMinutes: 5, rereadMinutes: 30 };
+const noWebHighlights: KoboWebHighlights = { waiting: 0, sent: 0, onKobo: 0, failed: 0, books: [] };
+
+function setup(first: Partial<KoboSettings> = {}, webHighlights = noWebHighlights) {
+  let settings: KoboSettings = { proxyStore: true, highlights: true, readingMinutes: 5, rereadMinutes: 30, ...first };
   serve((r) => {
     if (r.method === "GET" && r.path === "/api/kobo")
-      return json({ settings, devices: [], setupSteps: [], kepub: { books: 0, ready: 0, pending: 0, failed: [] } });
+      return json({ settings, devices: [], setupSteps: [], kepub: { books: 0, ready: 0, pending: 0, failed: [] }, webHighlights });
     if (r.method === "GET" && r.path === "/api/kobo/activity") return json({ devices: [], recentBooks: [], log: [] });
     if (r.method === "PUT" && r.path === "/api/kobo/settings") return json((settings = r.body as KoboSettings));
     return noAnswer(r);
@@ -49,6 +51,62 @@ describe("minutes until a look is reading", () => {
   });
 });
 
+describe("web reader highlights on the Kobo", () => {
+  const choice = () => screen.findByRole("combobox", { name: "Send web reader highlights to the Kobo" });
+  const books = [
+    { bookId: 7, title: "Another Lamp", highlights: 1 },
+    { bookId: 3, title: "The Lamp", highlights: 2 },
+  ];
+  const rest = { proxyStore: true, highlights: true, readingMinutes: 5, rereadMinutes: 30 };
+
+  it("is off, and offers all books or one that has some", async () => {
+    setup({ webHighlights: "off" }, { ...noWebHighlights, waiting: 3, books });
+    expect(await choice()).toHaveDisplayValue("Off");
+    expect(within(await choice()).getAllByRole("option").map((o) => o.textContent)).toEqual(["Off", "All books", "Another Lamp", "The Lamp"]);
+    expect(screen.queryByText(/waiting/)).not.toBeInTheDocument();
+  });
+
+  it("saves one book, then all, then off, keeping the other settings", async () => {
+    const user = setup({ webHighlights: "off" }, { ...noWebHighlights, books });
+    await user.selectOptions(await choice(), "The Lamp");
+    await waitFor(async () => expect(await choice()).toHaveDisplayValue("The Lamp"));
+    await user.selectOptions(await choice(), "All books");
+    await waitFor(async () => expect(await choice()).toHaveDisplayValue("All books"));
+    await user.selectOptions(await choice(), "Off");
+    await waitFor(async () => expect(await choice()).toHaveDisplayValue("Off"));
+    expect(writes()).toEqual([
+      write("PUT", "/api/kobo/settings", { ...rest, webHighlights: "book", webHighlightsBookId: 3 }),
+      write("PUT", "/api/kobo/settings", { ...rest, webHighlights: "all" }),
+      write("PUT", "/api/kobo/settings", { ...rest, webHighlights: "off" }),
+    ]);
+  });
+
+  it("says how far they are and what went wrong", async () => {
+    setup({ webHighlights: "all" }, { waiting: 2, sent: 1, onKobo: 4, failed: 1, problem: "Kobo's cloud turned it down (answer 400)", books });
+    expect(await screen.findByText("2 waiting for the next sync · 1 sent · 4 on the Kobo")).toBeInTheDocument();
+    expect(screen.getByText("1 could not be sent: Kobo's cloud turned it down (answer 400).")).toBeInTheDocument();
+  });
+
+  it("says that it turned itself off, and why", async () => {
+    setup({ webHighlights: "off" }, { ...noWebHighlights, stopped: "Kobo's cloud lost 1 other highlight(s)." });
+    expect(await screen.findByText("Turned off by itself. Kobo's cloud lost 1 other highlight(s).")).toBeInTheDocument();
+  });
+
+  it.each([{ proxyStore: false }, { highlights: false }])("cannot be turned on with %j, only off", async (missing) => {
+    setup({ webHighlights: "off", ...missing });
+    expect(await choice()).toBeDisabled();
+    expect(screen.getByText(/This needs “Keep the Kobo store working”/)).toBeInTheDocument();
+    cleanup();
+    setup({ webHighlights: "all", ...missing });
+    expect(await choice()).toBeEnabled();
+  });
+
+  it("still shows a chosen book whose highlights are gone", async () => {
+    setup({ webHighlights: "book", webHighlightsBookId: 9 }, { ...noWebHighlights, books });
+    expect(await choice()).toHaveDisplayValue("A book without web highlights");
+  });
+});
+
 const libra: KoboDevice = {
   id: 7,
   name: "Libra",
@@ -67,6 +125,7 @@ function withDevices(...first: KoboDevice[]) {
         devices,
         setupSteps: [],
         kepub: { books: 0, ready: 0, pending: 0, failed: [] },
+        webHighlights: noWebHighlights,
       });
     if (r.method === "GET" && r.path === "/api/kobo/activity") return json({ devices: [], recentBooks: [], log: [] });
     if (r.method === "POST" && r.path === "/api/kobo/devices") {

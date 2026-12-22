@@ -42,6 +42,9 @@ func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject
 	for i, d := range devs {
 		out.Devices[i] = s.koboDevice(d)
 	}
+	if out.WebHighlights, err = s.koboWebHighlights(ctx, st); err != nil {
+		return nil, err
+	}
 	out.Kepub.Books, out.Kepub.Ready, out.Kepub.Pending = sum.Books, sum.Ready, sum.Pending
 	out.Kepub.Failed = make([]struct {
 		BookId int64  `json:"bookId"`
@@ -56,7 +59,41 @@ func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject
 
 func koboSettings(st kobo.Settings) KoboSettings {
 	reading, reread := int(st.ReadingMinutes), int(st.RereadMinutes)
-	return KoboSettings{ProxyStore: st.ProxyStore, Highlights: &st.Highlights, ReadingMinutes: &reading, RereadMinutes: &reread}
+	web := KoboSettingsWebHighlights(st.WebHighlights)
+	out := KoboSettings{ProxyStore: st.ProxyStore, Highlights: &st.Highlights, ReadingMinutes: &reading, RereadMinutes: &reread, WebHighlights: &web}
+	if st.WebHighlights == kobo.WebHighlightsBook {
+		out.WebHighlightsBookId = &st.WebHighlightsBook
+	}
+	return out
+}
+
+func (s *Server) koboWebHighlights(ctx context.Context, st kobo.Settings) (KoboWebHighlights, error) {
+	if s.Highlights == nil {
+		return KoboWebHighlights{Books: []struct {
+			BookId     int64  `json:"bookId"`
+			Highlights int    `json:"highlights"`
+			Title      string `json:"title"`
+		}{}}, nil
+	}
+	sum, err := s.Highlights.KoboSummary(ctx, st.WebHighlightsBook)
+	if err != nil {
+		return KoboWebHighlights{}, err
+	}
+	stopped, err := s.Kobo.WebHighlightsStopped(ctx)
+	if err != nil {
+		return KoboWebHighlights{}, err
+	}
+	out := KoboWebHighlights{Waiting: sum.Waiting, Sent: sum.Sent, OnKobo: sum.OnKobo, Failed: sum.Failed,
+		Problem: strPtr(sum.Problem), Stopped: strPtr(stopped)}
+	out.Books = make([]struct {
+		BookId     int64  `json:"bookId"`
+		Highlights int    `json:"highlights"`
+		Title      string `json:"title"`
+	}, len(sum.Books))
+	for i, b := range sum.Books {
+		out.Books[i].BookId, out.Books[i].Title, out.Books[i].Highlights = b.ID, b.Title, b.Highlights
+	}
+	return out, nil
 }
 
 func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequestObject) (SetKoboSettingsResponseObject, error) {
@@ -78,7 +115,16 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 	if n := req.Body.RereadMinutes; n != nil {
 		next.RereadMinutes = int64(*n)
 	}
-	if err := s.Kobo.SetSettings(ctx, next); errors.Is(err, kobo.ErrBadMinutes) {
+	if w := req.Body.WebHighlights; w != nil {
+		next.WebHighlights = string(*w)
+	}
+	if id := req.Body.WebHighlightsBookId; id != nil {
+		next.WebHighlightsBook = *id
+	}
+	if next.WebHighlights != kobo.WebHighlightsBook {
+		next.WebHighlightsBook = 0
+	}
+	if err := s.Kobo.SetSettings(ctx, next); errors.Is(err, kobo.ErrBadMinutes) || errors.Is(err, kobo.ErrBadWebHighlights) {
 		return SetKoboSettings400JSONResponse{BadRequestJSONResponse(errBody("%v", err))}, nil
 	} else if err != nil {
 		return nil, err
@@ -89,6 +135,13 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 	}
 	if next.Highlights != cur.Highlights {
 		slog.Info(fmt.Sprintf("You turned Kobo highlight sync %s.", map[bool]string{true: "on", false: "off"}[next.Highlights]), "code", "KOB-007")
+	}
+	if next.WebHighlights != cur.WebHighlights || next.WebHighlightsBook != cur.WebHighlightsBook {
+		slog.Info(map[string]string{
+			kobo.WebHighlightsOff:  "Highlights made in the web reader no longer go to the Kobo.",
+			kobo.WebHighlightsBook: "Highlights made in the web reader now go to the Kobo, for one book.",
+			kobo.WebHighlightsAll:  "Highlights made in the web reader now go to the Kobo.",
+		}[next.WebHighlights], "code", "KOB-009", "book", next.WebHighlightsBook)
 	}
 	if next.ProxyStore == cur.ProxyStore {
 		// Another setting changed.

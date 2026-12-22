@@ -4,8 +4,8 @@ package highlights
 // place in the text, and new ones made there.
 //
 // A highlight made there is kept as a Kobo would send it (kobo_json), so that
-// it can later go to the Kobo. No Kobo has it: a Kobo's list that lacks it
-// says nothing about it (ReplaceFromKobo).
+// it can go to the Kobo (tokobo.go). A Kobo's list that lacks it says nothing
+// about it (ReplaceFromKobo).
 
 import (
 	"context"
@@ -287,6 +287,9 @@ func (s *Service) SetWebNote(ctx context.Context, bookID, highlightID int64, not
 		h.json = string(raw)
 		if _, err := tx.ExecContext(ctx, `UPDATE annotations SET kind = ?, note = ?, kobo_json = ?, kobo_modified_at = ?, updated_at = ?
 			WHERE id = ?`, h.Kind, h.Note, h.json, now, now, highlightID); err != nil {
+			return none, err
+		}
+		if err := tryAgain(ctx, tx, highlightID); err != nil {
 			return none, err
 		}
 	}

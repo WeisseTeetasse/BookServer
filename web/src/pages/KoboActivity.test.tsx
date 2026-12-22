@@ -19,6 +19,7 @@ describe("Recently sent to the Kobo", () => {
       "GET /api/kobo/activity": { recentBooks: [book(1, "On its way", { waiting: true }), book(2, "Arrived"), book(3, "Removed", { removedOnKobo: true })], log: [] },
       "GET /api/kobo": {
         settings: { proxyStore: true, highlights: true }, setupSteps: [], kepub: { books: 3, ready: 3, pending: 0, failed: [] },
+        webHighlights: { waiting: 0, sent: 0, onKobo: 0, failed: 0, books: [] },
         devices: [{ id: 1, name: "Libra", apiEndpoints: [], bookCount: 2, createdAt: at, lastSyncAt: at }],
       },
     });

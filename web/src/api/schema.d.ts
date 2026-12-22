@@ -3030,6 +3030,22 @@ export interface components {
              *     unchanged.
              */
             rereadMinutes?: number;
+            /**
+             * @description Which highlights made in the web reader go to the Kobo, with their
+             *     notes: none (default), those of one book
+             *     (`webHighlightsBookId`), or all. They go through Kobo's cloud
+             *     when a Kobo syncs, so `highlights` and `proxyStore` must be on.
+             *     Highlights made on a Kobo are never changed there. The server sets
+             *     this back to `off` when Kobo's cloud loses a highlight meanwhile
+             *     (see `webHighlights.stopped` in KoboStatus). Left out: unchanged.
+             * @enum {string}
+             */
+            webHighlights?: "off" | "book" | "all";
+            /**
+             * Format: int64
+             * @description The book, with `webHighlights` = `book`; else left out.
+             */
+            webHighlightsBookId?: number;
         };
         KoboStatus: {
             settings: components["schemas"]["KoboSettings"];
@@ -3037,6 +3053,32 @@ export interface components {
             /** @description How to point a Kobo at this server, one step per item (plain text) */
             setupSteps: string[];
             kepub: components["schemas"]["KepubSummary"];
+            webHighlights: components["schemas"]["KoboWebHighlights"];
+        };
+        /**
+         * @description How far the highlights made in the web reader are on their way to the
+         *     Kobo, for the books `settings.webHighlights` covers (all while off).
+         */
+        KoboWebHighlights: {
+            /** @description Changes (new, changed note, deleted) for the Kobo's next sync */
+            waiting: number;
+            /** @description In Kobo's cloud, not yet fetched by a Kobo */
+            sent: number;
+            /** @description Fetched by a Kobo */
+            onKobo: number;
+            /** @description Changes that could not be sent */
+            failed: number;
+            /** @description Why, for the latest of those (plain text) */
+            problem?: string;
+            /** @description Why sending turned itself off (plain text); gone once the setting is changed */
+            stopped?: string;
+            /** @description Every book with highlights made in the web reader, by title */
+            books: {
+                /** Format: int64 */
+                bookId: number;
+                title: string;
+                highlights: number;
+            }[];
         };
         KepubSummary: {
             /** @description Books with an EPUB */
