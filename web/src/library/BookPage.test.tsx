@@ -6,7 +6,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BookPage, tintOf } from "./BookPage";
+import { BookPage } from "./BookPage";
+import { tintOf } from "./parts";
 import type { Book, BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, type BookRelated, type BookStats } from "../api/bookpage";
 import { apiError, deferred, json, noAnswer, sent, serve, write, writes, type Req } from "../test/http";
@@ -507,4 +508,23 @@ it("deletes from the book page through the shared confirmation", async () => {
   await screen.findByTestId("elsewhere");
   expect(router.state.location.pathname).toBe("/library");
   expect(sent("POST", "/api/books/delete").map(r => r.body)).toEqual([{ bookIds: [7] }]);
+});
+
+describe("Open book", () => {
+  const kepub = [{ id: 1, format: "epub" }, { id: 2, format: "kepub" }] as Book["files"];
+
+  it.each(["want", "reading", "read", "dnf"] as const)("opens the reader in its own window, with the same words for a book marked %s", async (status) => {
+    setup({ status, files: kepub });
+    const open = await screen.findByRole("link", { name: "Open book" });
+    expect(open).toHaveAttribute("href", "/read/7");
+    expect(open).toHaveAttribute("target", "_blank");
+  });
+
+  it("is not there while the book has no KEPUB", async () => {
+    setup({ status: "reading", files: kepub!.slice(0, 1) });
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("link", { name: "Open book" })).toBeNull();
+    // The progress line stays as it was.
+    expect(within(banner()).getByRole("progressbar", { name: "Progress" })).toBeInTheDocument();
+  });
 });

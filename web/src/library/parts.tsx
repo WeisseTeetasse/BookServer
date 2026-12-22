@@ -253,3 +253,32 @@ export function languageName(code: string): string {
     return code.toUpperCase();
   }
 }
+
+/**
+ * A book's accent, on its page and on Home: the most colourful cover colour that is dark enough to
+ * carry white text, else the dominant colour darkened.
+ */
+export function tintOf(b: Pick<BookSummary, "coverPalette" | "coverColor">): string {
+  const cands = [...(b.coverPalette ?? []), b.coverColor].filter((c): c is string => !!c && /^#[0-9a-f]{6}$/i.test(c));
+  let best: { h: number; s: number; l: number; score: number } | undefined;
+  for (const [i, c] of cands.entries()) {
+    const [r, g, bl] = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255);
+    const mx = Math.max(r, g, bl);
+    const mn = Math.min(r, g, bl);
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+    if (lum > 0.85 || lum < 0.04) continue; // near white or black: no accent
+    // The most colourful swatch wins; earlier (more dominant) swatches a little ahead.
+    const score = (mx - mn) * (1 - i * 0.04);
+    if (best && score <= best.score) continue;
+    const l = (mx + mn) / 2;
+    const d = mx - mn;
+    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+    const h = d === 0 ? 0 : mx === r ? 60 * (((g - bl) / d) % 6) : mx === g ? 60 * ((bl - r) / d + 2) : 60 * ((r - g) / d + 4);
+    best = { h: (h + 360) % 360, s, l, score };
+  }
+  if (!best || best.score < 0.06) return "#5d594f";
+  // Keep the cover's hue and colour, at a lightness that reads as text on paper.
+  const l = Math.min(Math.max(best.l, 0.3), 0.42);
+  const s = Math.min(best.s, 0.75);
+  return `hsl(${Math.round(best.h)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
+}

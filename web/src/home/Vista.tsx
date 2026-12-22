@@ -8,6 +8,8 @@ import { useBooks, usePref, useSavePref } from "../api/hooks";
 import { gone } from "../api/queryClient";
 import { useBook } from "../api/library";
 import { Icon } from "../components/Icon";
+import { OpenBook } from "../components/OpenBook";
+import { tintOf } from "../library/parts";
 import { BookCover, bookHref, coverSrc } from "../widgets/shared";
 import { sceneColors, type SceneColors } from "./sceneColors";
 import "./home.css";
@@ -204,9 +206,7 @@ export function Vista() {
                 </div>
               )}
               <div className="hero-act">
-                <Link className="hbtn dark" to={bookHref(book.id)}>
-                  Open book <Icon name="arrow" size={15} />
-                </Link>
+                <OpenBook id={book.id} tint={tintOf(book)} />
               </div>
             </div>
             {others.length > 0 && (

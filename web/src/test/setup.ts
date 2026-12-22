@@ -19,6 +19,7 @@ class NoopObserver {
 const g = globalThis as Record<string, unknown>;
 g.ResizeObserver ??= NoopObserver;
 g.IntersectionObserver ??= NoopObserver;
+Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;
 Element.prototype.scrollIntoView ??= function () {};
 window.scrollTo = (() => {}) as typeof window.scrollTo;
 window.matchMedia ??= ((query: string) => ({

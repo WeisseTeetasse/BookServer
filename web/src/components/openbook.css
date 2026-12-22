@@ -1,0 +1,9 @@
+/* "Open book", in the book's own colour, dark enough for white text. */
+.openbook {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; height: 40px; padding: 0 16px;
+  border-radius: 12px; font: 600 14px var(--sans); white-space: nowrap; text-decoration: none; cursor: pointer;
+  background: color-mix(in srgb, var(--tint, #5d594f) 62%, #1a1820); color: #fff; transition: background .12s, transform .08s;
+}
+.openbook:hover { background: color-mix(in srgb, var(--tint, #5d594f) 78%, #1a1820); }
+.openbook:active { transform: scale(.98); }
+.openbook:focus-visible { outline: 2px solid var(--tint, #5d594f); outline-offset: 2px; }

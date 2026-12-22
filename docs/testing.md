@@ -90,7 +90,7 @@ development Mac before a release.
 | HTTP / contract | `server/internal/api` | every operation in `api/openapi.yaml` through the real router; every response, error and live event validated against the spec |
 | Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
 | Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour (incl. Review, Hardcover match review, Highlights, Hardcover sync) |
-| End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling from 1440 px down to phones (390 and 320 px), widgets and book page on a phone |
+| End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling from 1440 px down to phones (390 and 320 px), widgets and book page on a phone, where "Open book" ends flush with the text above it |
 | Live (opt-in, `-tags live`) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
 | Manual / device | kobosim on the server, the real Kobo, Safari | see below |
 

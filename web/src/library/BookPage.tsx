@@ -8,7 +8,7 @@ import { DeleteBooks } from "./DeleteBooks";
 // this page only formats it. Progress is shown only: it comes from the Kobo.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { absoluteUrl, type Book, type BookSummary } from "../api/client";
+import { absoluteUrl, type Book } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
 import { useBookHighlights, whereLabel } from "../api/highlights";
 import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
@@ -16,10 +16,11 @@ import { missing, useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { EditBook } from "./EditBook";
+import { OpenBook, openWidth, textWidth } from "../components/OpenBook";
 import { Icon } from "./icons";
 import { Popover } from "./overlay";
 import { RatingStars, Star } from "./RatingStars";
-import { Cover, Missing, STATUS, fmtIndex, languageName, statusLabel } from "./parts";
+import { Cover, Missing, STATUS, fmtIndex, languageName, statusLabel, tintOf } from "./parts";
 import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
@@ -70,7 +71,7 @@ function BookView({ id }: { id: number }) {
   const author = related?.author;
 
   return (
-    <article className={`bp st-${b.status}`} style={style}>
+    <article className={`bp st-${b.status} ${readable(b) ? "has-open" : ""}`} style={style}>
       <section className="bp-ban">
         <div className="bp-bg" />
         <div className="bp-top">
@@ -119,8 +120,21 @@ function BookView({ id }: { id: number }) {
 function Head({ b, related }: { b: Book; related?: BookRelated }) {
   const year = b.publishedDate?.slice(0, 4);
   const n = related?.series?.books.length;
+  const head = useRef<HTMLDivElement>(null);
+  const byline = b.authors.map((a) => a.name).join() + (year ?? "");
+  // On a phone the button ends flush with the text above it; CSS cannot know
+  // where wrapped text ends, so it is measured. Wider windows ignore --open-w.
+  useLayoutEffect(() => {
+    const el = head.current;
+    if (!el) return;
+    const fit = () => el.style.setProperty("--open-w", `${openWidth(textWidth(el.querySelector(".bp-by")!), textWidth(el.querySelector("h1")!))}px`);
+    fit();
+    const size = new ResizeObserver(fit);
+    size.observe(el);
+    return () => size.disconnect();
+  }, [b.title, byline]);
   return (
-    <div className="bp-head">
+    <div className="bp-head" ref={head}>
       <div className="bp-kick">
         {b.series ? (
           <>
@@ -141,6 +155,7 @@ function Head({ b, related }: { b: Book; related?: BookRelated }) {
         ))}
         {year && <> · {year}</>}
       </p>
+      {readable(b) && <OpenBook id={b.id} className="bp-open" />}
     </div>
   );
 }
@@ -683,39 +698,13 @@ function SlimBar({ b, stats: s, on }: { b: Book; stats?: BookStats; on: boolean 
 
 const pct = (p?: number) => Math.round((p ?? 0) * 100);
 
+/** The web reader opens the KEPUB, which is made shortly after an import. */
+const readable = (b: Book) => !!b.files?.some((f) => f.format === "kepub");
+
 function formats(b: Book): string | undefined {
   const f = new Set((b.files ?? []).map((x) => x.format));
   if (f.has("epub") && f.has("kepub")) return "EPUB and KEPUB";
   if (f.has("kepub")) return "KEPUB";
   if (f.has("epub")) return "EPUB";
   return undefined;
-}
-
-/**
- * The page's accent: the most colourful cover colour that is dark enough to
- * carry white text, else the dominant colour darkened.
- */
-export function tintOf(b: Pick<BookSummary, "coverPalette" | "coverColor">): string {
-  const cands = [...(b.coverPalette ?? []), b.coverColor].filter((c): c is string => !!c && /^#[0-9a-f]{6}$/i.test(c));
-  let best: { h: number; s: number; l: number; score: number } | undefined;
-  for (const [i, c] of cands.entries()) {
-    const [r, g, bl] = [1, 3, 5].map((k) => parseInt(c.slice(k, k + 2), 16) / 255);
-    const mx = Math.max(r, g, bl);
-    const mn = Math.min(r, g, bl);
-    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * bl;
-    if (lum > 0.85 || lum < 0.04) continue; // near white or black: no accent
-    // The most colourful swatch wins; earlier (more dominant) swatches a little ahead.
-    const score = (mx - mn) * (1 - i * 0.04);
-    if (best && score <= best.score) continue;
-    const l = (mx + mn) / 2;
-    const d = mx - mn;
-    const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-    const h = d === 0 ? 0 : mx === r ? 60 * (((g - bl) / d) % 6) : mx === g ? 60 * ((bl - r) / d + 2) : 60 * ((r - g) / d + 4);
-    best = { h: (h + 360) % 360, s, l, score };
-  }
-  if (!best || best.score < 0.06) return "#5d594f";
-  // Keep the cover's hue and colour, at a lightness that reads as text on paper.
-  const l = Math.min(Math.max(best.l, 0.3), 0.42);
-  const s = Math.min(best.s, 0.75);
-  return `hsl(${Math.round(best.h)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
 }

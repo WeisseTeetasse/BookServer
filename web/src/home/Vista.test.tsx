@@ -3,6 +3,7 @@ import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Vista } from "./Vista";
 import { keys } from "../api/keys";
+import { tintOf } from "../library/parts";
 import { apiError, deferred, json, sent, serve, type Answer } from "../test/http";
 import { book, fullBook, page } from "../test/data";
 import { renderAt, testQueryClient } from "../test/render";
@@ -79,4 +80,16 @@ describe("the chosen book when 7 newer ones are being read", () => {
     expect(await screen.findByRole("heading", { name: "Newer 1" })).toBeInTheDocument();
     expect(screen.queryByText("Chosen Long Ago")).toBeNull();
   });
+});
+
+it("opens the reader with the button and the book page with the cover", async () => {
+  show({ id: 7, title: "Salt Road", status: "reading", coverColor: "#b8382f" });
+  const open = await screen.findByRole("link", { name: "Open book" });
+  expect(open).toHaveAttribute("href", "/read/7");
+  expect(open).toHaveAttribute("target", "_blank");
+  // In the book's colour, the same one its page uses.
+  expect(open.style.getPropertyValue("--tint")).toBe(tintOf({ coverColor: "#b8382f" }));
+  const cover = screen.getByRole("link", { name: "Salt Road" });
+  expect(cover).toHaveAttribute("href", "/books/7");
+  expect(cover).not.toHaveAttribute("target");
 });
