@@ -221,6 +221,28 @@ func (s *Service) enqueueApplyQuietly(ctx context.Context, ids []int64) {
 	}
 }
 
+// refreshOldCovers applies the details again to linked books for which
+// Hardcover shows another main cover than when theirs was decided. Only
+// after a full refresh: a picture that cannot be fetched is tried again
+// every few hours, not every half hour.
+func (s *Service) refreshOldCovers(ctx context.Context) {
+	ids, err := s.Store.RQ.BooksWithOldCover(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "Could not look for changed covers on Hardcover", "code", "HC-908", "err", err)
+		}
+		return
+	}
+	s.enqueueApplyQuietly(context.WithoutCancel(ctx), ids)
+}
+
+// coverOutdated: the book shows its automatic cover, and that was decided
+// with another picture than the one Hardcover has for the book now.
+func coverOutdated(meta dbq.BookMetadatum, e Edits, hc dbq.HcBook) bool {
+	automatic := meta.HcCover == 1 && !meta.CoverUrl.Valid || meta.AutoCoverUrl.Valid
+	return e.Cover == nil && automatic && hc.ImageUrl.String != "" && meta.AutoCoverUrl.String != hc.ImageUrl.String
+}
+
 type applyResult struct {
 	Updated   int `json:"updated"`
 	Unchanged int `json:"unchanged"`
@@ -481,10 +503,11 @@ func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, 
 	}
 
 	hcID := b.HardcoverID.Int64
-	if hasMeta && meta.HcBookID.Valid && meta.HcBookID.Int64 == hcID && !force {
+	applied := hasMeta && meta.HcBookID.Valid && meta.HcBookID.Int64 == hcID
+	row, err := s.Store.RQ.GetHCBook(ctx, hcID)
+	if applied && !force && (errors.Is(err, sql.ErrNoRows) || err == nil && !coverOutdated(meta, e, row)) {
 		return false, nil
 	}
-	row, err := s.Store.RQ.GetHCBook(ctx, hcID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("hardcover book %d not cached yet", hcID)
 	}
@@ -536,6 +559,38 @@ func fileDetails(ctx context.Context, q *dbq.Queries, b dbq.BookForMetadataRow) 
 	return
 }
 
+// setFileISBN puts an ISBN into the file's details kept in meta; replace
+// says whether it may take the place of another one.
+func setFileISBN(meta *dbq.BookMetadatum, isbn string, replace bool) (changed bool, err error) {
+	var fv fileValues
+	if err := json.Unmarshal([]byte(meta.FileValues), &fv); err != nil {
+		return false, fmt.Errorf("stored file details: %w", err)
+	}
+	if fv.ISBN == isbn || fv.ISBN != "" && !replace {
+		return false, nil
+	}
+	fv.ISBN = isbn
+	js, err := json.Marshal(fv)
+	meta.FileValues = string(js)
+	return true, err
+}
+
+// refreshFileISBN reads the file's ISBN again before meta, read earlier, is
+// stored: matching may have found one inside the book while a cover was
+// downloading (foundISBN).
+func refreshFileISBN(ctx context.Context, q *dbq.Queries, meta *dbq.BookMetadatum) (string, error) {
+	b, err := q.BookForMetadata(ctx, meta.BookID)
+	if err != nil {
+		return "", err
+	}
+	_, _, fv, err := fileDetails(ctx, q, b)
+	if err != nil {
+		return "", err
+	}
+	_, err = setFileISBN(meta, fv.ISBN, true)
+	return fv.ISBN, err
+}
+
 // write stores the chosen details (and cover) of a book, with what was set
 // by hand on top.
 func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.BookMetadatum, d details, fromHC bool) error {
@@ -562,7 +617,13 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 	// unreadable, or worse than the file's) while another Hardcover book's
 	// cover is showing (a relink), that cover goes too: it would be kept as
 	// if it were this book's and never fetched again (BS-35).
+	//
+	// meta.AutoCoverUrl is the main picture the automatic cover was decided
+	// with, so another one on Hardcover is noticed (coverOutdated).
 	var newColor *string
+	if d.cover != "hardcover" {
+		meta.AutoCoverUrl = sql.NullString{}
+	}
 	backToFile := func() error {
 		color, err := showFileCover(paths, b.Uuid, &meta)
 		if err == nil {
@@ -593,12 +654,20 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		if err != nil {
 			return err
 		}
-		showsThis := meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID && !meta.CoverUrl.Valid
-		if meta.HcCover == 1 && showsThis {
+		sameBook := meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID && !meta.CoverUrl.Valid
+		if !sameBook {
+			meta.AutoCoverUrl = sql.NullString{}
+		}
+		if meta.HcCover == 1 && sameBook && meta.AutoCoverUrl == hc.ImageUrl {
 			break // already showing this cover
 		}
-		otherHC := meta.HcCover == 1 // another Hardcover book's cover is showing, or one chosen before
+		otherHC := meta.HcCover == 1 && !sameBook // another Hardcover book's cover is showing, or one chosen before
 		data, err := s.download(ctx, hc.ImageUrl.String)
+		if err == nil {
+			if _, _, derr := image.DecodeConfig(bytes.NewReader(data)); derr != nil {
+				err = fmt.Errorf("not a picture: %w", derr)
+			}
+		}
 		if err != nil {
 			slog.WarnContext(ctx, fmt.Sprintf("Could not download the Hardcover cover for %q; the current cover stays", b.Title), "code", "HC-260", "book", b.ID, "err", err)
 			if otherHC {
@@ -609,13 +678,15 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			break // keep whatever is shown
 		}
 		if d.HadCover && !betterCover(paths, b.Uuid, meta.FileCover == 1, data) {
-			if otherHC {
+			if meta.HcCover == 1 {
 				if err := backToFile(); err != nil {
 					return err
 				}
 			}
+			meta.AutoCoverUrl = hc.ImageUrl
 			break
 		}
+		showing, _ := os.ReadFile(paths.CoverPath(b.Uuid, "full"))
 		color, err := showOtherCover(paths, b.Uuid, &meta, d.HadCover, data, "")
 		if err != nil {
 			slog.WarnContext(ctx, fmt.Sprintf("The Hardcover cover for %q could not be used; the current cover stays", b.Title), "code", "HC-261", "book", b.ID, "err", err)
@@ -625,6 +696,10 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 				}
 			}
 			break
+		}
+		meta.AutoCoverUrl = hc.ImageUrl
+		if saved, err := os.ReadFile(paths.CoverPath(b.Uuid, "full")); sameBook && b.CoverVersion > 0 && err == nil && bytes.Equal(saved, showing) {
+			break // the same picture under another address: nothing new for the Kobo
 		}
 		newColor = &color
 	case meta.HcCover == 1 && paths != nil:
@@ -649,6 +724,9 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		}
 		unlinked = !fromHC && meta.Source == "hardcover" && e.empty()
 		d := d
+		if d.ISBN, err = refreshFileISBN(ctx, q, &meta); err != nil {
+			return err
+		}
 		e.over(&d.fileValues)
 		if err := writeDetails(ctx, q, b.ID, d.fileValues, t); err != nil {
 			return err
@@ -669,7 +747,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			}
 		} else if err := q.UpsertBookMetadata(ctx, dbq.UpsertBookMetadataParams{
 			BookID: b.ID, Source: meta.Source, HcBookID: meta.HcBookID, FileValues: meta.FileValues,
-			FileCover: meta.FileCover, HcCover: meta.HcCover, CoverUrl: meta.CoverUrl, AppliedAt: t,
+			FileCover: meta.FileCover, HcCover: meta.HcCover, CoverUrl: meta.CoverUrl, AutoCoverUrl: meta.AutoCoverUrl, AppliedAt: t,
 		}); err != nil {
 			return err
 		}

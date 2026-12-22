@@ -114,6 +114,7 @@ type Book struct {
 	UsersCount     int
 	ISBNs          []string
 	Compilation    bool // an omnibus / collection of several books
+	Complete       bool // from the book itself: no series here means none on Hardcover
 }
 
 // URL is the book's page on hardcover.app.
@@ -369,7 +370,7 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 		b := Book{
 			ID: int64(r.ID), Title: r.Title, Subtitle: r.Subtitle, Slug: r.Slug,
 			ReleaseYear: int(r.ReleaseYear), Pages: int(r.Pages), Description: r.Description,
-			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount),
+			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount), Complete: true,
 		}
 		if r.Image != nil {
 			b.ImageURL = r.Image.URL

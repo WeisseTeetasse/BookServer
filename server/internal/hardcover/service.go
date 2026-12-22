@@ -737,6 +737,9 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		s.publish(Event{What: "lists", ListIDs: ids})
 		s.publish(Event{What: "userBooks"})
 	}
+	if full {
+		s.refreshOldCovers(ctx)
+	}
 	// Two-way sync: compare the books whose Hardcover entry changed.
 	progress(0.97, "Comparing with the library")
 	s.syncAfterRefresh(ctx, full, changedHC)
@@ -987,8 +990,14 @@ func (s *Service) saveBooks(ctx context.Context, books []Book) error {
 	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
 		t := now()
 		for _, b := range books {
-			if err := q.UpsertHCBook(ctx, hcBookParams(b, t)); err != nil {
+			p := hcBookParams(b, t)
+			if err := q.UpsertHCBook(ctx, p); err != nil {
 				return err
+			}
+			if b.Complete {
+				if err := q.SetHCBookSeries(ctx, dbq.SetHCBookSeriesParams{SeriesName: p.SeriesName, SeriesPosition: p.SeriesPosition, ID: b.ID}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -1148,6 +1157,33 @@ func (s *Service) printedISBNs(ctx context.Context, bookID int64) []string {
 	return nil
 }
 
+// foundISBN gives a book without an ISBN the one printed inside. It is the
+// file's own detail: kept with the others in book_metadata, so it is still
+// there when details are applied again, and shown unless the owner set the
+// ISBN by hand.
+func (s *Service) foundISBN(ctx context.Context, id int64, isbn string) error {
+	return s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		meta, err := q.GetBookMetadata(ctx, id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil {
+			if changed, err := setFileISBN(&meta, isbn, false); err != nil {
+				return err
+			} else if changed {
+				if err := q.SetBookFileValues(ctx, dbq.SetBookFileValuesParams{FileValues: meta.FileValues, BookID: id}); err != nil {
+					return err
+				}
+			}
+		}
+		e, err := loadEdits(ctx, q, id)
+		if err != nil || e.ISBN != nil {
+			return err
+		}
+		return q.SetBookISBNIfEmpty(ctx, dbq.SetBookISBNIfEmptyParams{Isbn: nullStr(isbn), UpdatedAt: now(), ID: id})
+	})
+}
+
 // matchOne finds and scores candidates for one library book, stores them,
 // and links the book when the match is confident. Returns "" when the book
 // was skipped (user decision kept).
@@ -1178,9 +1214,7 @@ func (s *Service) matchOne(ctx context.Context, id int64, force bool) (Decision,
 	// preferring the one that led to the match.
 	if !row.Isbn.Valid || row.Isbn.String == "" {
 		if isbn := chooseISBN(lb, ranked); isbn != "" {
-			if err := s.Store.WQ.SetBookISBNIfEmpty(ctx, dbq.SetBookISBNIfEmptyParams{
-				Isbn: sql.NullString{String: isbn, Valid: true}, UpdatedAt: now(), ID: id,
-			}); err != nil {
+			if err := s.foundISBN(ctx, id, isbn); err != nil {
 				return "", false, err
 			}
 			defer s.publishLibrary([]int64{id})

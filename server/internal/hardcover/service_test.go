@@ -31,6 +31,8 @@ type mockHardcover struct {
 	mu    sync.Mutex
 	calls map[string]int
 	user  int64
+	// books: answers other than mockBooks', for a book changed on Hardcover.
+	books map[int64]string
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -82,7 +84,13 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerBooks":
 		var parts []string
 		for _, id := range req.Variables["ids"].([]any) {
-			if b, ok := mockBooks[int64(id.(float64))]; ok {
+			b, ok := mockBooks[int64(id.(float64))]
+			m.mu.Lock()
+			if changed, is := m.books[int64(id.(float64))]; is {
+				b, ok = changed, true
+			}
+			m.mu.Unlock()
+			if ok {
 				parts = append(parts, b)
 			}
 		}
@@ -119,6 +127,17 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		http.Error(w, "unknown op "+req.OperationName, 400)
 	}
+}
+
+// change makes Hardcover answer with old replaced by new in a book.
+func (m *mockHardcover) change(t *testing.T, id int64, old, new string) {
+	t.Helper()
+	if !strings.Contains(mockBooks[id], old) {
+		t.Fatalf("book %d has no %s", id, old)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.books = map[int64]string{id: strings.Replace(mockBooks[id], old, new, 1)}
 }
 
 func (m *mockHardcover) count(op string) int {

@@ -92,6 +92,40 @@ func (q *Queries) BooksNeedingMetadata(ctx context.Context) ([]int64, error) {
 	return items, nil
 }
 
+const booksWithOldCover = `-- name: BooksWithOldCover :many
+SELECT m.book_id FROM book_metadata m
+JOIN books b ON b.id = m.book_id AND b.hardcover_id = m.hc_book_id
+JOIN hc_books h ON h.id = m.hc_book_id
+WHERE m.source = 'hardcover' AND h.image_url != '' AND m.auto_cover_url IS NOT h.image_url
+  AND ((m.hc_cover = 1 AND m.cover_url IS NULL) OR m.auto_cover_url IS NOT NULL)
+ORDER BY m.book_id
+`
+
+// Linked books whose automatic cover was decided with another picture than
+// the one Hardcover shows now (coverOutdated in apply.go is the same rule).
+func (q *Queries) BooksWithOldCover(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, booksWithOldCover)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var book_id int64
+		if err := rows.Scan(&book_id); err != nil {
+			return nil, err
+		}
+		items = append(items, book_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const clearBookAuthors = `-- name: ClearBookAuthors :exec
 DELETE FROM book_authors WHERE book_id = ?
 `
@@ -132,7 +166,7 @@ func (q *Queries) GetBookEdits(ctx context.Context, bookID int64) (string, error
 
 const getBookMetadata = `-- name: GetBookMetadata :one
 
-SELECT book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at, cover_url FROM book_metadata WHERE book_id = ?
+SELECT book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at, cover_url, auto_cover_url FROM book_metadata WHERE book_id = ?
 `
 
 // Hardcover metadata on library books (internal/hardcover/apply.go).
@@ -148,6 +182,7 @@ func (q *Queries) GetBookMetadata(ctx context.Context, bookID int64) (BookMetada
 		&i.HcCover,
 		&i.AppliedAt,
 		&i.CoverUrl,
+		&i.AutoCoverUrl,
 	)
 	return i, err
 }
@@ -235,6 +270,20 @@ type SetBookCoverParams struct {
 // the immutable cover URL never points at an older picture.
 func (q *Queries) SetBookCover(ctx context.Context, arg SetBookCoverParams) error {
 	_, err := q.db.ExecContext(ctx, setBookCover, arg.CoverColor, arg.UpdatedAt, arg.ID)
+	return err
+}
+
+const setBookFileValues = `-- name: SetBookFileValues :exec
+UPDATE book_metadata SET file_values = ? WHERE book_id = ?
+`
+
+type SetBookFileValuesParams struct {
+	FileValues string
+	BookID     int64
+}
+
+func (q *Queries) SetBookFileValues(ctx context.Context, arg SetBookFileValuesParams) error {
+	_, err := q.db.ExecContext(ctx, setBookFileValues, arg.FileValues, arg.BookID)
 	return err
 }
 
@@ -327,23 +376,24 @@ func (q *Queries) UpdateBookDetails(ctx context.Context, arg UpdateBookDetailsPa
 }
 
 const upsertBookMetadata = `-- name: UpsertBookMetadata :exec
-INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, cover_url, applied_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, cover_url, auto_cover_url, applied_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (book_id) DO UPDATE SET
   source = excluded.source, hc_book_id = excluded.hc_book_id, file_values = excluded.file_values,
   file_cover = excluded.file_cover, hc_cover = excluded.hc_cover,
-  cover_url = excluded.cover_url, applied_at = excluded.applied_at
+  cover_url = excluded.cover_url, auto_cover_url = excluded.auto_cover_url, applied_at = excluded.applied_at
 `
 
 type UpsertBookMetadataParams struct {
-	BookID     int64
-	Source     string
-	HcBookID   sql.NullInt64
-	FileValues string
-	FileCover  int64
-	HcCover    int64
-	CoverUrl   sql.NullString
-	AppliedAt  time.Time
+	BookID       int64
+	Source       string
+	HcBookID     sql.NullInt64
+	FileValues   string
+	FileCover    int64
+	HcCover      int64
+	CoverUrl     sql.NullString
+	AutoCoverUrl sql.NullString
+	AppliedAt    time.Time
 }
 
 func (q *Queries) UpsertBookMetadata(ctx context.Context, arg UpsertBookMetadataParams) error {
@@ -355,6 +405,7 @@ func (q *Queries) UpsertBookMetadata(ctx context.Context, arg UpsertBookMetadata
 		arg.FileCover,
 		arg.HcCover,
 		arg.CoverUrl,
+		arg.AutoCoverUrl,
 		arg.AppliedAt,
 	)
 	return err

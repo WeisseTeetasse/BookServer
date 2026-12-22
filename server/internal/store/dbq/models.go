@@ -104,14 +104,15 @@ type BookFile struct {
 }
 
 type BookMetadatum struct {
-	BookID     int64
-	Source     string
-	HcBookID   sql.NullInt64
-	FileValues string
-	FileCover  int64
-	HcCover    int64
-	AppliedAt  time.Time
-	CoverUrl   sql.NullString
+	BookID       int64
+	Source       string
+	HcBookID     sql.NullInt64
+	FileValues   string
+	FileCover    int64
+	HcCover      int64
+	AppliedAt    time.Time
+	CoverUrl     sql.NullString
+	AutoCoverUrl sql.NullString
 }
 
 type BookSearchDoc struct {
@@ -354,7 +355,8 @@ type KoboDeviceBook struct {
 	Archived   int64
 	KoboStatus sql.NullString
 	SyncedAt   time.Time
-	ReopenedAt sql.NullTime
+	OpenedAt   sql.NullTime
+	FileSha256 sql.NullString
 }
 
 type KoboDeviceCover struct {
@@ -410,6 +412,8 @@ type KoboSyncPending struct {
 	Version    sql.NullString
 	KoboStatus sql.NullString
 	SentAt     time.Time
+	OpenedAt   sql.NullTime
+	FileSha256 sql.NullString
 }
 
 type LogEntry struct {

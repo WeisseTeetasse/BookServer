@@ -102,6 +102,8 @@ func TestQuotesToHardcover(t *testing.T) {
 		ans := updateAnswer
 		mu.Unlock()
 		switch req.OperationName {
+		case "QuoteExists":
+			io.WriteString(w, `{"data":{"reading_journals":[]}}`)
 		case "AddQuote":
 			if o := req.Variables["o"].(map[string]any); o["entry"] == "bad" {
 				io.WriteString(w, `{"data":{"res":{"id":0,"errors":"entry rejected"}}}`)

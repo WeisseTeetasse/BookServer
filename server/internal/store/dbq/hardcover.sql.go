@@ -809,6 +809,23 @@ func (q *Queries) SetBookISBNIfEmpty(ctx context.Context, arg SetBookISBNIfEmpty
 	return err
 }
 
+const setHCBookSeries = `-- name: SetHCBookSeries :exec
+UPDATE hc_books SET series_name = ?, series_position = ? WHERE id = ?
+`
+
+type SetHCBookSeriesParams struct {
+	SeriesName     sql.NullString
+	SeriesPosition sql.NullFloat64
+	ID             int64
+}
+
+// The series as Hardcover has it, none included (UpsertHCBook keeps what is
+// there when it gets none: search results leave details out).
+func (q *Queries) SetHCBookSeries(ctx context.Context, arg SetHCBookSeriesParams) error {
+	_, err := q.db.ExecContext(ctx, setHCBookSeries, arg.SeriesName, arg.SeriesPosition, arg.ID)
+	return err
+}
+
 const upsertHCBook = `-- name: UpsertHCBook :exec
 
 INSERT INTO hc_books (id, title, subtitle, slug, authors, series_name, series_position,
@@ -820,7 +837,11 @@ ON CONFLICT (id) DO UPDATE SET
   slug = COALESCE(excluded.slug, hc_books.slug),
   authors = CASE WHEN excluded.authors = '[]' THEN hc_books.authors ELSE excluded.authors END,
   series_name = COALESCE(excluded.series_name, hc_books.series_name),
-  series_position = COALESCE(excluded.series_position, hc_books.series_position),
+  -- The number belongs to the series named with it: never kept across names.
+  series_position = CASE
+    WHEN excluded.series_name IS NULL OR excluded.series_name = hc_books.series_name
+    THEN COALESCE(excluded.series_position, hc_books.series_position)
+    ELSE excluded.series_position END,
   release_year = COALESCE(excluded.release_year, hc_books.release_year),
   pages = COALESCE(excluded.pages, hc_books.pages),
   image_url = COALESCE(excluded.image_url, hc_books.image_url),

@@ -402,8 +402,17 @@ func (s *Service) runRecheck(ctx context.Context, r *jobs.Run) (any, error) {
 		return nil, fmt.Errorf("fetch shelves: %w", err)
 	}
 	r.Progress(0.6, "Matching the book again")
-	if _, _, err := s.matchOne(ctx, p.BookID, true); err != nil {
+	d, linked, err := s.matchOne(ctx, p.BookID, true)
+	if err != nil {
 		return nil, fmt.Errorf("match: %w", err)
+	}
+	if linked {
+		s.publishLibrary([]int64{p.BookID})
+	}
+	if d == DecideAuto {
+		// The details of the record it is linked to now, as after a match job
+		// (skipped there when already applied).
+		s.enqueueApplyQuietly(context.WithoutCancel(ctx), []int64{p.BookID})
 	}
 	res := RecheckResult{BookID: p.BookID}
 	var hc sql.NullInt64

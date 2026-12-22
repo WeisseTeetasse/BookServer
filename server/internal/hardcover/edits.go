@@ -2,6 +2,7 @@ package hardcover
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -484,7 +485,7 @@ func (s *Service) Covers(ctx context.Context, bookID int64) (CoverOptions, error
 	}
 	shown := ""
 	if meta.HcCover == 1 {
-		if shown = meta.CoverUrl.String; shown == "" {
+		if shown = cmp.Or(meta.CoverUrl.String, meta.AutoCoverUrl.String); shown == "" {
 			if row, err := s.Store.RQ.GetHCBook(ctx, meta.HcBookID.Int64); err == nil {
 				shown = row.ImageUrl.String
 			}
@@ -659,6 +660,10 @@ func (s *Service) runCover(ctx context.Context, r *jobs.Run) (any, error) {
 		if choice == nil {
 			return nil // applyOne below does the rest
 		}
+		if _, err := refreshFileISBN(ctx, q, &meta); err != nil {
+			return err
+		}
+		meta.AutoCoverUrl = sql.NullString{} // this cover is not the automatic one
 		if color != nil {
 			if err := q.SetBookCover(ctx, dbq.SetBookCoverParams{CoverColor: nullStr(*color), UpdatedAt: t, ID: b.ID}); err != nil {
 				return err
@@ -666,7 +671,7 @@ func (s *Service) runCover(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 		return q.UpsertBookMetadata(ctx, dbq.UpsertBookMetadataParams{
 			BookID: b.ID, Source: meta.Source, HcBookID: meta.HcBookID, FileValues: meta.FileValues,
-			FileCover: meta.FileCover, HcCover: meta.HcCover, CoverUrl: meta.CoverUrl, AppliedAt: t,
+			FileCover: meta.FileCover, HcCover: meta.HcCover, CoverUrl: meta.CoverUrl, AutoCoverUrl: meta.AutoCoverUrl, AppliedAt: t,
 		})
 	})
 	if err != nil {

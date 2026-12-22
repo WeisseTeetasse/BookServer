@@ -66,3 +66,44 @@ func TestFindQuotes(t *testing.T) {
 		t.Errorf("asked for %v", vars)
 	}
 }
+
+// A change Hardcover does not confirm adds the quote again only when the entry is really gone.
+func TestChangedQuoteNotAddedTwice(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		update, exists string
+		added          bool
+	}{
+		"error without id":     {`{"id":0,"errors":"invalid input"}`, `[{"id":11}]`, false},
+		"no answer, still on":  {`null`, `[{"id":11}]`, false},
+		"no answer, gone":      {`null`, `[]`, true},
+		"no answer, no lookup": {`null`, ``, false},
+	} {
+		var adds atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				OperationName string `json:"operationName"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			switch {
+			case req.OperationName == "UpdateQuote":
+				fmt.Fprintf(w, `{"data":{"res":%s}}`, tc.update)
+			case req.OperationName == "AddQuote":
+				adds.Add(1)
+				io.WriteString(w, `{"data":{"res":{"id":12,"errors":null}}}`)
+			case tc.exists != "":
+				fmt.Fprintf(w, `{"data":{"reading_journals":%s}}`, tc.exists)
+			default:
+				io.WriteString(w, `{"errors":[{"message":"test: no answer"}]}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		c := NewClient(srv.URL)
+		c.Limiter = NewLimiter(1000, time.Second, 100)
+		c.SetToken("x")
+		id, err := Quotes{S: &Service{Client: c}}.SaveQuote(context.Background(), 11, 300, "Line", 0, 3)
+		if tc.added && (err != nil || id != 12 || adds.Load() != 1) || !tc.added && (err == nil || adds.Load() != 0) {
+			t.Errorf("%s: id %d err %v, added %d times", name, id, err, adds.Load())
+		}
+	}
+}

@@ -598,3 +598,41 @@ func TestMigrationKoboFileSent(t *testing.T) {
 	}
 	check("SELECT count(*) FROM kobo_device_books", "4")
 }
+
+// 20261222160500 notes the picture an automatic Hardcover cover came from
+// where that is certain, and puts ISBNs found inside books into the file's
+// details, except where the owner set the ISBN.
+func TestMigrationAutoCoverURL(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261222160500
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	const before, applied, after = "2026-12-19 10:00:00.2 +0000 UTC", "2026-12-19 10:00:00.31 +0000 UTC", "2026-12-20 09:00:00 +0000 UTC"
+	for _, q := range []string{
+		`INSERT INTO books (id, uuid, title, sort_title, isbn, added_at, updated_at) VALUES
+			(1, 'u1', 'T', 't', 'found', '2026-12-01', '2026-12-01'), (2, 'u2', 'T', 't', 'mine', '2026-12-01', '2026-12-01'),
+			(3, 'u3', 'T', 't', 'other', '2026-12-01', '2026-12-01'), (4, 'u4', 'T', 't', NULL, '2026-12-01', '2026-12-01')`,
+		`INSERT INTO book_edits (book_id, edits, updated_at) VALUES (1, '{"title":"X"}', '2026-12-01'), (2, '{"isbn":"mine"}', '2026-12-01')`,
+		`INSERT INTO hc_books (id, title, image_url, fetched_at) VALUES (10, 'T', 'a.jpg', '` + before + `'), (11, 'T', 'b.jpg', '` + after + `')`,
+		`INSERT INTO book_metadata (book_id, source, hc_book_id, hc_cover, cover_url, file_values, applied_at) VALUES
+			(1, 'hardcover', 10, 1, NULL, '{"isbn":""}', '` + applied + `'), (2, 'hardcover', 11, 1, NULL, '{"title":"T"}', '` + applied + `'),
+			(3, 'hardcover', 10, 1, 'chosen.jpg', '{"isbn":"file"}', '` + applied + `'), (4, 'hardcover', 10, 0, NULL, 'not json', '` + applied + `')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT group_concat(COALESCE(auto_cover_url, '-') || ' ' || file_values, '; ') FROM (SELECT * FROM book_metadata ORDER BY book_id)`).Scan(&got); err != nil ||
+		got != `a.jpg {"isbn":"found"}; - {"title":"T"}; - {"isbn":"file"}; - not json` {
+		t.Fatalf("%s %v", got, err)
+	}
+	if err := goose.DownToContext(ctx, db, "migrations", version-1); err != nil {
+		t.Fatal(err)
+	}
+}

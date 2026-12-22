@@ -10,7 +10,11 @@ ON CONFLICT (id) DO UPDATE SET
   slug = COALESCE(excluded.slug, hc_books.slug),
   authors = CASE WHEN excluded.authors = '[]' THEN hc_books.authors ELSE excluded.authors END,
   series_name = COALESCE(excluded.series_name, hc_books.series_name),
-  series_position = COALESCE(excluded.series_position, hc_books.series_position),
+  -- The number belongs to the series named with it: never kept across names.
+  series_position = CASE
+    WHEN excluded.series_name IS NULL OR excluded.series_name = hc_books.series_name
+    THEN COALESCE(excluded.series_position, hc_books.series_position)
+    ELSE excluded.series_position END,
   release_year = COALESCE(excluded.release_year, hc_books.release_year),
   pages = COALESCE(excluded.pages, hc_books.pages),
   image_url = COALESCE(excluded.image_url, hc_books.image_url),
@@ -19,6 +23,11 @@ ON CONFLICT (id) DO UPDATE SET
   users_count = COALESCE(excluded.users_count, hc_books.users_count),
   isbns = CASE WHEN excluded.isbns = '[]' THEN hc_books.isbns ELSE excluded.isbns END,
   fetched_at = excluded.fetched_at;
+
+-- name: SetHCBookSeries :exec
+-- The series as Hardcover has it, none included (UpsertHCBook keeps what is
+-- there when it gets none: search results leave details out).
+UPDATE hc_books SET series_name = ?, series_position = ? WHERE id = ?;
 
 -- name: GetHCBook :one
 SELECT * FROM hc_books WHERE id = ?;

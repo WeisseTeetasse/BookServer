@@ -67,6 +67,11 @@ authors, series and number, description, cover, page count and year, as
   anything missed, and for every linked book when the settings change. Each
   job first fetches the full details of the Hardcover books involved (one
   request per 100 books); search results in the cache can lack page counts.
+  They can lack a series too, so only a full answer (`Book.Complete`) takes a
+  book out of its series; a number never moves to another series name.
+- An ISBN found inside the book while matching counts as the file's own detail
+  (`foundISBN`): it joins `file_values`, so it survives the next apply, and it
+  is only shown when the owner did not set the ISBN by hand.
 - Unlinking (`noMatch`, or `PUT /hardcover/matches/{id}` with null) puts the
   file's details and cover back and drops the `book_metadata` row.
 - `PUT /api/books/{id}/metadata {source: file|hardcover}` keeps one book on
@@ -75,6 +80,13 @@ authors, series and number, description, cover, page count and year, as
 - Hardcover's cover replaces the file's unless it is clearly smaller (under
   3/4 of the height). Covers come from Hardcover's CDN, not the API, so they
   do not count against the rate limit.
+- `book_metadata.auto_cover_url` is the main picture the automatic cover was
+  decided with. When Hardcover has another one, the next apply fetches it. A
+  full refresh (every 6 h) queues that apply by itself (`refreshOldCovers`),
+  but Hardcover's details of a book are fetched again only every 30 days, so a
+  new cover can take that long. That apply brings the book's other details up
+  to date too. Covers chosen by hand stay, and the same picture at a new
+  address changes nothing.
 - A year from Hardcover does not replace a fuller date of the same year from
   the file.
 
@@ -377,7 +389,7 @@ shelf has record B. Code: `server/internal/hardcover/duplicates.go`.
   there; "Check again" (`POST /hardcover/duplicates/{bookId}/check`, job
   `hardcover.recheck`) fetches the shelves, matches the book anew and says
   whether it is still a duplicate. After the merge the book links to the
-  shelved record and syncs with that entry.
+  shelved record, gets its details and syncs with that entry.
 
 ## Reading journal and goals (feat/widget-home)
 

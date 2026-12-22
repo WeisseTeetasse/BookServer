@@ -74,13 +74,21 @@ func (q Quotes) SaveQuote(ctx context.Context, journalID, hcBookID int64, text s
 		if err != nil {
 			return 0, err
 		}
-		if out.Res == nil || out.Res.ID == 0 {
-			// Gone on Hardcover (deleted there): add it again.
-			journalID = 0
-		} else if out.Res.Errors != nil && *out.Res.Errors != "" {
+		if out.Res != nil && out.Res.Errors != nil && *out.Res.Errors != "" {
 			return 0, errors.New(*out.Res.Errors)
-		} else {
+		}
+		if out.Res != nil && out.Res.ID != 0 {
 			return out.Res.ID, nil
+		}
+		// No error and no entry. Added again only when it really is gone, or
+		// the quote would be there twice. (Checked live 2026-12-22: Hardcover
+		// answers a change to a deleted entry as if it had worked.)
+		there, err := q.quoteExists(ctx, journalID)
+		if err != nil {
+			return 0, err
+		}
+		if there {
+			return 0, errors.New("hardcover did not confirm the changed quote")
 		}
 	}
 	obj["book_id"] = hcBookID
@@ -97,6 +105,19 @@ func (q Quotes) SaveQuote(ctx context.Context, journalID, hcBookID int64, text s
 		return 0, errors.New("hardcover did not return the new quote")
 	}
 	return out.Res.ID, nil
+}
+
+// quoteExists asks whether a reading journal entry is still on Hardcover.
+func (q Quotes) quoteExists(ctx context.Context, journalID int64) (bool, error) {
+	var out struct {
+		Found []struct {
+			ID int64 `json:"id"`
+		} `json:"reading_journals"`
+	}
+	err := q.S.Client.Do(ctx, quotePriority(ctx), "QuoteExists",
+		`query QuoteExists($id: bigint!) { reading_journals(where: {id: {_eq: $id}}) { id } }`,
+		map[string]any{"id": journalID}, &out)
+	return len(out.Found) > 0, err
 }
 
 // FindQuotes lists the user's own quotes of a book with exactly this text,
