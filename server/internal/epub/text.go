@@ -178,6 +178,12 @@ var blockTags = map[atom.Atom]bool{
 // HTMLText turns an (X)HTML page into plain text, one line per block, and
 // returns its first heading (h1-h3) as the title.
 func HTMLText(data []byte) (title, text string) {
+	return htmlText(data, nil)
+}
+
+// htmlText is HTMLText; with spans it also notes where in the page's
+// sentences each word comes from (spans.go).
+func htmlText(data []byte, spans *spanTracker) (title, text string) {
 	z := html.NewTokenizer(bytes.NewReader(data))
 	var b strings.Builder
 	skip := 0 // inside head, script, style
@@ -197,6 +203,9 @@ func HTMLText(data []byte) (title, text string) {
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
 			name, _ := z.TagName()
 			a := atom.Lookup(name)
+			if spans != nil && a == atom.Span {
+				spans.tag(z, tt)
+			}
 			switch a {
 			case atom.Head, atom.Script, atom.Style, atom.Title:
 				if tt == html.StartTagToken {
@@ -223,11 +232,15 @@ func HTMLText(data []byte) (title, text string) {
 				continue
 			}
 			t := string(z.Text())
+			var from []wordFrom
+			if spans != nil {
+				from = spans.text(t)
+			}
 			if heading != nil {
 				heading.WriteString(t + " ")
 			}
-			f := strings.Join(strings.Fields(t), " ")
-			if f == "" {
+			f := strings.Fields(t)
+			if len(f) == 0 {
 				if line && t != "" {
 					b.WriteByte(' ')
 				}
@@ -236,7 +249,15 @@ func HTMLText(data []byte) (title, text string) {
 			if line && (t[0] == ' ' || t[0] == '\n' || t[0] == '\t' || t[0] == '\r') {
 				b.WriteByte(' ')
 			}
-			b.WriteString(f)
+			for i, w := range f {
+				if i > 0 {
+					b.WriteByte(' ')
+				}
+				if spans != nil {
+					spans.wrote(b.Len(), w, from[i])
+				}
+				b.WriteString(w)
+			}
 			if last := t[len(t)-1]; last == ' ' || last == '\n' || last == '\t' || last == '\r' {
 				b.WriteByte(' ')
 			}

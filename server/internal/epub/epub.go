@@ -60,6 +60,14 @@ type Book struct {
 	spine   []string          // reading order, zip paths (see text.go)
 	toc     map[string]string // zip path -> first table-of-contents label
 	entries []TOCEntry        // the whole table of contents, as listed
+
+	// For showing the book (manifest.go, fonts.go).
+	mediaTypes  map[string]string // zip path -> declared media type
+	navPath     string
+	ncxPath     string
+	uniqueID    string
+	identifiers []string
+	scrambled   map[string]scramble
 }
 
 // Open reads an EPUB's package document.
@@ -164,6 +172,8 @@ func (b *Book) load() error {
 	b.Metadata = readMetadata(pkg)
 	b.findCover(pkg)
 	b.readSpine(pkg)
+	b.readManifest(pkg)
+	b.readEncryption()
 	return nil
 }
 

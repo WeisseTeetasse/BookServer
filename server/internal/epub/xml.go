@@ -19,6 +19,9 @@ type node struct {
 	chars    strings.Builder
 }
 
+// textName names the nodes that hold text.
+const textName = "#text"
+
 func parseXML(data []byte) (*node, error) { return parse(data, false) }
 
 // parseHTML is for (X)HTML pages, which may leave void elements open.
@@ -70,7 +73,16 @@ func parse(data []byte, htmlish bool) (*node, error) {
 				}
 			}
 		case xml.CharData:
-			stack[len(stack)-1].chars.Write(t)
+			// Text is a child of its own, so that "<a><b>1</b> Title</a>"
+			// reads in the order it was written.
+			if top := stack[len(stack)-1]; top != root {
+				last := len(top.children) - 1
+				if last < 0 || top.children[last].name != textName {
+					top.children = append(top.children, &node{name: textName})
+					last++
+				}
+				top.children[last].chars.Write(t)
+			}
 		}
 	}
 	if len(root.children) == 0 {
@@ -81,7 +93,8 @@ func parse(data []byte, htmlish bool) (*node, error) {
 
 func (n *node) attr(k string) string { return strings.TrimSpace(n.attrs[k]) }
 
-// text is the element's own character data plus that of its descendants.
+// text is the element's character data and that of its descendants, in the
+// order of the document.
 func (n *node) text() string {
 	var b strings.Builder
 	n.walk(func(c *node) bool { b.WriteString(c.chars.String()); return true })
