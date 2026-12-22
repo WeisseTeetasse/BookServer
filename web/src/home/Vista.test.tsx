@@ -1,9 +1,9 @@
 // The home banner: the featured book's author and series lead to their pages, as on the book page.
-import { screen } from "@testing-library/react";
-import { expect, it } from "vitest";
+import { screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
 import { Vista } from "./Vista";
-import { apiError, serve } from "../test/http";
-import { book, page } from "../test/data";
+import { apiError, json, sent, serve } from "../test/http";
+import { book, fullBook, page } from "../test/data";
 import { renderAt } from "../test/render";
 
 const show = (b: Parameters<typeof book>[0]) => {
@@ -32,4 +32,32 @@ it("shows only the author for a book without a series", async () => {
   show({ id: 7, status: "reading", authors: [{ id: 2, name: "Ada Example" }], series: undefined });
   await screen.findByRole("link", { name: "Ada Example" });
   expect(document.querySelector(".by")).toHaveTextContent(/^Ada Example$/);
+});
+
+// The list asked for holds the 7 newest books; the chosen one can be older.
+describe("the chosen book when 7 newer ones are being read", () => {
+  const open = (own: () => Response) => {
+    serve({
+      "GET /api/books": page(Array.from({ length: 7 }, (_, i) => book({ id: 20 - i, title: `Newer ${i + 1}`, status: "reading" })), 8),
+      "GET /api/prefs/web.home.featured": { key: "web.home.featured", value: 3 },
+      "GET /api/books/3": own,
+    });
+    renderAt(<Vista />);
+  };
+
+  it("is still shown, with the newest ones beside it", async () => {
+    open(() => json(fullBook({ id: 3, title: "Chosen Long Ago", status: "reading" })));
+    expect(await screen.findByRole("heading", { name: "Chosen Long Ago" })).toBeInTheDocument();
+    expect(screen.getAllByTitle(/^Newer/).map((b) => b.title.slice(0, 7))).toEqual(["Newer 1", "Newer 2", "Newer 3", "Newer 4", "Newer 5"]);
+  });
+
+  it.each([
+    ["is finished", () => json(fullBook({ id: 3, title: "Chosen Long Ago", status: "read" }))],
+    ["was deleted", () => apiError(404, "book not found")],
+  ])("gives way to the newest one once it %s", async (_what, own) => {
+    open(own);
+    await waitFor(() => expect(sent("GET", "/api/books/3")).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Newer 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Chosen Long Ago")).toBeNull();
+  });
 });

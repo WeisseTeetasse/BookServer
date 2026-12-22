@@ -5,6 +5,7 @@ import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
 import { useBooks, usePref, useSavePref } from "../api/hooks";
+import { useBook } from "../api/library";
 import { Icon } from "../components/Icon";
 import { BookCover, bookHref, coverSrc } from "../widgets/shared";
 import { sceneColors, type SceneColors } from "./sceneColors";
@@ -118,8 +119,13 @@ export function useFeaturedBook() {
   const featured = usePref<number>(FEATURED_KEY);
   const save = useSavePref<number>(FEATURED_KEY);
   const books = reading.data?.items ?? [];
-  const book = books.find((b) => b.id === featured.data) ?? books[0];
-  const others = books.filter((b) => b !== book).slice(0, 5);
+  const listed = books.find((b) => b.id === featured.data);
+  // The list holds only the newest few. A chosen book that is not among them
+  // is asked for itself; it counts for as long as it is being read.
+  const own = useBook(featured.data ?? 0, !!featured.data && reading.isSuccess && !listed);
+  const chosen = listed ?? (own.data?.id === featured.data && own.data?.status === "reading" ? own.data : undefined);
+  const book = chosen ?? books[0];
+  const others = books.filter((b) => b.id !== book?.id).slice(0, 5);
   return { book, others, isPending: reading.isPending, feature: (id: number) => save.mutate(id) };
 }
 

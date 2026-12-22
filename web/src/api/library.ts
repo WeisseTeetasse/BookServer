@@ -202,9 +202,10 @@ function findInLists<T extends { id: number }>(qc: QueryClient, prefix: readonly
 }
 
 /** One book. While it loads, shows what the grid already knows about it. */
-export function useBook(id: number) {
+export function useBook(id: number, enabled = true) {
   const qc = useQueryClient();
   return useQuery({
+    enabled,
     queryKey: keys.book(id),
     queryFn: async () => unwrap(await api.GET("/books/{bookId}", { params: { path: { bookId: id } } })),
     placeholderData: () => {
