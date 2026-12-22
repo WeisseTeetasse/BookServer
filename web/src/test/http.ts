@@ -11,7 +11,7 @@ export interface Req {
   /** Path without the query, e.g. /api/books/7 */
   path: string;
   query: URLSearchParams;
-  /** Parsed JSON body, or the raw text, or undefined */
+  /** Parsed JSON body, the raw text, the fields of an upload form, or undefined */
   body: unknown;
 }
 
@@ -105,10 +105,14 @@ export async function checkUnmatched() {
 
 /** Records the request at once (so call counts are exact), then reads its body. */
 async function toReq(input: RequestInfo | URL, init?: RequestInit): Promise<Req> {
-  const r = input instanceof Request ? input : new Request(new URL(String(input), location.href), init);
+  // An upload form is kept as its fields: Node cannot read a jsdom File.
+  const form = init?.body instanceof FormData ? init.body : undefined;
+  const r =
+    input instanceof Request ? input : new Request(new URL(String(input), location.href), form ? { ...init, body: undefined } : init);
   const url = new URL(r.url, location.href);
   const req: Req = { method: r.method.toUpperCase(), url, path: url.pathname, query: url.searchParams, body: undefined };
   requests.push(req);
+  if (form) req.body = Object.fromEntries(form);
   const text = r.body ? await r.clone().text() : "";
   if (text) {
     try {

@@ -369,6 +369,26 @@ it("warns before discarding annotations and lets the reader skip the pair", asyn
   expect(resolved()).toEqual([]);
 });
 
+describe("what merging two editions can cost", () => {
+  const none = { highlights: 0, reading: false, shelves: 0, linked: false };
+  const moves = /Changing files can move Kobo positions and highlight anchors/;
+  const unlinks = /Deleting the last link also removes the Hardcover entry/;
+
+  it.each([
+    ["nothing to lose", {}, {}, false, false],
+    ["the kept copy has highlights", {}, { highlights: 2 }, true, false],
+    ["the kept copy is being read", {}, { reading: true }, true, false],
+    ["the new copy is being read", { reading: true }, {}, true, false],
+    ["the new copy is linked to Hardcover", { linked: true }, {}, false, true],
+  ])("%s", async (_, edition, otherEdition, warnsMove, warnsLink) => {
+    setup([{ ...dup(1, "New", "Old"), edition: { ...none, ...edition }, otherEdition: { ...none, ...otherEdition } }]);
+    await screen.findByText("Is this the same book?");
+    expect(screen.queryByText(moves) !== null).toBe(warnsMove);
+    expect(screen.queryByText(unlinks) !== null).toBe(warnsLink);
+    expect(screen.queryByText(/permanently deletes/)).toBeNull();
+  });
+});
+
 describe("a read book opened again on the Kobo", () => {
   it("asks whether it is a reread, with what was seen on the Kobo", async () => {
     setup([reread(7, "Old Friend")]);

@@ -1,9 +1,9 @@
-// The Kobo settings page: the minutes until an opened book counts as being read.
+// The Kobo settings page: its buttons, and the minutes until an opened book counts as being read.
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { KoboPage } from "./KoboPage";
-import type { KoboSettings } from "../api/kobo";
+import type { KoboDevice, KoboSettings } from "../api/kobo";
 import { json, noAnswer, serve, write, writes } from "../test/http";
 import { renderAt } from "../test/render";
 
@@ -46,5 +46,102 @@ describe("minutes until a look is reading", () => {
     fireEvent.blur(field);
     expect(field).toHaveValue(5);
     expect(writes()).toEqual([]);
+  });
+});
+
+const libra: KoboDevice = {
+  id: 7,
+  name: "Libra",
+  apiEndpoints: ["http://bookhost:8200/kobo/abc"],
+  bookCount: 3,
+  createdAt: "2026-12-01T10:00:00Z",
+};
+
+/** The page with these Kobos; the server does what the buttons ask. */
+function withDevices(...first: KoboDevice[]) {
+  let devices = first;
+  serve((r) => {
+    if (r.method === "GET" && r.path === "/api/kobo")
+      return json({
+        settings: { proxyStore: true, highlights: true, readingMinutes: 5, rereadMinutes: 30 },
+        devices,
+        setupSteps: [],
+        kepub: { books: 0, ready: 0, pending: 0, failed: [] },
+      });
+    if (r.method === "GET" && r.path === "/api/kobo/activity") return json({ devices: [], recentBooks: [], log: [] });
+    if (r.method === "POST" && r.path === "/api/kobo/devices") {
+      const d = { ...libra, id: 8, name: (r.body as { name: string }).name, bookCount: 0 };
+      devices = [...devices, d];
+      return json(d, 201);
+    }
+    if (r.method === "POST" && r.path === "/api/kobo/devices/7/reset") return json(devices[0]);
+    if (r.method === "DELETE" && r.path === "/api/kobo/devices/7") {
+      devices = devices.filter((d) => d.id !== 7);
+      return new Response(null, { status: 204 });
+    }
+    if (r.method === "POST" && r.path === "/api/highlights/import") return json({ imported: 3, skipped: 1, books: 2, unmatchedBooks: 0 });
+    return noAnswer(r);
+  });
+  renderAt(<KoboPage />, { url: "/settings/kobo", path: "/settings/kobo" });
+  return userEvent.setup();
+}
+
+const nameOfDevice = () => screen.findByRole("textbox", { name: "Name" });
+
+describe("adding a Kobo", () => {
+  it.each([
+    ["  Nia's Kobo ", "Nia's Kobo"],
+    ["", "Kobo"],
+  ])("sends the name %j as %j, shows the new Kobo and empties the field", async (typed, name) => {
+    const user = withDevices();
+    await screen.findByText("No Kobo yet");
+    const field = screen.getByPlaceholderText(/Name, e\.g\./);
+    if (typed) await user.type(field, typed);
+    await user.click(screen.getByRole("button", { name: "Add a Kobo" }));
+    expect(await nameOfDevice()).toHaveValue(name);
+    expect(field).toHaveValue("");
+    expect(writes()).toEqual([write("POST", "/api/kobo/devices", { name })]);
+  });
+});
+
+describe("the buttons of a Kobo", () => {
+  it.each(["Send all books again", "Remove"])("%s asks first and does nothing on no", async (button) => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const user = withDevices(libra);
+    await user.click(await screen.findByRole("button", { name: button }));
+    expect(ask).toHaveBeenCalledOnce();
+    expect(ask.mock.calls[0][0]).toContain("Libra");
+    expect(writes()).toEqual([]);
+    expect(await nameOfDevice()).toHaveValue("Libra");
+    ask.mockRestore();
+  });
+
+  it("Send all books again resets this Kobo and keeps it", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = withDevices(libra);
+    await user.click(await screen.findByRole("button", { name: "Send all books again" }));
+    await waitFor(() => expect(writes()).toEqual([write("POST", "/api/kobo/devices/7/reset")]));
+    expect(await nameOfDevice()).toHaveValue("Libra");
+    ask.mockRestore();
+  });
+
+  it("Remove removes this Kobo from the page", async () => {
+    const ask = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const user = withDevices(libra);
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(await screen.findByText("No Kobo yet")).toBeInTheDocument();
+    expect(writes()).toEqual([write("DELETE", "/api/kobo/devices/7")]);
+    ask.mockRestore();
+  });
+});
+
+describe("importing a Kobo's highlights", () => {
+  it("uploads the chosen database and says what came in", async () => {
+    const user = withDevices();
+    const file = new File(["sqlite"], "KoboReader.sqlite");
+    await user.upload(screen.getByLabelText("Import from KoboReader.sqlite"), file);
+    expect(await screen.findByText(/Imported 3 from 2 books, 1 skipped/)).toBeInTheDocument();
+    expect(writes().map((w) => w.path)).toEqual(["/api/highlights/import"]);
+    expect((writes()[0].body as { file: File }).file).toBe(file);
   });
 });
