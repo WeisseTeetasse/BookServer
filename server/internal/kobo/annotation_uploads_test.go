@@ -118,14 +118,23 @@ func TestUploadOvertakesList(t *testing.T) {
 			if c.hold == "PATCH" {
 				first, second = upload, askList
 			}
+			// Also when the test gives up: a request still held would keep the
+			// cloud from closing.
+			held := cloud.release
+			release := sync.OnceFunc(func() { close(held) })
+			t.Cleanup(release)
 			done := make(chan struct{})
 			go func() { defer close(done); first() }()
-			<-cloud.arrived
+			select {
+			case <-cloud.arrived:
+			case <-time.After(5 * time.Second):
+				t.Fatalf("the %s never reached the cloud", c.hold)
+			}
 			second()
 			if c.hold == "PATCH" {
 				until("the list is stored", func() bool { return state("cloud only") != "" })
 			}
-			close(cloud.release)
+			release()
 			<-done
 			until("the list is stored", func() bool { return state("cloud only") != "" })
 

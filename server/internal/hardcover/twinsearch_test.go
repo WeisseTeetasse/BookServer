@@ -176,6 +176,12 @@ func TestTwinSearchEdges(t *testing.T) {
 			t.Errorf("%s: reference %v %d, fast %v %d", c.name, okW, want.ID, okG, got.ID)
 		}
 	}
+
+	// Two records that fit equally well: the first on the shelves wins.
+	twin := func(id int64) twinCand { return prepareTwin(Book{ID: id, Title: "Hail Mary", Authors: ada}) }
+	if got, ok := twinIn(twin(1), []twinCand{twin(2), twin(3)}); !ok || got.ID != 2 {
+		t.Errorf("equal twins: got %v %d, want the first, 2", ok, got.ID)
+	}
 }
 
 // BenchmarkTwinSearch: one twin search per target over a 420-book shelf,
