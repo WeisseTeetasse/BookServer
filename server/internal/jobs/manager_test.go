@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -440,5 +441,44 @@ func TestProgressEventsLeaveParamsOut(t *testing.T) {
 	}
 	if stored.Params != big {
 		t.Fatal("the stored job lost its params")
+	}
+}
+
+// "queued" is told before any worker may take the job, so nobody hears
+// "running" first. The worker here is awake and looking while it is told.
+func TestQueuedIsToldBeforeTheJobStarts(t *testing.T) {
+	s := openStore(t)
+	rec := &recorder{}
+	var m *Manager
+	early := make(chan string, 1)
+	m = NewManager(s, 2, func(j dbq.Job) {
+		if j.Status == "queued" {
+			m.poke()
+			for end := time.Now().Add(200 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if got, err := s.RQ.GetJob(context.Background(), j.ID); err != nil || got.Status != "queued" {
+					early <- got.Status
+					break
+				}
+			}
+		}
+		rec.notify(j)
+	})
+	m.Register("work", Kind{Run: func(context.Context, *Run) (any, error) { return nil, nil }})
+	run(t, m)
+	j, err := m.Enqueue(context.Background(), "work", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the final notification", func() bool {
+		st := rec.statuses(j.ID)
+		return len(st) > 0 && st[len(st)-1] == "done"
+	})
+	select {
+	case st := <-early:
+		t.Errorf("the job was %q while it was being told as queued", st)
+	default:
+	}
+	if st := rec.statuses(j.ID); !slices.Equal(st, []string{"queued", "running", "done"}) {
+		t.Errorf("notifications %v, want queued, running, done", st)
 	}
 }

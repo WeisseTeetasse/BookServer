@@ -51,7 +51,8 @@ type Kind struct {
 }
 
 // Notifier is told of every change to a job: the whole job, except that
-// progress snapshots come without Params (they can be large).
+// progress snapshots come without Params (they can be large). It must not
+// call the Manager: a new job is told while the Manager holds a lock.
 type Notifier func(job dbq.Job)
 
 // runningJob is a claimed job's context and the function that cancels it.
@@ -79,7 +80,8 @@ type Manager struct {
 	lanes   map[int64]string     // lane of each running job that has one
 	// startMu orders claims and cancels: one claim at a time, so a lane is
 	// never taken twice, and a cancel sees a job either still queued or
-	// already registered in running, never in between (BS-14).
+	// already registered in running, never in between (BS-14). A new job is
+	// stored and told as queued under it too, so "running" never comes first.
 	startMu sync.Mutex
 	wake    chan struct{}
 	stopped bool
@@ -134,13 +136,17 @@ func (m *Manager) Enqueue(ctx context.Context, kind, title string, params any) (
 			return dbq.Job{}, err
 		}
 	}
+	m.startMu.Lock() // no worker takes it before it was told as queued
 	j, err := m.store.WQ.CreateJob(ctx, dbq.CreateJobParams{
 		Kind: kind, Title: title, Params: string(p), CreatedAt: now(),
 	})
+	if err == nil {
+		m.notify(j)
+	}
+	m.startMu.Unlock()
 	if err != nil {
 		return dbq.Job{}, err
 	}
-	m.notify(j)
 	m.poke()
 	return j, nil
 }
