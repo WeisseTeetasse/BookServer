@@ -1,7 +1,7 @@
 // Editing a book by hand (owner, 2026-12-22): a form for its details and a
 // picker for its cover, in one dialog. The server keeps what was changed on
 // top of the file's and Hardcover's details; this only shows and sends it.
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, absoluteUrl, type Book } from "../api/client";
 import {
@@ -307,6 +307,12 @@ function RichText({ html, labelledBy, onChange }: { html: string; labelledBy: st
     e.preventDefault();
     document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
   };
+  const format = (e: KeyboardEvent) => {
+    const cmd = (e.metaKey || e.ctrlKey) && { b: "bold", i: "italic" }[e.key.toLowerCase()];
+    if (!cmd) return;
+    e.preventDefault();
+    document.execCommand(cmd);
+  };
   return (
     <div
       ref={el}
@@ -321,6 +327,7 @@ function RichText({ html, labelledBy, onChange }: { html: string; labelledBy: st
         const now = el.current!;
         onChange(now.innerHTML === asRead.current ? start : now.textContent?.trim() ? now.innerHTML : "");
       }}
+      onKeyDown={format}
       onPaste={paste}
       dangerouslySetInnerHTML={{ __html: start }}
     />
@@ -415,7 +422,7 @@ function Covers({ b, back, onClose }: { b: Book; back?: () => void; onClose: () 
             onClick={() => pick(o.source, o.url)}
           >
             <span className="ed-img">
-              <img src={absoluteUrl(o.url)} alt="" loading="lazy" decoding="async" />
+              <img src={absoluteUrl(o.url)} alt="" loading="lazy" decoding="async" style={{ ["--ratio" as string]: o.width && o.height ? o.width / o.height : 2 / 3 }} />
               {busy?.url === o.url ? <em>Getting it…</em> : o.current && <em>Shown now</em>}
             </span>
             <b>{o.source === "file" ? "From the book file" : o.main ? "Hardcover’s main cover" : [o.format, o.year].filter(Boolean).join(" · ") || "Edition"}</b>

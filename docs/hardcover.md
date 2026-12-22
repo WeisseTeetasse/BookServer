@@ -78,6 +78,28 @@ authors, series and number, description, cover, page count and year, as
 - A year from Hardcover does not replace a fuller date of the same year from
   the file.
 
+## Details edited by hand, chosen covers (owner, 2026-12-22)
+
+`edits.go`, table `book_edits`. A book's details come in three layers: the
+file's, Hardcover's on top (the table above), and what the owner set by hand
+on top of both.
+
+- An edit always wins: over a sync, a new match, unlinking, the settings
+  above and the file/Hardcover switch of one book. After an edition swap the
+  surviving book keeps its edits.
+- `GET /api/books/{id}/details` gives the values shown, the `automatic` ones
+  (without edits) and the list of `edited` fields. `PATCH` takes only what
+  changed in `set`, and in `reset` the fields that go back to the automatic
+  value. A value equal to the automatic one is not kept as an edit; an empty
+  one is (the book then has none), except for the title.
+- Nothing edited here is sent to Hardcover.
+- `GET /api/books/{id}/covers` lists the file's cover and those of all
+  editions on Hardcover (one request; up to 100). `PUT` with `automatic`,
+  `file` or `hardcover` and `imageUrl` starts a `hardcover.cover` job that
+  fetches the picture; only addresses on Hardcover's own hosts are taken. A
+  chosen cover is an edit like the others, so the size rule above does not
+  apply to it.
+
 ## Where the ISBN comes from
 
 1. `books.isbn`, which the import chunk fills from the EPUB's OPF metadata

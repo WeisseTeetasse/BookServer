@@ -66,7 +66,8 @@ cover)
 e2e)
   # Builds the UI and a server binary for this machine, writes the test
   # EPUBs and starts Playwright, which runs the server on a fresh data folder.
-  out="${TMPDIR:-/tmp}/bookserver-e2e"
+  # Two runs at once (two worktrees) need a port each, and so a folder each.
+  out="${TMPDIR:-/tmp}/bookserver-e2e${E2E_PORT:+-$E2E_PORT}"
   rm -rf "$out"
   mkdir -p "$out/data" "$out/epubs"
   cd "$REPO/web"

@@ -435,6 +435,7 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("covers: %+v", list)
 	}
 	c.send(200, "GET", strings.TrimPrefix(list.Items[0].Url, "/api"), "", nil)
+	fileCoverWhileAnotherIsShown(t, c, lighthouse, strings.TrimPrefix(list.Items[0].Url, "/api"))
 	coverJob := decode[Job](t, c.call(202, "PUT", coversPath, map[string]any{"source": "file"}))
 	c.waitDone(coverJob.Id, "choosing the file's cover")
 	if got := decode[BookCovers](t, c.call(200, "GET", coversPath, nil)); got.Choice != "file" {
@@ -739,4 +740,41 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// fileCoverWhileAnotherIsShown: size=file is the picture kept from the book
+// file, not the one shown.
+func fileCoverWhileAnotherIsShown(t *testing.T, c *contract, book int64, url string) {
+	t.Helper()
+	ctx := context.Background()
+	info, err := c.env.st.RQ.GetBookCoverInfo(ctx, book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := c.env.paths.CoverPath(info.Uuid, "file")
+	old, readErr := os.ReadFile(kept)
+	if err := os.WriteFile(kept, []byte("the file's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := func(on int) {
+		if _, err := c.env.st.W.ExecContext(ctx, "UPDATE book_metadata SET hc_cover = ? WHERE book_id = ?", on, book); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(1)
+	if got := c.send(200, "GET", url, "", nil); string(got) != "the file's own" {
+		t.Errorf("size=file while Hardcover's cover is shown: %d bytes, want the file's own", len(got))
+	}
+	set(0)
+	if got := c.send(200, "GET", url, "", nil); string(got) == "the file's own" {
+		t.Error("size=file while the file's cover is shown: want the shown one")
+	}
+	if readErr == nil {
+		err = os.WriteFile(kept, old, 0o644)
+	} else {
+		err = os.Remove(kept)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }

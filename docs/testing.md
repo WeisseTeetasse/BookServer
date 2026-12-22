@@ -241,6 +241,8 @@ The rule each test checks is in a one-line comment above it. In short:
 writes made-up EPUBs (`server/cmd/mkepub`) and runs Playwright
 (`web/playwright.config.ts`). Playwright starts the server with an empty
 data folder under `$TMPDIR/bookserver-e2e`; no Hardcover token, no Kobo.
+Two worktrees can run it at once with a port each (`E2E_PORT=8296 scripts/test.sh
+e2e`), which also gives each its own folder.
 The tests run one at a time against that one server, but none depends on
 another: any file runs alone (`scripts/test.sh e2e 05-live`) and in any
 order. Specs import `test` from `helpers.ts`, not from Playwright: it
