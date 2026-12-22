@@ -209,6 +209,7 @@ func TestKoboEndToEnd(t *testing.T) {
 	putState := func(status string, pct float64, lm string) {
 		body := `{"ReadingStates":[{"EntitlementId":"` + bookUUID + `","LastModified":"` + lm + `",
 			"StatusInfo":{"Status":"` + status + `","LastModified":"` + lm + `","TimesStartedReading":1},
+			"Statistics":{"SpentReadingMinutes":3000,"LastModified":"` + lm + `"},
 			"CurrentBookmark":{"ProgressPercent":` + js(pct) + `,"LastModified":"` + lm + `","Location":{"Value":"kobo.12.3","Type":"KoboSpan","Source":"ch3.xhtml"}}}]}`
 		var out map[string]any
 		if res := doJSON(t, "PUT", base+"/v1/library/"+bookUUID+"/state", body, &out); res.StatusCode != 200 || out["RequestResult"] != "Success" {

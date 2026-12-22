@@ -183,7 +183,7 @@ function RateForm({ item, decide, skip, start: latest }: Props & { start: OwnRev
 }
 
 /** The local day of a time, as YYYY-MM-DD. */
-function localDay(at: string) {
+export function localDay(at: string) {
   const d = new Date(at);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }

@@ -112,7 +112,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 	)
 	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(rs.status, 'want'), rs.progress, rs.started_at, rs.finished_at, rs.updated_at,
 			COALESCE(NULLIF(b.page_count, 0), hu.edition_pages, hb.pages),
-			kr.spent_minutes, CASE WHEN rs.progress_seed IS NULL THEN kr.remaining_minutes END, hb.slug,
+			MAX(kr.spent_minutes - kr.look_minutes, 0), CASE WHEN rs.progress_seed IS NULL THEN kr.remaining_minutes END, hb.slug,
 			hu.review, hu.reviewed_at, hu.review_spoilers, ow.body, ow.written_at, ow.spoilers,
 			(SELECT COUNT(*) FROM annotations a WHERE a.book_id = b.id AND a.kind != 'bookmark' AND a.deleted_at IS NULL)
 		FROM books b

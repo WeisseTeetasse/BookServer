@@ -1,7 +1,7 @@
 // Kobo eReaders: add a device, copy its sync address, the setup steps, the
-// store proxy switch and the KEPUB conversion state. Everything comes from
+// store proxy switch, when an opened book counts as being read, and the KEPUB conversion state. Everything comes from
 // GET /api/kobo; the page only shows it.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import {
   useAddKobo,
@@ -79,6 +79,26 @@ export function KoboPage() {
             </p>
           </div>
 
+          <div className="card">
+            <h2>Opening a book</h2>
+            <Minutes
+              id="setting-kobo.readingMinutes"
+              label="A new book becomes Reading after"
+              value={data?.settings.readingMinutes}
+              onChange={(readingMinutes) => data && settings.mutate({ ...data.settings, readingMinutes })}
+            />
+            <Minutes
+              id="setting-kobo.rereadMinutes"
+              label="Ask whether I am rereading after"
+              value={data?.settings.rereadMinutes}
+              onChange={(rereadMinutes) => data && settings.mutate({ ...data.settings, rereadMinutes })}
+            />
+            <p className="muted small">
+              Counted per day. Anything shorter is only a look: the book keeps its status, nothing goes to Hardcover, and the
+              time and pages are left out of the stats. Once a book counts as being read, that day's reading counts too.
+            </p>
+          </div>
+
           <div className="card" id="setting-kobo.highlights">
             <h2>Highlights</h2>
             <label className="kobo-switch">
@@ -101,6 +121,38 @@ export function KoboPage() {
         </aside>
       </div>
     </div>
+  );
+}
+
+/** The most minutes the server takes (a look is counted per day). */
+const MAX_MINUTES = 240;
+
+/** Minutes, saved once the field is left or Enter pressed. An empty field or a number out of range goes back to what it was. */
+function Minutes({ id, label, value, onChange }: { id: string; label: string; value?: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState("");
+  useEffect(() => setText(value === undefined ? "" : String(value)), [value]);
+  const done = () => {
+    const n = Number(text);
+    if (text.trim() === "" || !Number.isInteger(n) || n < 1 || n > MAX_MINUTES) setText(value === undefined ? "" : String(value));
+    else if (n !== value) onChange(n);
+  };
+  return (
+    <label className="kobo-minutes" id={id}>
+      <span>{label}</span>
+      <input
+        className="kobo-num"
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={MAX_MINUTES}
+        disabled={value === undefined}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={done}
+        onKeyDown={(e) => e.key === "Enter" && done()}
+      />
+      <span className="muted">min</span>
+    </label>
   );
 }
 

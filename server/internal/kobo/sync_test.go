@@ -702,6 +702,7 @@ func TestReadingStateToKobo(t *testing.T) {
 	expect(t, "new book", entries, "new Position One")
 	putState(t, e, dev, p.UUID, `{"ReadingStates":[{"EntitlementId":"`+p.UUID+`","LastModified":"2026-12-15T11:00:00Z",
 		"StatusInfo":{"Status":"Reading","LastModified":"2026-12-15T11:00:00Z","TimesStartedReading":3},
+		"Statistics":{"SpentReadingMinutes":30,"LastModified":"2026-12-15T11:00:00Z"},
 		"CurrentBookmark":{"ProgressPercent":40,"LastModified":"2026-12-15T11:00:00Z","Location":{"Value":"kobo.7.1","Type":"KoboSpan","Source":"ch2.xhtml"}}}]}`)
 	dev2 := e.device("Clara")
 	entries, _, _ = e.sync(dev2, "")

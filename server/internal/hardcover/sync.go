@@ -33,6 +33,7 @@ import (
 
 	"bookserver/internal/jobs"
 	"bookserver/internal/review"
+	"bookserver/internal/store"
 	"bookserver/internal/store/dbq"
 )
 
@@ -690,6 +691,7 @@ func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange)
 			}
 			return sql.NullTime{Time: d.Add(12 * time.Hour).UTC(), Valid: true}
 		}
+		before := status
 		vals := map[string]string{}
 		for _, c := range pulls {
 			vals[c.Field] = c.To
@@ -748,6 +750,17 @@ func (s *Service) applyPulls(ctx context.Context, r syncRow, pulls []SyncChange)
 				finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
 			r.BookID, status, progress, rate, started, fin, t); err != nil {
 			return err
+		}
+		if status != before { // as store.UpdateReadingStateTx does
+			var from *time.Time
+			if status == "reading" {
+				if from = &t; started.Valid {
+					from = &started.Time
+				}
+			}
+			if err := store.SettleLooksTx(ctx, tx, r.BookID, from); err != nil {
+				return err
+			}
 		}
 		// The trigger queued the book for this very change; nothing to push.
 		_, err = tx.ExecContext(ctx, `DELETE FROM hc_sync_queue WHERE book_id = ? AND queued_at = ? AND attempts = 0`, r.BookID, t)
@@ -879,6 +892,12 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			cur.EditionPages = &n
 		}
 		cur.StartedAt, cur.FinishedAt = dateP(r.Remote["started"]), dateP(r.Remote["finished"])
+	}
+	if status == "read" && !want["status"] && want["started"] && want["finished"] &&
+		r.Remote["finished"] != "" && r.Local["started"] > r.Remote["finished"] {
+		// Read again from start to finish before Hardcover heard of it: that is
+		// another read, the one there keeps its dates.
+		cur.ReadID, cur.StartedAt, cur.FinishedAt = 0, nil, nil
 	}
 
 	read := map[string]any{}

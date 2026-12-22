@@ -285,7 +285,14 @@ func TestReadingLogTrigger(t *testing.T) {
 	s := readingStore(t)
 	ctx := context.Background()
 	t1 := time.Date(2026, 3, 1, 9, 0, 0, 0, time.UTC)
-	for i, p := range []float64{10, 20, 50, 30, 60} {
+	reading := "reading"
+	for i, p := range []float64{5, 10, 20, 50, 30, 60} {
+		i-- // the first step, 5 to 10, is a look into a book not being read: no pages (looks.go)
+		if i == 1 {
+			if err := s.UpdateReadingState(ctx, 1, ReadingUpdate{Status: &reading}, t1.Add(-time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := s.W.ExecContext(ctx, `INSERT INTO kobo_reading (book_id, status, progress_percent, last_modified) VALUES (1, 'Reading', ?, ?)
 			ON CONFLICT (book_id) DO UPDATE SET progress_percent = excluded.progress_percent, last_modified = excluded.last_modified`,
 			p, t1.Add(time.Duration(i)*time.Hour)); err != nil {

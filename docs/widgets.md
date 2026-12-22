@@ -181,8 +181,11 @@ Stats and the streak need to know what was read on which day. The
 
 - **library** rows from triggers on `kobo_reading` (migration
   `20261218190500_reading_log_kobo.sql`): a Kobo report with a higher
-  progress than the one before, and more reading minutes. The first report
-  of a book carries what was read before and is not a step. A step starts at
+  progress than the one before, and more reading minutes, while the book is
+  Reading. A look into another book counts nowhere until it turns out to be
+  reading; then that day is added, with the pages estimated from the minutes
+  after a jump (`estimated`, architecture.md, "Looks"). The first report
+  of a book that was read before is not a step. A step starts at
   the furthest point logged in this reading or taken over from Hardcover
   (`20261219220000_reading_log_furthest.sql`), so going back and returning
   adds no pages. Marking a book
@@ -195,7 +198,8 @@ Stats and the streak need to know what was read on which day. The
   (see [hardcover.md](hardcover.md)).
 
 A Kobo step pushed to Hardcover is journaled there too, so `internal/home`
-counts each book and day once, taking the larger side.
+counts each book and day once, taking the larger side (an estimate wins over
+the journal, which has the jump).
 
 Books finished per year and month are counted by finish date as Hardcover
 has them (as its reading goal counts), plus library reads of books not on

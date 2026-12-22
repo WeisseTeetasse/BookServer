@@ -80,6 +80,7 @@ func TestKoboReadingPerLocalDay(t *testing.T) {
 			now := utcTime(t, c.now).In(vienna(t))
 			s, st := newService(t, now)
 			addBook(t, s, 1, 100, nil)
+			setState(t, st, 1, "reading", nil, nil, nil)
 			for i, r := range c.reports {
 				mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, progress_percent, spent_minutes, last_modified)
 					VALUES (1, 'Reading', ?, ?, ?) ON CONFLICT (book_id) DO UPDATE SET progress_percent = excluded.progress_percent,

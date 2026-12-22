@@ -469,7 +469,7 @@ func (c *call) state(bookUUID string) {
 	}
 	switch c.r.Method {
 	case http.MethodGet:
-		r, err := c.s.currentReading(c.ctx(), b)
+		r, err := c.s.currentReading(c.ctx(), c.dev, b)
 		if err != nil {
 			c.fail(err)
 			return

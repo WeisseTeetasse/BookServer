@@ -39,6 +39,15 @@ const match = (id: number, title: string): ReviewItem => ({
   createdAt: "2026-12-17T10:00:00Z",
 });
 
+const reread = (id: number, title: string): ReviewItem => ({
+  id,
+  kind: "reading.reread",
+  book: book({ id: id * 10, title, status: "read", rating: 4.5 }),
+  look: { day: "2026-12-11", minutes: 42 },
+  actions: ["reread", "justLooking"],
+  createdAt: "2026-12-17T10:00:00Z",
+});
+
 function queue(items: ReviewItem[]) {
   const byKind: Record<string, number> = {};
   for (const i of items) byKind[i.kind] = (byKind[i.kind] ?? 0) + 1;
@@ -358,4 +367,35 @@ it("warns before discarding annotations and lets the reader skip the pair", asyn
   expect(screen.getByText(/permanently deletes/)).toBeTruthy();
   await user.click(screen.getByRole("button", { name: "Decide later" }));
   expect(resolved()).toEqual([]);
+});
+
+describe("a read book opened again on the Kobo", () => {
+  it("asks whether it is a reread, with what was seen on the Kobo", async () => {
+    setup([reread(7, "Old Friend")]);
+    expect(await screen.findByText("Are you rereading this?")).toBeInTheDocument();
+    expect(screen.getByText(/open on the Kobo for 42 min since 11 Dec/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Old Friend" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^No, just looking/ })).toHaveTextContent("It stays Read, and nothing is counted.");
+    expect(tab(/^Rereads/)).toHaveTextContent("1");
+    expect(tab(/^All/)).toHaveTextContent("1");
+    expect(screen.queryByRole("button", { name: "Decide later" })).toBeNull(); // nothing else waits
+  });
+
+  it.each([
+    [/^Yes, reading it again/, "reread"],
+    [/^No, just looking/, "justLooking"],
+  ])("%s sends %s and shows the next book", async (name, action) => {
+    const { user } = setup([reread(7, "Old Friend"), dup(1, "Dup Book", "Dup Old")]);
+    await user.click(await screen.findByRole("button", { name }));
+    expect(await screen.findByText("Is this the same book?")).toBeInTheDocument();
+    await waitFor(() => expect(writes()).toEqual([write("POST", "/api/review/7/resolve", { action })]));
+  });
+
+  it("can wait", async () => {
+    const { user } = setup([reread(7, "Old Friend"), dup(1, "Dup Book", "Dup Old")]);
+    await screen.findByText("Are you rereading this?");
+    await user.click(screen.getByRole("button", { name: "Decide later" }));
+    expect(await screen.findByText("Is this the same book?")).toBeInTheDocument();
+    expect(writes()).toEqual([]);
+  });
 });

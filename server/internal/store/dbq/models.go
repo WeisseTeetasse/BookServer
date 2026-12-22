@@ -354,6 +354,7 @@ type KoboDeviceBook struct {
 	Archived   int64
 	KoboStatus sql.NullString
 	SyncedAt   time.Time
+	ReopenedAt sql.NullTime
 }
 
 type KoboDeviceCover struct {
@@ -377,6 +378,15 @@ type KoboDeviceTag struct {
 	Version  string
 }
 
+type KoboLook struct {
+	ID          int64
+	BookID      int64
+	At          time.Time
+	Minutes     int64
+	ProgressWas sql.NullFloat64
+	Progress    sql.NullFloat64
+}
+
 type KoboReading struct {
 	BookID           int64
 	DeviceID         sql.NullInt64
@@ -388,6 +398,7 @@ type KoboReading struct {
 	RemainingMinutes sql.NullInt64
 	TimesStarted     sql.NullInt64
 	LastModified     time.Time
+	LookMinutes      int64
 }
 
 type KoboSyncPending struct {
@@ -452,6 +463,7 @@ type ReadingLog struct {
 	Pages       sql.NullInt64
 	Minutes     sql.NullInt64
 	HcJournalID sql.NullInt64
+	Estimated   int64
 }
 
 type ReadingState struct {

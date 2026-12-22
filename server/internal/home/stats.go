@@ -67,8 +67,9 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		day  string
 	}
 	type side struct {
-		lib, hc float64
-		minutes int
+		lib, hc   float64
+		minutes   int
+		estimated bool // the position jumped: Hardcover's journal has the jump, not the reading
 	}
 	acc := map[key]*side{}
 	get := func(k key) *side {
@@ -78,7 +79,7 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		return acc[k]
 	}
 
-	rows, err = s.Store.R.QueryContext(ctx, `SELECT source, at, day, book_id, hc_book_id, progress_was, progress, pages, minutes
+	rows, err = s.Store.R.QueryContext(ctx, `SELECT source, at, day, book_id, hc_book_id, progress_was, progress, pages, minutes, estimated
 		FROM reading_log WHERE at >= ? OR day >= ?`, from.Add(-36*time.Hour).UTC(), from.Format(time.DateOnly))
 	if err != nil {
 		return nil, err
@@ -93,8 +94,9 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 			bookID, hcBookID sql.NullInt64
 			was, progress    sql.NullFloat64
 			pages, minutes   sql.NullInt64
+			estimated        bool
 		)
-		if err := rows.Scan(&source, &at, &day, &bookID, &hcBookID, &was, &progress, &pages, &minutes); err != nil {
+		if err := rows.Scan(&source, &at, &day, &bookID, &hcBookID, &was, &progress, &pages, &minutes, &estimated); err != nil {
 			return nil, err
 		}
 		d := at.In(loc).Format(time.DateOnly)
@@ -126,6 +128,7 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		if progress.Valid && bookID.Valid {
 			n := pagesOf[bookID.Int64]
 			sd.lib += math.Max(progress.Float64-was.Float64, 0) * float64(n)
+			sd.estimated = sd.estimated || estimated && n > 0
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -160,6 +163,9 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		if dd == nil {
 			dd = &Day{Day: k.day}
 			out[k.day] = dd
+		}
+		if sd.estimated {
+			sd.hc = 0
 		}
 		dd.Pages += int(math.Round(math.Max(sd.lib, sd.hc)))
 		dd.Minutes += sd.minutes
@@ -283,7 +289,7 @@ type Stats struct {
 	RatingAverage  *float64       // books finished this year that have a rating
 	RatingCount    int
 	Pace           *Pace
-	KoboMinutesAll int // all time spent reading on Kobos, as the devices report it
+	KoboMinutesAll int // all time spent reading on Kobos, as the devices report it, without looks
 }
 
 // Stats works out the reading figures the Stats widget offers.
@@ -394,7 +400,7 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		st.RatingAverage = &avg
 	}
 
-	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(spent_minutes), 0) + (SELECT coalesce(sum(minutes),0) FROM removed_minutes) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
+	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(MAX(spent_minutes - look_minutes, 0)), 0) + (SELECT coalesce(sum(minutes),0) FROM removed_minutes) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
 		return st, err
 	}
 

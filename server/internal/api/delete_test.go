@@ -77,7 +77,7 @@ func TestDeleteLinkedBookStats(t *testing.T) {
 	_, err := e.st.W.Exec(`INSERT INTO books(id,uuid,title,sort_title,hardcover_id,page_count,added_at,updated_at)
  VALUES(101,'a','A','A',18,200,current_timestamp,current_timestamp),(102,'b','B','B',18,200,current_timestamp,current_timestamp);
  INSERT INTO reading_states(book_id,status,progress,updated_at) VALUES(101,'read',0.25,current_timestamp);
- INSERT INTO kobo_reading(book_id,status,spent_minutes,last_modified) VALUES(101,'Reading',40,current_timestamp);
+ INSERT INTO kobo_reading(book_id,status,spent_minutes,look_minutes,last_modified) VALUES(101,'Reading',47,7,current_timestamp);
  INSERT INTO reading_log(source,book_id,minutes,at) VALUES('library',101,12,current_timestamp)`)
 	if err != nil {
 		t.Fatal(err)

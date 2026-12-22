@@ -136,6 +136,8 @@ func TestExecErrors(t *testing.T) {
 		"read 3 101":   "percent must be 0 to 100",
 		"read 3 -1":    "percent must be 0 to 100",
 		"read 99 5":    "there is no book 99",
+		"read 3 5 -1":  "the minutes must be a number, e.g. read 3 42 4",
+		"read 3 5 few": "the minutes must be a number, e.g. read 3 42 4",
 		"finish 99":    "there is no book 99",
 		"unread":       "unread needs a number",
 		"remove 99":    "there is no book 99",

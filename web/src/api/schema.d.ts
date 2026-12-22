@@ -2482,7 +2482,7 @@ export interface components {
         ReviewItem: {
             /** Format: int64 */
             id: number;
-            /** @description duplicate, hardcover.match, hardcover.conflict, reading.rate, ... */
+            /** @description duplicate, hardcover.match, hardcover.conflict, reading.rate, reading.reread, ... */
             kind: string;
             book: components["schemas"]["BookSummary"];
             edition?: components["schemas"]["EditionFacts"];
@@ -2492,8 +2492,23 @@ export interface components {
             reason?: string;
             /** @description What resolve accepts for this item, in the order to offer them */
             actions: string[];
+            look?: components["schemas"]["RereadLook"];
             /** Format: date-time */
             createdAt: string;
+        };
+        /**
+         * @description For `reading.reread`: how long the read or given-up book was open on a
+         *     Kobo. `reread` starts a new reading on that day and counts the time
+         *     and pages since then; `justLooking` changes nothing.
+         */
+        RereadLook: {
+            /**
+             * Format: date
+             * @description The first day it was open long enough to ask
+             */
+            day: string;
+            /** @description Minutes in the book from that day on */
+            minutes: number;
         };
         ReviewPage: {
             items: components["schemas"]["ReviewItem"][];
@@ -2801,6 +2816,20 @@ export interface components {
              *     unchanged.
              */
             highlights?: boolean;
+            /**
+             * @description A book to read is being read from the first day it is open on a
+             *     Kobo for this long (default 5). Shorter looks change nothing and
+             *     count nowhere; looks on different days do not add up. Left out:
+             *     unchanged.
+             */
+            readingMinutes?: number;
+            /**
+             * @description A read or given-up book keeps its status when it is opened on a
+             *     Kobo. After this long on one day (default 30) a `reading.reread`
+             *     review item asks whether it is being read again. Left out:
+             *     unchanged.
+             */
+            rereadMinutes?: number;
         };
         KoboStatus: {
             settings: components["schemas"]["KoboSettings"];
@@ -5480,6 +5509,7 @@ export interface operations {
                     "application/json": components["schemas"]["KoboSettings"];
                 };
             };
+            400: components["responses"]["BadRequest"];
         };
     };
     createKoboDevice: {

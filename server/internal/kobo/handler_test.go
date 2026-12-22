@@ -382,11 +382,15 @@ func TestReadingStateFromKobo(t *testing.T) {
 	other := e.addBook(bookSpec{Title: "Other"})
 	dev := e.device("Libra")
 	e.sync(dev, "")
+	spent, last := 0, ""
 	put := func(status string, pct float64, lm string) map[string]any {
 		t.Helper()
+		if lm != last {
+			spent, last = spent+12, lm // the Kobo's running total
+		}
 		return putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+lm+`",
 			"StatusInfo":{"Status":"`+status+`","LastModified":"`+lm+`","TimesStartedReading":1},
-			"Statistics":{"SpentReadingMinutes":12,"RemainingTimeMinutes":200,"LastModified":"`+lm+`"},
+			"Statistics":{"SpentReadingMinutes":`+fmt.Sprint(spent)+`,"RemainingTimeMinutes":200,"LastModified":"`+lm+`"},
 			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+lm+`",
 				"Location":{"Value":"kobo.3.`+fmt.Sprint(pct)+`","Type":"KoboSpan","Source":"ch2.xhtml"}}}]}`)
 	}
@@ -434,7 +438,7 @@ func TestReadingStateFromKobo(t *testing.T) {
 	}
 	s := states[0]
 	if s["EntitlementId"] != a.UUID || get(s, "StatusInfo", "Status") != "Reading" || get(s, "CurrentBookmark", "ProgressPercent") != 30.0 ||
-		get(s, "CurrentBookmark", "Location", "Value") != "kobo.3.30" || get(s, "Statistics", "SpentReadingMinutes") != 12.0 {
+		get(s, "CurrentBookmark", "Location", "Value") != "kobo.3.30" || get(s, "Statistics", "SpentReadingMinutes") != 72.0 {
 		t.Fatalf("state for the Kobo: %v", s)
 	}
 
@@ -468,6 +472,7 @@ func TestReadingStateFutureClock(t *testing.T) {
 		ts := lm.UTC().Format(time.RFC3339)
 		putState(t, e, dev, a.UUID, `{"ReadingStates":[{"EntitlementId":"`+a.UUID+`","LastModified":"`+ts+`",
 			"StatusInfo":{"Status":"Reading","LastModified":"`+ts+`"},
+			"Statistics":{"SpentReadingMinutes":30,"LastModified":"`+ts+`"},
 			"CurrentBookmark":{"ProgressPercent":`+fmt.Sprint(pct)+`,"LastModified":"`+ts+`"}}]}`)
 	}
 	progress := func() float64 {
@@ -703,6 +708,7 @@ func TestStartDateIsTheKobosTime(t *testing.T) {
 			for _, r := range c.reports {
 				putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"`+r.lm+`",
 					"StatusInfo":{"Status":"`+r.status+`","LastModified":"`+r.statusAt+`"},
+					"Statistics":{"SpentReadingMinutes":3000,"LastModified":"`+r.lm+`"},
 					"CurrentBookmark":{"ProgressPercent":20,"LastModified":"`+r.lm+`"}}]}`)
 			}
 			at := e.startedAt(b.ID)
@@ -721,7 +727,7 @@ func TestStartDateIsTheKobosTime(t *testing.T) {
 }
 
 // Put back to want here while the Kobo still has it as Reading: the new
-// reading starts with the Kobo's next report, not at the old start.
+// reading starts with the 20 minutes the Kobo reports next, not at the old start.
 func TestStartDateAfterBackToWant(t *testing.T) {
 	e := newEnv(t)
 	e.settings(false, true)
@@ -729,14 +735,15 @@ func TestStartDateAfterBackToWant(t *testing.T) {
 	e.exec("UPDATE books SET added_at = ?", time.Date(2025, 12, 1, 0, 0, 0, 0, time.UTC))
 	dev := e.device("Libra")
 	e.sync(dev, "")
-	report := func(lm string) {
+	report := func(lm string, minutes int) {
 		t.Helper()
 		putState(t, e, dev, b.UUID, `{"ReadingStates":[{"EntitlementId":"`+b.UUID+`","LastModified":"`+lm+`",
-			"StatusInfo":{"Status":"Reading","LastModified":"2025-12-10T19:00:00Z"}}]}`)
+			"StatusInfo":{"Status":"Reading","LastModified":"2025-12-10T19:00:00Z"},
+			"Statistics":{"SpentReadingMinutes":`+fmt.Sprint(minutes)+`,"LastModified":"`+lm+`"}}]}`)
 	}
-	report("2025-12-10T19:00:00Z")
+	report("2025-12-10T19:00:00Z", 100)
 	e.setReading(b.ID, store.ReadingUpdate{Status: ptrTo("want")})
-	report("2025-12-16T19:00:00Z")
+	report("2025-12-16T19:20:00Z", 120)
 	if at, want := e.startedAt(b.ID), time.Date(2025, 12, 16, 19, 0, 0, 0, time.UTC); !at.Valid || !at.Time.Equal(want) {
 		t.Errorf("started %v, want %v", at, want)
 	}
@@ -787,6 +794,7 @@ func TestFinishedIsNotLostOnError(t *testing.T) {
 	dev := e.device("Libra")
 	e.sync(dev, "")
 	putState(t, e, dev, b.UUID, stateBody(b, "Reading", "2026-12-17T10:00:00Z", 40))
+	e.setReading(b.ID, store.ReadingUpdate{Status: ptrTo("reading")})
 	e.exec("CREATE TRIGGER broken BEFORE UPDATE ON reading_states BEGIN SELECT RAISE(ABORT, 'broken'); END")
 	body := stateBody(b, "Finished", "2026-12-18T10:00:00Z", 100)
 	if res, _ := e.do("PUT", e.base(dev)+"/v1/library/"+b.UUID+"/state", body); res.StatusCode < 500 {
@@ -849,6 +857,9 @@ func TestFinishedOnKoboAsksForRating(t *testing.T) {
 	prompts("reported again", a.ID)
 
 	put("Reading", "2026-12-16T08:00:00Z", "2026-12-16T08:00:00Z")
+	prompts("only opened again", a.ID)
+	e.setReading(a.ID, store.ReadingUpdate{Status: ptrTo("reading")})
+	e.svc.Review.CloseRated(e.ctx, a.ID)
 	prompts("reading again")
 
 	// A clock that was never set: the server's time counts.

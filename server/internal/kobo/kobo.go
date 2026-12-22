@@ -19,6 +19,7 @@
 //     book's reading state only when it first sends the book (so a new Kobo
 //     starts where the last one was), and later only "Finished" when a book
 //     became read elsewhere (e.g. marked read on Hardcover).
+//   - Opening a book is not reading it (2026-12-22): see looks.go.
 //   - Shelves go to the Kobo as collections, one way.
 //   - Removing a book on the Kobo never deletes it from the library; a book
 //     deleted from the library is removed from the Kobo.
@@ -31,7 +32,9 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -49,7 +52,9 @@ const StoreURL = "https://storeapi.kobo.com"
 
 // Settings keys (settings table).
 const (
-	settingProxy     = "kobo.proxy"     // "0" turns the store proxy off
+	settingProxy     = "kobo.proxy" // "0" turns the store proxy off
+	settingReading   = "kobo.readingMinutes"
+	settingReread    = "kobo.rereadMinutes"
 	settingResources = "kobo.resources" // last initialization resources from the store
 )
 
@@ -110,7 +115,23 @@ type Settings struct {
 	// Highlights: Kobos send their highlights, notes and bookmarks to the
 	// server (on by default).
 	Highlights bool `json:"highlights"`
+	// ReadingMinutes is how long a book to read has to be open on a Kobo on
+	// one day to be one that is being read.
+	ReadingMinutes int64 `json:"readingMinutes"`
+	// RereadMinutes is how long a read or given-up book has to be open on one
+	// day before the review page asks whether it is being read again.
+	RereadMinutes int64 `json:"rereadMinutes"`
 }
+
+// How long a look into a book may last (owner, 2026-12-22), and what can be set.
+const (
+	DefaultReadingMinutes = 5
+	DefaultRereadMinutes  = 30
+	MaxLookMinutes        = 240
+)
+
+// ErrBadMinutes refuses a mark no day can reach, or none at all.
+var ErrBadMinutes = fmt.Errorf("the minutes must be from 1 to %d", MaxLookMinutes)
 
 func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	v, err := s.setting(ctx, settingProxy)
@@ -121,10 +142,30 @@ func (s *Service) Settings(ctx context.Context) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return Settings{ProxyStore: v != "0", Highlights: h != "0"}, nil
+	st := Settings{ProxyStore: v != "0", Highlights: h != "0", ReadingMinutes: DefaultReadingMinutes, RereadMinutes: DefaultRereadMinutes}
+	for key, to := range map[string]*int64{settingReading: &st.ReadingMinutes, settingReread: &st.RereadMinutes} {
+		v, err := s.setting(ctx, key)
+		if err != nil {
+			return Settings{}, err
+		}
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n >= 1 && n <= MaxLookMinutes {
+			*to = n
+		}
+	}
+	return st, nil
 }
 
 func (s *Service) SetSettings(ctx context.Context, st Settings) error {
+	for _, n := range []int64{st.ReadingMinutes, st.RereadMinutes} {
+		if n < 1 || n > MaxLookMinutes {
+			return ErrBadMinutes
+		}
+	}
+	for key, n := range map[string]int64{settingReading: st.ReadingMinutes, settingReread: st.RereadMinutes} {
+		if err := s.putSetting(ctx, key, strconv.FormatInt(n, 10)); err != nil {
+			return err
+		}
+	}
 	onOff := func(b bool) string {
 		if b {
 			return "1"

@@ -139,10 +139,16 @@ after every reading state change, drops it once the book was rated elsewhere
 or is no longer Read. How the review reaches Hardcover: docs/hardcover.md,
 "Reviews written here".
 
+**Rereads** (kind `reading.reread`, owner, 2026-12-22). A Read or DNF book was
+open on a Kobo for longer: is it being read again? See "Looks" below.
+`ReviewItem.look` says since which day and for how long.
+
 | Kind | Reason | Actions |
 |------|--------|---------|
 | `duplicate` | `sameIsbn`, `sameTitleAuthor` | `keepOld`, `replaceOld`, `keepBoth` |
 | `hardcover.match` | `uncertain`, `notFound` | `link` (choice = Hardcover book id), `noMatch` |
+| `reading.rate` | `hardcoverChanged` or none | `skip` |
+| `reading.reread` | none | `reread`, `justLooking` |
 
 A new kind needs a register call on the server and a view in
 `web/src/review/ReviewPage.tsx` (the page shows only kinds it knows).
@@ -325,17 +331,51 @@ the position is still saved. Another reading
 of a book (the Kobo's status goes from Finished or unread to Reading, or
 `TimesStartedReading` goes up while Reading) starts without the last one's
 position, percentages and time left; only what that report itself brings
-counts, and the book is Reading again. A Finished the Kobo was sent, because
-the book was read elsewhere, counts like its own once it arrived. If the Kobo
-reports Reading before a sync confirmed that, the library waits for the next
-sync: a confirmed Finished makes it a reread (the row in `kobo_sync_pending`
-is kept as Reading, `sent_at` is when the book was opened), a lost one is sent
-again and the book stays Read. A report that only brings reading time publishes the `library` event,
+counts. A Finished the Kobo was sent, because the book was read elsewhere,
+counts like its own once it arrived. If the Kobo reports Reading before a sync
+confirmed that, the next sync settles it: with a confirmed Finished the Kobo
+opened the book again (the row in `kobo_sync_pending` is kept as Reading), a
+lost one is sent again. Whether opening a book makes it Reading here is the
+next section. A report that only brings reading time publishes the `library` event,
 so pages refresh, but does not call `ReadingChanged`. The server
 sends reading state to a Kobo only when it first sends a book (a new Kobo
 starts where the last one was), and afterwards only "Finished" for books
 that became read elsewhere. The web page is `/kobo`; the management API is
 `/api/kobo*`.
+
+**Looks** (`kobo/looks.go`, `store/looks.go`; owner, 2026-12-22). A Kobo calls
+a book Reading as soon as it is opened. In the library that is only a look
+until enough minutes came together on one local day:
+
+- **Want to read:** `kobo.readingMinutes` (5) in a day make it Reading. It was
+  started when that day's reading began, not at the first look.
+- **Read, DNF:** the book keeps its status, dates and rating.
+  `kobo.rereadMinutes` (30) in a day add the review item `reading.reread`.
+  `reread` starts a new reading on the first such day (and finishes it at once
+  if the Kobo got to the end meanwhile); `justLooking` forgets the looks.
+- Looks on different days do not add up. Finished on the Kobo makes a book
+  Read however short the look was. A status set by hand or on Hardcover needs
+  no minutes.
+
+Until then a look goes nowhere: no Hardcover, no event, no stats. What it
+brought is held in `kobo_looks`; `kobo_reading.look_minutes` keeps it out of the
+Kobo's running total. Every change of status settles the looks
+(`store.SettleLooksTx`): to Reading, or Read by finishing on the Kobo, those
+since the day the reading began move to `reading_log` and count after the
+fact; all others are dropped.
+
+Pages follow from the position, and people leaf through a book they look into.
+A day whose distance is more than two pages a minute counts as a jump: its
+pages are estimated from the minutes (1.2 a page) from where the day began, and
+marked `reading_log.estimated`.
+
+A Kobo first reports a new book after some minutes in it. That first total
+counts when it fits into the day; a longer one is from before, on unknown days,
+and makes the book Reading without counting anywhere.
+
+The Kobo itself still lists the book as being read. `kobo_device_books.opened_at`
+says when it was opened there: if that was after the library's status changed,
+no Finished is sent to it and it keeps its place.
 
 ## Highlights (feat/highlights)
 

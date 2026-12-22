@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -511,6 +512,38 @@ func TestAPIContract(t *testing.T) {
 	if ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings; ks.ProxyStore || ks.Highlights == nil || !*ks.Highlights {
 		t.Errorf("kobo settings after PUT: %+v, want proxyStore false, highlights true", ks)
 	}
+	marks := func(want ...int) {
+		t.Helper()
+		ks := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Settings
+		if ks.ReadingMinutes == nil || ks.RereadMinutes == nil || *ks.ReadingMinutes != want[0] || *ks.RereadMinutes != want[1] {
+			t.Errorf("minutes until a look is reading: %+v, want %v", ks, want)
+		}
+	}
+	marks(5, 30)
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "readingMinutes": 10, "rereadMinutes": 45})
+	marks(10, 45)
+	c.call(400, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "readingMinutes": 0})
+	c.call(400, "PUT", "/kobo/settings", map[string]any{"proxyStore": false, "rereadMinutes": 241})
+	c.call(200, "PUT", "/kobo/settings", map[string]any{"proxyStore": false}) // left out: unchanged
+	marks(10, 45)
+
+	// A longer look into a read book asks whether it is read again.
+	exec(`UPDATE reading_states SET status = 'read', progress = 1, finished_at = '2026-06-01 10:00:00+00:00' WHERE book_id = ?`, lighthouse)
+	exec(`INSERT INTO kobo_reading (book_id, status, progress_percent, last_modified) VALUES (?1, 'Reading', 20, ?2)
+		ON CONFLICT (book_id) DO UPDATE SET status = 'Reading', progress_percent = 20, last_modified = ?2`, lighthouse, time.Now().UTC())
+	exec(`INSERT INTO kobo_looks (book_id, at, minutes, progress) VALUES (?, ?, 50, 0.2)`, lighthouse, time.Date(2026, 12, 3, 15, 0, 0, 0, time.Local).UTC())
+	exec(`INSERT INTO review_items (kind, book_id, created_at) VALUES ('reading.reread', ?, ?)`, lighthouse, time.Now().UTC())
+	asked := decode[struct{ Items []ReviewItem }](t, c.call(200, "GET", "/review?kind=reading.reread", nil)).Items
+	if len(asked) != 1 || asked[0].Look == nil || asked[0].Look.Day.String() != "2026-12-03" || asked[0].Look.Minutes != 50 ||
+		!slices.Equal(asked[0].Actions, []string{"reread", "justLooking"}) {
+		t.Fatalf("question about a reread: %+v", asked)
+	}
+	c.call(400, "POST", fmt.Sprintf("/review/%d/resolve", asked[0].Id), map[string]any{"action": "skip"})
+	c.call(200, "POST", fmt.Sprintf("/review/%d/resolve", asked[0].Id), map[string]any{"action": "reread"})
+	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Status != "reading" || b.Progress == nil || *b.Progress != 0.2 {
+		t.Errorf("after yes: status %v at %v, want reading at 0.2", b.Status, b.Progress)
+	}
+
 	dev := decode[KoboDevice](t, c.call(201, "POST", "/kobo/devices", map[string]any{"name": "Test Kobo"}))
 	c.call(200, "PATCH", fmt.Sprintf("/kobo/devices/%d", dev.Id), map[string]any{"name": "Renamed Kobo"})
 	if ds := decode[KoboStatus](t, c.call(200, "GET", "/kobo", nil)).Devices; len(ds) != 1 || ds[0].Name != "Renamed Kobo" {

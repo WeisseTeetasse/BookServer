@@ -1,5 +1,6 @@
 // /review: the shared review queue, one book at a time. Duplicates are shown
-// side by side; books finished on the Kobo ask for stars and a review; uncertain Hardcover matches show the book next to its
+// side by side; books finished on the Kobo ask for stars and a review, old ones
+// opened there whether they are read again; uncertain Hardcover matches show the book next to its
 // candidates and a Hardcover search. Decisions are optimistic: the next item
 // appears at once and the server confirms in the background. The next item's
 // data and covers are fetched ahead, so moving on never waits.
@@ -14,6 +15,7 @@ import {
   KIND_DUPLICATE,
   KIND_MATCH,
   KIND_RATE,
+  KIND_REREAD,
   prefetchHardcoverMatch,
   useReviewQueue,
   useResolveReview,
@@ -26,6 +28,7 @@ import { Icon } from "../library/icons";
 import { Cover, Empty, statusLabel } from "../library/parts";
 import { MatchReview } from "./MatchReview";
 import { RateReview } from "./RateReview";
+import { RereadReview } from "./RereadReview";
 import { ConflictReview, KIND_CONFLICT } from "../settings/ConflictReview";
 import "../settings/settings.css";
 import { MetadataSettingsButton } from "./MetadataSettings";
@@ -35,12 +38,13 @@ import "./review.css";
 const FILTERS = [
   { key: "", label: "All" },
   { key: KIND_RATE, label: "To rate" },
+  { key: KIND_REREAD, label: "Rereads" },
   { key: KIND_DUPLICATE, label: "Duplicates" },
   { key: KIND_MATCH, label: "Hardcover" },
   { key: KIND_CONFLICT, label: "Sync conflicts" },
 ] as const;
 
-const SHOWN: string[] = [KIND_RATE, KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
+const SHOWN: string[] = [KIND_RATE, KIND_REREAD, KIND_DUPLICATE, KIND_MATCH, KIND_CONFLICT];
 
 export function ReviewPage() {
   const [params, setParams] = useSearchParams();
@@ -162,6 +166,8 @@ export function ReviewPage() {
             <DuplicateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : item.kind === KIND_RATE ? (
             <RateReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
+          ) : item.kind === KIND_REREAD ? (
+            <RereadReview item={item} decide={decide} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : item.kind === KIND_CONFLICT ? (
             <ConflictReview item={item} stale={wasStale(resolve, item.id)} decide={(a, seen) => decide(a, undefined, seen)} skip={items.length > 1 ? () => go(1) : undefined} />
           ) : (
@@ -181,7 +187,7 @@ function AllDone({ filtered }: { filtered: boolean }) {
       </span>
       <h2>{filtered ? "Nothing of this kind waiting" : "All caught up"}</h2>
       <p>
-        Books you finished on the Kobo, suspected duplicates from uploads and books Hardcover could not place on its own
+        Books you finished or opened again on the Kobo, suspected duplicates from uploads and books Hardcover could not place on its own
         show up here, one at a time.
       </p>
       <Link className="lnk" to="/library">

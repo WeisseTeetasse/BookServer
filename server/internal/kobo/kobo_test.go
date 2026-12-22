@@ -187,7 +187,8 @@ func (e *env) exec(q string, args ...any) sql.Result {
 
 func (e *env) settings(proxy, highlights bool) {
 	e.t.Helper()
-	if err := e.svc.SetSettings(e.ctx, Settings{ProxyStore: proxy, Highlights: highlights}); err != nil {
+	if err := e.svc.SetSettings(e.ctx, Settings{ProxyStore: proxy, Highlights: highlights,
+		ReadingMinutes: DefaultReadingMinutes, RereadMinutes: DefaultRereadMinutes}); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -532,16 +533,25 @@ func tagItems(v map[string]any) []string {
 func TestSettingsDefaults(t *testing.T) {
 	e := newEnv(t)
 	st, err := e.svc.Settings(e.ctx)
-	if err != nil || !st.ProxyStore || !st.Highlights {
+	if err != nil || st != (Settings{ProxyStore: true, Highlights: true, ReadingMinutes: 5, RereadMinutes: 30}) {
 		t.Fatalf("defaults: %+v %v", st, err)
 	}
-	for _, want := range []Settings{{false, false}, {true, false}, {false, true}, {true, true}} {
+	for _, want := range []Settings{{false, false, 1, 240}, {true, false, 5, 30}, {false, true, 240, 1}, {true, true, 10, 45}} {
 		if err := e.svc.SetSettings(e.ctx, want); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := e.svc.Settings(e.ctx); err != nil || got != want {
 			t.Fatalf("set %+v, got %+v %v", want, got, err)
 		}
+	}
+	// A mark of no minutes, or one no day reaches, is refused and changes nothing.
+	for _, bad := range []Settings{{true, true, 0, 30}, {true, true, 5, 0}, {true, true, 241, 30}, {true, true, 5, -1}} {
+		if err := e.svc.SetSettings(e.ctx, bad); !errors.Is(err, ErrBadMinutes) {
+			t.Errorf("set %+v: %v, want ErrBadMinutes", bad, err)
+		}
+	}
+	if got, _ := e.svc.Settings(e.ctx); got.ReadingMinutes != 10 || got.RereadMinutes != 45 {
+		t.Errorf("after refused ones: %+v", got)
 	}
 }
 

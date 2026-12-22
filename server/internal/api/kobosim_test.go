@@ -170,8 +170,13 @@ func TestKoboSimulator(t *testing.T) {
 	}
 
 	// Reading on the device reaches the library.
-	run("read 1 42")
 	var book Book
+	run("read 1 2 4") // a look of four minutes changes nothing
+	getJSON(t, ts.URL+"/api/books/1", &book)
+	if book.Status != "want" || book.Progress != nil {
+		t.Fatalf("after a look: %v %v", book.Status, book.Progress)
+	}
+	run("read 1 42")
 	getJSON(t, ts.URL+"/api/books/1", &book)
 	if book.Status != "reading" || book.Progress == nil || *book.Progress != 0.42 {
 		t.Fatalf("after read: %v %v", book.Status, book.Progress)

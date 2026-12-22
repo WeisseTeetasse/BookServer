@@ -22,6 +22,15 @@ type ReadingUpdate struct {
 	// FinishedAt is when the book was finished, for Status "read" (nil: now).
 	// Times in the future, or before the book was started, are not believed.
 	FinishedAt *time.Time
+
+	// Again: Status "reading" is a new reading also of a book that was given
+	// up (dnf): its start and progress go, as those of a read book do.
+	Again bool
+
+	// LooksFrom is for Status "read" of a book finished on a Kobo: what was
+	// held as looks since that day was reading (looks.go). For "reading" that
+	// day is the start; any other change of status drops the looks.
+	LooksFrom *time.Time
 }
 
 // UpdateReadingState applies u to the book's reading state and the rules
@@ -46,6 +55,8 @@ func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u Readi
 		return err
 	}
 
+	before := status
+
 	setNow := func(t *sql.NullTime) {
 		if !t.Valid {
 			*t = sql.NullTime{Time: now, Valid: true}
@@ -59,7 +70,7 @@ func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u Readi
 		case "want":
 			progress, started, finished = sql.NullFloat64{}, sql.NullTime{}, sql.NullTime{}
 		case "reading":
-			if prev == "read" { // reading again
+			if prev == "read" || u.Again { // reading again
 				progress, started = sql.NullFloat64{}, sql.NullTime{}
 			}
 			if !started.Valid && u.StartedAt != nil && u.StartedAt.Before(now) {
@@ -111,5 +122,17 @@ func UpdateReadingStateTx(ctx context.Context, tx *sql.Tx, bookID int64, u Readi
 			rating = excluded.rating, started_at = excluded.started_at,
 			finished_at = excluded.finished_at, updated_at = excluded.updated_at`,
 		bookID, status, progress, rating, started, finished, now)
-	return err
+	if err != nil || status == before {
+		return err
+	}
+	from := u.LooksFrom
+	switch {
+	case status == "reading" && u.StartedAt != nil && u.StartedAt.Before(now):
+		from = u.StartedAt
+	case status == "reading":
+		from = &now
+	case status != "read":
+		from = nil
+	}
+	return SettleLooksTx(ctx, tx, bookID, from)
 }

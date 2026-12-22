@@ -6,6 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
+
+	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"bookserver/internal/review"
 	"bookserver/internal/store"
@@ -99,6 +102,19 @@ func (s *Server) ListReviewItems(ctx context.Context, req ListReviewItemsRequest
 			continue
 		}
 		it := ReviewItem{Id: r.ID, Kind: r.Kind, Book: b, Actions: s.Review.Actions(r.Kind), CreatedAt: r.CreatedAt, Reason: strPtr(r.Reason)}
+		if r.Kind == review.KindReread {
+			l, err := s.Kobo.RereadLook(ctx, r.BookID)
+			if err != nil {
+				return nil, err
+			}
+			if l != nil {
+				day, err := time.Parse(time.DateOnly, l.Day)
+				if err != nil {
+					return nil, err
+				}
+				it.Look = &RereadLook{Day: openapi_types.Date{Time: day}, Minutes: int(l.Minutes)}
+			}
+		}
 		if r.OtherBookID.Valid {
 			if o, ok := books[r.OtherBookID.Int64]; ok {
 				it.OtherBook = &o

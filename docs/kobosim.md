@@ -71,10 +71,13 @@ kobo>
     kobosim -server http://127.0.0.1:8200 -data ./kobosim-data
 
 It finds (or adds) a Kobo called "Mock Kobo" on BookServer and uses its
-sync link. Commands: `sync`, `read <#> <percent>`, `finish <#>`,
+sync link. Commands: `sync`, `read <#> <percent> [minutes]`, `finish <#>`,
 `unread <#>`, `remove <#>`, `home`, `library [page]`, `next`, `prev`,
 `collections`, `collection <#>`, `book <#>`, `auto <minutes>|off`,
 `status`, `reset yes`, `help`, `quit`.
+
+Reading takes 3 minutes a percent unless `read` says how many: `read 3 2 4` is
+a four-minute look into book 3, which leaves it Want to read.
 
 Highlights: `highlight <#> [words]` (a sentence with those words, or a
 random one, taken from the book's KEPUB), `note <#> <your note>`,

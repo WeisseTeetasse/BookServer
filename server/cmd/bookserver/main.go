@@ -154,6 +154,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	}
 	srv.Kobo = &kobo.Service{PublicURL: publicURL, Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo, ListenAddr: cfg.Addr}
 	srv.Kobo.Review = srv.Review
+	srv.Review.Register(review.KindReread, srv.Kobo.RereadKind())                                                                            // read books open on a Kobo for longer
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights
 	srv.Kobo.Highlights = srv.Highlights

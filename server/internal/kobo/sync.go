@@ -23,6 +23,7 @@ type deviceBook struct {
 	Version    string
 	Archived   bool
 	KoboStatus string
+	Ahead      bool // opened on this Kobo since the book got its status here (aheadSQL)
 }
 
 // librarySync works out what the device needs: new and changed books,
@@ -158,7 +159,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 		// Books read elsewhere (e.g. on Hardcover) become Finished.
 		for _, b := range books {
 			db, known := has[b.UUID]
-			if !known || db.Archived || b.Reading.Status != "read" || db.KoboStatus == "Finished" {
+			if !known || db.Archived || b.Reading.Status != "read" || db.KoboStatus == "Finished" || db.Ahead {
 				continue
 			}
 			r := koboReading{Status: "Finished", ProgressPercent: ptr(100.0), TimesStarted: 1, LastModified: now}
@@ -266,10 +267,18 @@ func (s *Service) withPlace(b *store.BookMeta, r koboReading) koboReading {
 	return r
 }
 
+// aheadSQL tells whether a book's row db (kobo_device_books, kobo_sync_pending)
+// was opened on the Kobo after the book got its status in the library. The
+// Kobo then knows better: it is a look, or a reread not said to be one yet.
+const aheadSQL = `db.opened_at IS NOT NULL AND db.kobo_status = 'Reading' AND db.opened_at >= COALESCE((
+	SELECT rc.changed_at FROM reading_changes rc JOIN books b ON b.id = rc.book_id
+	WHERE b.uuid = %s AND rc.field = 'status'), '')`
+
 // deviceBooks lists the books the device has, as it confirmed them.
 func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]deviceBook, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT book_uuid, version, archived, COALESCE(kobo_status, '')
-		FROM kobo_device_books WHERE device_id = ?`, deviceID)
+	rows, err := tx.QueryContext(ctx, `SELECT db.book_uuid, db.version, db.archived, COALESCE(db.kobo_status, ''),
+			`+fmt.Sprintf(aheadSQL, "db.book_uuid")+`
+		FROM kobo_device_books db WHERE db.device_id = ?`, deviceID)
 	if err != nil {
 		return nil, err
 	}
@@ -278,7 +287,7 @@ func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]de
 	for rows.Next() {
 		var u string
 		var db deviceBook
-		if err := rows.Scan(&u, &db.Version, &db.Archived, &db.KoboStatus); err != nil {
+		if err := rows.Scan(&u, &db.Version, &db.Archived, &db.KoboStatus, &db.Ahead); err != nil {
 			return nil, err
 		}
 		out[u] = db

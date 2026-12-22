@@ -23,6 +23,8 @@ export const KIND_DUPLICATE = "duplicate";
 export const KIND_MATCH = "hardcover.match";
 /** A book finished on the Kobo that wants stars and a review. */
 export const KIND_RATE = "reading.rate";
+/** A read or given-up book that was open on the Kobo for longer: a reread? */
+export const KIND_REREAD = "reading.reread";
 
 export type ReviewCounts = components["schemas"]["ReviewCounts"];
 

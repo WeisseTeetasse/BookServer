@@ -67,12 +67,6 @@ func (t syncToken) String() string {
 // tables are what the device has. Call it under the device lock.
 func (s *Service) resolveToken(ctx context.Context, dev Device, tok syncToken) error {
 	stale := false
-	type applied struct {
-		id    int64
-		title string
-		res   readingApplied
-	}
-	var changed []applied
 	err := s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
 		var issued int64
 		var confirmed sql.NullInt64
@@ -96,32 +90,10 @@ func (s *Service) resolveToken(ctx context.Context, dev Device, tok syncToken) e
 			stale = true
 			return startFresh(ctx, tx, dev.ID, *tok.Receipt)
 		}
-		rereads, err := confirm(ctx, tx, dev.ID, *tok.Receipt)
-		if err != nil {
-			return err
-		}
-		for _, r := range rereads {
-			id, title, res, err := startReread(ctx, tx, r, time.Now().UTC())
-			if err != nil {
-				return err
-			}
-			if id != 0 {
-				changed = append(changed, applied{id, title, res})
-			}
-		}
-		return nil
+		return confirm(ctx, tx, dev.ID, *tok.Receipt)
 	})
 	if err != nil {
 		return err
-	}
-	for _, a := range changed {
-		s.readingApplied(ctx, dev, a.id, a.title, a.res)
-		if s.Library != nil {
-			s.Library("updated", []int64{a.id})
-		}
-		if s.ReadingChanged != nil {
-			s.ReadingChanged(context.WithoutCancel(ctx), []int64{a.id})
-		}
 	}
 	switch {
 	case stale:
@@ -159,30 +131,31 @@ func dropPending(ctx context.Context, tx *sql.Tx, deviceID int64) error {
 }
 
 // confirm records everything up to receipt as on the device and drops the rest.
-// It returns the books whose Finished arrived and that the device has reported
-// as Reading since (reading.go, maybeNew): they are being read again.
-func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) (rereads []reread, err error) {
+// A book whose Finished arrived, and that the device has reported as Reading
+// since (reading.go, maybeNew), was opened again there.
+func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) error {
 	type row struct {
 		kind, item, op  string
 		version, status sql.NullString
 		sentAt          time.Time
+		openedAt        sql.NullTime
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind, item, op, version, kobo_status, sent_at FROM kobo_sync_pending
+	rows, err := tx.QueryContext(ctx, `SELECT kind, item, op, version, kobo_status, sent_at, opened_at FROM kobo_sync_pending
 		WHERE device_id = ? AND receipt <= ? ORDER BY receipt, op = 'status'`, deviceID, receipt)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
 	var got []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.kind, &r.item, &r.op, &r.version, &r.status, &r.sentAt); err != nil {
-			return nil, err
+		if err := rows.Scan(&r.kind, &r.item, &r.op, &r.version, &r.status, &r.sentAt, &r.openedAt); err != nil {
+			return err
 		}
 		got = append(got, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	for _, r := range got {
 		var err error
@@ -190,20 +163,17 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) (rereads 
 		case "book put":
 			// What the device said itself since then wins: a removal there
 			// (archived) and its own reading status.
-			_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at)
-				VALUES (?, ?, ?, 0, ?, ?)
+			_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at, opened_at)
+				VALUES (?, ?, ?, 0, ?, ?, ?)
 				ON CONFLICT (device_id, book_uuid) DO UPDATE SET version = excluded.version, synced_at = excluded.synced_at`,
-				deviceID, r.item, r.version, r.status, r.sentAt)
+				deviceID, r.item, r.version, r.status, r.sentAt, r.openedAt)
 		case "book delete":
 			if _, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_covers WHERE device_id = ? AND book_uuid = ?", deviceID, r.item); err == nil {
 				_, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", deviceID, r.item)
 			}
 		case "book status":
-			_, err = tx.ExecContext(ctx, "UPDATE kobo_device_books SET kobo_status = ? WHERE device_id = ? AND book_uuid = ?",
-				r.status, deviceID, r.item)
-			if r.status.String == "Reading" {
-				rereads = append(rereads, reread{bookUUID: r.item, at: r.sentAt})
-			}
+			_, err = tx.ExecContext(ctx, `UPDATE kobo_device_books SET kobo_status = ?, opened_at = COALESCE(?, opened_at)
+				WHERE device_id = ? AND book_uuid = ?`, r.status, r.openedAt, deviceID, r.item)
 		case "tag put":
 			_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_tags (device_id, tag_id, version) VALUES (?, ?, ?)
 				ON CONFLICT (device_id, tag_id) DO UPDATE SET version = excluded.version`, deviceID, r.item, r.version)
@@ -211,14 +181,14 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) (rereads 
 			_, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_tags WHERE device_id = ? AND tag_id = ?", deviceID, r.item)
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if err := dropPending(ctx, tx, deviceID); err != nil {
-		return nil, err
+		return err
 	}
 	_, err = tx.ExecContext(ctx, "UPDATE kobo_devices SET sync_confirmed = ? WHERE id = ?", receipt, deviceID)
-	return rereads, err
+	return err
 }
 
 // answer collects what one sync answer sends, under its receipt.

@@ -188,6 +188,11 @@ the start is the new read's on Hardcover, or none, never the old read's or
 a made-up one. Hardcover's progress for the new read may then be taken over
 once (see below).
 
+**Read again before Hardcover heard of it.** A reread finished on the Kobo
+before the question was answered reaches Hardcover as Read with later dates. If
+it began after the finish date there, `applyPushes` adds a second read; the
+first one keeps its dates.
+
 **Noticing changes.** Triggers on `reading_states` record when each field
 changed (`reading_changes`, for "newest wins") and queue the book in
 `hc_sync_queue`, so every writer (API, Kobo sync, ...) is covered without

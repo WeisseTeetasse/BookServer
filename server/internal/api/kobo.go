@@ -35,7 +35,7 @@ func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject
 		return nil, err
 	}
 	out := KoboStatus{
-		Settings:   KoboSettings{ProxyStore: st.ProxyStore, Highlights: &st.Highlights},
+		Settings:   koboSettings(st),
 		Devices:    make([]KoboDevice, len(devs)),
 		SetupSteps: kobo.SetupSteps(),
 	}
@@ -54,6 +54,11 @@ func (s *Server) GetKoboStatus(ctx context.Context, _ GetKoboStatusRequestObject
 	return GetKoboStatus200JSONResponse(out), nil
 }
 
+func koboSettings(st kobo.Settings) KoboSettings {
+	reading, reread := int(st.ReadingMinutes), int(st.RereadMinutes)
+	return KoboSettings{ProxyStore: st.ProxyStore, Highlights: &st.Highlights, ReadingMinutes: &reading, RereadMinutes: &reread}
+}
+
 func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequestObject) (SetKoboSettingsResponseObject, error) {
 	if req.Body == nil {
 		return nil, errors.New("missing body")
@@ -62,23 +67,38 @@ func (s *Server) SetKoboSettings(ctx context.Context, req SetKoboSettingsRequest
 	if err != nil {
 		return nil, err
 	}
-	next := kobo.Settings{ProxyStore: req.Body.ProxyStore, Highlights: cur.Highlights}
+	next := cur
+	next.ProxyStore = req.Body.ProxyStore
 	if req.Body.Highlights != nil {
 		next.Highlights = *req.Body.Highlights
 	}
-	if err := s.Kobo.SetSettings(ctx, next); err != nil {
+	if n := req.Body.ReadingMinutes; n != nil {
+		next.ReadingMinutes = int64(*n)
+	}
+	if n := req.Body.RereadMinutes; n != nil {
+		next.RereadMinutes = int64(*n)
+	}
+	if err := s.Kobo.SetSettings(ctx, next); errors.Is(err, kobo.ErrBadMinutes) {
+		return SetKoboSettings400JSONResponse{BadRequestJSONResponse(errBody("%v", err))}, nil
+	} else if err != nil {
 		return nil, err
+	}
+	if next.ReadingMinutes != cur.ReadingMinutes || next.RereadMinutes != cur.RereadMinutes {
+		slog.Info(fmt.Sprintf("A book opened on a Kobo now counts as being read after %d min in a day; for a read one the question comes after %d min.",
+			next.ReadingMinutes, next.RereadMinutes), "code", "KOB-008")
 	}
 	if next.Highlights != cur.Highlights {
 		slog.Info(fmt.Sprintf("You turned Kobo highlight sync %s.", map[bool]string{true: "on", false: "off"}[next.Highlights]), "code", "KOB-007")
 	}
-	if req.Body.ProxyStore {
+	if next.ProxyStore == cur.ProxyStore {
+		// Another setting changed.
+	} else if next.ProxyStore {
 		slog.Info("You turned on passing Kobo store requests through BookServer.", "code", "KOB-001")
 	} else {
 		slog.Info("You turned off passing Kobo store requests through BookServer.", "code", "KOB-002")
 	}
 	s.Events.Publish("kobo", KoboEvent{What: KoboEventWhat("settings")})
-	return SetKoboSettings200JSONResponse(KoboSettings{ProxyStore: next.ProxyStore, Highlights: &next.Highlights}), nil
+	return SetKoboSettings200JSONResponse(koboSettings(next)), nil
 }
 
 func (s *Server) CreateKoboDevice(ctx context.Context, req CreateKoboDeviceRequestObject) (CreateKoboDeviceResponseObject, error) {

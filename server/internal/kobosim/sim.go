@@ -95,7 +95,7 @@ type Command struct {
 // the console's command panel are both made from it.
 var Commands = []Command{
 	{"sync", "sync now (\"Sync now\")"},
-	{"read <#> <percent>", "read up to a percent"},
+	{"read <#> <%> [min]", "read up to a percent"},
 	{"finish <#>", "mark a book finished"},
 	{"unread <#>", "mark a book unread (0%)"},
 	{"remove <#>", "remove a book"},
@@ -174,19 +174,25 @@ func (s *Sim) Exec(line, from string) ([]string, error) {
 		if pct == 100 {
 			status = "Finished"
 		}
-		return s.reading(n, status, float64(pct))
+		minutes := byDistance
+		if len(args) > 2 { // e.g. a short look, or leafing through
+			if minutes, err = num(2); err != nil || minutes < 0 {
+				return nil, errors.New("the minutes must be a number, e.g. read 3 42 4")
+			}
+		}
+		return s.reading(n, status, float64(pct), minutes)
 	case "finish", "done", "f":
 		n, err := num(0)
 		if err != nil {
 			return nil, err
 		}
-		return s.reading(n, "Finished", 100)
+		return s.reading(n, "Finished", 100, byDistance)
 	case "unread", "u":
 		n, err := num(0)
 		if err != nil {
 			return nil, err
 		}
-		return s.reading(n, "ReadyToRead", 0)
+		return s.reading(n, "ReadyToRead", 0, byDistance)
 	case "remove", "delete", "rm":
 		n, err := num(0)
 		if err != nil {
@@ -389,8 +395,8 @@ func (s *Sim) sync() ([]string, error) {
 	return []string{msg}, nil
 }
 
-func (s *Sim) reading(n int, status string, pct float64) ([]string, error) {
-	b, err := s.Dev.SetReading(n, status, pct)
+func (s *Sim) reading(n int, status string, pct float64, minutes int) ([]string, error) {
+	b, err := s.Dev.SetReading(n, status, pct, minutes)
 	if err != nil {
 		if b != nil {
 			s.Log.Badf("%q: %v", b.Title, err)

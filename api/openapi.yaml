@@ -1829,6 +1829,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/KoboSettings" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
 
   /kobo/devices:
     post:
@@ -3209,7 +3211,7 @@ components:
       required: [id, kind, book, actions, createdAt]
       properties:
         id: { type: integer, format: int64 }
-        kind: { type: string, description: "duplicate, hardcover.match, hardcover.conflict, reading.rate, ..." }
+        kind: { type: string, description: "duplicate, hardcover.match, hardcover.conflict, reading.rate, reading.reread, ..." }
         book: { $ref: "#/components/schemas/BookSummary" }
         edition: { $ref: "#/components/schemas/EditionFacts" }
         otherEdition: { $ref: "#/components/schemas/EditionFacts" }
@@ -3222,7 +3224,18 @@ components:
           type: array
           items: { type: string }
           description: What resolve accepts for this item, in the order to offer them
+        look: { $ref: "#/components/schemas/RereadLook" }
         createdAt: { type: string, format: date-time }
+    RereadLook:
+      type: object
+      description: |
+        For `reading.reread`: how long the read or given-up book was open on a
+        Kobo. `reread` starts a new reading on that day and counts the time
+        and pages since then; `justLooking` changes nothing.
+      required: [day, minutes]
+      properties:
+        day: { type: string, format: date, description: The first day it was open long enough to ask }
+        minutes: { type: integer, description: Minutes in the book from that day on }
     ReviewPage:
       type: object
       required: [items, total, byKind]
@@ -3593,6 +3606,24 @@ components:
           description: |
             Kobos send their highlights, notes and bookmarks to the server
             (default on; takes effect on the Kobo's next sync). Left out:
+            unchanged.
+        readingMinutes:
+          type: integer
+          minimum: 1
+          maximum: 240
+          description: |
+            A book to read is being read from the first day it is open on a
+            Kobo for this long (default 5). Shorter looks change nothing and
+            count nowhere; looks on different days do not add up. Left out:
+            unchanged.
+        rereadMinutes:
+          type: integer
+          minimum: 1
+          maximum: 240
+          description: |
+            A read or given-up book keeps its status when it is opened on a
+            Kobo. After this long on one day (default 30) a `reading.reread`
+            review item asks whether it is being read again. Left out:
             unchanged.
 
     KoboStatus:

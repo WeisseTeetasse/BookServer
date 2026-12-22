@@ -54,3 +54,54 @@ test("a book finished on a Kobo asks for stars and a review", async ({ page, req
   await expect(page.getByText("Salt, fog and a light that stays on.")).toBeVisible();
   errors.expectNone();
 });
+
+test("a read book opened again on a Kobo asks whether it is a reread", async ({ page, request }) => {
+  const errors = watchErrors(page);
+  const [id] = await addBooks(request, "lighthouse.epub");
+  const { uuid } = await getBook(request, id);
+  expect((await request.patch(`/api/books/${id}/reading`, { data: { status: "read" } })).ok()).toBeTruthy();
+  const dev = await (await request.post("/api/kobo/devices", { data: { name: "Test Kobo" } })).json();
+  const base = new URL(dev.apiEndpoints[0]).pathname;
+  const open = async (minutes: number, percent: number) => {
+    const at = new Date().toISOString();
+    const put = await request.put(`${base}/v1/library/${uuid}/state`, {
+      data: {
+        ReadingStates: [
+          {
+            EntitlementId: uuid,
+            LastModified: at,
+            StatusInfo: { Status: "Reading", LastModified: at, TimesStartedReading: 1 },
+            Statistics: { LastModified: at, SpentReadingMinutes: minutes },
+            CurrentBookmark: { LastModified: at, ProgressPercent: percent },
+          },
+        ],
+      },
+    });
+    expect(put.ok()).toBeTruthy();
+  };
+  await page.goto("/");
+  const badge = page.getByTitle("1 waiting for your decision");
+  await open(1, 1);
+  expect((await getBook(request, id)).status).toBe("read");
+  await expect(badge).toHaveCount(0);
+  await open(41, 12);
+  await badge.click();
+  await expect(page.getByText("Are you rereading this?")).toBeVisible();
+  for (const width of process.env.E2E_SHOTS ? [390, 1440] : []) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.waitForTimeout(600); // the card slides in
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/reread-${width}.png` });
+  }
+  expect((await getBook(request, id)).status).toBe("read");
+  await page.getByRole("button", { name: /^Yes, reading it again/ }).click();
+  await expect(page.getByRole("heading", { name: "All caught up" })).toBeVisible();
+  await expect.poll(async () => (await getBook(request, id)).status).toBe("reading");
+  expect((await getBook(request, id)).progress).toBeCloseTo(0.12);
+
+  if (process.env.E2E_SHOTS) {
+    await page.goto("/settings/kobo");
+    await expect(page.getByRole("heading", { name: "Opening a book" })).toBeVisible();
+    await page.screenshot({ path: `${process.env.E2E_SHOTS}/kobo-${page.viewportSize()!.width}.png`, fullPage: true });
+  }
+  errors.expectNone();
+});

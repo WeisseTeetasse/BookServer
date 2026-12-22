@@ -831,9 +831,12 @@ func (d *Device) removeLocal(b *Book) {
 
 // ---- things you do on the device ----
 
-// SetReading is reading a book: status and progress go to BookServer right
-// away, like a Kobo on Wi-Fi does.
-func (d *Device) SetReading(n int, status string, progress float64) (*Book, error) {
+// byDistance lets the minutes follow from the distance read.
+const byDistance = -1
+
+// SetReading is reading a book: status, progress and the minutes it took go to
+// BookServer right away, like a Kobo on Wi-Fi does.
+func (d *Device) SetReading(n int, status string, progress float64, minutes int) (*Book, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.st.ByN(n)
@@ -850,6 +853,9 @@ func (d *Device) SetReading(n int, status string, progress float64) (*Book, erro
 	spent := b.Minutes
 	if progress > b.Progress {
 		spent += int64((progress - b.Progress) * 3) // about 5 hours a book
+	}
+	if minutes != byDistance {
+		spent = b.Minutes + int64(minutes)
 	}
 	b.Status, b.Progress, b.Minutes = status, progress, spent
 	_ = d.save()

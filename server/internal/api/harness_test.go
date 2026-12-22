@@ -112,6 +112,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	srv.Kobo = &kobo.Service{Store: st, Paths: paths, Library: srv.NotifyLibrary, Changed: srv.NotifyKobo,
 		ListenAddr: ":8200", StoreURL: koboStore.URL}
 	srv.Kobo.Review = srv.Review
+	srv.Review.Register(review.KindReread, srv.Kobo.RereadKind()) // read books open on a Kobo for longer
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights,
 		Quotes: hardcover.Quotes{S: srv.Hardcover}}

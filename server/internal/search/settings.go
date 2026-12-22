@@ -64,6 +64,8 @@ var Settings = []Setting{
 	metaField("published", "Year"),
 
 	setting("kobo", "proxyStore", "Kobo store", "Pass the Kobo store through, so the Kobo account, purchases and Kobo Plus keep working.", "proxy", "store", "kobo plus", "account"),
+	setting("kobo", "readingMinutes", "When an opened book is being read", "How many minutes a day a book must be open on the Kobo to become Reading.", "look", "peek", "start", "threshold"),
+	setting("kobo", "rereadMinutes", "When to ask about a reread", "How many minutes a day a read book must be open on the Kobo before Review asks whether you are rereading it.", "reread", "look", "again", "threshold"),
 
 	setting("logs", "level", "Recording level", "How much the server writes to the activity log.", "log", "logging", "debug", "detailed", "errors"),
 }
