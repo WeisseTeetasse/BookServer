@@ -173,8 +173,16 @@ export const test = base.extend<{ freshLibrary: void }>({
       const jobs = async () => (await getJSON<{ items: Job[] }>(request, "/api/jobs?limit=500")).items;
       const before = Math.max(0, ...(await jobs()).map((j) => j.id));
       await use();
-      await jobsIdle(request);
-      for (const j of await jobs()) if (j.id > before) expectSucceeded(j);
+      // The list that shows them all ended is the one judged: a delayed index
+      // job can start between two requests.
+      let ended: Job[] = [];
+      await expect
+        .poll(async () => {
+          ended = (await jobs()).filter((j) => j.id > before);
+          return ended.filter((j) => j.status === "queued" || j.status === "running").length;
+        }, { timeout: 30_000 })
+        .toBe(0);
+      ended.forEach(expectSucceeded);
     },
     { auto: true },
   ],
