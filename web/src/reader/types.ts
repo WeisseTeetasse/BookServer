@@ -10,14 +10,20 @@ export interface TextRange { file: string; start: Spot; end: Spot }
 
 export type Target =
   | { kind: "start" }
-  | { kind: "place"; file: string; span: string; from: "kobo" | "web" }
+  // share: how far into the chapter, 0 to 1, for a chapter without sentence spans.
+  | { kind: "place"; file: string; span: string; share?: number; from: "kobo" | "web" }
   | { kind: "range"; range: TextRange }
   | { kind: "href"; file: string; id?: string };
 
 export interface PageInfo {
   file: string; firstSpan: string | null;
-  /** The screen within the chapter, counted from 1, and how many there are. */
+  /**
+   * Single pages of the chapter, counted from 1. With two columns `page` is
+   * the left one, and the right one is `page + 1` if that is not above `pages`.
+   */
   page: number; pages: number; atEnd: boolean;
+  /** Why this page is shown, so only a turn of the page counts as reading on. */
+  cause: "turn" | "jump" | "link" | "layout";
 }
 
 export interface Mark { id: string; range: TextRange; style: "highlight" | "note" | "hit" }
