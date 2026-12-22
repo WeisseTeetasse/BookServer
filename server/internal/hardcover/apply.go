@@ -221,26 +221,110 @@ func (s *Service) enqueueApplyQuietly(ctx context.Context, ids []int64) {
 	}
 }
 
-// refreshOldCovers applies the details again to linked books for which
-// Hardcover shows another main cover than when theirs was decided. Only
-// after a full refresh: a picture that cannot be fetched is tried again
-// every few hours, not every half hour.
-func (s *Service) refreshOldCovers(ctx context.Context) {
-	ids, err := s.Store.RQ.BooksWithOldCover(ctx)
+// refreshAppliedDetails applies the details again to linked books that show
+// something else than they would now: Hardcover changed a detail or the main
+// cover, or a cover could not be fetched. It compares with what the books
+// show, so a change missed earlier is found too. Only after a full refresh: a
+// picture that cannot be fetched is tried again every few hours, not every
+// half hour.
+func (s *Service) refreshAppliedDetails(ctx context.Context) {
+	ids, err := s.Store.RQ.BooksForMetadataCheck(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.WarnContext(ctx, "Could not look for changed covers on Hardcover", "code", "HC-908", "err", err)
+			slog.WarnContext(ctx, "Could not look for changed details on Hardcover", "code", "HC-908", "err", err)
 		}
 		return
 	}
-	s.enqueueApplyQuietly(context.WithoutCancel(ctx), ids)
+	set := s.MetadataSettings(ctx)
+	var dirty []int64
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return
+		}
+		needed, err := s.appliedDetailsChanged(ctx, id, set)
+		if err != nil {
+			if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
+				slog.WarnContext(ctx, "Could not compare a book with its Hardcover details", "code", "HC-909", "book", id, "err", err)
+			}
+			continue
+		}
+		if needed {
+			dirty = append(dirty, id)
+		}
+	}
+	s.enqueueApplyQuietly(context.WithoutCancel(ctx), dirty)
 }
 
-// coverOutdated: the book shows its automatic cover, and that was decided
-// with another picture than the one Hardcover has for the book now.
-func coverOutdated(meta dbq.BookMetadatum, e Edits, hc dbq.HcBook) bool {
-	automatic := meta.HcCover == 1 && !meta.CoverUrl.Valid || meta.AutoCoverUrl.Valid
-	return e.Cover == nil && automatic && hc.ImageUrl.String != "" && meta.AutoCoverUrl.String != hc.ImageUrl.String
+// appliedDetailsChanged: would applying the cached details now change what
+// the book shows? Never for a book that waits for its first apply.
+func (s *Service) appliedDetailsChanged(ctx context.Context, id int64, set MetadataSettings) (bool, error) {
+	b, meta, ok, fv, e, err := s.readDetails(ctx, id)
+	if err != nil || !ok || meta.Source != "hardcover" || !b.HardcoverID.Valid || meta.HcBookID != b.HardcoverID {
+		return false, err
+	}
+	hc, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64)
+	if err != nil {
+		return false, err
+	}
+	d, err := s.linkedDetails(ctx, id, fv, hc, set)
+	if err != nil {
+		return false, err
+	}
+	return s.needsApply(ctx, b, meta, e, hc, d)
+}
+
+// linkedDetails are the details of a linked book, without the owner's edits.
+func (s *Service) linkedDetails(ctx context.Context, id int64, fv fileValues, hc dbq.HcBook, set MetadataSettings) (details, error) {
+	m, err := s.Store.RQ.GetHCMatch(ctx, id)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return details{}, err
+	}
+	return merge(fv, bookFromRow(hc), set, m.State == "confirmed"), nil
+}
+
+// needsApply: d, with the owner's edits, is not what the book shows, or its
+// automatic cover was not decided with Hardcover's present picture. An empty
+// AutoCoverUrl is one that could not be fetched, or was decided before that
+// was kept.
+func (s *Service) needsApply(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.BookMetadatum, e Edits, hc dbq.HcBook, d details) (bool, error) {
+	if e.Cover == nil && d.cover == "hardcover" && s.paths() != nil && meta.AutoCoverUrl != hc.ImageUrl {
+		return true, nil
+	}
+	shown, err := s.snapshot(ctx, b)
+	if err != nil {
+		return false, err
+	}
+	want := d.fileValues
+	e.over(&want)
+	// Only what Hardcover supplies. Series and authors are one entry however
+	// they are capitalised, so the spelling shown can be another than asked for.
+	want.Authors = slices.Clone(want.Authors)
+	for i := len(want.Authors) - 1; i > 0; i-- {
+		if slices.ContainsFunc(want.Authors[:i], func(a string) bool { return sameName(a, want.Authors[i]) }) {
+			want.Authors = slices.Delete(want.Authors, i, i+1)
+		}
+	}
+	samePosition := want.SeriesIndex == nil && shown.SeriesIndex == nil ||
+		want.SeriesIndex != nil && shown.SeriesIndex != nil && *want.SeriesIndex == *shown.SeriesIndex
+	same := want.Title == shown.Title && want.Subtitle == shown.Subtitle &&
+		want.Description == shown.Description && want.Published == shown.Published && want.Pages == shown.Pages &&
+		sameName(want.Series, shown.Series) && samePosition && slices.EqualFunc(want.Authors, shown.Authors, sameName)
+	return !same, nil
+}
+
+// sameName compares names the way the database does (COLLATE NOCASE: only
+// the letters a to z are alike in capitals).
+func sameName(a, b string) bool {
+	return len(a) == len(b) && asciiLower(a) == asciiLower(b)
+}
+
+func asciiLower(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, s)
 }
 
 type applyResult struct {
@@ -284,14 +368,14 @@ func (s *Service) runApply(ctx context.Context, r *jobs.Run) (any, error) {
 	const chunk = 100
 	for start := 0; start < len(ids); start += chunk {
 		part := ids[start:min(start+chunk, len(ids))]
-		s.refreshDetails(ctx, part)
+		complete := s.refreshDetails(ctx, part)
 		for i, id := range part {
 			if err := ctx.Err(); err != nil {
 				return res, err
 			}
 			n := start + i
 			r.Progress(float64(n)/float64(max(len(ids), 1)), fmt.Sprintf("Book %d of %d", n+1, len(ids)))
-			did, err := s.applyOne(ctx, id, set, p.Force)
+			did, err := s.applyFetched(ctx, id, set, p.Force, complete)
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				res.Unchanged++ // deleted meanwhile
@@ -323,10 +407,12 @@ func (s *Service) runApply(ctx context.Context, r *jobs.Run) (any, error) {
 // refreshDetails fetches the full details of the Hardcover books linked to
 // these library books (one request for up to 100). What search results
 // left in the cache can be incomplete (no page count, a shorter
-// description). Without a token the cache is used as it is.
-func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) {
+// description). Return the IDs fetched in full. Without a token initial
+// links and explicit requests can still use the cache.
+func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) map[int64]bool {
+	complete := make(map[int64]bool)
 	if s.Client == nil || !s.Client.HasToken() {
-		return
+		return complete
 	}
 	var want []int64
 	for _, id := range bookIDs {
@@ -336,16 +422,24 @@ func (s *Service) refreshDetails(ctx context.Context, bookIDs []int64) {
 		}
 	}
 	if len(want) == 0 {
-		return
+		return complete
 	}
 	books, err := s.Client.Books(ctx, Background, want)
 	if err != nil {
 		slog.WarnContext(ctx, "Could not fetch book details from Hardcover", "code", "HC-250", "err", err)
-		return
+		return complete
 	}
 	if err := s.saveBooks(ctx, books); err != nil {
 		slog.WarnContext(ctx, "Could not save book details from Hardcover", "code", "HC-906", "err", err)
+		return complete
 	}
+
+	for _, b := range books {
+		if b.Complete {
+			complete[b.ID] = true
+		}
+	}
+	return complete
 }
 
 // fileValues are a book's details as its file had them.
@@ -482,6 +576,14 @@ func normalizeAuthors(names []string) []string {
 // applyOne brings one book in line with its link, source and the settings.
 // It reports whether anything changed.
 func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, force bool) (bool, error) {
+	return s.applyFetched(ctx, id, set, force, nil)
+}
+
+// applyFetched is applyOne after a try to fetch the full details. complete
+// holds the Hardcover books that worked for: what else is in the cache may
+// be a search result with details missing, and does not replace details
+// applied before. nil: no try was made, the cache is good enough.
+func (s *Service) applyFetched(ctx context.Context, id int64, set MetadataSettings, force bool, complete map[int64]bool) (bool, error) {
 	b, meta, hasMeta, fv, e, err := s.readDetails(ctx, id)
 	if err != nil {
 		return false, err
@@ -504,8 +606,11 @@ func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, 
 
 	hcID := b.HardcoverID.Int64
 	applied := hasMeta && meta.HcBookID.Valid && meta.HcBookID.Int64 == hcID
+	if applied && !force && complete != nil && !complete[hcID] {
+		return false, nil
+	}
 	row, err := s.Store.RQ.GetHCBook(ctx, hcID)
-	if applied && !force && (errors.Is(err, sql.ErrNoRows) || err == nil && !coverOutdated(meta, e, row)) {
+	if applied && !force && errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if errors.Is(err, sql.ErrNoRows) {
@@ -518,8 +623,16 @@ func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, 
 		js, _ := json.Marshal(fv)
 		meta = dbq.BookMetadatum{BookID: id, Source: "hardcover", FileValues: string(js)}
 	}
-	m, _ := s.Store.RQ.GetHCMatch(ctx, id)
-	if err := s.write(ctx, b, meta, merge(fv, bookFromRow(row), set, m.State == "confirmed"), true); err != nil {
+	d, err := s.linkedDetails(ctx, id, fv, row, set)
+	if err != nil {
+		return false, err
+	}
+	if applied && !force {
+		if needed, err := s.needsApply(ctx, b, meta, e, row, d); err != nil || !needed {
+			return false, err
+		}
+	}
+	if err := s.write(ctx, b, meta, d, true); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -619,7 +732,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 	// if it were this book's and never fetched again (BS-35).
 	//
 	// meta.AutoCoverUrl is the main picture the automatic cover was decided
-	// with, so another one on Hardcover is noticed (coverOutdated).
+	// with, so another one on Hardcover is noticed (needsApply).
 	var newColor *string
 	if d.cover != "hardcover" {
 		meta.AutoCoverUrl = sql.NullString{}

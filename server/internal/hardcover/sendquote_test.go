@@ -77,6 +77,7 @@ func TestChangedQuoteNotAddedTwice(t *testing.T) {
 		"error without id":     {`{"id":0,"errors":"invalid input"}`, `[{"id":11}]`, false},
 		"no answer, still on":  {`null`, `[{"id":11}]`, false},
 		"no answer, gone":      {`null`, `[]`, true},
+		"null lookup":          {`null`, `null`, false},
 		"no answer, no lookup": {`null`, ``, false},
 	} {
 		var adds atomic.Int32

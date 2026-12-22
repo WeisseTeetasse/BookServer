@@ -290,10 +290,165 @@ func TestMainCoverUnknownIsCompared(t *testing.T) {
 	if _, err := f.st.W.Exec(`UPDATE book_metadata SET auto_cover_url = NULL`); err != nil {
 		t.Fatal(err)
 	}
-	f.svc.refreshOldCovers(context.Background())
+	f.svc.refreshAppliedDetails(context.Background())
 	f.idle(t)
 	shows("compared", first, false)
-	if ids, err := f.st.RQ.BooksWithOldCover(context.Background()); err != nil || len(ids) != 0 {
-		t.Fatalf("still to compare: %v %v", ids, err)
+	if needed, err := f.svc.appliedDetailsChanged(t.Context(), 1, f.svc.MetadataSettings(t.Context())); err != nil || needed {
+		t.Fatalf("still to compare: %v %v", needed, err)
+	}
+}
+
+// fullRefresh runs a full refresh for which every cached detail is old, and
+// returns how many jobs to apply details it caused.
+func (f *fixture) fullRefresh(t *testing.T) int {
+	t.Helper()
+	applies := func() (n int) {
+		if err := f.st.R.QueryRow(`SELECT count(*) FROM jobs WHERE kind = ?`, KindApply).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := applies()
+	if _, err := f.st.W.Exec(`UPDATE hc_books SET fetched_at = ?`, time.Now().UTC().Add(-2*bookDetailsTTL)); err != nil {
+		t.Fatal(err)
+	}
+	j, err := f.svc.EnqueueRefresh(context.Background(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j = f.wait(t, j); j.Status != "done" {
+		t.Fatalf("refresh: %s %s", j.Status, j.Error.String)
+	}
+	f.idle(t)
+	return applies() - before
+}
+
+// A detail changed on Hardcover reaches the library with a full refresh,
+// also when the cover stayed the same. The owner's own details stay, and a
+// refresh with nothing new writes nothing.
+func TestDetailsFollowAFullRefresh(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	f.addBook(t, 1, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	f.addBook(t, 2, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	f.link(t, 1, earthsea)
+	f.link(t, 2, earthsea)
+	f.edit(t, 2, Edits{Series: &SeriesEdit{Name: "Erdsee", Index: ptr(7.0)}})
+	if n := f.fullRefresh(t); n != 0 {
+		t.Errorf("%d jobs although nothing changed", n)
+	}
+	const was = `[{"position":1,"series":{"name":"Earthsea Cycle"}}]`
+	for _, c := range []struct {
+		now, series string
+		index       float64
+	}{
+		{`[{"position":2,"series":{"name":"Earthsea Cycle"}}]`, "Earthsea Cycle", 2},
+		{`[{"position":null,"series":{"name":"Hainish"}}]`, "Hainish", 0},
+		{`[]`, "", 0},
+	} {
+		f.mock.change(t, earthsea, was, c.now)
+		if n := f.fullRefresh(t); n != 1 {
+			t.Errorf("%s: %d jobs, want 1", c.now, n)
+		}
+		if s := f.shown(t, 1); s.series != c.series || s.index != c.index {
+			t.Errorf("%s: series %q number %v", c.now, s.series, s.index)
+		}
+		if s := f.shown(t, 2); s.series != "Erdsee" || s.index != 7 {
+			t.Errorf("%s: the owner's series became %q %v", c.now, s.series, s.index)
+		}
+		if n := f.fullRefresh(t); n != 0 {
+			t.Errorf("%s: %d jobs although the change is there", c.now, n)
+		}
+	}
+}
+
+// Names of series and authors are one entry however they are capitalised, so
+// a book can show another spelling than Hardcover's. That is not a change:
+// it would be applied again with every refresh, for ever.
+func TestOtherCapitalsAreNoChange(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	f.addBook(t, 1, "A Wizard of Earthsea", "ursula k. le guin", "")
+	if _, err := f.st.W.Exec(`INSERT INTO series (name, sort_name) VALUES ('earthsea cycle', 'earthsea cycle')`); err != nil {
+		t.Fatal(err)
+	}
+	f.addBook(t, 2, "Another", "ursula k. le guin", "") // keeps the author's entry
+	if _, err := f.st.W.Exec(`UPDATE books SET series_id = (SELECT id FROM series) WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	f.link(t, 1, earthsea)
+	if s := f.shown(t, 1).series; s != "earthsea cycle" {
+		t.Fatalf("series %q: the test needs the other spelling", s)
+	}
+	if n := f.fullRefresh(t); n != 0 {
+		t.Errorf("%d jobs although nothing changed", n)
+	}
+}
+
+// A linked book that is on no Hardcover shelf or list follows it as well.
+func TestDetailsOfABookOnNoShelf(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	f.addBook(t, 1, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	f.link(t, 1, earthsea)
+	if _, err := f.st.W.Exec(`UPDATE hc_books SET fetched_at = ?`, time.Now().UTC().Add(-2*bookDetailsTTL)); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{`DELETE FROM hc_user_books`, `DELETE FROM hc_list_books`} {
+		if _, err := f.st.W.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, err := f.st.RQ.HCBookIDsMissingDetails(context.Background(), dbq.HCBookIDsMissingDetailsParams{
+		StaleBefore: time.Now().UTC().Add(-bookDetailsTTL), Lim: 10})
+	if err != nil || len(ids) != 1 || ids[0] != earthsea {
+		t.Fatalf("details to fetch again: %v %v", ids, err)
+	}
+}
+
+// A cover turned down before the migration has no record of which picture it
+// was: a better one there is noticed all the same.
+func TestCoverDeclinedBeforeTheMigration(t *testing.T) {
+	own, small, better := pic(200, 0, 0, 600), pic(0, 200, 0, 90), pic(0, 0, 200, 900)
+	f, shows := coverFixture(t, own, map[string][]byte{"w.jpg": small, "better.jpg": better})
+	shows("turned down", own, false)
+	if _, err := f.st.W.Exec(`UPDATE book_metadata SET auto_cover_url = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	f.fullRefresh(t)
+	shows("turned down again", own, false)
+	if n := f.fullRefresh(t); n != 0 {
+		t.Errorf("%d jobs although the picture is decided", n)
+	}
+	f.mock.change(t, earthsea, "/w.jpg", "/better.jpg")
+	f.fullRefresh(t)
+	shows("better one", better, true)
+}
+
+// A first cover that could not be downloaded is tried again.
+func TestFirstCoverIsTriedAgain(t *testing.T) {
+	pics := map[string][]byte{}
+	f, shows := coverFixture(t, nil, pics)
+	if v := f.shown(t, 1).coverVersion; v != 0 {
+		t.Fatalf("cover version %d without a picture", v)
+	}
+	first := pic(0, 200, 0, 600)
+	pics["w.jpg"] = first
+	f.fullRefresh(t)
+	shows("downloaded later", first, true)
+}
+
+// When the full details cannot be fetched, what a search left in the cache
+// does not replace the details already applied.
+func TestIncompleteDetailsAreNotApplied(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	f.addBook(t, 1, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	f.link(t, 1, earthsea)
+	if _, err := f.st.W.Exec(`UPDATE hc_books SET series_name = 'Partial' WHERE id = ?`, earthsea); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if did, err := f.svc.applyFetched(ctx, 1, f.svc.MetadataSettings(ctx), false, map[int64]bool{}); err != nil || did {
+		t.Fatalf("applied: %v %v", did, err)
+	}
+	if got := f.shown(t, 1).series; got != "Earthsea Cycle" {
+		t.Fatalf("series %q", got)
 	}
 }

@@ -60,6 +60,38 @@ func (q *Queries) BookForMetadata(ctx context.Context, id int64) (BookForMetadat
 	return i, err
 }
 
+const booksForMetadataCheck = `-- name: BooksForMetadataCheck :many
+SELECT m.book_id FROM book_metadata m
+JOIN books b ON b.id = m.book_id AND b.hardcover_id = m.hc_book_id
+JOIN hc_books h ON h.id = m.hc_book_id
+WHERE m.source = 'hardcover'
+ORDER BY m.book_id
+`
+
+// Linked books that show Hardcover's details (appliedDetailsChanged).
+func (q *Queries) BooksForMetadataCheck(ctx context.Context) ([]int64, error) {
+	rows, err := q.db.QueryContext(ctx, booksForMetadataCheck)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []int64{}
+	for rows.Next() {
+		var book_id int64
+		if err := rows.Scan(&book_id); err != nil {
+			return nil, err
+		}
+		items = append(items, book_id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const booksNeedingMetadata = `-- name: BooksNeedingMetadata :many
 SELECT b.id FROM books b LEFT JOIN book_metadata m ON m.book_id = b.id
 WHERE (b.hardcover_id IS NOT NULL AND (m.book_id IS NULL OR (m.source = 'hardcover' AND m.hc_book_id IS NOT b.hardcover_id)))
@@ -82,40 +114,6 @@ func (q *Queries) BooksNeedingMetadata(ctx context.Context) ([]int64, error) {
 			return nil, err
 		}
 		items = append(items, id)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const booksWithOldCover = `-- name: BooksWithOldCover :many
-SELECT m.book_id FROM book_metadata m
-JOIN books b ON b.id = m.book_id AND b.hardcover_id = m.hc_book_id
-JOIN hc_books h ON h.id = m.hc_book_id
-WHERE m.source = 'hardcover' AND h.image_url != '' AND m.auto_cover_url IS NOT h.image_url
-  AND ((m.hc_cover = 1 AND m.cover_url IS NULL) OR m.auto_cover_url IS NOT NULL)
-ORDER BY m.book_id
-`
-
-// Linked books whose automatic cover was decided with another picture than
-// the one Hardcover shows now (coverOutdated in apply.go is the same rule).
-func (q *Queries) BooksWithOldCover(ctx context.Context) ([]int64, error) {
-	rows, err := q.db.QueryContext(ctx, booksWithOldCover)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []int64{}
-	for rows.Next() {
-		var book_id int64
-		if err := rows.Scan(&book_id); err != nil {
-			return nil, err
-		}
-		items = append(items, book_id)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

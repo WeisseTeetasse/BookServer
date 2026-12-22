@@ -117,6 +117,9 @@ func (q Quotes) quoteExists(ctx context.Context, journalID int64) (bool, error) 
 	err := q.S.Client.Do(ctx, quotePriority(ctx), "QuoteExists",
 		`query QuoteExists($id: bigint!) { reading_journals(where: {id: {_eq: $id}}) { id } }`,
 		map[string]any{"id": journalID}, &out)
+	if err == nil && out.Found == nil { // no list, not an empty one
+		return false, errors.New("hardcover did not say whether the quote is still there")
+	}
 	return len(out.Found) > 0, err
 }
 

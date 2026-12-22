@@ -47,14 +47,12 @@ WHERE (b.hardcover_id IS NOT NULL AND (m.book_id IS NULL OR (m.source = 'hardcov
    OR (m.hc_book_id IS NOT NULL AND (b.hardcover_id IS NULL OR m.source = 'file'))
 ORDER BY b.id;
 
--- name: BooksWithOldCover :many
--- Linked books whose automatic cover was decided with another picture than
--- the one Hardcover shows now (coverOutdated in apply.go is the same rule).
+-- name: BooksForMetadataCheck :many
+-- Linked books that show Hardcover's details (appliedDetailsChanged).
 SELECT m.book_id FROM book_metadata m
 JOIN books b ON b.id = m.book_id AND b.hardcover_id = m.hc_book_id
 JOIN hc_books h ON h.id = m.hc_book_id
-WHERE m.source = 'hardcover' AND h.image_url != '' AND m.auto_cover_url IS NOT h.image_url
-  AND ((m.hc_cover = 1 AND m.cover_url IS NULL) OR m.auto_cover_url IS NOT NULL)
+WHERE m.source = 'hardcover'
 ORDER BY m.book_id;
 
 -- name: SetBookFileValues :exec

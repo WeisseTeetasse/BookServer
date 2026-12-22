@@ -36,10 +36,12 @@ SELECT * FROM hc_books WHERE id = ?;
 SELECT * FROM hc_books WHERE id IN (sqlc.slice('ids'));
 
 -- name: HCBookIDsMissingDetails :many
--- Books referenced by lists or statuses that we know only by id.
+-- Books on lists or shelves, or linked to a library book, that we know only
+-- by id or whose details are old.
 SELECT DISTINCT x.id FROM (
   SELECT hc_book_id AS id FROM hc_list_books
   UNION SELECT hc_book_id AS id FROM hc_user_books
+  UNION SELECT hardcover_id AS id FROM books WHERE hardcover_id IS NOT NULL
 ) x LEFT JOIN hc_books b ON b.id = x.id
 WHERE b.id IS NULL OR b.fetched_at < sqlc.arg('stale_before')
 LIMIT sqlc.arg('lim');

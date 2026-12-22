@@ -80,13 +80,16 @@ authors, series and number, description, cover, page count and year, as
 - Hardcover's cover replaces the file's unless it is clearly smaller (under
   3/4 of the height). Covers come from Hardcover's CDN, not the API, so they
   do not count against the rate limit.
+- A change on Hardcover reaches the linked books with a full refresh (every
+  6 h): `refreshAppliedDetails` compares what each book shows with what
+  applying the cached details would show now, own edits included, and queues an
+  apply for the ones that differ. Hardcover's details of a book are fetched
+  again only every 30 days, so a change can take that long.
 - `book_metadata.auto_cover_url` is the main picture the automatic cover was
-  decided with. When Hardcover has another one, the next apply fetches it. A
-  full refresh (every 6 h) queues that apply by itself (`refreshOldCovers`),
-  but Hardcover's details of a book are fetched again only every 30 days, so a
-  new cover can take that long. That apply brings the book's other details up
-  to date too. Covers chosen by hand stay, and the same picture at a new
-  address changes nothing.
+  decided with, shown or turned down. When Hardcover has another one, or none
+  is on record (the download failed, or it was decided before this was kept),
+  the refresh above has it fetched. Covers chosen by hand stay, and the same
+  picture at a new address changes nothing.
 - A year from Hardcover does not replace a fuller date of the same year from
   the file.
 

@@ -267,6 +267,7 @@ const hCBookIDsMissingDetails = `-- name: HCBookIDsMissingDetails :many
 SELECT DISTINCT x.id FROM (
   SELECT hc_book_id AS id FROM hc_list_books
   UNION SELECT hc_book_id AS id FROM hc_user_books
+  UNION SELECT hardcover_id AS id FROM books WHERE hardcover_id IS NOT NULL
 ) x LEFT JOIN hc_books b ON b.id = x.id
 WHERE b.id IS NULL OR b.fetched_at < ?1
 LIMIT ?2
@@ -277,7 +278,8 @@ type HCBookIDsMissingDetailsParams struct {
 	Lim         int64
 }
 
-// Books referenced by lists or statuses that we know only by id.
+// Books on lists or shelves, or linked to a library book, that we know only
+// by id or whose details are old.
 func (q *Queries) HCBookIDsMissingDetails(ctx context.Context, arg HCBookIDsMissingDetailsParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, hCBookIDsMissingDetails, arg.StaleBefore, arg.Lim)
 	if err != nil {

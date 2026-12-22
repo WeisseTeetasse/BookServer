@@ -738,7 +738,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		s.publish(Event{What: "userBooks"})
 	}
 	if full {
-		s.refreshOldCovers(ctx)
+		s.refreshAppliedDetails(ctx)
 	}
 	// Two-way sync: compare the books whose Hardcover entry changed.
 	progress(0.97, "Comparing with the library")
