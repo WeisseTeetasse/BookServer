@@ -107,6 +107,17 @@ describe("highlights page", () => {
     expect(within(show()).getByRole("radio", { name: /Starred/ })).toHaveTextContent("1");
   });
 
+  it("says where each highlight was made, and what deleting it means", async () => {
+    setup({ live: [hl(1), hl(2, { source: "web", deviceName: null })] });
+    await screen.findByText("Made-up line number 1");
+    const kobo = within(card("Made-up line number 1"));
+    const web = within(card("Made-up line number 2"));
+    expect(kobo.getByText(/· Kobo$/)).toBeInTheDocument();
+    expect(web.getByText(/· Web reader$/)).toBeInTheDocument();
+    expect(kobo.getByRole("button", { name: "Delete" })).toHaveAttribute("title", "Delete here (stays on the Kobo)");
+    expect(web.getByRole("button", { name: "Delete" })).toHaveAttribute("title", "Delete");
+  });
+
   it("stars at once and sends the change", async () => {
     const answer = deferred<Response>();
     const { user } = setup({ patch: () => answer.promise });

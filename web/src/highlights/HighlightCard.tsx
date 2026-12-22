@@ -1,4 +1,4 @@
-// One highlight as a quote card: the words, your note, and where it is from.
+// One highlight as a quote card: the words, your note, where it is from and where it was made.
 import { memo, useState } from "react";
 import { Link } from "react-router";
 import { Icon } from "../library/icons";
@@ -49,7 +49,11 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
         )}
         <span className="hl-where">
           {where && <span title={h.pageSource === "estimate" ? "Estimated from the page count" : undefined}>{where}</span>}
-          <small>{inTrash ? `deleted ${h.deletedBy === "kobo" ? "on the Kobo" : "here"}, ${day(h.deletedAt!)}` : day(h.createdAt)}</small>
+          <small>
+            {inTrash
+              ? `deleted ${h.deletedBy === "kobo" ? "on the Kobo" : "here"}, ${day(h.deletedAt!)}`
+              : `${day(h.createdAt)} · ${h.source === "web" ? "Web reader" : "Kobo"}`}
+          </small>
         </span>
         <span className="hl-actions">
           {inTrash ? (
@@ -79,7 +83,7 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
               <button
                 type="button"
                 className="hl-btn"
-                title="Delete here (stays on the Kobo)"
+                title={h.source === "web" ? "Delete" : "Delete here (stays on the Kobo)"}
                 aria-label="Delete"
                 onClick={() => del.mutate(h.id)}
               >
