@@ -270,6 +270,20 @@ describe("cancelled drags", () => {
     expect(document.querySelector(".w-ghost")).toBeNull();
   });
 
+  it("a finger on a tile scrolls the page; only its grip picks the tile up", async () => {
+    const t = setup();
+    const touch = (el: Element) => fireEvent.pointerDown(el, { pointerId: 1, pointerType: "touch", button: 0, clientX: 100, clientY: 100 });
+    touch(tile("s"));
+    await move();
+    expect(document.body).not.toHaveClass("home-dragging");
+    await up();
+    touch(tile("s").querySelector(".w-grip")!);
+    await move();
+    expect(document.body).toHaveClass("home-dragging");
+    await cancel();
+    expect(t.saves.mock.calls.filter((c) => c[1])).toHaveLength(0);
+  });
+
   it("after moving over other tiles: the old order comes back, unsaved", async () => {
     const t = setup();
     down(tile("g"));

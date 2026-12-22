@@ -37,6 +37,7 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -0.01e
 /* Shell: full browser width, no max-width on purpose. The top bar floats over
    the landscape (the Vista look): brand and glass pills, no bar of its own. */
 :root { --px: clamp(20px, 3vw, 40px); --topbar-h: 64px; }
+@media (max-width: 600px) { :root { --px: 16px; } }
 .shell { min-height: 100%; display: flex; flex-direction: column; position: relative; }
 .glass {
   background: #fffdf8b8; backdrop-filter: blur(14px) saturate(1.2); -webkit-backdrop-filter: blur(14px) saturate(1.2);
@@ -205,3 +206,25 @@ body:has(.layout-unsaved) .failures { top: calc(var(--topbar-h) + 76px); }
 }
 .failure-x { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border: 0; border-radius: 9px; background: none; color: var(--ink-3); cursor: pointer; }
 .failure-x:hover { background: #3c2d1a12; color: var(--ink); }
+
+/* Phones. The bar is the sections, search and the page's button: the brand
+   goes (Home is right beside it), the sections share the width left over, and
+   the connection shows only while there is something to say. */
+@media (max-width: 600px) {
+  .topbar { gap: 8px; padding-top: 14px; }
+  .topbar .brand, .topbar > .grow { display: none; }
+  .nav { flex: 1; min-width: 0; }
+  .nav a { flex: 1 1 auto; justify-content: center; gap: 5px; padding: 0 clamp(4px, 2vw, 14px); }
+  .nav a svg { flex: none; width: 18px; height: 18px; }
+  .nav-count { margin: 0; min-width: 18px; height: 18px; padding: 0 5px; font-size: 11px; }
+  .topbar .hbtn { flex: none; width: 46px; padding: 0; justify-content: center; }
+  .link-badge { position: absolute; right: var(--px); top: calc(100% + 8px); height: 30px; }
+  .link-badge.link-live { display: none; }
+  .link-label { display: inline; }
+  .page { padding-top: calc(var(--topbar-h) + 20px); }
+  .toolbar { gap: 12px; margin-bottom: 18px; }
+  .toolbar h1 { font-size: 28px; }
+  .failure { flex-wrap: wrap; }
+  /* Safari on the iPhone zooms the page into any field with smaller text. */
+  input:not(.kobo-name), select, textarea { font-size: 16px !important; }
+}

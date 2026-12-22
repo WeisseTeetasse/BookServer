@@ -114,6 +114,13 @@
   .task-hist { display: none; }
   .task-chev { grid-row: 1; grid-column: 3; }
 }
+.task > .btn-soft { margin: 0 20px 14px calc(20px + 30px + 16px); }
+@media (max-width: 600px) {
+  .act-search { flex-basis: 100%; min-width: 0; }
+  .task-main { padding: 14px 16px; gap: 6px 12px; }
+  .task > .btn-soft, .task-live, .task-details { margin-left: 0; padding-left: 16px; padding-right: 16px; }
+  .task > .btn-soft { margin-left: 58px; }
+}
 
 /* Hardcover duplicates (Activity) */
 .hc-dupe-main {

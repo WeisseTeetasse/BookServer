@@ -261,7 +261,7 @@ function ChangeRows({ items, max = 300, showTime }: { items: (SyncChange & { at?
   const shown = items.slice(0, max);
   return (
     <>
-      <table className="changes">
+      <table className="changes changes-rows">
         <tbody>
           {shown.map((c, i) => (
             <tr key={i} className={"out-" + c.outcome}>

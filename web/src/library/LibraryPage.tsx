@@ -406,7 +406,7 @@ function SeriesTab({ q }: { q: string }) {
   );
 }
 
-/** Author and series cards: at least 200 px wide, only the rows on screen rendered. */
+/** Author and series cards: at least 200 px wide (two across on a phone), only the rows on screen rendered. */
 function GroupGrid({
   stale,
   ...rest
@@ -414,7 +414,7 @@ function GroupGrid({
   return (
     <VirtualGrid
       {...rest}
-      minTile={200}
+      minTile={(width) => (width < 560 ? 140 : 200)}
       gapX={26}
       gapY={34}
       // The fan of covers is 4:3, then the name and one or two lines under it.

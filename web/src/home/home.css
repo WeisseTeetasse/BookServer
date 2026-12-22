@@ -10,6 +10,7 @@
   --vh: clamp(470px, 58vh, 640px);
   --w-shadow: 0 1px 0 #fff inset, 0 18px 40px -28px #4a321c99;
 }
+@media (max-width: 600px) { :root { --home-px: 16px; --gap: 14px; } }
 
 .home { margin: 0; }
 .topbar .hbtn { height: 46px; border-radius: 14px; }
@@ -325,3 +326,18 @@ body.home-arranging .tray { bottom: 150px; }
 }
 .layout-unsaved > span { flex: 1; min-width: 0; }
 .layout-unsaved .hbtn { height: 36px; border-radius: 11px; white-space: nowrap; }
+
+/* Phones */
+@media (max-width: 600px) {
+  .w-body { padding: 16px; }
+  /* Two covers rarely fit side by side: the row is swiped instead of cut to whole covers. */
+  .strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
+  .strip::-webkit-scrollbar { display: none; }
+  .layout-unsaved { flex-wrap: wrap; padding: 12px; }
+  .layout-unsaved > span { flex-basis: 70%; }
+}
+/* A finger scrolls the page and the tray; a tile is picked up by its grip (Board onTilePointerDown). */
+@media (pointer: coarse) {
+  .board.arranging .w { touch-action: auto; }
+  .at-item { touch-action: pan-x; }
+}

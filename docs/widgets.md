@@ -29,8 +29,13 @@ third of the row (large never shrinks): small Stats next to a medium widget
 is 5+7 columns on a 2200 px board, 6+6 on 1850 px and 8+4 on 1390 px. If
 that is not enough, they don't share a row. The board works this out again
 on every resize. On tablets and phones the board itself can be narrower than
-`minWidth`, so the widget still needs a layout for less (Stats shows its
-first four figures there).
+`minWidth`; a widget with `narrowRows` then gets more grid rows than one
+widget row, so it can stack what no longer fits side by side (`rowsFor`).
+Stats shows all its figures there, two by two: six figures take 6 rows. This
+is worked out on screen and never stored; the widget sees it as `size.h`.
+
+On phones cover rows (`.strip`) are swiped sideways, and while arranging a
+finger scrolls the page: tiles are picked up by the grip in their toolbar.
 
 On a 6-column
 board (tablets) small is half a row and medium or large a whole row; on

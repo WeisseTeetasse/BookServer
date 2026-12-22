@@ -58,7 +58,7 @@ function NowReading({ size, arranging }: WidgetProps) {
           Start a book on your Kobo or mark one as reading and it shows up here.
         </WidgetEmpty>
       ) : (
-        <div className="nr" style={{ ["--across" as string]: Math.min(across, shown.length) }}>
+        <div className={`nr ${shown.length > across ? "stacked" : ""}`} style={{ ["--across" as string]: Math.min(across, shown.length) }}>
           {shown.map((r) => (
             <Card key={r.book.id} r={r} arranging={arranging} />
           ))}

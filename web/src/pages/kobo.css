@@ -27,6 +27,7 @@
 }
 .kobo-hosts .chip.on { background: var(--accent); border-color: var(--accent); color: var(--paper); }
 .kobo-actions { display: flex; gap: 18px; }
+.kobo-steps li { overflow-wrap: anywhere; }
 .kobo-steps { margin: 0; padding-left: 20px; display: grid; gap: 8px; color: var(--ink-2); }
 .kobo-switch { display: flex; gap: 10px; align-items: center; font-weight: 600; margin: 4px 0; cursor: pointer; }
 .kobo-switch input { width: 18px; height: 18px; accent-color: var(--accent); }

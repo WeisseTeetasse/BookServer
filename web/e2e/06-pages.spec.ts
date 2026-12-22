@@ -1,6 +1,5 @@
 // Every page loads in WebKit without errors and without sideways scrolling,
-// in a large and in a small Mac window. (Phone widths are not designed for
-// yet: at 390 px the top bar is wider than the screen.)
+// in a large and a small Mac window, on a tablet and on phones.
 import { expect, type Locator, type Page } from "@playwright/test";
 import { addBooks, test, watchErrors } from "./helpers";
 
@@ -30,7 +29,7 @@ const PAGES: [path: string, ready: (page: Page) => Locator][] = [
 /** Placeholders shown while something is still loading (widgets have their own). */
 const loaders = (page: Page) => page.locator('[class*="-loading"]').or(page.getByText(/^Loading\b.*…$/));
 
-for (const [label, size] of [["1440 px", { width: 1440, height: 900 }], ["1024 px", { width: 1024, height: 700 }]] as const) {
+for (const [label, size] of [["1440 px", { width: 1440, height: 900 }], ["1024 px", { width: 1024, height: 700 }], ["tablet, 768 px", { width: 768, height: 1024 }], ["phone, 390 px", { width: 390, height: 844 }], ["small phone, 320 px", { width: 320, height: 568 }]] as const) {
   test(`every page loads cleanly (${label})`, async ({ page, request }) => {
     const [id] = await addBooks(request, "lighthouse.epub");
     expect((await request.post("/api/shelves", { data: { name: "Sea Books", bookIds: [id] } })).status()).toBe(201);

@@ -9,7 +9,7 @@ import { api } from "../api/client";
 import { keys } from "../api/keys";
 import { usePref, useSavePref } from "../api/hooks";
 import { widgetDefs } from "../widgets/registry";
-import type { WidgetOpts } from "../widgets/types";
+import { ROW_SPAN, type WidgetOpts } from "../widgets/types";
 
 export const LAYOUT_KEY = "web.home.layout";
 const LOCAL_KEY = "bookserver:" + LAYOUT_KEY;
@@ -46,7 +46,7 @@ export const WIDTHS = [
 ] as const;
 
 /** Every grid widget is this many rows tall: one row of covers with their titles. */
-export const ROW_SPAN = 4;
+export { ROW_SPAN };
 
 /**
  * Columns a widget needs at least on a board of `cols` columns: small a third,
@@ -163,6 +163,17 @@ export function minWidth(item: Pick<LayoutItem, "type" | "opts">) {
   const d = widgetDefs[item.type];
   const m = d?.minWidth;
   return (typeof m === "function" ? m({ ...d.defaults, ...item.opts }) : m) ?? 0;
+}
+
+/**
+ * Grid rows a tile takes when it is `px` wide on the board right now: one row
+ * (its stored height), or what the widget asks for where the board cannot
+ * give it its minWidth (WidgetDef.narrowRows). Never stored.
+ */
+export function rowsFor(item: Pick<LayoutItem, "type" | "h" | "opts">, px: number) {
+  const d = widgetDefs[item.type];
+  if (!d?.narrowRows || !(px > 0) || px >= minWidth(item)) return item.h;
+  return Math.max(item.h, d.narrowRows({ ...d.defaults, ...item.opts }));
 }
 
 /** Grid widgets: one of the three widths, one row tall. Bottom widgets: full width, their own height. */

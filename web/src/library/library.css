@@ -172,3 +172,17 @@
   .fan-lg { width: 200px; }
   .lib-search { flex-basis: 100%; }
 }
+@media (max-width: 600px) {
+  .lib-head { gap: 12px; }
+  .lib-head > .grow, .lib-bar > .grow { display: none; }
+  .lib-title { flex: 1; }
+  .lib-tabs { order: 1; flex: 1 0 100%; }
+  .lib-tabs a { flex: 1 1 auto; justify-content: center; padding: 0 6px; }
+  .lib-tabs a svg { display: none; }
+  .lib-search { order: 2; min-width: 0; }
+  .lib-bar { gap: 10px; margin-bottom: 20px; }
+  .lib-bar > .seg { flex: 0 1 auto; }
+  .seg button { padding: 0 10px; }
+  .grp-head { gap: 16px; margin-bottom: 22px; }
+  .group b { font-size: 15px; }
+}

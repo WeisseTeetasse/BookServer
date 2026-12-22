@@ -63,11 +63,11 @@ const stats = (p: Partial<ReadingStats> = {}): ReadingStats => ({
   ...p,
 });
 
-async function show(data: ReadingStats, opts: WidgetOpts = {}) {
+async function show(data: ReadingStats, opts: WidgetOpts = {}, h = 4) {
   serve({ "GET /api/home/stats": data });
   const def = widgetDefs.stats;
   const C = def.Component as ComponentType<WidgetProps>;
-  renderAt(<C id="w1" opts={{ ...def.defaults, ...opts }} setOpts={() => {}} size={{ w: 8, h: 4, cols: 12 }} arranging={false} />);
+  renderAt(<C id="w1" opts={{ ...def.defaults, ...opts }} setOpts={() => {}} size={{ w: 8, h, cols: 12 }} arranging={false} />);
   await screen.findAllByText(/.+/, { selector: ".st-label" });
 }
 
@@ -95,6 +95,20 @@ describe("Stats", () => {
     await show(stats());
     expect([...document.querySelectorAll<HTMLElement>(".st-more")].map((e) => e.dataset.stat)).toEqual(["finish", "author"]);
     expect(document.querySelector(".st")).not.toHaveClass("odd");
+  });
+
+  it("shows every figure when it is given more than one row (phones, tablets)", async () => {
+    await show(stats(), {}, 6);
+    expect(document.querySelectorAll(".st-tile")).toHaveLength(6);
+    expect(document.querySelector(".st-more")).toBeNull();
+    expect(document.querySelector(".st")).toHaveClass("stacked");
+    expect(document.querySelector(".st")).not.toHaveClass("odd");
+  });
+
+  it("lets the last of five figures take the whole third line there", async () => {
+    await show(stats(), { author: false }, 6);
+    expect(document.querySelector(".st-more")).toBeNull();
+    expect(document.querySelector(".st")).toHaveClass("stacked", "odd");
   });
 
   it("does not stretch the last tile when five are picked: a small widget shows four", async () => {

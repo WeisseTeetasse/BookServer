@@ -90,7 +90,7 @@ development Mac before a release.
 | HTTP / contract | `server/internal/api` | every operation in `api/openapi.yaml` through the real router; every response, error and live event validated against the spec |
 | Protocol fakes | `internal/hardcover` (fake GraphQL), `internal/kobo` and `internal/api` (fake Kobo store, kobosim) | Hardcover two-way sync, Kobo sync, highlights, without the network |
 | Web | `web/src/**/*.test.ts(x)` (Vitest, Testing Library, jsdom) | stores, the event client, hooks with optimistic edits, widgets and pages by behaviour (incl. Review, Hardcover match review, Highlights, Hardcover sync) |
-| End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling at 1440 and 1024 px |
+| End to end (WebKit) | `web/e2e/*.spec.ts` (Playwright) | the real server binary on a fresh data folder, driven in WebKit (Safari's engine): upload, book page, shelves, review, search (incl. the results panel staying inside the window), live updates, every page without errors or sideways scrolling from 1440 px down to phones (390 and 320 px), widgets and book page on a phone |
 | Live (opt-in, `-tags live`) | `internal/hardcover/remote_live_test.go` | the real Hardcover API still answers our queries |
 | Manual / device | kobosim on the server, the real Kobo, Safari | see below |
 
@@ -297,8 +297,8 @@ scripts/bench-safari.sh --engine webkit --runs 1 main   # a dry run without a wi
 
 - **Real Safari.** The e2e tests use Playwright's WebKit, which is close to
   Safari but not Safari itself; a real Safari pass (safaridriver) is done
-  with the owner watching. Phone widths are not designed for yet (at 390 px
-  the top bar is wider than the screen), so e2e checks 1440 and 1024 px.
+  with the owner watching. Phone layouts are checked in WebKit at 390 and
+  320 px, not on a real phone.
 - **Real Kobo.** The protocol is tested against fakes and kobosim; the first
   sync on the real Kobo Libra 2 is a manual check.
 - **kobosim end to end on the server.** `internal/api/kobosim_test.go`

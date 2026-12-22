@@ -42,6 +42,7 @@ export function HomePage() {
           className={`hbtn ${arranging ? "dark" : "glass"}`}
           onClick={() => setArranging(!arranging)}
           aria-pressed={arranging}
+          aria-label={arranging ? "Done" : "Arrange"}
         >
           <Icon name={arranging ? "check" : "layout"} size={16} stroke={arranging ? 2.4 : 1.9} />
           <span>{arranging ? "Done" : "Arrange"}</span>

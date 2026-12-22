@@ -96,10 +96,16 @@
 
 @media (max-width: 900px) {
   /* A round button; open, the field spans the top bar. */
-  .sbox { flex: 0 0 40px; min-width: 0; }
-  .sbox-field { width: 40px; height: 40px; padding: 0 12px; }
+  .sbox { flex: 0 0 46px; min-width: 0; }
+  .sbox-field { width: 46px; padding: 0 14px; }
+  .sbox-field svg { flex: none; }
   .sbox.is-open .sbox-field { position: fixed; left: var(--px); right: var(--px); top: 18px; width: auto; z-index: 41; }
-  .sbox-panel { position: fixed; top: 70px; left: var(--px); right: var(--px); width: auto; max-height: calc(100vh - 90px); }
+  .sbox-panel { position: fixed; top: 70px; left: var(--px); right: var(--px); width: auto; max-height: calc(100vh - 90px); max-height: calc(100dvh - 90px); }
+}
+@media (max-width: 600px) {
+  .sbox.is-open .sbox-field { top: 14px; }
+  .sr-row { gap: 10px; padding: 7px 6px; }
+  .sr-offer .sr-title, .sr-offer .sr-sub { white-space: normal; }
 }
 
 /* A setting reached from search: briefly marked. */

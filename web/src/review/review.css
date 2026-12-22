@@ -140,6 +140,13 @@
   .rv-mine::after, .rv-dup .rv-page + .rv-page::before { display: none; }
   .rv-cover { width: min(42%, 180px); }
 }
+@media (max-width: 600px) {
+  /* Stacked, the choices would cover most of the screen if they stayed in view. */
+  .rv-choices { position: static; }
+  .rv-choice { flex: 1 1 100%; min-width: 0; }
+  .rv-pop { right: auto; left: 0; width: calc(100vw - 2 * var(--px)); }
+  .rv-row { gap: 10px; }
+}
 
 /* ---- rate a finished book ---- */
 .rv-rate { --gold: #c79a3a; --tint: var(--l-acc); }

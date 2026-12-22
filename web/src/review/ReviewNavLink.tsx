@@ -9,7 +9,7 @@ export function ReviewNavLink() {
   const here = useLocation().pathname === "/review";
   if (n === 0 && !here) return null;
   return (
-    <NavLink to="/review" title={n ? `${n} waiting for your decision` : "Review"}>
+    <NavLink to="/review" aria-label={n ? `Review ${n}` : "Review"} title={n ? `${n} waiting for your decision` : "Review"}>
       <Icon name="check" size={16} stroke={2.1} />
       <span>Review</span>
       {n > 0 && <b className="nav-count">{n > 999 ? "999+" : n}</b>}

@@ -28,6 +28,7 @@ class Boundary extends Component<{ children: ReactNode; name: string }, { failed
 export const WidgetBody = memo(function WidgetBody({
   item,
   span,
+  rows = item.h,
   cols,
   arranging,
   setOpts,
@@ -35,6 +36,8 @@ export const WidgetBody = memo(function WidgetBody({
   item: LayoutItem;
   /** Columns it takes on the board right now (packRows). */
   span: number;
+  /** Rows it takes right now (rowsFor). */
+  rows?: number;
   cols: number;
   arranging: boolean;
   setOpts: (id: string, patch: WidgetOpts) => void;
@@ -49,7 +52,7 @@ export const WidgetBody = memo(function WidgetBody({
           id={item.id}
           opts={opts}
           setOpts={(p) => setOpts(item.id, p)}
-          size={{ w: span, h: item.h, cols }}
+          size={{ w: span, h: rows, cols }}
           arranging={arranging}
         />
       </Boundary>
@@ -62,9 +65,9 @@ export function widgetTitle(item: LayoutItem) {
   return def.title ? def.title({ ...def.defaults, ...item.opts }) : def.name;
 }
 
-/** Grid placement for a tile that takes `span` columns. */
-export function tileStyle(item: LayoutItem, span: number): CSSProperties {
-  return { "--w": span, "--h": item.h } as CSSProperties;
+/** Grid placement for a tile that takes `span` columns and `rows` rows. */
+export function tileStyle(item: LayoutItem, span: number, rows = item.h): CSSProperties {
+  return { "--w": span, "--h": rows } as CSSProperties;
 }
 
 export function TileTools({

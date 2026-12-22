@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { useReadingStats, type HardcoverGoal, type ReadingStats } from "../../api/home";
-import { defineWidget, type WidgetProps } from "../types";
+import { defineWidget, ROW_SPAN, type WidgetProps } from "../types";
 import { WidgetEmpty, WidgetHeader, WidgetLoading, WidgetError } from "../shared";
 import { duration, shortDay } from "../shared-time";
 import "./stats.css";
@@ -303,16 +303,22 @@ function rowsOf(shown: StatKey[]): StatKey[][] {
   return [shown.slice(0, cut), shown.slice(cut)];
 }
 
-/** A widget under 780 px inside shows this many tiles, two by two; the rest are hidden there (CSS, .st-more). */
+/** One row tall and under 780 px inside, the widget shows this many tiles, two by two; the rest are hidden (CSS, .st-more). */
 const SMALL_MAX = 4;
+
+/** Grid rows for all tiles two by two: 4 (one widget row) hold two lines of them, each further line needs about 1.5. */
+const stackedRows = (tiles: number) => Math.ceil(ROW_SPAN + Math.max(0, Math.ceil(tiles / 2) - 2) * 1.5);
 
 /** Width at which the two rows show six tiles with no text cut off (measured in WebKit: 860 still cuts some). */
 const FULL_WIDTH = 880;
 
-function Stats({ opts }: WidgetProps<Opts>) {
+function Stats({ opts, size }: WidgetProps<Opts>) {
   const q = useReadingStats(30);
   const { data, isPending } = q;
   const shown = ORDER.filter((k) => opts[k]);
+  // Given more than one row (narrowRows below), every tile is shown, two by two.
+  const stacked = size.h > ROW_SPAN;
+  const max = stacked ? shown.length : SMALL_MAX;
   return (
     <>
       <WidgetHeader icon="chart" title="Stats" />
@@ -323,10 +329,10 @@ function Stats({ opts }: WidgetProps<Opts>) {
       ) : shown.length === 0 ? (
         <WidgetEmpty icon="chart" title="Nothing picked">Choose figures in this widget's settings.</WidgetEmpty>
       ) : (
-        <div className={`st ${shown.length < SMALL_MAX && shown.length % 2 ? "odd" : ""}`}>
+        <div className={`st ${stacked ? "stacked" : ""} ${shown.length <= max && shown.length % 2 ? "odd" : ""}`}>
           {rowsOf(shown).map((row, i) => (
             <div key={i} className="st-row">
-              {row.map((k) => tile(k, data, shown.indexOf(k) >= SMALL_MAX))}
+              {row.map((k) => tile(k, data, shown.indexOf(k) >= max))}
             </div>
           ))}
         </div>
@@ -357,6 +363,7 @@ export default defineWidget<Opts>({
   size: { w: 8, h: 4 },
   // Up to four tiles are all shown in the small layout; more need the two rows.
   minWidth: (o) => (ORDER.filter((k) => o[k]).length > SMALL_MAX ? FULL_WIDTH : 0),
+  narrowRows: (o) => stackedRows(ORDER.filter((k) => o[k]).length),
   multi: true,
   defaults: { ppd: true, bpm: true, pace: true, time: true, finish: true, author: true, year: false, rating: false },
   Settings: Pick,

@@ -10,6 +10,9 @@ export type WidgetOpts = Record<string, string | number | boolean | undefined>;
 /** The generic "max items" option (see WidgetDef.max): a positive number, or 0 for as many as fit. */
 export const maxOpt = (opts: WidgetOpts) => Math.max(0, Math.floor(Number(opts.max) || 0));
 
+/** Grid rows of a grid widget: one row of covers with their titles. */
+export const ROW_SPAN = 4;
+
 export interface WidgetProps<O extends WidgetOpts = WidgetOpts> {
   /** Stable id of this widget on the board (several widgets of one type can coexist). */
   id: string;
@@ -56,6 +59,13 @@ export interface WidgetDef<O extends WidgetOpts = WidgetOpts> {
    * widget looks right from a third of a row up.
    */
   minWidth?: number | ((opts: O) => number);
+  /**
+   * Grid rows the widget takes where the board is narrower than its
+   * `minWidth` (tablets, phones), so it can stack there what no longer fits
+   * side by side. Everywhere else, and without this, a widget is one row
+   * (ROW_SPAN) tall. The widget sees the result as `size.h`.
+   */
+  narrowRows?: (opts: O) => number;
   /**
    * The widget shows a row of items and honours `opts.max` (a number; absent
    * or 0 = as many as fit). The settings popover then shows a field for it,

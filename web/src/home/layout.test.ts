@@ -1,6 +1,6 @@
 // Home layout model: three widths (S/M/L = 4/8/12 of 12 columns), one row tall, cleanup of stored layouts (docs/widgets.md).
 import { describe, expect, it } from "vitest";
-import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW, packRows, colsFor, minWidth } from "./layout";
+import { COLS, DEFAULT_LAYOUT, ROW_SPAN, WIDTHS, defaultItems, fitSize, makeItem, normalize, snapW, stepW, packRows, colsFor, minWidth, rowsFor } from "./layout";
 import { widgetDefs, widgetList } from "../widgets/registry";
 
 const gridTypes = widgetList.filter((d) => d.place !== "bottom").map((d) => d.type);
@@ -260,6 +260,19 @@ describe("packRows", () => {
     expect(minWidth({ type: "stats", opts: { author: false } })).toBe(880);
     expect(minWidth({ type: "stats", opts: { author: false, finish: false } })).toBe(0);
     expect(gridTypes.filter((type) => minWidth({ type }))).toEqual(["stats"]);
+  });
+
+  it("makes Stats taller where the board cannot give it its minimum, and nothing else", () => {
+    const stats = (opts = {}) => ({ type: "stats", h: 4, opts });
+    expect(rowsFor(stats(), 880)).toBe(4); // wide enough: one row, as everywhere
+    expect(rowsFor(stats(), 0)).toBe(4); // not measured yet
+    // Six figures two by two are three lines, eight are four: each needs more than one row.
+    const six = rowsFor(stats(), 358);
+    expect(six).toBeGreaterThan(4);
+    expect(rowsFor(stats({ year: true, rating: true }), 358)).toBeGreaterThan(six);
+    // Up to four figures fit in one row, two by two.
+    expect(rowsFor(stats({ author: false, finish: false }), 358)).toBe(4);
+    for (const type of gridTypes.filter((t) => t !== "stats")) expect(rowsFor({ type, h: 4 }, 300), type).toBe(4);
   });
 
   it("gives an empty board no rows and does not change the items", () => {

@@ -34,21 +34,22 @@ export function Shell() {
           <img src="/favicon.svg" alt="" width={28} height={28} />
           <span>BookServer</span>
         </NavLink>
+        {/* aria-labels: narrow windows show only the icons. */}
         <nav className="nav glass">
-          <NavLink to="/" end>
+          <NavLink to="/" end aria-label="Home">
             <Icon name="home" size={16} stroke={2.1} />
             <span>Home</span>
           </NavLink>
-          <NavLink to="/library" className={({ isActive }) => (isActive || inLibrary(loc.pathname) ? "active" : "")}>
+          <NavLink to="/library" aria-label="Library" className={({ isActive }) => (isActive || inLibrary(loc.pathname) ? "active" : "")}>
             <Icon name="books" size={16} stroke={2.1} />
             <span>Library</span>
           </NavLink>
-          <NavLink to="/highlights">
+          <NavLink to="/highlights" aria-label="Highlights">
             <Icon name="highlighter" size={16} stroke={2.1} />
             <span>Highlights</span>
           </NavLink>
           <ReviewNavLink />
-          <NavLink to="/settings" title="Settings: Kobo, Hardcover sync, Activity">
+          <NavLink to="/settings" aria-label="Settings" title="Settings: Kobo, Hardcover sync, Activity">
             <Icon name="gear" size={16} stroke={2.1} />
             <span>Settings</span>
           </NavLink>

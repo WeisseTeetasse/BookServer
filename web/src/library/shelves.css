@@ -206,6 +206,18 @@ a:hover > .spread .cv, .spread-lg:hover .cv { rotate: calc(var(--o) * 12deg); tr
   .shelf-actions { margin-top: 0; }
   .srule, .kinds { grid-template-columns: 1fr; }
   .selbar small { display: none; }
+  .shelf-head { align-items: flex-start; }
+  .shelf-head > .grow { display: none; }
+}
+@media (max-width: 600px) {
+  .spread-lg { width: 100%; }
+  .rule-chip { text-align: left; }
+  .rule-chip svg { flex: none; }
+  .selbar { flex-wrap: wrap; bottom: 12px; padding: 10px; }
+  .selbar b { padding-left: 8px; }
+  .dlg-back { padding: 12px; }
+  .dlg { padding: 20px 18px 18px; max-height: calc(100dvh - 24px); }
+  .dlg-actions { flex-wrap: wrap; }
 }
 
 /* Files an upload could not import (ImportProblems). */

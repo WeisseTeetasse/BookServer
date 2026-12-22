@@ -1,7 +1,8 @@
 // The widget board: a 12-column grid (6 or 2 on narrow screens) that packs
 // widgets into full rows in list order (packRows). Every widget is small,
 // medium or large (a third, half or all of a row, plus what the row has left
-// over) and one row tall. While arranging, tiles can be
+// over) and one row tall (taller only where a narrow board makes it stack its
+// content, rowsFor). While arranging, tiles can be
 // dragged to reorder, set to another width from their toolbar, dragged onto
 // the tray to remove, and new ones dragged up from the tray. Everything that
 // moves is animated (FLIP).
@@ -10,7 +11,7 @@ import { createPortal, flushSync } from "react-dom";
 import { Icon } from "../components/Icon";
 import { widgetDefs, widgetList } from "../widgets/registry";
 import type { WidgetOpts } from "../widgets/types";
-import { baseSpan, colsFor, fitSize, makeItem, minWidth, packRows, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
+import { baseSpan, colsFor, fitSize, makeItem, minWidth, packRows, rowsFor, stepW, type HomeLayoutApi, type LayoutItem } from "./layout";
 import { SettingsPopover } from "./SettingsPopover";
 import { TileTools, WidgetBody, tileStyle } from "./WidgetFrame";
 
@@ -365,7 +366,8 @@ export function Board({
   const onTilePointerDown = (e: React.PointerEvent, id: string) => {
     const t = e.target as HTMLElement;
     if (t.closest("[data-wtool], .w-tools button:not(.w-grip)")) return;
-    if (!arranging && !t.closest(".w-grip")) return;
+    // A finger on a tile scrolls the page (tiles fill a phone's screen); its grip picks it up.
+    if ((!arranging || e.pointerType === "touch") && !t.closest(".w-grip")) return;
     armDrag(e, (m) => beginDrag(id, m.clientX, m.clientY, false, m.pointerId));
   };
 
@@ -447,7 +449,7 @@ export function Board({
     items.filter((x) => !atBottom(x)),
     cols,
     (x) => colsFor(minWidth(x), cols, colW, gap),
-  );
+  ).map((x) => ({ ...x, rows: rowsFor(x.item, x.span * colW + (x.span - 1) * gap) }));
   const bottomItems = items.filter(atBottom);
   const dragTile = dragId ? tiles.find((x) => x.item.id === dragId) : undefined;
   const popItem = popover ? items.find((x) => x.id === popover.id) : undefined;
@@ -462,7 +464,7 @@ export function Board({
         data-cols={cols}
         style={{ "--cols": cols } as React.CSSProperties}
       >
-        {tiles.map(({ item: it, span }) => (
+        {tiles.map(({ item: it, span, rows }) => (
           <section
             key={it.id}
             data-wid={it.id}
@@ -473,10 +475,10 @@ export function Board({
               it.id === entering ? "w-in" : "",
               it.id === popover?.id ? "w-popped" : "",
             ].join(" ")}
-            style={tileStyle(it, span)}
+            style={tileStyle(it, span, rows)}
             onPointerDown={(e) => onTilePointerDown(e, it.id)}
           >
-            <WidgetBody item={it} span={span} cols={cols} arranging={arranging} setOpts={setOpts} />
+            <WidgetBody item={it} span={span} rows={rows} cols={cols} arranging={arranging} setOpts={setOpts} />
             <TileTools
               item={it}
               onGripKey={(e) => onGripKey(e, it.id)}
@@ -529,7 +531,7 @@ export function Board({
             style={{ ...tileStyle(dragTile.item, dragTile.span), ...ghostSize.current }}
             aria-hidden="true"
           >
-            <WidgetBody item={dragTile.item} span={dragTile.span} cols={cols} arranging setOpts={setOpts} />
+            <WidgetBody item={dragTile.item} span={dragTile.span} rows={dragTile.rows} cols={cols} arranging setOpts={setOpts} />
           </div>,
           document.body,
         )}

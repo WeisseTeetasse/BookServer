@@ -572,7 +572,7 @@ function Highlights({ bookId }: { bookId: number }) {
           <span className="bp-count">{total}</span>
         )}
       </p>
-      <div className="bp-qs" style={{ gridTemplateColumns: `repeat(${Math.min(3, quotes.length)}, minmax(0, 1fr))` }}>
+      <div className="bp-qs" style={{ ["--n" as string]: Math.min(3, quotes.length) }}>
         {shown.map((h) => (
           <figure key={h.id} className="bp-q">
             <blockquote>{h.text || h.note}</blockquote>
