@@ -128,10 +128,10 @@ export function HighlightsPage() {
       {list.isFetchingNextPage ? (
         <p className="muted small">Loading more…</p>
       ) : (
-        isError && hasNextPage && (
+        isError && list.data && (
           <p className="muted small hl-end" role="alert">
-            Could not load more: {reason(list.error)}.{" "}
-            <button type="button" className="lnk" onClick={() => void fetchNextPage()}>
+            {list.isFetchNextPageError ? "Could not load more" : "This list may be out of date"}: {reason(list.error)}.{" "}
+            <button type="button" className="lnk" onClick={() => void (list.isFetchNextPageError ? fetchNextPage() : list.refetch())}>
               Try again
             </button>
           </p>

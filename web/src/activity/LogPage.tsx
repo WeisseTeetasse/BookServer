@@ -32,7 +32,7 @@ export function LogPage() {
   const jobId = Number(params.get("job")) || undefined;
   const q = params.get("q") ?? "";
 
-  const set = (patch: Record<string, string | undefined>) =>
+  const set = (patch: Record<string, string | undefined>, state?: unknown) =>
     setParams(
       (p) => {
         const n = new URLSearchParams(p);
@@ -42,10 +42,10 @@ export function LogPage() {
         }
         return n;
       },
-      { replace: true },
+      { replace: true, state },
     );
 
-  const [text, setText] = useAddressText(q, (v) => set({ q: v || undefined }), 200);
+  const [text, setText] = useAddressText(q, (v, state) => set({ q: v || undefined }, state), 200);
 
   const logs = useLogs({ level, areas, q, bookId, jobId });
   const settings = useLogSettings();

@@ -58,7 +58,7 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
   const language = sp.get("lang") || undefined;
   const addedWithinDays = num("added");
   const hardcoverListId = num("hclist");
-  const update = (patch: Record<string, string | undefined>) =>
+  const update = (patch: Record<string, string | undefined>, state?: unknown) =>
     setSp(
       (prev) => {
         const next = new URLSearchParams(prev);
@@ -71,7 +71,7 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
         if (next.get("order") === (SORTS.find((s) => s.value === nextSort)?.order ?? "asc")) next.delete("order");
         return next;
       },
-      { replace: true },
+      { replace: true, state },
     );
   return { q, sort, order, status, minRating, language, addedWithinDays, hardcoverListId, update };
 }
@@ -98,7 +98,7 @@ function tabKeys(q: string, search: string): Record<CoverTab, string> {
 export function LibraryPage({ tab }: { tab: "books" | "authors" | "series" | "shelves" }) {
   const f = useBookFilterParams();
   // Typing updates the URL a moment later, without adding history entries.
-  const [text, setText] = useAddressText(f.q, (v) => f.update({ q: v || undefined }), 150);
+  const [text, setText] = useAddressText(f.q, (v, state) => f.update({ q: v || undefined }, state), 150);
   const q = useDeferredValue(text.trim());
 
   const counts = useLibraryCounts({ q: q || undefined, minRating: f.minRating, language: f.language, addedWithinDays: f.addedWithinDays, hardcoverListId: f.hardcoverListId });

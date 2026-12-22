@@ -330,6 +330,25 @@ describe("loading more at the end of the list", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("retries a background failure from the first page and keeps cached items", async () => {
+    let down = false;
+    const offsets: number[] = [];
+    const { user, qc } = setup({
+      list: (r) => {
+        offsets.push(Number(r.query.get("offset") ?? 0));
+        return down ? Promise.reject(new TypeError("Load failed")) : json({ items: [hl(1)], total: 3 });
+      },
+    });
+    await screen.findByText("Made-up line number 1");
+    down = true;
+    await act(() => qc.invalidateQueries());
+    expect(screen.getByText("Made-up line number 1")).toBeInTheDocument();
+    expect(screen.queryByText(/Could not load more/)).toBeNull();
+    down = false;
+    await user.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(offsets).toEqual([0, 0, 0]));
+  });
+
   it("goes on by itself once the live stream is back", async () => {
     let down = true;
     const { qc } = pages(() => down);

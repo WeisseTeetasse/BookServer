@@ -2,9 +2,10 @@
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { Vista } from "./Vista";
-import { apiError, json, sent, serve } from "../test/http";
+import { keys } from "../api/keys";
+import { apiError, deferred, json, sent, serve, type Answer } from "../test/http";
 import { book, fullBook, page } from "../test/data";
-import { renderAt } from "../test/render";
+import { renderAt, testQueryClient } from "../test/render";
 
 const show = (b: Parameters<typeof book>[0]) => {
   serve({
@@ -36,14 +37,32 @@ it("shows only the author for a book without a series", async () => {
 
 // The list asked for holds the 7 newest books; the chosen one can be older.
 describe("the chosen book when 7 newer ones are being read", () => {
-  const open = (own: () => Response) => {
+  const open = (own: () => Answer, qc = testQueryClient()) => {
     serve({
       "GET /api/books": page(Array.from({ length: 7 }, (_, i) => book({ id: 20 - i, title: `Newer ${i + 1}`, status: "reading" })), 8),
       "GET /api/prefs/web.home.featured": { key: "web.home.featured", value: 3 },
       "GET /api/books/3": own,
     });
-    renderAt(<Vista />);
+    renderAt(<Vista />, { qc });
   };
+
+  it("does not flash the newest book during a slow lookup", async () => {
+    const reply = deferred<Response>();
+    open(() => reply.promise);
+    await waitFor(() => expect(sent("GET", "/api/books/3")).toHaveLength(1));
+    expect(screen.queryByRole("heading", { name: "Newer 1" })).toBeNull();
+    reply.resolve(json(fullBook({ id: 3, title: "Chosen Long Ago", status: "reading" })));
+    expect(await screen.findByRole("heading", { name: "Chosen Long Ago" })).toBeInTheDocument();
+  });
+
+  it("stops showing a cached choice after a definitive deletion", async () => {
+    const qc = testQueryClient();
+    qc.setQueryData(keys.book(3), fullBook({ id: 3, title: "Gone", status: "reading" }));
+    open(() => apiError(404, "book not found"), qc);
+    await waitFor(() => expect(sent("GET", "/api/books/3")).toHaveLength(1));
+    expect(await screen.findByRole("heading", { name: "Newer 1" })).toBeInTheDocument();
+    expect(screen.queryByText("Gone")).toBeNull();
+  });
 
   it("is still shown, with the newest ones beside it", async () => {
     open(() => json(fullBook({ id: 3, title: "Chosen Long Ago", status: "reading" })));

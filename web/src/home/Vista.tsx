@@ -5,6 +5,7 @@ import { Fragment, memo, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
 import { useBooks, usePref, useSavePref } from "../api/hooks";
+import { gone } from "../api/queryClient";
 import { useBook } from "../api/library";
 import { Icon } from "../components/Icon";
 import { BookCover, bookHref, coverSrc } from "../widgets/shared";
@@ -122,11 +123,15 @@ export function useFeaturedBook() {
   const listed = books.find((b) => b.id === featured.data);
   // The list holds only the newest few. A chosen book that is not among them
   // is asked for itself; it counts for as long as it is being read.
-  const own = useBook(featured.data ?? 0, !!featured.data && reading.isSuccess && !listed);
-  const chosen = listed ?? (own.data?.id === featured.data && own.data?.status === "reading" ? own.data : undefined);
-  const book = chosen ?? books[0];
-  const others = books.filter((b) => b.id !== book?.id).slice(0, 5);
-  return { book, others, isPending: reading.isPending, feature: (id: number) => save.mutate(id) };
+  const lookup = !!featured.data && !!reading.data && !listed;
+  const own = useBook(featured.data ?? 0, lookup);
+  // A disabled query can be pending forever. Wait only for active lookups.
+  const isPending = reading.isPending || featured.isPending || (lookup && own.isPending);
+  const saved = own.data;
+  const chosen = listed ?? (lookup && !gone(own.error) && saved?.id === featured.data && saved?.status === "reading" ? saved : undefined);
+  const book = isPending ? undefined : chosen ?? books[0];
+  const others = book ? books.filter((b) => b.id !== book.id).slice(0, 5) : [];
+  return { book, others, isPending, feature: (id: number) => save.mutate(id) };
 }
 
 /** Scene colours for a book, and whether changes should fade (not on first paint). */
