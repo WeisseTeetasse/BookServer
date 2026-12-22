@@ -176,7 +176,7 @@ func (c *call) sendWebHighlights(check []byte) {
 	for _, b := range books {
 		did, stop, err := s.sendBook(ctx, cl, c.dev, b)
 		if err != nil {
-			slog.Warn("Could not send web highlights to the Kobo; the next sync tries again", "code", "KOB-260", "book", b.bookID, "err", err)
+			slog.Warn("Could not send web highlights to the Kobo; the next sync tries again", "code", "KOB-265", "book", b.bookID, "err", err)
 		}
 		tried = tried || did
 		if stop {
@@ -230,7 +230,7 @@ func (s *Service) sendBook(ctx context.Context, cl cloudCaller, dev Device, b bo
 				return did, true, err
 			}
 		default: // the sign-in, or the cloud is busy: nothing to do with this highlight
-			slog.Warn("Kobo's cloud takes no web highlights now; the next sync tries again", "code", "KOB-261", "book", b.bookID, "status", status)
+			slog.Warn("Kobo's cloud takes no web highlights now; the next sync tries again", "code", "KOB-266", "book", b.bookID, "status", status)
 			stop = true
 		}
 		if stop {
@@ -270,7 +270,7 @@ func (s *Service) checkSent(ctx context.Context, cl cloudCaller, b bookRef, befo
 			removed[ch.KoboID] = true
 		}
 		if has == ch.Remove || has && !ch.SameNote(raw) {
-			slog.Warn("Kobo's cloud said yes to a web highlight but its list does not show it", "code", "KOB-262", "book", b.bookID)
+			slog.Warn("Kobo's cloud said yes to a web highlight but its list does not show it", "code", "KOB-267", "book", b.bookID)
 			if err := s.Highlights.Refused(notes, ch, "Kobo's cloud did not keep it"); err != nil {
 				return false, err
 			}
