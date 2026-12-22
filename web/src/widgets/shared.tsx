@@ -73,8 +73,7 @@ export function WidgetEmpty({ title, children, icon }: { title: string; children
   );
 }
 
-/** A query that failed with nothing cached to show (cached data stays on screen through a failed refetch). */
-export const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined;
+export { failed } from "../api/queryClient";
 
 /** The server answered with an error and nothing is cached: say so, never pretend it is empty, and offer a retry. */
 export function WidgetError({ onRetry, children }: { onRetry: () => unknown; children?: ReactNode }) {

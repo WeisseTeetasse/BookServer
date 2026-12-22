@@ -18,7 +18,7 @@ import {
 import { useJobs } from "../api/hooks";
 import { keys } from "../api/keys";
 import { useAuthors, useSeriesList } from "../api/library";
-import { reason } from "../api/queryClient";
+import { failed as loadFailed, reason } from "../api/queryClient";
 import { useLanguages } from "../api/shelves";
 import { Icon } from "./icons";
 import { Dialog } from "./overlay";
@@ -137,7 +137,7 @@ const take = (f: BookDetailField, d: Draft, from: Draft): Draft =>
 
 function Details({ b, ...rest }: { b: Book; onDirty: (d: boolean) => void; onCover: () => void; onClose: () => void }) {
   const q = useBookDetails(b.id);
-  if (q.isError) return <Failed what="The details could not be loaded" error={q.error} retry={() => void q.refetch()} onClose={rest.onClose} />;
+  if (loadFailed(q)) return <Failed what="The details could not be loaded" error={q.error} retry={() => void q.refetch()} onClose={rest.onClose} />;
   if (!q.data) return <div className="ed-wait" aria-busy="true" />;
   return <DetailsForm b={b} details={q.data} {...rest} />;
 }
@@ -385,7 +385,7 @@ function Covers({ b, back, onClose }: { b: Book; back?: () => void; onClose: () 
     );
   };
 
-  if (q.isError) {
+  if (loadFailed(q)) {
     const noToken = q.error instanceof ApiError && q.error.status === 409;
     return (
       <Failed
@@ -405,9 +405,9 @@ function Covers({ b, back, onClose }: { b: Book; back?: () => void; onClose: () 
             ? "Pick the one you like. It stays, also after a Hardcover sync."
             : "This book is not linked to Hardcover, so there are no other covers to choose from."}
       </p>
-      {failed && (
+      {(failed || q.isError) && (
         <p className="error" role="alert">
-          {failed}
+          {failed ?? `This list may be out of date: ${reason(q.error)}.`}
         </p>
       )}
       <div className="ed-pics" aria-busy={!q.data}>

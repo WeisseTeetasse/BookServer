@@ -13,7 +13,7 @@ import {
 import { api, unwrap, type Book, type BookPage, type BookSummary } from "./client";
 import type { components } from "./schema";
 import { keys } from "./keys";
-import { useShownHere, type Inline } from "./queryClient";
+import { failed, useShownHere, type Inline } from "./queryClient";
 
 export type ReadingStatus = components["schemas"]["ReadingStatus"];
 export type AuthorSummary = components["schemas"]["AuthorSummary"];
@@ -144,7 +144,8 @@ export function useBookWindow(filter: BookFilter, visible: [number, number]) {
     retry,
     isPending: first.isPending,
     isPlaceholder: first.isPlaceholderData,
-    isError: first.isError,
+    /** Nothing to show: the first page failed and no earlier answer is there. */
+    failed: failed(first),
     error: first.error,
   };
 }

@@ -8,7 +8,7 @@ import { Link } from "react-router";
 import type { BookSummary } from "../api/client";
 import { useBookWindow, type BookFilter } from "../api/library";
 import { Icon } from "./icons";
-import { authorsText, Cover, Empty, fmtIndex, statusLabel } from "./parts";
+import { authorsText, Cover, Empty, LoadFailed, fmtIndex, statusLabel } from "./parts";
 import { groupBySeries, packRows, pathSize, runWidth, seriesColor, type PathSize, type Run } from "./pathLayout";
 import { VirtualGrid } from "./VirtualGrid";
 import "./path.css";
@@ -65,8 +65,8 @@ export function SeriesPath({ filter }: { filter: BookFilter }) {
 
   return (
     <div ref={ref} className={`spath ${tall ? "tall" : ""}`}>
-      {win.isError ? (
-        <p className="error">{String(win.error)}</p>
+      {win.failed ? (
+        <LoadFailed what="These books" error={win.error} retry={win.retry} />
       ) : !win.isPending && total === 0 ? (
         <Empty icon="search" title="Nothing here" />
       ) : (

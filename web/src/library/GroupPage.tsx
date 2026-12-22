@@ -1,9 +1,10 @@
 // /authors/:id and /series/:id: one author's or one series' books.
 import { Link, useNavigate, useParams } from "react-router";
+import { missing } from "../api/queryClient";
 import { useAuthor, useLibraryCounts, useSeries } from "../api/library";
 import { CoverGrid } from "./CoverGrid";
 import { Icon } from "./icons";
-import { CoverFan, Empty } from "./parts";
+import { CoverFan, Missing } from "./parts";
 import { SeriesMeter, Toolbar, useBookFilterParams } from "./LibraryPage";
 import { SeriesPath } from "./SeriesPath";
 import { SaveSmartShelfButton } from "./ShelvesPage";
@@ -25,15 +26,15 @@ export function AuthorPage() {
   const f = useBookFilterParams({ sort: "series" });
   const counts = useLibraryCounts({ authorId: id });
   const a = author.data;
-  if (author.isError) {
+  if (missing(author)) {
     return (
       <div className="lib">
         <Back />
-        <Empty icon="user" title="This author is not in the library">
+        <Missing q={author} what="This author" icon="user" title="This author is not in the library">
           <Link className="lnk" to="/library/authors">
             All authors
           </Link>
-        </Empty>
+        </Missing>
       </div>
     );
   }
@@ -81,15 +82,15 @@ export function SeriesPage() {
   const f = useBookFilterParams({ sort: "series" });
   const counts = useLibraryCounts({ seriesId: id });
   const s = series.data;
-  if (series.isError) {
+  if (missing(series)) {
     return (
       <div className="lib">
         <Back />
-        <Empty icon="stack" title="This series is not in the library">
+        <Missing q={series} what="This series" icon="stack" title="This series is not in the library">
           <Link className="lnk" to="/library/series">
             All series
           </Link>
-        </Empty>
+        </Missing>
       </div>
     );
   }

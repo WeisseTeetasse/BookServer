@@ -12,14 +12,14 @@ import { absoluteUrl, type Book, type BookSummary } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
 import { useBookHighlights, whereLabel } from "../api/highlights";
 import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
-import { useShownHere } from "../api/queryClient";
+import { missing, useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { EditBook } from "./EditBook";
 import { Icon } from "./icons";
 import { Popover } from "./overlay";
 import { RatingStars, Star } from "./RatingStars";
-import { Cover, Empty, STATUS, fmtIndex, languageName, statusLabel } from "./parts";
+import { Cover, Missing, STATUS, fmtIndex, languageName, statusLabel } from "./parts";
 import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
@@ -34,7 +34,8 @@ export function BookPage() {
 }
 
 function BookView({ id }: { id: number }) {
-  const { data: b, isError, isPending } = useBook(id);
+  const q = useBook(id);
+  const b = q.data;
   const stats = useBookStats(id).data;
   const related = useBookRelated(id).data;
   const sentinel = useRef<HTMLDivElement>(null);
@@ -46,18 +47,18 @@ function BookView({ id }: { id: number }) {
     window.scrollTo(0, 0);
   }, []);
 
-  if (isError) {
+  if (missing(q)) {
     return (
       <div className="lib">
-        <Empty icon="book" title="This book is not in the library">
+        <Missing q={q} what="This book" icon="book" title="This book is not in the library">
           <Link className="lnk" to="/library">
             Back to the library
           </Link>
-        </Empty>
+        </Missing>
       </div>
     );
   }
-  if (isPending || !b) return <div className="bp bp-loading" />;
+  if (!b) return <div className="bp bp-loading" />;
 
   const style = {
     "--tint": tintOf(b),

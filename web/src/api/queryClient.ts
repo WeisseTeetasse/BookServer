@@ -27,7 +27,17 @@ export function reason(e: unknown): string {
   return ((e as Error | undefined)?.message || "unknown error").replace(/\.$/, "");
 }
 
-const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+/** Words for the person as a sentence. */
+export const sentence = (s: string) => `${s[0].toUpperCase()}${s.slice(1)}.`;
+
+/** A query that failed with nothing cached to show (cached data stays on screen through a failed refetch). */
+export const failed = (q: { isError: boolean; data?: unknown }) => q.isError && q.data === undefined;
+
+/** The server itself says that there is no such thing (400: the id in the address is not one). Not when it did not answer. */
+export const gone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 400);
+
+/** A page about one thing has nothing to show: it could not be loaded, or it is no longer there. */
+export const missing = (q: { isError: boolean; error: unknown; data?: unknown }) => failed(q) || (q.isError && gone(q.error));
 
 /** A change this UI did not even send, for a reason that trying the same again cannot change. */
 export class NotSentError extends Error {}

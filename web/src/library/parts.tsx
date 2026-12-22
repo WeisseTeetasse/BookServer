@@ -3,6 +3,7 @@ import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type HTMLA
 import { Link } from "react-router";
 import { absoluteUrl, type BookSummary } from "../api/client";
 import type { CoverRef, ReadingStatus } from "../api/library";
+import { gone, reason, sentence } from "../api/queryClient";
 import { STATUS_LABEL } from "../api/status";
 import { Icon, type IconName } from "./icons";
 
@@ -207,6 +208,40 @@ export function Empty({ icon, title, children }: { icon: IconName; title: string
       <b>{title}</b>
       {children && <small>{children}</small>}
     </div>
+  );
+}
+
+/** Something could not be loaded and there is nothing older to show. */
+export function LoadFailed({ what, error, retry }: { what: string; error: unknown; retry: () => unknown }) {
+  return (
+    <Empty icon="alert" title={`${what} could not be loaded`}>
+      {sentence(reason(error))}{" "}
+      <button type="button" className="lnk" onClick={() => void retry()}>
+        Try again
+      </button>
+    </Empty>
+  );
+}
+
+/** In place of a page whose book, author, series or shelf is `missing`: `title` and `children` only if the server says it is not there. */
+export function Missing({
+  q,
+  what,
+  icon,
+  title,
+  children,
+}: {
+  q: { error: unknown; refetch: () => unknown };
+  what: string;
+  icon: IconName;
+  title: string;
+  children: ReactNode;
+}) {
+  if (!gone(q.error)) return <LoadFailed what={what} error={q.error} retry={q.refetch} />;
+  return (
+    <Empty icon={icon} title={title}>
+      {children}
+    </Empty>
   );
 }
 

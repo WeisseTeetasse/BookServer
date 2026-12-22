@@ -23,7 +23,7 @@ import {
   wasStale,
   type ReviewItem,
 } from "../api/review";
-import { reason } from "../api/queryClient";
+import { failed as loadFailed, reason } from "../api/queryClient";
 import { Icon } from "../library/icons";
 import { Cover, Empty, statusLabel } from "../library/parts";
 import { MatchReview } from "./MatchReview";
@@ -52,7 +52,8 @@ export function ReviewPage() {
   // The server picks the kinds, so the first items of another kind never
   // hide the ones asked for (BS-37). Another filter's items are not shown
   // while this one loads.
-  const { data: page, isPending, isError, isPlaceholderData } = useReviewQueue(kind || SHOWN.join(","));
+  const queue = useReviewQueue(kind || SHOWN.join(","));
+  const { data: page, isPlaceholderData } = queue;
   const data = isPlaceholderData ? undefined : page;
   const items = useMemo(() => data?.items ?? [], [data]);
   // The item shown, by id: one that comes back after a failed decision must
@@ -147,11 +148,11 @@ export function ReviewPage() {
         )}
       </header>
 
-      {isError ? (
+      {loadFailed(queue) ? (
         <Empty icon="alert" title="The review queue could not be loaded">
           It will load again when the server answers.
         </Empty>
-      ) : isPending || !data ? (
+      ) : !data ? (
         <div className="rv-card rv-loading" />
       ) : !item ? (
         <AllDone filtered={!!kind && count("") > 0} />

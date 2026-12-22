@@ -19,12 +19,12 @@ import {
   type ShelfSort,
 } from "../api/shelves";
 import { useHardcoverLists } from "../api/home";
-import { reason, useShownHere } from "../api/queryClient";
+import { missing, reason, useShownHere } from "../api/queryClient";
 import { useQuery } from "@tanstack/react-query";
 import { api, unwrap } from "../api/client";
 import { CoverGrid, dragPreview } from "./CoverGrid";
 import { Icon } from "./icons";
-import { Empty, STATUS } from "./parts";
+import { Empty, Missing, STATUS } from "./parts";
 import { Dialog, Popover, useOnHide } from "./overlay";
 import { Toolbar } from "./LibraryPage";
 import { ExtraFilterFields, ShelfEditor, ShelfPicker, ShelfSpread, shelfSorts } from "./ShelfParts";
@@ -226,15 +226,15 @@ export function ShelfPage() {
   const [editing, setEditing] = useState(false);
   const names = useFilterNames(s);
 
-  if (shelf.isError) {
+  if (missing(shelf)) {
     return (
       <div className="lib">
         <Back />
-        <Empty icon="shelf" title="This shelf does not exist (any more)">
+        <Missing q={shelf} what="This shelf" icon="shelf" title="This shelf does not exist (any more)">
           <Link className="lnk" to="/library/shelves">
             All shelves
           </Link>
-        </Empty>
+        </Missing>
       </div>
     );
   }

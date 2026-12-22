@@ -1,5 +1,6 @@
 import type { ReadingStatus } from "../../api/client";
 import { useBooks } from "../../api/hooks";
+import { gone } from "../../api/queryClient";
 import { useShelf, useShelves } from "../../api/shelves";
 import { defineWidget, maxOpt, type WidgetProps } from "../types";
 import { CoverStrip, MoreLink, WidgetEmpty, WidgetHeader, WidgetLoading, failed, WidgetError } from "../shared";
@@ -54,7 +55,7 @@ function UserShelf({ id, max }: { id: number; max: number }) {
   const s = shelf.data;
   const q = useBooks({ shelfId: id, sort: s?.sort, order: s?.order, limit: max || 30 });
   const { data, isPending } = q;
-  if (shelf.isError) {
+  if (shelf.isError && gone(shelf.error)) {
     return (
       <>
         <WidgetHeader icon="shelf" title="Shelf" />
@@ -67,8 +68,8 @@ function UserShelf({ id, max }: { id: number; max: number }) {
       <WidgetHeader icon={s?.kind === "smart" ? "sparkle" : "shelf"} title={s?.name ?? " "}>
         {data && data.total > 0 && <MoreLink to={`/shelves/${id}`}>{data.total}</MoreLink>}
       </WidgetHeader>
-      {failed(q) ? (
-        <WidgetError onRetry={q.refetch} />
+      {failed(shelf) || failed(q) ? (
+        <WidgetError onRetry={() => Promise.all([shelf, q].filter(failed).map((x) => x.refetch()))} />
       ) : isPending || !s ? (
         <WidgetLoading />
       ) : data && data.items.length > 0 ? (

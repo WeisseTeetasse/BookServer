@@ -5,7 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import { PAGE_SIZE, useBookWindow, type BookFilter } from "../api/library";
 import { reason } from "../api/queryClient";
 import { useFailures } from "../state/failures";
-import { BookTile, Empty, TileFailed, TileSkeleton, type TileExtras } from "./parts";
+import { BookTile, Empty, LoadFailed, TileFailed, TileSkeleton, type TileExtras } from "./parts";
 import type { Selection } from "./selection";
 import { VirtualGrid } from "./VirtualGrid";
 
@@ -169,7 +169,7 @@ export function CoverGrid({
     return select?.active || reorder ? x : undefined;
   };
 
-  if (win.isError) return <p className="error">{String(win.error)}</p>;
+  if (win.failed) return <LoadFailed what="These books" error={win.error} retry={win.retry} />;
   if (!win.isPending && win.total === 0) return <div>{empty ?? <Empty icon="search" title="Nothing here" />}</div>;
 
   return (
