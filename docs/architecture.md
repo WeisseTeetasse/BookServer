@@ -404,6 +404,9 @@ found by `x-kobo-deviceid`).
   again (`annotations.restored`), and an empty download trashes nothing (a
   reset Kobo, or a book the cloud does not know). A deletion on the Kobo
   arrives by the highlight's id.
+  A list that overlaps with an upload of the same book
+  (`kobo/annotation_uploads.go`) is only merged, and the book is copied again
+  at a later sync.
 - Otherwise: uploads are kept, `checkforchanges` says "nothing changed" and
   downloads answer 401. A Kobo takes a download as the complete set for the
   book and deletes what is missing, so it is never sent one.
