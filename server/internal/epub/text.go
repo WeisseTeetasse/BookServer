@@ -23,6 +23,16 @@ type Page struct {
 	Text  string // paragraphs separated by "\n"
 }
 
+// TOCEntry is one line of a book's table of contents.
+type TOCEntry struct {
+	File  string // zip path
+	ID    string // element id in that file; "" = its start
+	Label string
+}
+
+// TOC is the table of contents (all levels), in the order it lists them.
+func (b *Book) TOC() []TOCEntry { return b.entries }
+
 func (b *Book) readSpine(pkg *node) {
 	ids := map[string]string{}
 	var ncx, nav string
@@ -94,8 +104,9 @@ func (b *Book) Page(i int) (Page, error) {
 	return Page{Index: i, Href: b.spine[i], Title: title, Text: text}, nil
 }
 
-// readTOC maps files to their first label in the table of contents (the
-// EPUB 3 nav document, else the EPUB 2 NCX). Missing or broken: no labels.
+// readTOC reads the table of contents (the EPUB 3 nav document, else the
+// EPUB 2 NCX) and maps files to their first label in it. Missing or broken:
+// no entries.
 func (b *Book) readTOC(nav, ncx string) {
 	b.toc = map[string]string{}
 	add := func(base, href, label string) {
@@ -104,6 +115,8 @@ func (b *Book) readTOC(nav, ncx string) {
 			return
 		}
 		p := b.resolve(base, href)
+		_, id, _ := strings.Cut(href, "#")
+		b.entries = append(b.entries, TOCEntry{File: p, ID: id, Label: label})
 		if _, seen := b.toc[p]; !seen {
 			b.toc[p] = label
 		}
@@ -120,8 +133,13 @@ func (b *Book) readTOC(nav, ncx string) {
 					}
 				}
 				if toc == nil {
-					if all := root.findAll("nav"); len(all) > 0 {
-						toc = all[0]
+					// One that does not say what it is; a page list or
+					// landmarks are no table of contents.
+					for _, n := range root.findAll("nav") {
+						if n.attr("type") == "" {
+							toc = n
+							break
+						}
 					}
 				}
 				if toc != nil {

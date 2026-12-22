@@ -59,6 +59,7 @@ type Book struct {
 	coverMT string
 	spine   []string          // reading order, zip paths (see text.go)
 	toc     map[string]string // zip path -> first table-of-contents label
+	entries []TOCEntry        // the whole table of contents, as listed
 }
 
 // Open reads an EPUB's package document.

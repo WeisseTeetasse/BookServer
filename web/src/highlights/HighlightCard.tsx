@@ -5,11 +5,11 @@ import { Icon } from "../library/icons";
 import { Cover } from "../library/parts";
 import {
   coverUrl,
+  placeLabel,
   useDeleteHighlight,
   useHighlightOnHardcover,
   useRestoreHighlight,
   useStarHighlight,
-  whereLabel,
   type Highlight,
 } from "../api/highlights";
 
@@ -25,7 +25,7 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
   const restore = useRestoreHighlight();
   const hc = useHighlightOnHardcover();
   const [unlinkedHint, setUnlinkedHint] = useState(false);
-  const where = whereLabel(h);
+  const where = placeLabel(h);
   const inTrash = h.deletedAt != null;
   return (
     <figure className={`hl-card ${h.starred ? "starred" : ""}`} style={{ ["--cc" as string]: h.coverColor ?? "#8c7f6a" }}>
@@ -36,6 +36,7 @@ export const HighlightCard = memo(function HighlightCard({ h, showBook = true }:
           {h.note}
         </p>
       )}
+      {h.chapterTitle && <p className="hl-chapter">{h.chapterTitle}</p>}
       <figcaption className="hl-foot">
         {showBook && (
           <Link to={`/books/${h.bookId}`} className="hl-book">

@@ -1121,8 +1121,9 @@ export interface paths {
          *     review item and sends both to Hardcover in the background (retried
          *     while Hardcover cannot be reached; a book not linked yet waits until
          *     it is). An empty `text` means no review, and takes one that is on
-         *     Hardcover away. Send back the `hardcoverText` the form showed: if
-         *     Hardcover has another review by then, nothing is overwritten and the
+         *     Hardcover away. Send back the `hardcoverText` and
+         *     `hardcoverSpoilers` the form showed: if Hardcover has another review
+         *     or spoiler mark by then, nothing is overwritten and the
          *     `reading.rate` item comes back with reason `hardcoverChanged`.
          *     Only for books with status `read`. Publishes `library` and `review`.
          */
@@ -2321,6 +2322,8 @@ export interface components {
             spoilers: boolean;
             /** @description `hardcoverText` as the form got it (left out: as last seen by the server) */
             hardcoverText?: string;
+            /** @description `hardcoverSpoilers` as the form got it (left out: as last seen by the server) */
+            hardcoverSpoilers?: boolean;
         };
         BookRelated: {
             series?: components["schemas"]["RelatedSeries"];
@@ -3439,8 +3442,8 @@ export interface components {
          * @description A highlight, note (a highlight with typed text) or bookmark made on
          *     a Kobo. `pageLabel` is the printed page when the book has a page
          *     list (`pageSource` print), else an estimate from the page count
-         *     (`estimate`, show it as "p. ~123"), else null: show the chapter and
-         *     `position` instead.
+         *     (`estimate`, show it as "p. ~123"), else null: show `position`
+         *     instead. The chapter can be shown with either.
          */
         Highlight: {
             /** Format: int64 */

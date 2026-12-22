@@ -214,10 +214,6 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 			}
 			continue
 		}
-		chapter := a.ChapterTitle
-		if chapter == "" {
-			chapter = a.Location.Span.ChapterTitle
-		}
 		sp := a.Location.Span
 		loc := ix.locate(sp.ChapterFilename, spanID(sp.StartPath), sp.StartChar, sp.ChapterProgress, pages)
 		if a.kind() == "bookmark" && sp.ChapterFilename == "" {
@@ -228,6 +224,7 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 				sp.ChapterFilename = file
 			}
 		}
+		chapter := a.chapterTitle(sp.ChapterFilename, loc)
 		var note any
 		if a.NoteText != nil && strings.TrimSpace(*a.NoteText) != "" {
 			note = strings.TrimSpace(*a.NoteText)
@@ -366,9 +363,11 @@ func (s *Service) bookSource(ctx context.Context, bookID int64) (path, sha strin
 	return path, sha, int(n.Int64)
 }
 
-// locatedKey names what positions and pages are worked out from.
+// locatedKey names what positions, pages and chapter titles are worked out
+// from. The last part is the version of how: a new one works them all out
+// again (2: chapter titles from the table of contents).
 func locatedKey(sha string, pages int) string {
-	return fmt.Sprintf("%s|%d", sha, pages)
+	return fmt.Sprintf("%s|%d|2", sha, pages)
 }
 
 // index reads (or reuses) the book's KEPUB (or EPUB) to locate
@@ -408,33 +407,34 @@ func (s *Service) indexKey(ctx context.Context, bookID int64) (*bookIndex, int, 
 // errUnreadable: the book has a file, but it cannot be read now.
 var errUnreadable = errors.New("the book's file could not be read")
 
-// Relocate works out positions and pages again (after a book's file or
-// page count changed). Only highlights whose place changed are written.
+// Relocate works out positions, pages and chapter titles again (after a
+// book's file or page count changed). Only highlights whose place changed are written.
 // Without a readable file the known places stay: a file missing for a
-// moment must not clear them. An unreadable one is tried again later.
+// moment must not clear them. An unreadable one is tried again later. For a
+// book with no file at all only the chapter titles are looked at.
 func (s *Service) Relocate(ctx context.Context, bookID int64) error {
 	ix, pages, key := s.indexKey(ctx, bookID)
 	if ix == nil {
 		if _, sha, _ := s.bookSource(ctx, bookID); sha != "" {
 			return errUnreadable
 		}
-		return s.markLocated(ctx, s.Store.W, bookID, key)
 	}
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, kobo_json, position, COALESCE(page_label, ''), COALESCE(page_source, '')
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, kobo_json, position, COALESCE(page_label, ''), COALESCE(page_source, ''), COALESCE(chapter_title, '')
 		FROM annotations WHERE book_id = ?`, bookID)
 	if err != nil {
 		return err
 	}
 	type upd struct {
-		id  int64
-		loc Location
+		id      int64
+		loc     Location
+		chapter string
 	}
 	var ups []upd
 	for rows.Next() {
 		var id int64
-		var j, label, source string
+		var j, label, source, oldChapter string
 		var pos sql.NullFloat64
-		if err := rows.Scan(&id, &j, &pos, &label, &source); err != nil {
+		if err := rows.Scan(&id, &j, &pos, &label, &source, &oldChapter); err != nil {
 			rows.Close()
 			return err
 		}
@@ -445,12 +445,18 @@ func (s *Service) Relocate(ctx context.Context, bookID int64) error {
 		if file == "" {
 			file, _, _ = strings.Cut(sp.StartPath, "#")
 		}
-		loc := ix.locate(file, spanID(sp.StartPath), sp.StartChar, sp.ChapterProgress, pages)
+		loc := Location{PageLabel: label, PageSource: source}
+		if ix != nil {
+			loc = ix.locate(file, spanID(sp.StartPath), sp.StartChar, sp.ChapterProgress, pages)
+		} else if pos.Valid {
+			loc.Position = &pos.Float64
+		}
+		chapter := a.chapterTitle(file, loc)
 		samePos := (loc.Position == nil && !pos.Valid) || (loc.Position != nil && pos.Valid && *loc.Position == pos.Float64)
-		if samePos && loc.PageLabel == label && (loc.PageLabel == "" || loc.PageSource == source) {
+		if samePos && chapter == oldChapter && loc.PageLabel == label && (loc.PageLabel == "" || loc.PageSource == source) {
 			continue
 		}
-		ups = append(ups, upd{id, loc})
+		ups = append(ups, upd{id, loc, chapter})
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -466,8 +472,8 @@ func (s *Service) Relocate(ctx context.Context, bookID int64) error {
 		if u.loc.PageLabel != "" {
 			label, src = u.loc.PageLabel, u.loc.PageSource
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE annotations SET position = ?, page_label = ?, page_source = ? WHERE id = ?`,
-			u.loc.Position, label, src, u.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE annotations SET position = ?, page_label = ?, page_source = ?, chapter_title = ? WHERE id = ?`,
+			u.loc.Position, label, src, nullStr(u.chapter), u.id); err != nil {
 			return err
 		}
 	}
@@ -492,7 +498,7 @@ func (s *Service) markLocated(ctx context.Context, db interface {
 	return err
 }
 
-// relocateStale works out positions and pages again for every book whose
+// relocateStale works out positions, pages and chapter titles again for every book whose
 // file or page count changed since its highlights were located (BS-27).
 // It returns how many books it looked at again.
 func (s *Service) relocateStale(ctx context.Context) (int, error) {

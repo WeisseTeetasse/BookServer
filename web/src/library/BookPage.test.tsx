@@ -271,10 +271,10 @@ describe("book page", () => {
   });
 
   it("shows the first highlights with where they are", async () => {
-    const hl = (id: number, text: string) => ({ id, bookId: 7, kind: "highlight", text, chapterTitle: `Chapter ${id}`, createdAt: "2026-12-01T10:00:00Z" });
+    const hl = (id: number, text: string) => ({ id, bookId: 7, kind: "highlight", text, chapterTitle: `Chapter ${id}`, pageLabel: `${id}0`, pageSource: "estimate", createdAt: "2026-12-01T10:00:00Z" });
     setup({ status: "reading", progress: 0.3 }, { highlights: [hl(1, "First words"), hl(2, "Second words")] });
     expect(await screen.findByText("First words")).toBeInTheDocument();
-    expect(screen.getByText(/Chapter 2 · from your Kobo/)).toBeInTheDocument();
+    expect(screen.getByText("p. ~20 · Chapter 2 · from your Kobo")).toBeInTheDocument();
   });
 
   it("links to Hardcover only when the book is linked", async () => {

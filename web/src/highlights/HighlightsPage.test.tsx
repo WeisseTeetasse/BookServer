@@ -36,8 +36,8 @@ const hl = (id: number, p: Partial<Highlight> = {}): Highlight => ({
 });
 
 const LIVE = [
-  hl(1, { pageLabel: "12", note: "my own note" }),
-  hl(2, { bookId: 2, bookTitle: "Night Ferry", authors: ["Ben Sample"], starred: true }),
+  hl(1, { pageLabel: "12", chapterTitle: "Seven: Loyalties", note: "my own note" }),
+  hl(2, { bookId: 2, bookTitle: "Night Ferry", authors: ["Ben Sample"], starred: true, chapterTitle: "The Crossing", position: 0.617 }),
   hl(3, { pageLabel: "40", pageSource: "estimate" }),
 ];
 const TRASH = [hl(4, { deletedAt: "2026-12-15T10:00:00Z", deletedBy: "kobo" })];
@@ -95,6 +95,10 @@ describe("highlights page", () => {
     expect(screen.getByText("3 from 2 books")).toBeInTheDocument();
     const first = card("Made-up line number 1");
     expect(within(first).getByText("p. 12")).toBeInTheDocument();
+    expect(within(first).getByText("Seven: Loyalties")).toBeInTheDocument();
+    // Without a page number: the percent, with the chapter all the same.
+    expect(within(card("Made-up line number 2")).getByText("62 %")).toBeInTheDocument();
+    expect(within(card("Made-up line number 2")).getByText("The Crossing")).toBeInTheDocument();
     expect(within(first).getByText("my own note")).toBeInTheDocument();
     expect(within(first).getByRole("link", { name: /Quiet Harbour/ })).toHaveAttribute("href", "/books/1");
     // An estimated page is marked as such.

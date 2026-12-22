@@ -99,7 +99,7 @@ describe("rating a finished book", () => {
     await user.click(screen.getByRole("checkbox", { name: "Contains spoilers" }));
     await user.click(ok());
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
-    expect(writes()).toEqual([put({ rating: 3.5, text: "Salt and fog.", spoilers: true, hardcoverText: "" })]);
+    expect(writes()).toEqual([put({ rating: 3.5, text: "Salt and fog.", spoilers: true, hardcoverText: "", hardcoverSpoilers: false })]);
     expect(screen.queryByTitle(/waiting for your decision/)).toBeNull();
     expect(localStorage).toHaveLength(0);
   });
@@ -110,7 +110,7 @@ describe("rating a finished book", () => {
     await user.click(ok());
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
     // Empty text and false are sent as they are: left out or null would not be the contract's "no review".
-    expect(writes()).toEqual([put({ rating: 5, text: "", spoilers: false, hardcoverText: "" })]);
+    expect(writes()).toEqual([put({ rating: 5, text: "", spoilers: false, hardcoverText: "", hardcoverSpoilers: false })]);
   });
 
   it("emptying the review sends empty text with the review it takes away", async () => {
@@ -119,7 +119,7 @@ describe("rating a finished book", () => {
     await user.clear(text());
     await user.click(ok());
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
-    expect(writes()).toEqual([put({ rating: 4, text: "", spoilers: false, hardcoverText: "Old words." })]);
+    expect(writes()).toEqual([put({ rating: 4, text: "", spoilers: false, hardcoverText: "Old words.", hardcoverSpoilers: false })]);
   });
 
   it.each([
@@ -132,7 +132,7 @@ describe("rating a finished book", () => {
     await user.click(await screen.findByRole("checkbox", { name: "Contains spoilers" }));
     await user.click(ok());
     expect(await screen.findByRole("heading", { name: "All caught up" })).toBeInTheDocument();
-    expect(writes()).toEqual([put({ rating: 4.5, text: "Same words.", spoilers: !before, hardcoverText: "Same words." })]);
+    expect(writes()).toEqual([put({ rating: 4.5, text: "Same words.", spoilers: !before, hardcoverText: "Same words.", hardcoverSpoilers: before })]);
   });
 
   it("a second click while saving sends nothing more", async () => {
@@ -144,7 +144,7 @@ describe("rating a finished book", () => {
     await user.click(ok());
     answer.resolve(json(form({ state: "pending" })));
     await waitFor(() => expect(ok()).toHaveTextContent("OK"));
-    expect(writes()).toEqual([put({ rating: 3, text: "", spoilers: false, hardcoverText: "" })]);
+    expect(writes()).toEqual([put({ rating: 3, text: "", spoilers: false, hardcoverText: "", hardcoverSpoilers: false })]);
   });
 
   it("nothing can be changed while saving, so nothing typed then is lost with the saved draft (BS-45)", async () => {
@@ -161,7 +161,7 @@ describe("rating a finished book", () => {
     expect(screen.getByRole("button", { name: /^Skip/ })).toBeDisabled();
     answer.resolve(json(form({ state: "pending" })));
     await waitFor(() => expect(ok()).toHaveTextContent("OK"));
-    expect(writes()).toEqual([put({ rating: 3, text: "Lovely.", spoilers: false, hardcoverText: "" })]);
+    expect(writes()).toEqual([put({ rating: 3, text: "Lovely.", spoilers: false, hardcoverText: "", hardcoverSpoilers: false })]);
     expect(localStorage.getItem("bookserver.review-draft.10")).toBeNull();
   });
 
@@ -269,7 +269,7 @@ describe("rating a finished book", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("database is locked");
     expect(text()).toHaveValue("Not lost.");
     expect(ok()).toBeEnabled();
-    const once = put({ rating: 2, text: "Not lost.", spoilers: false, hardcoverText: "" });
+    const once = put({ rating: 2, text: "Not lost.", spoilers: false, hardcoverText: "", hardcoverSpoilers: false });
     expect(writes()).toEqual([once]); // not repeated by itself
     await user.click(ok());
     await waitFor(() => expect(writes()).toEqual([once, once]));
@@ -290,6 +290,19 @@ describe("rating a finished book", () => {
     await user.click(ok());
     await waitFor(() => expect(saved()).toHaveLength(1));
     expect(saved()[0].body).toMatchObject({ text: "Written here.", hardcoverText: "Written on the website." });
+  });
+
+  it.each([
+    [true, "Marked as containing spoilers."],
+    [false, "Not marked as containing spoilers."],
+  ])("says which mark Hardcover has when only that changed (%s)", async (theirs, line) => {
+    const { user } = setup([rate(1, "Quiet Harbour", "hardcoverChanged")], {
+      rating: 4, text: "Same words.", spoilers: !theirs, state: "conflict", hardcoverText: "Same words.", hardcoverSpoilers: theirs,
+    });
+    expect(await screen.findByText(line)).toBeInTheDocument();
+    await user.click(ok());
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0].body).toMatchObject({ spoilers: !theirs, hardcoverSpoilers: theirs });
   });
 });
 
@@ -337,7 +350,7 @@ describe("a kept draft and a review changed on Hardcover", () => {
     expect(screen.getByText("Yours replaces the one on Hardcover.")).toBeInTheDocument();
     await user.click(ok());
     await waitFor(() => expect(saved()).toHaveLength(1));
-    expect(saved()[0].body).toEqual({ rating: 4, text: "Draft B.", spoilers: false, hardcoverText: "Review C." });
+    expect(saved()[0].body).toEqual({ rating: 4, text: "Draft B.", spoilers: false, hardcoverText: "Review C.", hardcoverSpoilers: false });
   });
 
   it("adds nothing when the review on Hardcover is still the one the draft was written against", async () => {
@@ -354,10 +367,13 @@ describe("a kept draft and a review changed on Hardcover", () => {
   it("shows it too when only the spoiler mark changed there", async () => {
     await draftAgainstA(false);
     onHardcover = { text: "Review A.", spoilers: true, hardcoverText: "Review A.", hardcoverSpoilers: true };
-    visit();
+    const { user } = visit();
     await waitFor(() => expect(text()).toHaveValue("Draft B."));
     expect(screen.getByText("On Hardcover now")).toBeInTheDocument();
     expect(screen.getByText("Marked as containing spoilers.")).toBeInTheDocument();
+    await user.click(ok());
+    await waitFor(() => expect(saved()).toHaveLength(1));
+    expect(saved()[0].body).toMatchObject({ text: "Draft B.", hardcoverText: "Review A.", hardcoverSpoilers: true });
   });
 
   it("Use this one takes Hardcover's review into the form instead of the draft", async () => {
@@ -371,7 +387,7 @@ describe("a kept draft and a review changed on Hardcover", () => {
     expect(screen.queryByText("On Hardcover now")).toBeNull();
     await user.click(ok());
     await waitFor(() => expect(saved()).toHaveLength(1));
-    expect(saved()[0].body).toEqual({ rating: 4, text: "Review C.", spoilers: true, hardcoverText: "Review C." });
+    expect(saved()[0].body).toEqual({ rating: 4, text: "Review C.", spoilers: true, hardcoverText: "Review C.", hardcoverSpoilers: true });
   });
 
   it("a draft kept before drafts remembered Hardcover's review shows the review there", async () => {

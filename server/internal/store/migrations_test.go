@@ -511,12 +511,12 @@ func TestMigrationRepairFileAuthors(t *testing.T) {
 	}
 }
 
-// 20261222080000 adds language, publisher and ISBN to the stored file
+// 20261222090000 adds language, publisher and ISBN to the stored file
 // details, from the columns nothing had changed until then.
 func TestMigrationBookEdits(t *testing.T) {
 	ctx := context.Background()
 	db := rawDB(t)
-	const version = 20261222080000
+	const version = 20261222090000
 	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
 		t.Fatal(err)
 	}

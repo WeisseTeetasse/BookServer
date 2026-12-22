@@ -278,8 +278,9 @@ after status and rating, following the rating's direction rule. A book
 without a Hardcover record keeps its review until it is linked.
 
 - **Never overwritten unseen.** `own_reviews.hc_text` is the Hardcover review
-  the form showed. Right before sending, the entry is fetched; if its review
-  is another one, nothing is sent (`state = conflict`) and the `reading.rate`
+  the form showed, `hc_spoilers` its spoiler mark. Right before sending, the
+  entry is fetched; if its review is another one, or only its mark changed
+  and ours says otherwise, nothing is sent (`state = conflict`) and the `reading.rate`
   item comes back with reason `hardcoverChanged`, showing both. Skipping it
   keeps Hardcover's. Hardcover's plain copy of our own review (a retry after
   a lost answer) is recognised as ours, not as a change (`sameReview`
@@ -295,7 +296,8 @@ without a Hardcover record keeps its review until it is linked.
 - **Drafts in the browser** keep the Hardcover review (and spoiler mark)
   they were written against. If it changed by the time the draft is
   reopened, the form shows the one there now beside the draft ("Use this
-  one" takes it over) and saving sends it as `hardcoverText`.
+  one" takes it over) and saving sends it as `hardcoverText`
+  and `hardcoverSpoilers`.
 - The sync history says how long a review was, not what it says.
 
 Checked live 2026-12-19 (`update_user_book`): `review_markdown` sets the
