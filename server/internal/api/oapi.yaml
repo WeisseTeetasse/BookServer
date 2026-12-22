@@ -12,4 +12,5 @@ output-options:
     - streamEvents
     - getBookCover
     - downloadBookFile
+    - getReaderFile
   skip-prune: true

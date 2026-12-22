@@ -30,6 +30,7 @@ import (
 	"bookserver/internal/kobo"
 	"bookserver/internal/logs"
 	"bookserver/internal/palette"
+	"bookserver/internal/reader"
 	"bookserver/internal/review"
 	"bookserver/internal/search"
 	"bookserver/internal/store"
@@ -159,6 +160,8 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	srv.Kobo.ReadingChanged = srv.Hardcover.PushReading                                                                                      // Kobo progress goes on to Hardcover right away
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights, Quotes: hardcover.Quotes{S: srv.Hardcover}} // feat/highlights
 	srv.Kobo.Highlights = srv.Highlights
+	srv.Reader = &reader.Service{Store: st, Paths: paths, Events: broker, Kobo: srv.Kobo, PlaceChanged: srv.NotifyPlace} // feat/reader
+	srv.Kobo.PlaceChanged = srv.NotifyPlace
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
@@ -182,6 +185,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	go srv.Hardcover.Start(jobsCtx)
 	go srv.Content.Start(jobsCtx)                                           // text index for searching inside books
 	go srv.Highlights.Start(jobsCtx)                                        // Hardcover quotes, trash
+	go srv.Reader.Start(jobsCtx)                                            // closes books no longer read
 	go srv.Kepub.Start(jobsCtx)                                             // KEPUBs for every book, kept current
 	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
 

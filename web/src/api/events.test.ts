@@ -34,6 +34,10 @@ const ALL_KEYS = {
   kobo: keys.kobo,
   koboActivity: keys.koboActivity,
   highlights: [...keys.highlights, "widget", "quote"],
+  readerBook: keys.readerBook(7),
+  readerPlace: keys.readerPlace(7),
+  readerPlaceOther: keys.readerPlace(8),
+  readerHighlights: keys.readerHighlights(7),
   logsList: [...keys.logs, "list", {}],
   logsSettings: [...keys.logs, "settings"],
   health: keys.health,
@@ -107,7 +111,7 @@ describe("what each event refreshes", () => {
   it("library: every book query (lists, shelves, home, search), the changed books, Kobo counts and highlights", () => {
     es().emit("library", { action: "updated", bookIds: [7] }, 5);
     expect(invalidated().sort()).toEqual(
-      (["bookList", "book7", "book8", "stats7", "stats8", "review7", "shelves", "homeReading", "search", "kobo", "koboActivity", "highlights"] as Name[]).sort(),
+      (["bookList", "book7", "book8", "stats7", "stats8", "review7", "shelves", "homeReading", "search", "kobo", "koboActivity", "highlights", "readerBook", "readerHighlights"] as Name[]).sort(),
     );
   });
 
@@ -148,6 +152,11 @@ describe("what each event refreshes", () => {
   it("prefs: only that preference", () => {
     es().emit("prefs", { key: "web.home.layout" }, 5);
     expect(invalidated()).toEqual(["prefLayout"]);
+  });
+
+  it("place: only that book's place in the reader, not the other book's", () => {
+    es().emit("place", { bookId: 7 }, 5);
+    expect(invalidated()).toEqual(["readerPlace"]);
   });
 
   it("review: the review queue", () => {
@@ -248,19 +257,19 @@ describe("what each event refreshes", () => {
   // BS-53: the book page's highlight count lives with the book's figures, under "books".
   it("highlights for one book: everything under highlights and that book's figures", () => {
     es().emit("highlights", { bookIds: [7] }, 5);
-    expect(invalidated().sort()).toEqual((["highlights", "stats7"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7"] as Name[]).sort());
   });
 
   it("highlights for any book: every book page's figures, but no book lists", () => {
     es().emit("highlights", { bookIds: [] }, 5);
-    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("highlights for many books: one pass over the figures instead of one per book", () => {
     const spy = vi.spyOn(qc, "invalidateQueries");
     es().emit("highlights", { bookIds: Array.from({ length: events.PER_BOOK_MAX + 1 }, (_, i) => i + 1) }, 5);
     expect(spy).toHaveBeenCalledTimes(2);
-    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("highlights: a burst gathers the books of every event", () => {
@@ -271,7 +280,7 @@ describe("what each event refreshes", () => {
     es().emit("highlights", { bookIds: [8] }, 7);
     expect(invalidated()).toEqual([]);
     vi.advanceTimersByTime(events.BURST_MS);
-    expect(invalidated().sort()).toEqual((["highlights", "stats7", "stats8"] as Name[]).sort());
+    expect(invalidated().sort()).toEqual((["highlights", "readerHighlights", "stats7", "stats8"] as Name[]).sort());
   });
 
   it("shelves: shelves and book lists (they live under books)", () => {

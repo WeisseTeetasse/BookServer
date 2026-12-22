@@ -71,6 +71,8 @@ type Service struct {
 	ReadingChanged func(ctx context.Context, bookIDs []int64)
 	// Highlights keeps the Kobos' highlights, notes and bookmarks. May be nil.
 	Highlights Annotations
+	// PlaceChanged tells UIs that a book's place moved (the web reader). May be nil.
+	PlaceChanged func(bookID int64)
 
 	// Review announces the rating prompts of finished books. May be nil.
 	Review *review.Queue

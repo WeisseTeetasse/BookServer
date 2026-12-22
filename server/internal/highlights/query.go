@@ -27,6 +27,7 @@ type Highlight struct {
 	PageSource   *string    `json:"pageSource"` // print | estimate
 	Starred      bool       `json:"starred"`
 	DeviceName   *string    `json:"deviceName"`
+	Source       string     `json:"source"` // kobo | web
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`
 	DeletedAt    *time.Time `json:"deletedAt"`
@@ -50,7 +51,7 @@ type Query struct {
 }
 
 const cols = `a.id, a.book_id, b.title, b.cover_version, COALESCE(b.cover_color, ''), a.kind, a.text, a.note, a.color,
-	a.chapter_title, a.position, a.page_label, a.page_source, a.starred, d.name, a.created_at, a.updated_at,
+	a.chapter_title, a.position, a.page_label, a.page_source, a.starred, d.name, a.source, a.created_at, a.updated_at,
 	a.deleted_at, a.deleted_by, a.hc_journal_id IS NOT NULL, b.hardcover_id IS NOT NULL, a.hc_sent_at,
 	COALESCE((SELECT json_group_array(name) FROM (SELECT au.name FROM book_authors ba JOIN authors au ON au.id = ba.author_id
 		WHERE ba.book_id = a.book_id ORDER BY ba.position)), '[]')`
@@ -62,7 +63,7 @@ func scan(sc interface{ Scan(...any) error }) (Highlight, error) {
 	var authors string
 	var deleted, sentAt sql.NullTime
 	err := sc.Scan(&h.ID, &h.BookID, &h.BookTitle, &h.CoverVersion, &h.CoverColor, &h.Kind, &h.Text, &h.Note, &h.Color,
-		&h.ChapterTitle, &h.Position, &h.PageLabel, &h.PageSource, &h.Starred, &h.DeviceName, &h.CreatedAt, &h.UpdatedAt,
+		&h.ChapterTitle, &h.Position, &h.PageLabel, &h.PageSource, &h.Starred, &h.DeviceName, &h.Source, &h.CreatedAt, &h.UpdatedAt,
 		&deleted, &h.DeletedBy, &h.OnHardcover, &h.HardcoverLinked, &sentAt, &authors)
 	if err != nil {
 		return h, err

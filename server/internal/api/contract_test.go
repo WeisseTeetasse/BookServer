@@ -644,6 +644,9 @@ func TestAPIContract(t *testing.T) {
 		t.Fatalf("highlights: %+v", hl)
 	}
 	hid := hl.Items[0].Id
+	if src := hl.Items[0].Source; src != ReadingSourceKobo {
+		t.Errorf("source of a highlight from the Kobo: %q", src)
+	}
 	c.call(200, "GET", "/highlights?kinds=note&kinds=highlight&starred=false&q=waves", nil)
 	c.call(200, "GET", "/highlights/summary", nil)
 	c.call(200, "GET", "/highlights/widget?mode=quote", nil)
@@ -794,7 +797,12 @@ func TestAPIContract(t *testing.T) {
 	c.call(400, "POST", "/books/delete", map[string]any{"bookIds": []int64{}})
 
 	// ---- everything in the spec was exercised ----
-	c.requireAllOperations("streamEvents") // the SSE stream has its own test
+	// The web reader, one part per file. Each returns the calls not built yet.
+	unbuilt := []string{"streamEvents"} // the SSE stream has its own test
+	unbuilt = append(unbuilt, c.readerContent(harbour)...)
+	unbuilt = append(unbuilt, c.readerPlace(harbour)...)
+	unbuilt = append(unbuilt, c.readerHighlights(harbour)...)
+	c.requireAllOperations(unbuilt...)
 }
 
 // eventSchemas maps the SSE event names to their payload schemas
@@ -802,7 +810,7 @@ func TestAPIContract(t *testing.T) {
 var eventSchemas = map[string]string{
 	"hello": "HelloEvent", "job": "JobEvent", "library": "LibraryEvent", "prefs": "PrefsEvent",
 	"review": "ReviewEvent", "resync": "ResyncEvent", "hardcover": "HardcoverEvent", "kobo": "KoboEvent",
-	"shelves": "ShelfEvent", "log": "LogEvent", "highlights": "HighlightsEvent",
+	"shelves": "ShelfEvent", "log": "LogEvent", "highlights": "HighlightsEvent", "place": "PlaceEvent",
 }
 
 // checkEvents validates every event published since `since` against its

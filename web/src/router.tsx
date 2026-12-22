@@ -16,6 +16,12 @@ import { LogPage } from "./activity/LogPage";
 import { MoveTo, SettingsLayout } from "./settings/SettingsLayout";
 
 export const router = createBrowserRouter([
+  // The web reader: a window of its own, loaded only when one opens.
+  {
+    path: "/read/:bookId",
+    lazy: async () => ({ Component: (await import("./reader/ReaderWindow")).ReaderWindow }),
+    hydrateFallbackElement: <div className="reader" />,
+  },
   {
     element: <Shell />,
     children: [

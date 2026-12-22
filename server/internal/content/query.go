@@ -325,6 +325,10 @@ type Snippet struct {
 	Page  int
 	Title string
 	Parts []Part
+	// File is the chapter in the KEPUB and Match which match there this shows
+	// (from 0), so the web reader can open it; File "" when not known.
+	File  string
+	Match int
 }
 
 type word struct {

@@ -38,6 +38,7 @@ type Annotation struct {
 	HcSentAt        sql.NullTime
 	HcBookID        sql.NullInt64
 	Restored        int64
+	Source          string
 }
 
 type AnnotationBook struct {
@@ -412,6 +413,7 @@ type KoboReading struct {
 	TimesStarted     sql.NullInt64
 	LastModified     time.Time
 	LookMinutes      int64
+	WebMinutes       int64
 }
 
 type KoboSyncPending struct {
@@ -479,6 +481,17 @@ type ReadingLog struct {
 	Minutes     sql.NullInt64
 	HcJournalID sql.NullInt64
 	Estimated   int64
+}
+
+type ReadingPlace struct {
+	BookID    int64
+	SourceKey int64
+	File      string
+	Span      string
+	Share     sql.NullFloat64
+	Percent   sql.NullFloat64
+	At        time.Time
+	Offered   int64
 }
 
 type ReadingState struct {
@@ -560,4 +573,13 @@ type Tag struct {
 type TwinGeneration struct {
 	ID         int64
 	Generation int64
+}
+
+type WebReadingSession struct {
+	ID            string
+	BookID        int64
+	StartedAt     time.Time
+	LastAt        time.Time
+	Seconds       int64
+	LookupSeconds int64
 }

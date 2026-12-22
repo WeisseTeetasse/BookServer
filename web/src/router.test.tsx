@@ -123,6 +123,14 @@ describe("routes", () => {
     expect(at()).toBe("/books/42");
   });
 
+  it("opens the web reader as a window of its own, without the app's bar", async () => {
+    await go("/read/42");
+    await waitFor(() => expect(document.querySelector(".reader")).not.toBeNull());
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.queryByText("This page does not exist.")).toBeNull();
+    expect(at()).toBe("/read/42");
+  });
+
   it("shows a not-found page for unknown addresses", async () => {
     await go("/no/such/page");
     expect(await screen.findByText("This page does not exist.")).toBeInTheDocument();

@@ -35,7 +35,7 @@ export interface paths {
          *     payload schemas are the `*Event` schemas below, listed under
          *     `EventEnvelope`.
          *
-         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `ping`.
+         *     Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `place`, `ping`.
          *
          *     On reconnect, the browser sends `Last-Event-ID` and the server
          *     replays what was missed. If it can no longer replay (the client was
@@ -1950,6 +1950,176 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/reader/{bookId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * A book as the reader opens it
+         * @description Always the KEPUB: its chapters in reading order, each known by its
+         *     path in the file, and its table of contents. 404 while the book has no
+         *     KEPUB.
+         */
+        get: operations["getReaderBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/files/{sha}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                /** @description `sha` of GET /reader/{bookId}; an old one answers 404 */
+                sha: string;
+                /** @description The file's path in the book; may hold slashes */
+                path: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * One file of the book (a chapter, style sheet, picture or font)
+         * @description Immutable for a year, as the address changes with the file. It may not
+         *     run scripts (Content-Security-Policy), and JavaScript files answer
+         *     404. Scrambled fonts come readable.
+         */
+        get: operations["getReaderFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/find": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Where a search hit is in its chapter
+         * @description The text range of the `match`-th match of `q` in `file`, both as the
+         *     search gives them in a `TextSnippet`. If there is no such match, the
+         *     first one in the file.
+         */
+        get: operations["findInBook"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/place": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Where to read on */
+        get: operations["getReaderPlace"];
+        /**
+         * What the reader saw; answers with the places that now hold
+         * @description The reader reports facts (the sentence on screen, the seconds read);
+         *     the server decides what they count for. `seconds` and `lookupSeconds`
+         *     are running totals of one `session`, so a report sent twice does no
+         *     harm.
+         */
+        put: operations["reportReaderPlace"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/place/choose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Answer which of two places to keep */
+        post: operations["chooseReaderPlace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/highlights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The book's highlights and notes with their place in the text
+         * @description Highlights and notes of the Kobo and the web, not bookmarks or deleted ones, in reading order. Changes with `highlights` events.
+         */
+        get: operations["listReaderHighlights"];
+        put?: never;
+        /**
+         * Highlight text in the reader
+         * @description Sending the same `id` again changes nothing and answers with the highlight.
+         */
+        post: operations["createReaderHighlight"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/reader/{bookId}/highlights/{highlightId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the note of a web highlight
+         * @description Deleting a highlight is DELETE /highlights/{highlightId}.
+         */
+        patch: operations["updateReaderHighlight"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2772,7 +2942,7 @@ export interface components {
             force?: boolean;
         };
         /** @description Documentation only; the SSE `event` name selects the payload. */
-        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["ShelfEvent"] | components["schemas"]["LogEvent"] | components["schemas"]["HighlightsEvent"];
+        EventEnvelope: components["schemas"]["HelloEvent"] | components["schemas"]["JobEvent"] | components["schemas"]["LibraryEvent"] | components["schemas"]["PrefsEvent"] | components["schemas"]["ReviewEvent"] | components["schemas"]["ResyncEvent"] | components["schemas"]["HardcoverEvent"] | components["schemas"]["KoboEvent"] | components["schemas"]["ShelfEvent"] | components["schemas"]["LogEvent"] | components["schemas"]["HighlightsEvent"] | components["schemas"]["PlaceEvent"];
         /** @description event: hello. First message on every connection. */
         HelloEvent: {
             version: string;
@@ -3471,6 +3641,10 @@ export interface components {
             page: number;
             /** @description The page's first heading, if any */
             chapter?: string;
+            /** @description The chapter's path in the KEPUB, when the reader can open it there */
+            file?: string;
+            /** @description Which match in `file` this shows, counted from 0; see GET /reader/{bookId}/find */
+            match?: number;
             parts: components["schemas"]["TextSnippetPart"][];
         };
         TextSearchBook: {
@@ -3515,6 +3689,7 @@ export interface components {
             coverVersion: number;
             coverColor?: string;
             kind: components["schemas"]["HighlightKind"];
+            source: components["schemas"]["ReadingSource"];
             /** @description The highlighted words (empty for bookmarks) */
             text: string;
             note: string | null;
@@ -3620,6 +3795,137 @@ export interface components {
         HighlightsEvent: {
             bookIds: number[];
         };
+        /**
+         * @description Where something comes from, a Kobo or the web reader
+         * @enum {string}
+         */
+        ReadingSource: "kobo" | "web";
+        ReaderBook: {
+            title: string;
+            /** @description The KEPUB's checksum; part of every file address */
+            sha: string;
+            /** @description The reading order */
+            chapters: components["schemas"]["ReaderChapter"][];
+            contents: components["schemas"]["ReaderContentsEntry"][];
+        };
+        ReaderChapter: {
+            /** @description Path in the book file */
+            file: string;
+            mediaType: string;
+            /**
+             * Format: int64
+             * @description Unpacked bytes
+             */
+            size: number;
+            /**
+             * Format: double
+             * @description Where the chapter begins, as a share of the book
+             */
+            start: number;
+            /**
+             * Format: double
+             * @description How much of the book it is
+             */
+            share: number;
+        };
+        ReaderContentsEntry: {
+            title: string;
+            /** @description 0 for the outermost level */
+            depth: number;
+            /** @description The chapter it leads to; null for a heading without a target */
+            file: string | null;
+            /** @description The anchor in that chapter */
+            id: string | null;
+        };
+        /** @description A sentence span of the KEPUB and an offset in its text, in UTF-16 units */
+        ReaderSpot: {
+            /** @description e.g. kobo.29.5 */
+            span: string;
+            char: number;
+        };
+        /** @description A stretch of text in one chapter; `end.char` is the first character after it */
+        ReaderRange: {
+            file: string;
+            start: components["schemas"]["ReaderSpot"];
+            end: components["schemas"]["ReaderSpot"];
+        };
+        ReaderPlace: {
+            /** @description The chapter's path in the book file */
+            file: string;
+            /** @description The sentence, e.g. kobo.29.5; empty in a chapter without sentence spans */
+            span: string;
+            /**
+             * Format: double
+             * @description How far into the chapter, set when `span` is empty
+             */
+            share: number | null;
+            /**
+             * Format: double
+             * @description Of the book, as the Kobo counts it
+             */
+            percent: number | null;
+            /** Format: date-time */
+            at: string;
+            from: components["schemas"]["ReadingSource"];
+        };
+        ReaderPlaces: {
+            /** @description The newest place (null when the book was never read) */
+            place: components["schemas"]["ReaderPlace"] | null;
+            /** @description An older place that is further ahead, to ask about (a Kobo that was offline) */
+            otherPlace: components["schemas"]["ReaderPlace"] | null;
+            /** @description Minutes of reading in a looked-up passage before the place moves there */
+            lookupMinutes: number;
+        };
+        ReaderReport: {
+            /** @description Made by the client, one per open reader window */
+            session: string;
+            /**
+             * Format: date-time
+             * @description When this was seen (a report may be sent later, without signal)
+             */
+            at: string;
+            file: string;
+            /** @description The first sentence on screen; empty in a chapter without sentence spans */
+            span: string;
+            /** @description The screen within the chapter */
+            page: number;
+            /** @description Screens in the chapter */
+            pages: number;
+            /** @description Read in this session, lookups included */
+            seconds: number;
+            /** @description A jump from contents, search or a highlight that has not been taken over */
+            lookup: boolean;
+            /** @description Read in the current lookup */
+            lookupSeconds: number;
+            /** @description The reader pressed Finished on the last page */
+            finished: boolean;
+        };
+        ReaderHighlight: {
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["HighlightKind"];
+            source: components["schemas"]["ReadingSource"];
+            /** @description Null when its text cannot be placed in the book file */
+            range: components["schemas"]["ReaderRange"] | null;
+            text: string;
+            note: string | null;
+            chapterTitle: string | null;
+            /**
+             * Format: double
+             * @description 0..1 through the book
+             */
+            position: number | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        ReaderHighlightList: {
+            items: components["schemas"]["ReaderHighlight"][];
+        };
+        /** @description event: place. A book's place changed (web or Kobo); refetch GET /reader/{bookId}/place. */
+        PlaceEvent: {
+            /** Format: int64 */
+            bookId: number;
+        };
     };
     responses: {
         /** @description Not found */
@@ -3633,6 +3939,15 @@ export interface components {
         };
         /** @description Invalid request */
         BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Not built yet (only while the web reader is being built) */
+        NotBuilt: {
             headers: {
                 [name: string]: unknown;
             };
@@ -6377,6 +6692,293 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    getReaderBook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderBook"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    getReaderFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                /** @description `sha` of GET /reader/{bookId}; an old one answers 404 */
+                sha: string;
+                /** @description The file's path in the book; may hold slashes */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file, with its own media type */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": string;
+                };
+            };
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    findInBook: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description The chapter's path in the KEPUB */
+                file: string;
+                /** @description Counted from 0 */
+                match?: number;
+            };
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderRange"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    getReaderPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderPlaces"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    reportReaderPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReaderReport"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderPlaces"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    chooseReaderPlace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    keep: "place" | "otherPlace";
+                    /**
+                     * Format: date-time
+                     * @description `at` of the `otherPlace` that was shown, so a newer one is not dismissed unseen
+                     */
+                    otherAt: string;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderPlaces"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description There is nothing to choose, or the other place is not the one shown any more */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    listReaderHighlights: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlightList"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    createReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: uuid
+                     * @description Made by the client (crypto.randomUUID is missing over plain http)
+                     */
+                    id: string;
+                    range: components["schemas"]["ReaderRange"];
+                    /** @description The highlighted words */
+                    text: string;
+                    note?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description The highlight */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            501: components["responses"]["NotBuilt"];
+        };
+    };
+    updateReaderHighlight: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+                highlightId: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description null or empty: no note */
+                    note: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReaderHighlight"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+            /** @description A highlight made on the Kobo; its note changes only there */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            501: components["responses"]["NotBuilt"];
         };
     };
 }

@@ -3,7 +3,7 @@
 // this module patches or invalidates those queries as events arrive.
 import type { QueryClient } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
-import { API_ORIGIN, type HardcoverEvent, type HelloEvent, type HighlightsEvent, type Job, type JobEvent, type JobTask, type PrefsEvent } from "./client";
+import { API_ORIGIN, type HardcoverEvent, type HelloEvent, type HighlightsEvent, type Job, type JobEvent, type JobTask, type PlaceEvent, type PrefsEvent } from "./client";
 import { keys } from "./keys";
 import { useConnection } from "../state/connection";
 
@@ -232,6 +232,8 @@ export function startEventStream(qc: QueryClient): () => void {
     });
     es.addEventListener("kobo", () => qc.invalidateQueries({ queryKey: keys.kobo }));
     es.addEventListener("highlights", (e) => highlightsChanged(parse<HighlightsEvent>(e as MessageEvent).bookIds ?? []));
+    // A book's place changed (web reader or Kobo): an open reader asks again.
+    es.addEventListener("place", (e) => qc.invalidateQueries({ queryKey: keys.readerPlace(parse<PlaceEvent>(e as MessageEvent).bookId) }));
     // Shelves changed (feat/shelves): shelf data and shelf book lists live under "books".
     es.addEventListener("shelves", () => qc.invalidateQueries({ queryKey: keys.books }));
     // New log lines (at most one event a second): refetch the log if it is on screen.

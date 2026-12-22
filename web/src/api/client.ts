@@ -23,6 +23,7 @@ export type PrefsEvent = components["schemas"]["PrefsEvent"];
 export type HelloEvent = components["schemas"]["HelloEvent"];
 export type HighlightsEvent = components["schemas"]["HighlightsEvent"];
 export type HardcoverEvent = components["schemas"]["HardcoverEvent"];
+export type PlaceEvent = components["schemas"]["PlaceEvent"];
 
 /** The server answered, but with an error. No answer at all is fetch's own TypeError. */
 export class ApiError extends Error {

@@ -25,6 +25,7 @@ const hl = (id: number, p: Partial<Highlight> = {}): Highlight => ({
   pageSource: null,
   starred: false,
   deviceName: "Kobo",
+  source: "kobo",
   createdAt: "2026-12-10T10:00:00Z",
   updatedAt: "2026-12-10T10:00:00Z",
   deletedAt: null,

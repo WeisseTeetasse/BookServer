@@ -22,6 +22,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", s.streamEvents)
 	mux.HandleFunc("GET /api/books/{bookId}/cover", s.bookCover)
 	mux.HandleFunc("GET /api/books/{bookId}/files/{format}", s.bookFile)
+	mux.HandleFunc("GET /api/reader/{bookId}/files/{sha}/{path...}", s.readerFile)
 	mux.HandleFunc("GET /api/openapi.json", s.openapiSpec)
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, errBody("no such endpoint: %s %s", r.Method, r.URL.Path))
@@ -31,16 +32,7 @@ func (s *Server) Handler() http.Handler {
 		RequestErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
 		},
-		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
-			if r.Context().Err() != nil && errors.Is(err, r.Context().Err()) {
-				// The client went away or cancelled (the page asks a newer
-				// question): no failure of the server, and nobody reads an answer.
-				slog.Debug(fmt.Sprintf("Request cancelled by the client: %s %s", r.Method, r.URL.Path), "code", "HTTP-901")
-				return
-			}
-			slog.Error(fmt.Sprintf("The server failed to answer %s %s", r.Method, r.URL.Path), "code", "HTTP-900", "err", err)
-			writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
-		},
+		ResponseErrorHandlerFunc: s.answerError,
 	})
 	return HandlerWithOptions(strict, StdHTTPServerOptions{
 		BaseURL:    "/api",
@@ -49,6 +41,22 @@ func (s *Server) Handler() http.Handler {
 			writeJSON(w, http.StatusBadRequest, errBody("%v", err))
 		},
 	})
+}
+
+// answerError writes the answer to an error a handler returned.
+func (s *Server) answerError(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() != nil && errors.Is(err, r.Context().Err()) {
+		// The client went away or cancelled (the page asks a newer
+		// question): no failure of the server, and nobody reads an answer.
+		slog.Debug(fmt.Sprintf("Request cancelled by the client: %s %s", r.Method, r.URL.Path), "code", "HTTP-901")
+		return
+	}
+	if status, ok := readerStatus(err); ok {
+		writeJSON(w, status, errBody("%v", err))
+		return
+	}
+	slog.Error(fmt.Sprintf("The server failed to answer %s %s", r.Method, r.URL.Path), "code", "HTTP-900", "err", err)
+	writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
 }
 
 // NotifyJob publishes a job change on the event stream. Pass it to jobs.NewManager.

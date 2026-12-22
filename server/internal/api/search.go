@@ -104,6 +104,10 @@ func snippetsOut(ss []content.Snippet) []TextSnippet {
 			t := sn.Title
 			ts.Chapter = &t
 		}
+		if sn.File != "" {
+			f, m := sn.File, sn.Match
+			ts.File, ts.Match = &f, &m
+		}
 		for k, p := range sn.Parts {
 			part := TextSnippetPart{Text: p.Text}
 			if p.Hit {

@@ -28,6 +28,7 @@ import (
 	"bookserver/internal/kobo"
 	"bookserver/internal/logs"
 	"bookserver/internal/offline"
+	"bookserver/internal/reader"
 	"bookserver/internal/review"
 	"bookserver/internal/search"
 	"bookserver/internal/store"
@@ -117,6 +118,8 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights,
 		Quotes: hardcover.Quotes{S: srv.Hardcover}}
 	srv.Kobo.Highlights = srv.Highlights
+	srv.Reader = &reader.Service{Store: st, Paths: paths, Events: broker, Kobo: srv.Kobo, PlaceChanged: srv.NotifyPlace}
+	srv.Kobo.PlaceChanged = srv.NotifyPlace
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
@@ -125,11 +128,12 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	ts := httptest.NewServer(mux)
 
 	var wg sync.WaitGroup
-	wg.Add(4)
+	wg.Add(5)
 	go func() { defer wg.Done(); logger.Attach(st, srv.NotifyLog).Run(ctx) }()
 	go func() { defer wg.Done(); jm.Run(ctx) }()
 	go func() { defer wg.Done(); srv.Kepub.Start(ctx) }()
 	go func() { defer wg.Done(); srv.Content.Start(ctx) }()
+	go func() { defer wg.Done(); srv.Reader.Start(ctx) }()
 	t.Cleanup(func() {
 		ts.Close()
 		cancel()

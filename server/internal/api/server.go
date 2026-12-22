@@ -25,6 +25,7 @@ import (
 	"bookserver/internal/kepub"
 	"bookserver/internal/kobo"
 	"bookserver/internal/logs"
+	"bookserver/internal/reader"
 	"bookserver/internal/review"
 	"bookserver/internal/search"
 	"bookserver/internal/store"
@@ -44,6 +45,7 @@ type Server struct {
 	Finder     *search.Service     // feat/search (Search is the handler)
 	Content    *content.Service    // feat/search: text inside books
 	Highlights *highlights.Service // feat/highlights
+	Reader     *reader.Service     // feat/reader
 	Log        *logs.Logger
 	Paths      config.Paths
 	Version    string

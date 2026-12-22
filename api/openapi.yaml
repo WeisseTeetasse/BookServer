@@ -30,6 +30,7 @@ tags:
   - name: logs
   - name: search
   - name: highlights
+  - name: reader
 
 paths:
   /health:
@@ -55,7 +56,7 @@ paths:
         payload schemas are the `*Event` schemas below, listed under
         `EventEnvelope`.
 
-        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `ping`.
+        Event names: `hello`, `job`, `library`, `prefs`, `review`, `resync`, `hardcover`, `kobo`, `shelves`, `log`, `highlights`, `place`, `ping`.
 
         On reconnect, the browser sends `Last-Event-ID` and the server
         replays what was missed. If it can no longer replay (the client was
@@ -2621,6 +2622,229 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  # ---- web reader (feat/reader) ----
+  /reader/{bookId}:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+    get:
+      tags: [reader]
+      operationId: getReaderBook
+      summary: A book as the reader opens it
+      description: |
+        Always the KEPUB: its chapters in reading order, each known by its
+        path in the file, and its table of contents. 404 while the book has no
+        KEPUB.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderBook" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/files/{sha}/{path}:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+      - { name: sha, in: path, required: true, description: "`sha` of GET /reader/{bookId}; an old one answers 404", schema: { type: string } }
+      - { name: path, in: path, required: true, description: "The file's path in the book; may hold slashes", schema: { type: string } }
+    get:
+      tags: [reader]
+      operationId: getReaderFile
+      summary: One file of the book (a chapter, style sheet, picture or font)
+      description: |
+        Immutable for a year, as the address changes with the file. It may not
+        run scripts (Content-Security-Policy), and JavaScript files answer
+        404. Scrambled fonts come readable.
+      responses:
+        "200":
+          description: The file, with its own media type
+          content:
+            "*/*":
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/find:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+    get:
+      tags: [reader, search]
+      operationId: findInBook
+      summary: Where a search hit is in its chapter
+      description: |
+        The text range of the `match`-th match of `q` in `file`, both as the
+        search gives them in a `TextSnippet`. If there is no such match, the
+        first one in the file.
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: file, in: query, required: true, description: "The chapter's path in the KEPUB", schema: { type: string } }
+        - { name: match, in: query, required: false, description: "Counted from 0", schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderRange" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/place:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+    get:
+      tags: [reader]
+      operationId: getReaderPlace
+      summary: Where to read on
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderPlaces" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+    put:
+      tags: [reader]
+      operationId: reportReaderPlace
+      summary: What the reader saw; answers with the places that now hold
+      description: |
+        The reader reports facts (the sentence on screen, the seconds read);
+        the server decides what they count for. `seconds` and `lookupSeconds`
+        are running totals of one `session`, so a report sent twice does no
+        harm.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReaderReport" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderPlaces" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/place/choose:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+    post:
+      tags: [reader]
+      operationId: chooseReaderPlace
+      summary: Answer which of two places to keep
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [keep, otherAt]
+              properties:
+                keep:
+                  type: string
+                  enum: [place, otherPlace]
+                otherAt:
+                  type: string
+                  format: date-time
+                  description: "`at` of the `otherPlace` that was shown, so a newer one is not dismissed unseen"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderPlaces" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: There is nothing to choose, or the other place is not the one shown any more
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/highlights:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+    get:
+      tags: [reader, highlights]
+      operationId: listReaderHighlights
+      summary: The book's highlights and notes with their place in the text
+      description: Highlights and notes of the Kobo and the web, not bookmarks or deleted ones, in reading order. Changes with `highlights` events.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderHighlightList" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+    post:
+      tags: [reader, highlights]
+      operationId: createReaderHighlight
+      summary: Highlight text in the reader
+      description: Sending the same `id` again changes nothing and answers with the highlight.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, range, text]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                  description: Made by the client (crypto.randomUUID is missing over plain http)
+                range: { $ref: "#/components/schemas/ReaderRange" }
+                text: { type: string, description: The highlighted words }
+                note: { type: string, nullable: true }
+      responses:
+        "200":
+          description: The highlight
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderHighlight" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
+  /reader/{bookId}/highlights/{highlightId}:
+    parameters:
+      - { $ref: "#/components/parameters/BookId" }
+      - { name: highlightId, in: path, required: true, schema: { type: integer, format: int64 } }
+    patch:
+      tags: [reader, highlights]
+      operationId: updateReaderHighlight
+      summary: Change the note of a web highlight
+      description: Deleting a highlight is DELETE /highlights/{highlightId}.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, nullable: true, description: "null or empty: no note" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReaderHighlight" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: A highlight made on the Kobo; its note changes only there
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "501": { $ref: "#/components/responses/NotBuilt" }
+
 components:
   parameters:
     KoboDeviceId:
@@ -2652,6 +2876,12 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     BadRequest:
       description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+    NotBuilt:
+      description: Not built yet (only while the web reader is being built)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -3545,6 +3775,7 @@ components:
         - $ref: "#/components/schemas/ShelfEvent"
         - $ref: "#/components/schemas/LogEvent"
         - $ref: "#/components/schemas/HighlightsEvent"
+        - $ref: "#/components/schemas/PlaceEvent"
     HelloEvent:
       description: "event: hello. First message on every connection."
       type: object
@@ -4261,6 +4492,8 @@ components:
       properties:
         page: { type: integer, description: Position in the book's reading order (0-based) }
         chapter: { type: string, description: "The page's first heading, if any" }
+        file: { type: string, description: "The chapter's path in the KEPUB, when the reader can open it there" }
+        match: { type: integer, description: "Which match in `file` this shows, counted from 0; see GET /reader/{bookId}/find" }
         parts:
           type: array
           items: { $ref: "#/components/schemas/TextSnippetPart" }
@@ -4307,7 +4540,7 @@ components:
         (`estimate`, show it as "p. ~123"), else null: show `position`
         instead. The chapter can be shown with either.
       type: object
-      required: [id, bookId, bookTitle, authors, coverVersion, kind, text, note, color, chapterTitle, position, pageLabel, pageSource, starred, deviceName, createdAt, updatedAt, deletedAt, deletedBy, onHardcover, hardcoverLinked, hardcoverSentAt]
+      required: [id, bookId, bookTitle, authors, coverVersion, kind, source, text, note, color, chapterTitle, position, pageLabel, pageSource, starred, deviceName, createdAt, updatedAt, deletedAt, deletedBy, onHardcover, hardcoverLinked, hardcoverSentAt]
       properties:
         id: { type: integer, format: int64 }
         bookId: { type: integer, format: int64 }
@@ -4316,6 +4549,7 @@ components:
         coverVersion: { type: integer, format: int64 }
         coverColor: { type: string }
         kind: { $ref: "#/components/schemas/HighlightKind" }
+        source: { $ref: "#/components/schemas/ReadingSource" }
         text: { type: string, description: The highlighted words (empty for bookmarks) }
         note: { type: string, nullable: true }
         color: { type: string, nullable: true, description: Highlight colour (colour Kobos only) }
@@ -4406,3 +4640,118 @@ components:
       required: [bookIds]
       properties:
         bookIds: { type: array, items: { type: integer, format: int64 } }
+
+    # ---- web reader (feat/reader) ----
+    ReadingSource:
+      type: string
+      enum: [kobo, web]
+      description: Where something comes from, a Kobo or the web reader
+    ReaderBook:
+      type: object
+      required: [title, sha, chapters, contents]
+      properties:
+        title: { type: string }
+        sha: { type: string, description: "The KEPUB's checksum; part of every file address" }
+        chapters:
+          type: array
+          description: The reading order
+          items: { $ref: "#/components/schemas/ReaderChapter" }
+        contents:
+          type: array
+          items: { $ref: "#/components/schemas/ReaderContentsEntry" }
+    ReaderChapter:
+      type: object
+      required: [file, mediaType, size, start, share]
+      properties:
+        file: { type: string, description: Path in the book file }
+        mediaType: { type: string }
+        size: { type: integer, format: int64, description: Unpacked bytes }
+        start: { type: number, format: double, minimum: 0, maximum: 1, description: "Where the chapter begins, as a share of the book" }
+        share: { type: number, format: double, minimum: 0, maximum: 1, description: How much of the book it is }
+    ReaderContentsEntry:
+      type: object
+      required: [title, depth, file, id]
+      properties:
+        title: { type: string }
+        depth: { type: integer, minimum: 0, description: 0 for the outermost level }
+        file: { type: string, nullable: true, description: "The chapter it leads to; null for a heading without a target" }
+        id: { type: string, nullable: true, description: The anchor in that chapter }
+    ReaderSpot:
+      type: object
+      description: A sentence span of the KEPUB and an offset in its text, in UTF-16 units
+      required: [span, char]
+      properties:
+        span: { type: string, description: e.g. kobo.29.5 }
+        char: { type: integer, minimum: 0 }
+    ReaderRange:
+      type: object
+      description: A stretch of text in one chapter; `end.char` is the first character after it
+      required: [file, start, end]
+      properties:
+        file: { type: string }
+        start: { $ref: "#/components/schemas/ReaderSpot" }
+        end: { $ref: "#/components/schemas/ReaderSpot" }
+    ReaderPlace:
+      type: object
+      required: [file, span, share, percent, at, from]
+      properties:
+        file: { type: string, description: The chapter's path in the book file }
+        span: { type: string, description: "The sentence, e.g. kobo.29.5; empty in a chapter without sentence spans" }
+        share: { type: number, format: double, nullable: true, minimum: 0, maximum: 1, description: "How far into the chapter, set when `span` is empty" }
+        percent: { type: number, format: double, nullable: true, minimum: 0, maximum: 100, description: "Of the book, as the Kobo counts it" }
+        at: { type: string, format: date-time }
+        from: { $ref: "#/components/schemas/ReadingSource" }
+    ReaderPlaces:
+      type: object
+      required: [place, otherPlace, lookupMinutes]
+      properties:
+        place:
+          nullable: true
+          description: The newest place (null when the book was never read)
+          allOf: [{ $ref: "#/components/schemas/ReaderPlace" }]
+        otherPlace:
+          nullable: true
+          description: An older place that is further ahead, to ask about (a Kobo that was offline)
+          allOf: [{ $ref: "#/components/schemas/ReaderPlace" }]
+        lookupMinutes: { type: integer, description: "Minutes of reading in a looked-up passage before the place moves there" }
+    ReaderReport:
+      type: object
+      required: [session, at, file, span, page, pages, seconds, lookup, lookupSeconds, finished]
+      properties:
+        session: { type: string, minLength: 8, maxLength: 64, description: "Made by the client, one per open reader window" }
+        at: { type: string, format: date-time, description: "When this was seen (a report may be sent later, without signal)" }
+        file: { type: string }
+        span: { type: string, description: "The first sentence on screen; empty in a chapter without sentence spans" }
+        page: { type: integer, minimum: 1, description: The screen within the chapter }
+        pages: { type: integer, minimum: 1, description: Screens in the chapter }
+        seconds: { type: integer, minimum: 0, description: "Read in this session, lookups included" }
+        lookup: { type: boolean, description: "A jump from contents, search or a highlight that has not been taken over" }
+        lookupSeconds: { type: integer, minimum: 0, description: Read in the current lookup }
+        finished: { type: boolean, description: The reader pressed Finished on the last page }
+    ReaderHighlight:
+      type: object
+      required: [id, kind, source, range, text, note, chapterTitle, position, createdAt]
+      properties:
+        id: { type: integer, format: int64 }
+        kind: { $ref: "#/components/schemas/HighlightKind" }
+        source: { $ref: "#/components/schemas/ReadingSource" }
+        range:
+          nullable: true
+          description: Null when its text cannot be placed in the book file
+          allOf: [{ $ref: "#/components/schemas/ReaderRange" }]
+        text: { type: string }
+        note: { type: string, nullable: true }
+        chapterTitle: { type: string, nullable: true }
+        position: { type: number, format: double, nullable: true, description: "0..1 through the book" }
+        createdAt: { type: string, format: date-time }
+    ReaderHighlightList:
+      type: object
+      required: [items]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/ReaderHighlight" } }
+    PlaceEvent:
+      description: "event: place. A book's place changed (web or Kobo); refetch GET /reader/{bookId}/place."
+      type: object
+      required: [bookId]
+      properties:
+        bookId: { type: integer, format: int64 }
