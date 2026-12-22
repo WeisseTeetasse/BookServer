@@ -13,13 +13,26 @@ import (
 	"time"
 )
 
+// newCloud is Kobo's reading services: like them it answers only a signed-in
+// Kobo (the tests' Kobo signs in as "Bearer device").
+func newCloud(t *testing.T, h http.HandlerFunc) *fakeServer {
+	t.Helper()
+	return newFake(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer device" {
+			http.Error(w, "sign in", http.StatusUnauthorized)
+			return
+		}
+		h(w, r)
+	})
+}
+
 // cloudEnv: a Kobo in cloud mode against fake reading services.
 func cloudEnv(t *testing.T, h http.HandlerFunc) (*env, *fakeAnnotations, *fakeServer, Device) {
 	t.Helper()
 	e := newEnv(t)
 	hl := &fakeAnnotations{}
 	e.svc.Highlights = hl
-	rs := newFake(t, h)
+	rs := newCloud(t, h)
 	if err := e.svc.putSetting(e.ctx, settingReadingServices, rs.URL+"/"); err != nil {
 		t.Fatal(err)
 	}

@@ -152,7 +152,7 @@ func TestHighlightsCloudMode(t *testing.T) {
 	a := e.addBook(bookSpec{Title: "Alpha"})
 	b := e.addBook(bookSpec{Title: "Beta"})
 	c := e.addBook(bookSpec{Title: "Gamma"})
-	rs := newFake(t, func(w http.ResponseWriter, r *http.Request) {
+	rs := newCloud(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v3/content/checkforchanges":
 			io.WriteString(w, `[]`)

@@ -49,6 +49,10 @@ func TestKoboHighlights(t *testing.T) {
 		rsMu.Lock()
 		defer rsMu.Unlock()
 		rsCalls = append(rsCalls, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+		if r.Header.Get("Authorization") != "Bearer real-kobo" { // only a signed-in Kobo
+			http.Error(w, "sign in", http.StatusUnauthorized)
+			return
+		}
 		switch {
 		case r.URL.Path == "/api/v3/content/checkforchanges":
 			io.WriteString(w, `[]`)

@@ -781,3 +781,25 @@ func TestOwnReviewSpoilerMarkChangedOnHardcover(t *testing.T) {
 		}
 	})
 }
+
+// Saving a review queues the book for Hardcover itself, also when only the
+// words changed: nothing else has to happen for the app's own round to send
+// it.
+func TestSavedReviewIsQueuedAndSent(t *testing.T) {
+	f := newSyncFixture(t)
+	f.finished(t, 1, 100)
+	f.save(t, 1, ReviewInput{Rating: 4})
+	f.drain(t)
+	if _, _, _, ok := f.queueRow(t, 1); ok {
+		t.Fatal("the stars are still waiting")
+	}
+	f.save(t, 1, ReviewInput{Rating: 4, Text: "Only words."})
+	if _, _, _, ok := f.queueRow(t, 1); !ok {
+		t.Fatal("the saved review is not queued for Hardcover")
+	}
+	// The sync loop's round, once the edit is old enough to go out.
+	f.svc.syncRound(context.Background(), now().Add(time.Minute), time.Time{})
+	if ub := f.remote(100); ub == nil || ub.Review != "Only words." {
+		t.Fatalf("on Hardcover: %+v", ub)
+	}
+}
