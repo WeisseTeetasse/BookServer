@@ -510,3 +510,43 @@ func TestMigrationRepairFileAuthors(t *testing.T) {
 		}
 	}
 }
+
+// 20261222080000 adds language, publisher and ISBN to the stored file
+// details, from the columns nothing had changed until then.
+func TestMigrationBookEdits(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261222080000
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO books (id, uuid, title, sort_title, language, publisher, isbn, added_at, updated_at) VALUES (1, 'u1', 'T', 't', 'de', 'Heyne', '9780547773742', '2026-12-01', '2026-12-01')`,
+		`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES (2, 'u2', 'T', 't', '2026-12-01', '2026-12-01'), (3, 'u3', 'T', 't', '2026-12-01', '2026-12-01')`,
+		`INSERT INTO book_metadata (book_id, source, file_values, applied_at) VALUES
+			(1, 'hardcover', '{"title":"One","authors":["A"],"hadCover":true}', '2026-12-01'),
+			(2, 'file', '{"title":"Two","authors":[],"hadCover":false}', '2026-12-01'), (3, 'file', 'not json', '2026-12-01')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want ...string) {
+		t.Helper()
+		for i, w := range want {
+			var got string
+			if err := db.QueryRowContext(ctx, `SELECT file_values FROM book_metadata WHERE book_id = ?`, i+1).Scan(&got); err != nil || got != w {
+				t.Fatalf("book %d: %s %v, want %s", i+1, got, err, w)
+			}
+		}
+	}
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	check(`{"title":"One","authors":["A"],"hadCover":true,"language":"de","publisher":"Heyne","isbn":"9780547773742"}`,
+		`{"title":"Two","authors":[],"hadCover":false,"language":"","publisher":"","isbn":""}`, "not json")
+	if err := goose.DownToContext(ctx, db, "migrations", version-1); err != nil {
+		t.Fatal(err)
+	}
+	check(`{"title":"One","authors":["A"],"hadCover":true}`, `{"title":"Two","authors":[],"hadCover":false}`, "not json")
+}

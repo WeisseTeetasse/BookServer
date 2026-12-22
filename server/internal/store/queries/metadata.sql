@@ -4,11 +4,12 @@
 SELECT * FROM book_metadata WHERE book_id = ?;
 
 -- name: UpsertBookMetadata :exec
-INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, cover_url, applied_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (book_id) DO UPDATE SET
   source = excluded.source, hc_book_id = excluded.hc_book_id, file_values = excluded.file_values,
-  file_cover = excluded.file_cover, hc_cover = excluded.hc_cover, applied_at = excluded.applied_at;
+  file_cover = excluded.file_cover, hc_cover = excluded.hc_cover,
+  cover_url = excluded.cover_url, applied_at = excluded.applied_at;
 
 -- name: SetBookMetadataSource :execrows
 UPDATE book_metadata SET source = ? WHERE book_id = ?;
@@ -18,7 +19,7 @@ DELETE FROM book_metadata WHERE book_id = ?;
 
 -- name: BookForMetadata :one
 SELECT id, uuid, title, sort_title, subtitle, description, language, published_date, page_count,
-       hardcover_id, series_id, series_index, cover_version, cover_color
+       hardcover_id, series_id, series_index, cover_version, cover_color, publisher, isbn
 FROM books WHERE id = ?;
 
 -- name: SeriesName :one
@@ -26,7 +27,7 @@ SELECT name FROM series WHERE id = ?;
 
 -- name: UpdateBookDetails :exec
 UPDATE books SET title = ?, sort_title = ?, subtitle = ?, description = ?, published_date = ?,
-                 page_count = ?, series_id = ?, series_index = ?, updated_at = ?
+                 page_count = ?, series_id = ?, series_index = ?, language = ?, publisher = ?, isbn = ?, updated_at = ?
 WHERE id = ?;
 
 -- name: ClearBookAuthors :exec
@@ -51,3 +52,21 @@ SELECT id FROM books WHERE hardcover_id IS NOT NULL ORDER BY id;
 
 -- name: RemoveBookCover :exec
 UPDATE books SET cover_serial = MAX(cover_version, cover_serial), cover_version = 0, cover_color = NULL, updated_at = ? WHERE id = ?;
+
+-- name: GetBookEdits :one
+SELECT edits FROM book_edits WHERE book_id = ?;
+
+-- name: PutBookEdits :exec
+INSERT INTO book_edits (book_id, edits, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (book_id) DO UPDATE SET edits = excluded.edits, updated_at = excluded.updated_at;
+
+-- name: DeleteBookEdits :exec
+DELETE FROM book_edits WHERE book_id = ?;
+
+-- name: SpellAuthor :exec
+-- Names are unique whatever their case, so a corrected spelling ("le guin"
+-- -> "Le Guin") is written onto the author there is.
+UPDATE authors SET name = ?1, sort_name = ?2 WHERE name = ?1 AND name <> ?1 COLLATE BINARY;
+
+-- name: SpellSeries :exec
+UPDATE series SET name = ?1, sort_name = ?2 WHERE name = ?1 AND name <> ?1 COLLATE BINARY;

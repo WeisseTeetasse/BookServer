@@ -291,8 +291,9 @@ export interface paths {
         /**
          * Cover image
          * @description `size=thumb` is a pre-made small JPEG for grids, `size=full` the
-         *     original. Responses carry long-lived cache headers; the `coverUrl`
-         *     in `Book` changes when the cover changes.
+         *     original, `size=file` the book file's own cover, also while another
+         *     one is shown. Responses carry long-lived cache headers; the
+         *     `coverUrl` in `Book` changes when the cover changes.
          */
         get: operations["getBookCover"];
         put?: never;
@@ -765,9 +766,74 @@ export interface paths {
          * Show a book with Hardcover's details or the file's own
          * @description `file` puts back the details (and cover) the book file had and keeps
          *     them, also when the book is linked; `hardcover` applies the linked
-         *     Hardcover book's details again. Runs as a background job.
+         *     Hardcover book's details again. Details and a cover set by hand
+         *     (`/books/{bookId}/details`, `/books/{bookId}/covers`) stay on top of
+         *     either. Runs as a background job.
          */
         put: operations["setBookMetadataSource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/books/{bookId}/details": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** A book's editable details, and which were set by hand */
+        get: operations["getBookDetails"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set details by hand, or put them back
+         * @description `set` holds the details to change; the others stay as they are. An
+         *     empty text, an empty list, a page count of 0 or a series without a
+         *     name clears a detail. What is set by hand stays: no Hardcover sync,
+         *     new link, settings change or other edition's file overwrites it.
+         *     `reset` names details that become automatic again. A value equal to
+         *     the automatic one is not kept as set by hand. Descriptions may be
+         *     HTML and are sanitised. Nothing is sent to Hardcover. Publishes a
+         *     `library` event.
+         */
+        patch: operations["updateBookDetails"];
+        trace?: never;
+    };
+    "/books/{bookId}/covers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The covers a book can show
+         * @description The file's own cover, then, for a linked book, those of the Hardcover
+         *     book and its (up to 100 most popular) editions, each picture once:
+         *     the book's main cover, then editions in the book's language, then the
+         *     others. Asks Hardcover during the request, like a search.
+         */
+        get: operations["listBookCovers"];
+        /**
+         * Choose the cover a book shows
+         * @description `file` is the book file's own cover, `hardcover` the picture
+         *     `imageUrl` (one of `listBookCovers`), `automatic` whatever the
+         *     Hardcover settings say. A chosen cover stays until another choice.
+         *     Runs as a background job; if the picture cannot be fetched the job
+         *     fails and the book keeps its cover.
+         */
+        put: operations["setBookCover"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2088,6 +2154,74 @@ export interface components {
             finishedAt?: string;
             /** Format: date-time */
             updatedAt?: string;
+        };
+        /** @enum {string} */
+        BookDetailField: "title" | "subtitle" | "authors" | "series" | "description" | "publishedDate" | "pageCount" | "publisher" | "language" | "isbn";
+        BookDetailValues: {
+            title?: string;
+            subtitle?: string;
+            authors?: string[];
+            series?: components["schemas"]["BookSeriesPlace"];
+            /** @description HTML (sanitised by the server) */
+            description?: string;
+            /** @description YYYY, YYYY-MM or YYYY-MM-DD */
+            publishedDate?: string;
+            /**
+             * Format: int64
+             * @description 0 = unknown
+             */
+            pageCount?: number;
+            publisher?: string;
+            /** @description Language code, e.g. en */
+            language?: string;
+            /** @description ISBN-10 or ISBN-13; kept as ISBN-13 */
+            isbn?: string;
+        };
+        BookSeriesPlace: {
+            /** @description Empty = in no series */
+            name: string;
+            /**
+             * Format: double
+             * @description Position in the series
+             */
+            index?: number;
+        };
+        BookDetails: {
+            values: components["schemas"]["BookDetailValues"];
+            automatic: components["schemas"]["BookDetailValues"];
+            /**
+             * @description The details set by hand. `values` is what the book shows,
+             *     `automatic` what it would show without edits (from Hardcover or
+             *     the file); a detail the book does not have is left out of both.
+             */
+            edited: components["schemas"]["BookDetailField"][];
+        };
+        /** @enum {string} */
+        CoverSource: "automatic" | "file" | "hardcover";
+        BookCovers: {
+            choice: components["schemas"]["CoverSource"];
+            /** @description The book is linked to Hardcover (else only the file's cover is listed) */
+            linked: boolean;
+            items: components["schemas"]["BookCoverOption"][];
+        };
+        BookCoverOption: {
+            source: components["schemas"]["CoverSource"];
+            /** @description The picture: on Hardcover's servers, or this server's for the file's cover */
+            url: string;
+            width?: number;
+            height?: number;
+            /** @description The cover Hardcover shows for the book */
+            main: boolean;
+            /** @description The book shows it now */
+            current: boolean;
+            /** Format: int64 */
+            editionId?: number;
+            /** @description The edition's format, e.g. Paperback */
+            format?: string;
+            /** @description The edition's language, e.g. German */
+            language?: string;
+            publisher?: string;
+            year?: string;
         };
         BookStats: {
             status: components["schemas"]["ReadingStatus"];
@@ -3832,7 +3966,7 @@ export interface operations {
     getBookCover: {
         parameters: {
             query?: {
-                size?: "thumb" | "full";
+                size?: "thumb" | "full" | "file";
             };
             header?: never;
             path: {
@@ -4492,6 +4626,125 @@ export interface operations {
                     "application/json": components["schemas"]["Job"];
                 };
             };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getBookDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetails"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateBookDetails: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    set?: components["schemas"]["BookDetailValues"];
+                    reset?: components["schemas"]["BookDetailField"][];
+                };
+            };
+        };
+        responses: {
+            /** @description Saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookDetails"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listBookCovers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookCovers"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["HardcoverNotConfigured"];
+            /** @description Hardcover failed or is rate limiting */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setBookCover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    source: components["schemas"]["CoverSource"];
+                    /** @description For `hardcover` */
+                    imageUrl?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

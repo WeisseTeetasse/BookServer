@@ -95,4 +95,13 @@ func TestLive(t *testing.T) {
 	}
 	q := c.Quota()
 	t.Logf("daily allowance left: %d of %d", q.DailyRemaining, q.DailyLimit)
+
+	main, covers, err := c.Covers(ctx, Interactive, 377842)
+	if err != nil {
+		t.Fatalf("covers: %v", err)
+	}
+	if main.URL == "" || main.Width == 0 || len(covers) < 20 || covers[0].Cover.URL == "" || covers[0].EditionID == 0 {
+		t.Fatalf("covers: main %+v, %d editions, first %+v", main, len(covers), covers[:min(1, len(covers))])
+	}
+	t.Logf("%d edition covers, first %+v", len(covers), covers[0])
 }

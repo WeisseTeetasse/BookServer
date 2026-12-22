@@ -29,8 +29,8 @@ import (
 // book (title, authors, series, description, cover, …), as the settings
 // say per field. The book file's own details are kept in book_metadata, so
 // a book can go back to them: when it is unlinked, when the user asks for
-// the file's details, or when a field's setting changes. The book file is
-// never changed.
+// the file's details, or when a field's setting changes. What the owner set
+// by hand lies on top of both (edits.go). The book file is never changed.
 
 // KindApply is the job that applies (or takes back) Hardcover's details.
 const KindApply = "hardcover.metadata"
@@ -338,22 +338,35 @@ type fileValues struct {
 	Series      string   `json:"series,omitempty"`
 	SeriesIndex *float64 `json:"seriesIndex,omitempty"`
 	HadCover    bool     `json:"hadCover"`
+
+	// Hardcover's books have no such details; they are here because they can
+	// be edited by hand.
+	Language  string `json:"language,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	ISBN      string `json:"isbn,omitempty"`
 }
 
 func (s *Service) snapshot(ctx context.Context, b dbq.BookForMetadataRow) (fileValues, error) {
+	return snapshot(ctx, s.Store.RQ, b)
+}
+
+// snapshot reads the details a book shows now. They are the file's as long
+// as nothing was applied to the book (it has no book_metadata row).
+func snapshot(ctx context.Context, q *dbq.Queries, b dbq.BookForMetadataRow) (fileValues, error) {
 	fv := fileValues{
 		Title: b.Title, SortTitle: b.SortTitle, Subtitle: b.Subtitle.String, Description: b.Description.String,
 		Published: b.PublishedDate.String, Pages: b.PageCount.Int64, HadCover: b.CoverVersion > 0,
 		SeriesIndex: floatP(b.SeriesIndex), Authors: []string{},
+		Language: b.Language.String, Publisher: b.Publisher.String, ISBN: b.Isbn.String,
 	}
 	if b.SeriesID.Valid {
-		name, err := s.Store.RQ.SeriesName(ctx, b.SeriesID.Int64)
+		name, err := q.SeriesName(ctx, b.SeriesID.Int64)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return fv, err
 		}
 		fv.Series = name
 	}
-	authors, err := s.Store.RQ.AuthorsForBooks(ctx, []int64{b.ID})
+	authors, err := q.AuthorsForBooks(ctx, []int64{b.ID})
 	if err != nil {
 		return fv, err
 	}
@@ -447,28 +460,19 @@ func normalizeAuthors(names []string) []string {
 // applyOne brings one book in line with its link, source and the settings.
 // It reports whether anything changed.
 func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, force bool) (bool, error) {
-	b, err := s.Store.RQ.BookForMetadata(ctx, id)
+	b, meta, hasMeta, fv, e, err := s.readDetails(ctx, id)
 	if err != nil {
-		return false, err
-	}
-	meta, err := s.Store.RQ.GetBookMetadata(ctx, id)
-	hasMeta := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	var fv fileValues
-	if hasMeta {
-		if err := json.Unmarshal([]byte(meta.FileValues), &fv); err != nil {
-			return false, fmt.Errorf("stored file details: %w", err)
-		}
-	} else if fv, err = s.snapshot(ctx, b); err != nil {
 		return false, err
 	}
 
 	useHC := b.HardcoverID.Valid && !(hasMeta && meta.Source == "file")
 	if !useHC {
-		if !hasMeta || !meta.HcBookID.Valid {
+		if (!hasMeta || !meta.HcBookID.Valid) && meta.HcCover == 0 && (!force || e.empty()) {
 			return false, nil // shows the file's details already
+		}
+		if !hasMeta {
+			js, _ := json.Marshal(fv)
+			meta = dbq.BookMetadatum{BookID: id, Source: "hardcover", FileValues: string(js)}
 		}
 		if err := s.write(ctx, b, meta, details{fileValues: fv, cover: "file"}, false); err != nil {
 			return false, err
@@ -498,10 +502,58 @@ func (s *Service) applyOne(ctx context.Context, id int64, set MetadataSettings, 
 	return true, nil
 }
 
-// write stores the chosen details (and cover) of a book.
+// readDetails reads a book with what is known about its details, as one
+// consistent picture: an edit made in between would otherwise be taken for
+// the file's own details when the book has no book_metadata row yet.
+func (s *Service) readDetails(ctx context.Context, id int64) (b dbq.BookForMetadataRow, meta dbq.BookMetadatum, hasMeta bool, fv fileValues, e Edits, err error) {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	q := s.Store.RQ
+	if b, err = q.BookForMetadata(ctx, id); err != nil {
+		return
+	}
+	if meta, hasMeta, fv, err = fileDetails(ctx, q, b); err != nil {
+		return
+	}
+	e, err = loadEdits(ctx, q, id)
+	return
+}
+
+// fileDetails returns a book's details as its file had them, and its
+// book_metadata row if it has one.
+func fileDetails(ctx context.Context, q *dbq.Queries, b dbq.BookForMetadataRow) (meta dbq.BookMetadatum, hasMeta bool, fv fileValues, err error) {
+	meta, err = q.GetBookMetadata(ctx, b.ID)
+	switch {
+	case err == nil:
+		if err = json.Unmarshal([]byte(meta.FileValues), &fv); err != nil {
+			err = fmt.Errorf("stored file details: %w", err)
+		}
+		return meta, true, fv, err
+	case errors.Is(err, sql.ErrNoRows):
+		fv, err = snapshot(ctx, q, b)
+		return dbq.BookMetadatum{}, false, fv, err
+	}
+	return
+}
+
+// write stores the chosen details (and cover) of a book, with what was set
+// by hand on top.
 func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.BookMetadatum, d details, fromHC bool) error {
 	paths := s.paths()
 	t := now()
+
+	// A cover chosen by hand wins over the settings. Only jobs of this lane
+	// change it, so it is still the same in the transaction below.
+	chosen, err := loadEdits(ctx, s.Store.RQ, b.ID)
+	if err != nil {
+		return err
+	}
+	if chosen.Cover != nil {
+		d.cover = "file"
+		if chosen.Cover.Source == CoverHardcover {
+			d.cover = "chosen"
+		}
+	}
 
 	// Cover first: files outside the database, then the version bump below.
 	//
@@ -512,36 +564,40 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 	// if it were this book's and never fetched again (BS-35).
 	var newColor *string
 	backToFile := func() error {
-		if meta.FileCover == 1 {
-			data, err := os.ReadFile(paths.CoverPath(b.Uuid, "file"))
-			if err != nil {
-				return err
-			}
-			res, err := covers.Save(*paths, b.Uuid, data)
-			if err != nil {
-				return err
-			}
-			newColor = &res.Color
-		} else {
-			os.Remove(paths.CoverPath(b.Uuid, "full"))
-			os.Remove(paths.CoverPath(b.Uuid, "thumb"))
-			empty := ""
-			newColor = &empty
+		color, err := showFileCover(paths, b.Uuid, &meta)
+		if err == nil {
+			newColor = &color
 		}
-		meta.HcCover = 0
-		return nil
+		return err
 	}
 	switch {
+	case d.cover == "chosen" && paths != nil:
+		url := chosen.Cover.URL
+		if meta.HcCover == 1 && meta.CoverUrl.String == url {
+			break // already showing it
+		}
+		// Not showing it although it was chosen: another edition's file took
+		// this book's place, with a cover folder of its own.
+		data, err := s.download(ctx, url)
+		if err == nil {
+			var color string
+			if color, err = showOtherCover(paths, b.Uuid, &meta, d.HadCover, data, url); err == nil {
+				newColor = &color
+			}
+		}
+		if err != nil {
+			slog.WarnContext(ctx, fmt.Sprintf("Could not get the cover you chose for %q; the current cover stays", b.Title), "code", "HC-262", "book", b.ID, "err", err)
+		}
 	case d.cover == "hardcover" && paths != nil:
 		hc, err := s.Store.RQ.GetHCBook(ctx, b.HardcoverID.Int64)
 		if err != nil {
 			return err
 		}
-		showsThis := meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID
+		showsThis := meta.HcBookID.Valid && meta.HcBookID.Int64 == hc.ID && !meta.CoverUrl.Valid
 		if meta.HcCover == 1 && showsThis {
 			break // already showing this cover
 		}
-		otherHC := meta.HcCover == 1 // another Hardcover book's cover is showing
+		otherHC := meta.HcCover == 1 // another Hardcover book's cover is showing, or one chosen before
 		data, err := s.download(ctx, hc.ImageUrl.String)
 		if err != nil {
 			slog.WarnContext(ctx, fmt.Sprintf("Could not download the Hardcover cover for %q; the current cover stays", b.Title), "code", "HC-260", "book", b.ID, "err", err)
@@ -560,13 +616,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			}
 			break
 		}
-		if d.HadCover && meta.FileCover == 0 {
-			if err := copyFile(paths.CoverPath(b.Uuid, "full"), paths.CoverPath(b.Uuid, "file")); err != nil {
-				return fmt.Errorf("keep the file's cover: %w", err)
-			}
-			meta.FileCover = 1
-		}
-		res, err := covers.Save(*paths, b.Uuid, data)
+		color, err := showOtherCover(paths, b.Uuid, &meta, d.HadCover, data, "")
 		if err != nil {
 			slog.WarnContext(ctx, fmt.Sprintf("The Hardcover cover for %q could not be used; the current cover stays", b.Title), "code", "HC-261", "book", b.ID, "err", err)
 			if otherHC {
@@ -576,7 +626,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			}
 			break
 		}
-		newColor, meta.HcCover = &res.Color, 1
+		newColor = &color
 	case meta.HcCover == 1 && paths != nil:
 		// Back to the file's cover (or none).
 		if err := backToFile(); err != nil {
@@ -589,38 +639,19 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		meta.HcBookID = b.HardcoverID
 	}
 	meta.AppliedAt = t
-	unlinked := !fromHC && meta.Source == "hardcover"
-	err := s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
-		var seriesID sql.NullInt64
-		if d.Series != "" {
-			sid, err := q.UpsertSeries(ctx, dbq.UpsertSeriesParams{Name: d.Series, SortName: importer.SortTitle(d.Series, b.Language.String)})
-			if err != nil {
-				return err
-			}
-			seriesID = sql.NullInt64{Int64: sid, Valid: true}
-		}
-		sortTitle := d.SortTitle
-		if sortTitle == "" {
-			sortTitle = importer.SortTitle(d.Title, b.Language.String)
-		}
-		if err := q.UpdateBookDetails(ctx, dbq.UpdateBookDetailsParams{
-			Title: d.Title, SortTitle: sortTitle, Subtitle: nullStr(d.Subtitle), Description: nullStr(d.Description),
-			PublishedDate: nullStr(d.Published), PageCount: sql.NullInt64{Int64: d.Pages, Valid: d.Pages > 0},
-			SeriesID: seriesID, SeriesIndex: nullFloat(d.SeriesIndex), UpdatedAt: t, ID: b.ID,
-		}); err != nil {
+	unlinked := false
+	err = s.Store.InTx(ctx, func(q *dbq.Queries, _ *sql.Tx) error {
+		// Read again: the owner may have edited the book while a cover was
+		// downloading.
+		e, err := loadEdits(ctx, q, b.ID)
+		if err != nil {
 			return err
 		}
-		if err := q.ClearBookAuthors(ctx, b.ID); err != nil {
+		unlinked = !fromHC && meta.Source == "hardcover" && e.empty()
+		d := d
+		e.over(&d.fileValues)
+		if err := writeDetails(ctx, q, b.ID, d.fileValues, t); err != nil {
 			return err
-		}
-		for i, name := range d.Authors {
-			aid, err := q.UpsertAuthor(ctx, dbq.UpsertAuthorParams{Name: name, SortName: importer.AuthorSort(name)})
-			if err != nil {
-				return err
-			}
-			if err := q.AddBookAuthor(ctx, dbq.AddBookAuthorParams{BookID: b.ID, AuthorID: aid, Position: int64(i)}); err != nil {
-				return err
-			}
 		}
 		if newColor != nil {
 			if *newColor == "" {
@@ -638,7 +669,7 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 			}
 		} else if err := q.UpsertBookMetadata(ctx, dbq.UpsertBookMetadataParams{
 			BookID: b.ID, Source: meta.Source, HcBookID: meta.HcBookID, FileValues: meta.FileValues,
-			FileCover: meta.FileCover, HcCover: meta.HcCover, AppliedAt: t,
+			FileCover: meta.FileCover, HcCover: meta.HcCover, CoverUrl: meta.CoverUrl, AppliedAt: t,
 		}); err != nil {
 			return err
 		}
@@ -651,6 +682,83 @@ func (s *Service) write(ctx context.Context, b dbq.BookForMetadataRow, meta dbq.
 		os.Remove(paths.CoverPath(b.Uuid, "file")) // full.jpg is the file's cover again
 	}
 	return err
+}
+
+// writeDetails writes every detail of a book (not its cover).
+func writeDetails(ctx context.Context, q *dbq.Queries, id int64, d fileValues, t time.Time) error {
+	var seriesID sql.NullInt64
+	if d.Series != "" {
+		sid, err := q.UpsertSeries(ctx, dbq.UpsertSeriesParams{Name: d.Series, SortName: importer.SortTitle(d.Series, d.Language)})
+		if err != nil {
+			return err
+		}
+		seriesID = sql.NullInt64{Int64: sid, Valid: true}
+	}
+	sortTitle := d.SortTitle
+	if sortTitle == "" {
+		sortTitle = importer.SortTitle(d.Title, d.Language)
+	}
+	if err := q.UpdateBookDetails(ctx, dbq.UpdateBookDetailsParams{
+		Title: d.Title, SortTitle: sortTitle, Subtitle: nullStr(d.Subtitle), Description: nullStr(d.Description),
+		PublishedDate: nullStr(d.Published), PageCount: sql.NullInt64{Int64: d.Pages, Valid: d.Pages > 0},
+		SeriesID: seriesID, SeriesIndex: nullFloat(d.SeriesIndex),
+		Language: nullStr(d.Language), Publisher: nullStr(d.Publisher), Isbn: nullStr(d.ISBN), UpdatedAt: t, ID: id,
+	}); err != nil {
+		return err
+	}
+	if err := q.ClearBookAuthors(ctx, id); err != nil {
+		return err
+	}
+	for i, name := range d.Authors {
+		aid, err := q.UpsertAuthor(ctx, dbq.UpsertAuthorParams{Name: name, SortName: importer.AuthorSort(name)})
+		if err != nil {
+			return err
+		}
+		if err := q.AddBookAuthor(ctx, dbq.AddBookAuthorParams{BookID: id, AuthorID: aid, Position: int64(i)}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// showFileCover puts the file's own cover back (or none, when it has none)
+// and returns its colour ("" without a cover).
+func showFileCover(p *config.Paths, uuid string, meta *dbq.BookMetadatum) (string, error) {
+	color := ""
+	if meta.FileCover == 1 {
+		data, err := os.ReadFile(p.CoverPath(uuid, "file"))
+		if err != nil {
+			return "", err
+		}
+		res, err := covers.Save(*p, uuid, data)
+		if err != nil {
+			return "", err
+		}
+		color = res.Color
+	} else {
+		os.Remove(p.CoverPath(uuid, "full"))
+		os.Remove(p.CoverPath(uuid, "thumb"))
+	}
+	meta.HcCover, meta.CoverUrl = 0, sql.NullString{}
+	return color, nil
+}
+
+// showOtherCover shows a picture from Hardcover and keeps the file's own
+// cover beside it (file.jpg) the first time. url is set for a picture
+// chosen by hand.
+func showOtherCover(p *config.Paths, uuid string, meta *dbq.BookMetadatum, hadCover bool, data []byte, url string) (string, error) {
+	if hadCover && meta.FileCover == 0 {
+		if err := copyFile(p.CoverPath(uuid, "full"), p.CoverPath(uuid, "file")); err != nil {
+			return "", fmt.Errorf("keep the file's cover: %w", err)
+		}
+		meta.FileCover = 1
+	}
+	res, err := covers.Save(*p, uuid, data)
+	if err != nil {
+		return "", err
+	}
+	meta.HcCover, meta.CoverUrl = 1, nullStr(url)
+	return res.Color, nil
 }
 
 func (s *Service) paths() *config.Paths {

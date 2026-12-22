@@ -401,6 +401,49 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("metadata source after switching to file: %v", b.MetadataSource)
 	}
 	c.call(404, "PUT", "/books/999999/metadata", map[string]any{"source": "file"})
+
+	// ---- details and covers set by hand ----
+	detailsPath := fmt.Sprintf("/books/%d/details", lighthouse)
+	before := decode[BookDetails](t, c.call(200, "GET", detailsPath, nil))
+	if len(before.Edited) != 0 || before.Values.Title == nil {
+		t.Errorf("details before any edit: %+v", before)
+	}
+	edited := decode[BookDetails](t, c.call(200, "PATCH", detailsPath, map[string]any{"set": map[string]any{
+		"title": "By Hand", "authors": []string{"Ada Example", "Ben Sample"}, "series": map[string]any{"name": "Coast", "index": 2.5}, "pageCount": 321,
+		"subtitle": "Sub", "description": "<b>Bold</b>", "publishedDate": "1999-05", "publisher": "Pub", "language": "de", "isbn": "0547773749"}}))
+	if len(edited.Edited) != 10 || *edited.Automatic.Title != *before.Values.Title {
+		t.Errorf("after an edit: %+v", edited)
+	}
+	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Title != "By Hand" || len(b.Authors) != 2 || b.Series == nil ||
+		b.Series.Name != "Coast" || *b.Series.Index != 2.5 || *b.PageCount != 321 || *b.Isbn != "9780547773742" || *b.Language != "de" || *b.Publisher != "Pub" ||
+		*b.PublishedDate != "1999-05" || *b.Subtitle != "Sub" || !strings.Contains(*b.Description, "<b>Bold</b>") {
+		t.Errorf("book after an edit: %+v", b)
+	}
+	c.call(400, "PATCH", detailsPath, map[string]any{"set": map[string]any{"title": " "}})
+	c.call(400, "PATCH", detailsPath, map[string]any{"reset": []string{"rating"}})
+	after := decode[BookDetails](t, c.call(200, "PATCH", detailsPath, map[string]any{"reset": edited.Edited}))
+	if fmt.Sprint(len(after.Edited), *after.Values.Title) != fmt.Sprint(0, *before.Values.Title) {
+		t.Errorf("after the reset: %+v", after)
+	}
+	c.call(404, "GET", "/books/999999/details", nil)
+	c.call(404, "PATCH", "/books/999999/details", map[string]any{"set": map[string]any{"title": "X"}})
+
+	coversPath := fmt.Sprintf("/books/%d/covers", lighthouse)
+	list := decode[BookCovers](t, c.call(200, "GET", coversPath, nil))
+	if !list.Linked || list.Choice != "automatic" || len(list.Items) != 3 || list.Items[0].Source != "file" || !list.Items[0].Current ||
+		*list.Items[2].EditionId != 9 || *list.Items[2].Language != "German" {
+		t.Errorf("covers: %+v", list)
+	}
+	c.send(200, "GET", strings.TrimPrefix(list.Items[0].Url, "/api"), "", nil)
+	coverJob := decode[Job](t, c.call(202, "PUT", coversPath, map[string]any{"source": "file"}))
+	c.waitDone(coverJob.Id, "choosing the file's cover")
+	if got := decode[BookCovers](t, c.call(200, "GET", coversPath, nil)); got.Choice != "file" {
+		t.Errorf("cover choice %q, want file", got.Choice)
+	}
+	c.waitDone(decode[Job](t, c.call(202, "PUT", coversPath, map[string]any{"source": "automatic"})).Id, "automatic cover")
+	c.call(400, "PUT", coversPath, map[string]any{"source": "hardcover", "imageUrl": "https://example.com/x.jpg"})
+	c.call(404, "GET", "/books/999999/covers", nil)
+	c.call(404, "PUT", "/books/999999/covers", map[string]any{"source": "automatic"})
 	c.call(200, "GET", "/hardcover/sync", nil)
 	settings := c.call(200, "GET", "/hardcover/sync/settings", nil)
 	c.call(200, "POST", "/hardcover/sync/preview", json.RawMessage(settings))

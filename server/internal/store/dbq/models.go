@@ -87,6 +87,12 @@ type BookAuthor struct {
 	Position int64
 }
 
+type BookEdit struct {
+	BookID    int64
+	Edits     string
+	UpdatedAt time.Time
+}
+
 type BookFile struct {
 	ID        int64
 	BookID    int64
@@ -105,6 +111,7 @@ type BookMetadatum struct {
 	FileCover  int64
 	HcCover    int64
 	AppliedAt  time.Time
+	CoverUrl   sql.NullString
 }
 
 type BookSearchDoc struct {

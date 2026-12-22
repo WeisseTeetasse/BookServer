@@ -1,0 +1,10 @@
+{"data":{
+  "books":[{"image":{"url":"https://assets.hardcover.app/w.jpg","width":400,"height":600}}],
+  "editions":[
+    {"id":1,"release_date":"1968-01-01","edition_format":"Audible","image":{"url":"https://assets.hardcover.app/audio.jpg","width":500,"height":500},"language":{"language":"English","code2":"en"},"publisher":{"name":"Recorded Books"}},
+    {"id":2,"release_date":"2004-09-28","edition_format":"Paperback","image":{"url":"https://assets.hardcover.app/w.jpg","width":400,"height":600},"language":{"language":"English","code2":"en"},"publisher":{"name":"Bantam"}},
+    {"id":3,"release_date":"1979-01-01","edition_format":"Paperback","image":{"url":"https://assets.hardcover.app/de.jpg","width":400,"height":600},"language":{"language":"German","code2":"de"},"publisher":{"name":"Heyne"}},
+    {"id":4,"release_date":null,"edition_format":null,"image":{"url":"https://assets.hardcover.app/en.jpg","width":null,"height":null},"language":{"language":"English","code2":"en"},"publisher":null},
+    {"id":5,"release_date":"2012-01-01","edition_format":"Kindle","image":{"url":"https://assets.hardcover.app/en.jpg","width":400,"height":600},"language":{"language":"English","code2":"en"},"publisher":null},
+    {"id":6,"release_date":"2012-01-01","edition_format":"Kindle","image":null,"language":null,"publisher":null}
+  ]}}

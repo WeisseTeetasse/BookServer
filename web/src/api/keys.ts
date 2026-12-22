@@ -13,6 +13,9 @@ export const keys = {
   bookStats: (id: number) => ["books", "bookpage", "stats", id] as const,
   ownReview: (id: number) => ["books", "bookpage", "review", id] as const,
   bookRelated: (id: number) => ["books", "bookpage", "related", id] as const,
+  // The edit form and the cover picker (api/details.ts); not under "books" on purpose.
+  bookDetails: (id: number) => ["bookDetails", id] as const,
+  bookCovers: (id: number) => ["bookCovers", id] as const,
   pref: (key: string) => ["prefs", key] as const,
   review: ["review"] as const,
   // Under ["review"], so `review` events refetch both.

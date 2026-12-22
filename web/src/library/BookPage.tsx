@@ -15,10 +15,11 @@ import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
 import { useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
 import { MetadataSourceNote } from "../review/MetadataSettings";
+import { EditBook } from "./EditBook";
 import { Icon } from "./icons";
 import { Popover } from "./overlay";
 import { RatingStars, Star } from "./RatingStars";
-import { Cover, Empty, STATUS, fmtIndex, statusLabel } from "./parts";
+import { Cover, Empty, STATUS, fmtIndex, languageName, statusLabel } from "./parts";
 import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
@@ -376,6 +377,7 @@ function About({ b }: { b: Book }) {
         <span>{facts.join(" · ")}</span>
         {b.otherEdition && <span>Other edition · Hardcover metadata only</span>}
         <Downloads b={b} />
+        <EditBook b={b} />
         <DeleteBooks ids={[b.id]} />
         {shelves && shelves.length > 0 && (
           <span className="bp-shelves">
@@ -686,14 +688,6 @@ function formats(b: Book): string | undefined {
   if (f.has("kepub")) return "KEPUB";
   if (f.has("epub")) return "EPUB";
   return undefined;
-}
-
-function languageName(code: string): string {
-  try {
-    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code.toUpperCase();
-  } catch {
-    return code.toUpperCase();
-  }
 }
 
 /**

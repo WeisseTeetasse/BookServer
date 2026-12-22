@@ -13,7 +13,7 @@ import (
 
 const bookForMetadata = `-- name: BookForMetadata :one
 SELECT id, uuid, title, sort_title, subtitle, description, language, published_date, page_count,
-       hardcover_id, series_id, series_index, cover_version, cover_color
+       hardcover_id, series_id, series_index, cover_version, cover_color, publisher, isbn
 FROM books WHERE id = ?
 `
 
@@ -32,6 +32,8 @@ type BookForMetadataRow struct {
 	SeriesIndex   sql.NullFloat64
 	CoverVersion  int64
 	CoverColor    sql.NullString
+	Publisher     sql.NullString
+	Isbn          sql.NullString
 }
 
 func (q *Queries) BookForMetadata(ctx context.Context, id int64) (BookForMetadataRow, error) {
@@ -52,6 +54,8 @@ func (q *Queries) BookForMetadata(ctx context.Context, id int64) (BookForMetadat
 		&i.SeriesIndex,
 		&i.CoverVersion,
 		&i.CoverColor,
+		&i.Publisher,
+		&i.Isbn,
 	)
 	return i, err
 }
@@ -97,6 +101,15 @@ func (q *Queries) ClearBookAuthors(ctx context.Context, bookID int64) error {
 	return err
 }
 
+const deleteBookEdits = `-- name: DeleteBookEdits :exec
+DELETE FROM book_edits WHERE book_id = ?
+`
+
+func (q *Queries) DeleteBookEdits(ctx context.Context, bookID int64) error {
+	_, err := q.db.ExecContext(ctx, deleteBookEdits, bookID)
+	return err
+}
+
 const deleteBookMetadata = `-- name: DeleteBookMetadata :exec
 DELETE FROM book_metadata WHERE book_id = ?
 `
@@ -106,9 +119,20 @@ func (q *Queries) DeleteBookMetadata(ctx context.Context, bookID int64) error {
 	return err
 }
 
+const getBookEdits = `-- name: GetBookEdits :one
+SELECT edits FROM book_edits WHERE book_id = ?
+`
+
+func (q *Queries) GetBookEdits(ctx context.Context, bookID int64) (string, error) {
+	row := q.db.QueryRowContext(ctx, getBookEdits, bookID)
+	var edits string
+	err := row.Scan(&edits)
+	return edits, err
+}
+
 const getBookMetadata = `-- name: GetBookMetadata :one
 
-SELECT book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at FROM book_metadata WHERE book_id = ?
+SELECT book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at, cover_url FROM book_metadata WHERE book_id = ?
 `
 
 // Hardcover metadata on library books (internal/hardcover/apply.go).
@@ -123,6 +147,7 @@ func (q *Queries) GetBookMetadata(ctx context.Context, bookID int64) (BookMetada
 		&i.FileCover,
 		&i.HcCover,
 		&i.AppliedAt,
+		&i.CoverUrl,
 	)
 	return i, err
 }
@@ -152,6 +177,22 @@ func (q *Queries) LinkedBookIDs(ctx context.Context) ([]int64, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const putBookEdits = `-- name: PutBookEdits :exec
+INSERT INTO book_edits (book_id, edits, updated_at) VALUES (?, ?, ?)
+ON CONFLICT (book_id) DO UPDATE SET edits = excluded.edits, updated_at = excluded.updated_at
+`
+
+type PutBookEditsParams struct {
+	BookID    int64
+	Edits     string
+	UpdatedAt time.Time
+}
+
+func (q *Queries) PutBookEdits(ctx context.Context, arg PutBookEditsParams) error {
+	_, err := q.db.ExecContext(ctx, putBookEdits, arg.BookID, arg.Edits, arg.UpdatedAt)
+	return err
 }
 
 const removeBookCover = `-- name: RemoveBookCover :exec
@@ -214,9 +255,39 @@ func (q *Queries) SetBookMetadataSource(ctx context.Context, arg SetBookMetadata
 	return result.RowsAffected()
 }
 
+const spellAuthor = `-- name: SpellAuthor :exec
+UPDATE authors SET name = ?1, sort_name = ?2 WHERE name = ?1 AND name <> ?1 COLLATE BINARY
+`
+
+type SpellAuthorParams struct {
+	Name     string
+	SortName string
+}
+
+// Names are unique whatever their case, so a corrected spelling ("le guin"
+// -> "Le Guin") is written onto the author there is.
+func (q *Queries) SpellAuthor(ctx context.Context, arg SpellAuthorParams) error {
+	_, err := q.db.ExecContext(ctx, spellAuthor, arg.Name, arg.SortName)
+	return err
+}
+
+const spellSeries = `-- name: SpellSeries :exec
+UPDATE series SET name = ?1, sort_name = ?2 WHERE name = ?1 AND name <> ?1 COLLATE BINARY
+`
+
+type SpellSeriesParams struct {
+	Name     string
+	SortName string
+}
+
+func (q *Queries) SpellSeries(ctx context.Context, arg SpellSeriesParams) error {
+	_, err := q.db.ExecContext(ctx, spellSeries, arg.Name, arg.SortName)
+	return err
+}
+
 const updateBookDetails = `-- name: UpdateBookDetails :exec
 UPDATE books SET title = ?, sort_title = ?, subtitle = ?, description = ?, published_date = ?,
-                 page_count = ?, series_id = ?, series_index = ?, updated_at = ?
+                 page_count = ?, series_id = ?, series_index = ?, language = ?, publisher = ?, isbn = ?, updated_at = ?
 WHERE id = ?
 `
 
@@ -229,6 +300,9 @@ type UpdateBookDetailsParams struct {
 	PageCount     sql.NullInt64
 	SeriesID      sql.NullInt64
 	SeriesIndex   sql.NullFloat64
+	Language      sql.NullString
+	Publisher     sql.NullString
+	Isbn          sql.NullString
 	UpdatedAt     time.Time
 	ID            int64
 }
@@ -243,6 +317,9 @@ func (q *Queries) UpdateBookDetails(ctx context.Context, arg UpdateBookDetailsPa
 		arg.PageCount,
 		arg.SeriesID,
 		arg.SeriesIndex,
+		arg.Language,
+		arg.Publisher,
+		arg.Isbn,
 		arg.UpdatedAt,
 		arg.ID,
 	)
@@ -250,11 +327,12 @@ func (q *Queries) UpdateBookDetails(ctx context.Context, arg UpdateBookDetailsPa
 }
 
 const upsertBookMetadata = `-- name: UpsertBookMetadata :exec
-INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, applied_at)
-VALUES (?, ?, ?, ?, ?, ?, ?)
+INSERT INTO book_metadata (book_id, source, hc_book_id, file_values, file_cover, hc_cover, cover_url, applied_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (book_id) DO UPDATE SET
   source = excluded.source, hc_book_id = excluded.hc_book_id, file_values = excluded.file_values,
-  file_cover = excluded.file_cover, hc_cover = excluded.hc_cover, applied_at = excluded.applied_at
+  file_cover = excluded.file_cover, hc_cover = excluded.hc_cover,
+  cover_url = excluded.cover_url, applied_at = excluded.applied_at
 `
 
 type UpsertBookMetadataParams struct {
@@ -264,6 +342,7 @@ type UpsertBookMetadataParams struct {
 	FileValues string
 	FileCover  int64
 	HcCover    int64
+	CoverUrl   sql.NullString
 	AppliedAt  time.Time
 }
 
@@ -275,6 +354,7 @@ func (q *Queries) UpsertBookMetadata(ctx context.Context, arg UpsertBookMetadata
 		arg.FileValues,
 		arg.FileCover,
 		arg.HcCover,
+		arg.CoverUrl,
 		arg.AppliedAt,
 	)
 	return err

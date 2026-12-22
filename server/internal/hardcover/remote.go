@@ -76,6 +76,17 @@ const qEditionsByISBN = `query BookServerEditionsByISBN($isbns: [String!]!) {
   }
 }`
 
+// The most popular editions first; the API sends at most 100 rows.
+const qCovers = `query BookServerCovers($id: Int!) {
+  books(where: {id: {_eq: $id}}) { image { url width height } }
+  editions(where: {book_id: {_eq: $id}, image_id: {_is_null: false}}, order_by: [{users_count: desc_nulls_last}, {id: asc}], limit: 100) {
+    id release_date edition_format
+    image { url width height }
+    language { language code2 }
+    publisher { name }
+  }
+}`
+
 const qSearch = `query BookServerSearch($q: String!, $perPage: Int!, $page: Int!) {
   search(query: $q, query_type: "Book", per_page: $perPage, page: $page) { results }
 }`
@@ -391,6 +402,81 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 		books = append(books, b)
 	}
 	return books, nil
+}
+
+// Cover is a cover picture on Hardcover's servers.
+type Cover struct {
+	URL           string
+	Width, Height int
+}
+
+// EditionCover is an edition of a Hardcover book, for its cover.
+type EditionCover struct {
+	EditionID    int64
+	Cover        Cover
+	Format       string // "Paperback", "Kindle", "Audible", ... as Hardcover has it
+	Language     string // "German"
+	LanguageCode string // "de"
+	Publisher    string
+	Year         string
+}
+
+type rawImage struct {
+	URL    string  `json:"url"`
+	Width  flexInt `json:"width"`
+	Height flexInt `json:"height"`
+}
+
+func (r *rawImage) cover() Cover {
+	if r == nil {
+		return Cover{}
+	}
+	return Cover{URL: r.URL, Width: int(r.Width), Height: int(r.Height)}
+}
+
+// Covers returns the cover Hardcover shows for a book and those of its
+// editions, the most popular editions first (at most 100).
+func (c *Client) Covers(ctx context.Context, prio Priority, bookID int64) (Cover, []EditionCover, error) {
+	var out struct {
+		Books []struct {
+			Image *rawImage `json:"image"`
+		} `json:"books"`
+		Editions []struct {
+			ID       flexInt   `json:"id"`
+			Date     string    `json:"release_date"`
+			Format   string    `json:"edition_format"`
+			Image    *rawImage `json:"image"`
+			Language *struct {
+				Name string `json:"language"`
+				Code string `json:"code2"`
+			} `json:"language"`
+			Publisher *struct {
+				Name string `json:"name"`
+			} `json:"publisher"`
+		} `json:"editions"`
+	}
+	if err := c.Do(ctx, prio, "BookServerCovers", qCovers, map[string]any{"id": bookID}, &out); err != nil {
+		return Cover{}, nil, err
+	}
+	var main Cover
+	if len(out.Books) > 0 {
+		main = out.Books[0].Image.cover()
+	}
+	editions := make([]EditionCover, 0, len(out.Editions))
+	for _, r := range out.Editions {
+		e := EditionCover{EditionID: int64(r.ID), Cover: r.Image.cover(), Format: r.Format}
+		if len(r.Date) >= 4 {
+			e.Year = r.Date[:4]
+		}
+		if r.Language != nil {
+			e.Language, e.LanguageCode = r.Language.Name, strings.ToLower(r.Language.Code)
+		}
+		if r.Publisher != nil {
+			e.Publisher = r.Publisher.Name
+		}
+		editions = append(editions, e)
+	}
+	return main, editions, nil
 }
 
 // BookIDsByISBN returns the Hardcover books that have an edition with one of

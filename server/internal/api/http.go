@@ -130,7 +130,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// bookCover serves GET /api/books/{bookId}/cover?size=thumb|full.
+// bookCover serves GET /api/books/{bookId}/cover?size=thumb|full|file.
 func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("bookId"), 10, 64)
 	if err != nil {
@@ -141,14 +141,20 @@ func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
 	if size == "" {
 		size = "thumb"
 	}
-	if !slices.Contains([]string{"thumb", "full"}, size) {
-		writeJSON(w, http.StatusBadRequest, errBody("size must be thumb or full"))
+	if !slices.Contains([]string{"thumb", "full", "file"}, size) {
+		writeJSON(w, http.StatusBadRequest, errBody("size must be thumb, full or file"))
 		return
 	}
 	info, err := s.Store.RQ.GetBookCoverInfo(r.Context(), id)
 	if err != nil || info.CoverVersion == 0 {
 		writeJSON(w, http.StatusNotFound, errBody("no cover"))
 		return
+	}
+	if size == "file" {
+		// The file's own cover is kept apart only while another one is shown.
+		if m, err := s.Store.RQ.GetBookMetadata(r.Context(), id); err != nil || (m.HcCover == 0 && m.FileCover == 0) {
+			size = "full"
+		}
 	}
 	f, err := os.Open(s.Paths.CoverPath(info.Uuid, size))
 	if err != nil {

@@ -135,7 +135,7 @@ func (x *replacement) write(ctx context.Context, tx *sql.Tx, q *dbq.Queries, new
 		md.SortTitle = SortTitle(md.Title, md.Language)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE books SET title=?3,sort_title=?4,subtitle=?5,description=?6,language=?7,publisher=?8,published_date=?9,
- isbn=(SELECT isbn FROM books WHERE id=?1),page_count=(SELECT CASE WHEN m.book_id IS NULL THEN b.page_count ELSE nullif(json_extract(m.file_values,'$.pages'),0) END FROM books b LEFT JOIN book_metadata m ON m.book_id=b.id WHERE b.id=?1),
+ isbn=(SELECT CASE WHEN m.book_id IS NULL THEN b.isbn ELSE nullif(json_extract(m.file_values,'$.isbn'),'') END FROM books b LEFT JOIN book_metadata m ON m.book_id=b.id WHERE b.id=?1),page_count=(SELECT CASE WHEN m.book_id IS NULL THEN b.page_count ELSE nullif(json_extract(m.file_values,'$.pages'),0) END FROM books b LEFT JOIN book_metadata m ON m.book_id=b.id WHERE b.id=?1),
  series_id=?10,series_index=?11 WHERE id=?2`, newer, older, md.Title, md.SortTitle, nullStr(md.Subtitle), nullStr(md.Description), nullStr(md.Language), nullStr(md.Publisher), nullStr(md.Date), series, nullFloat(md.SeriesIndex)); err != nil {
 		return err
 	}
@@ -163,14 +163,20 @@ func (x *replacement) write(ctx context.Context, tx *sql.Tx, q *dbq.Queries, new
 	} else if err := q.RemoveBookCover(ctx, dbq.RemoveBookCoverParams{ID: older, UpdatedAt: t}); err != nil {
 		return err
 	}
+	// Details set by hand stay on the surviving book and are applied again by
+	// the metadata job. Those of the new copy count when it has none.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO book_edits(book_id,edits,updated_at) SELECT ?2,edits,updated_at FROM book_edits WHERE book_id=?1 ON CONFLICT DO NOTHING`, newer, older); err != nil {
+		return err
+	}
 	// Keep an explicit file preference with a new snapshot, never an old file backup.
 	// A subquery's result loses its JSON type in SQLite, so json() makes the
 	// author list an array again; without it json_object stores it as a string,
 	// which the Hardcover details job cannot read (HC-240).
 	if _, err := tx.ExecContext(ctx, `UPDATE book_metadata SET file_values=json_object('title',?2,'sortTitle',?3,'authors',
  json((SELECT json_group_array(name) FROM (SELECT a.name FROM authors a JOIN book_authors ba ON a.id=ba.author_id WHERE ba.book_id=?1 ORDER BY ba.position))),
- 'subtitle',?4,'description',?5,'published',?6,'series',?7,'seriesIndex',?8,'pages',(SELECT page_count FROM books WHERE id=?1),'hadCover',json(?9)),
- hc_book_id=NULL,file_cover=0,hc_cover=0,applied_at=?10 WHERE book_id=?1`, older, md.Title, md.SortTitle, md.Subtitle, md.Description, md.Date, md.Series, nullFloat(md.SeriesIndex), map[bool]string{true: "true", false: "false"}[x.color != ""], t); err != nil {
+ 'subtitle',?4,'description',?5,'published',?6,'series',?7,'seriesIndex',?8,'pages',(SELECT page_count FROM books WHERE id=?1),'hadCover',json(?9),
+ 'language',?11,'publisher',?12,'isbn',(SELECT coalesce(isbn,'') FROM books WHERE id=?1)),
+ hc_book_id=NULL,file_cover=0,hc_cover=0,cover_url=NULL,applied_at=?10 WHERE book_id=?1`, older, md.Title, md.SortTitle, md.Subtitle, md.Description, md.Date, md.Series, nullFloat(md.SeriesIndex), map[bool]string{true: "true", false: "false"}[x.color != ""], t, md.Language, md.Publisher); err != nil {
 		return err
 	}
 	return x.install()

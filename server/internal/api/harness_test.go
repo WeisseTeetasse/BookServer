@@ -296,6 +296,10 @@ func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"data":{"user_books":[]}}`)
 	case "BookServerBooks":
 		io.WriteString(w, `{"data":{"books":[`+book+`]}}`)
+	case "BookServerCovers":
+		io.WriteString(w, `{"data":{"books":[{"image":{"url":"https://assets.hardcover.app/main.jpg","width":400,"height":600}}],`+
+			`"editions":[{"id":9,"release_date":"1999-01-01","edition_format":"Paperback","image":{"url":"https://assets.hardcover.app/nine.jpg","width":300,"height":450},`+
+			`"language":{"language":"German","code2":"de"},"publisher":{"name":"Heyne"}}]}}`)
 	case "BookServerEditionsByISBN":
 		io.WriteString(w, `{"data":{"editions":[]}}`)
 	case "BookServerSearch":

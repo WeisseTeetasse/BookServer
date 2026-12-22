@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"image/color"
@@ -746,5 +747,66 @@ func TestReplaceOldSnapshotAuthorsArray(t *testing.T) {
 	}
 	if hc != nil {
 		t.Fatalf("hc_book_id kept: %d (the details job must apply again)", *hc)
+	}
+}
+
+// Details set by hand stay on the book when another edition's file takes its
+// place; the stored file details are the new file's, never the edits. Edits
+// made on the new copy count when the old one has none.
+func TestReplaceOldKeepsEdits(t *testing.T) {
+	ctx := context.Background()
+	for name, onOld := range map[string]bool{"edits on the old copy": true, "edits only on the new copy": false} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t)
+			old := e.importFiles(t, "", upload{"Dune.epub", dune("a")}).Imported[0].BookID
+			n := e.importFiles(t, "", upload{"Dune2.epub", dune("b")}).Imported[0]
+			if n.ReviewItemID == 0 {
+				t.Fatalf("no review item: %+v", n)
+			}
+			var fileISBN sql.NullString
+			if err := e.st.R.QueryRow(`SELECT isbn FROM books WHERE id = ?`, n.BookID).Scan(&fileISBN); err != nil {
+				t.Fatal(err)
+			}
+			// As internal/hardcover/edits.go leaves an edited book.
+			edited := func(id int64, title string) {
+				for _, q := range []string{
+					`INSERT INTO book_metadata (book_id, source, file_values, cover_url, applied_at)
+						SELECT id, 'hardcover', json_object('title', title, 'authors', json('[]'), 'isbn', coalesce(isbn, '')), 'https://x', '2026-12-22' FROM books WHERE id = ?1`,
+					`INSERT INTO book_edits (book_id, edits, updated_at) VALUES (?1, json_object('title', ?2, 'isbn', '9780547773742'), '2026-12-22')`,
+					`UPDATE books SET title = ?2, isbn = '9780547773742' WHERE id = ?1`,
+				} {
+					if _, err := e.st.W.Exec(q, id, title); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			want := "New copy"
+			edited(n.BookID, want)
+			if onOld {
+				want = "Old copy"
+				edited(old, want)
+			}
+			if _, err := e.rq.Resolve(ctx, n.ReviewItemID, ActionReplaceOld, nil); err != nil {
+				t.Fatal(err)
+			}
+			var title string
+			var isbn sql.NullString
+			if err := e.st.R.QueryRow(`SELECT json_extract(e.edits, '$.title'), b.isbn FROM book_edits e JOIN books b ON b.id = e.book_id WHERE e.book_id = ?`, old).Scan(&title, &isbn); err != nil {
+				t.Fatal(err)
+			}
+			if title != want || isbn != fileISBN {
+				t.Fatalf("edits %q isbn %v, want %q and the new file's %v", title, isbn, want, fileISBN)
+			}
+			if onOld {
+				var fileTitle, fvISBN string
+				var url sql.NullString
+				if err := e.st.R.QueryRow(`SELECT json_extract(file_values, '$.title'), json_extract(file_values, '$.isbn'), cover_url FROM book_metadata WHERE book_id = ?`, old).Scan(&fileTitle, &fvISBN, &url); err != nil {
+					t.Fatal(err)
+				}
+				if fileTitle != "Dune" || fvISBN != fileISBN.String || url.Valid {
+					t.Fatalf("stored file details: %q %q, cover %v", fileTitle, fvISBN, url)
+				}
+			}
+		})
 	}
 }

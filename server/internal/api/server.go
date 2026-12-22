@@ -396,3 +396,10 @@ func (s *Server) ListJobTasks(ctx context.Context, _ ListJobTasksRequestObject) 
 	}
 	return out, nil
 }
+
+func intPtr(n int) *int {
+	if n == 0 {
+		return nil
+	}
+	return &n
+}

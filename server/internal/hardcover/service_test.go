@@ -87,6 +87,9 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		fmt.Fprintf(w, `{"data":{"books":[%s]}}`, strings.Join(parts, ","))
+	case "BookServerCovers":
+		b, _ := os.ReadFile("testdata/covers.json")
+		w.Write(b)
 	case "BookServerEditionsByISBN":
 		isbns, _ := json.Marshal(req.Variables["isbns"])
 		if strings.Contains(string(isbns), "9780547773742") {
