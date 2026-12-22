@@ -441,7 +441,7 @@ func get(v any, path ...string) any {
 }
 
 // what lists a sync answer in short, sorted: "new <title>", "changed
-// <title>", "removed <uuid>", "finished <uuid>", "newtag <name>",
+// <title>" (its details), "newfile <title>", "removed <uuid>", "finished <uuid>", "newtag <name>",
 // "changedtag <name>", "deletedtag <id>", "store <id>".
 func what(entries []map[string]any) []string {
 	out := []string{}
@@ -455,8 +455,10 @@ func what(entries []map[string]any) []string {
 			if get(en, "ChangedEntitlement", "BookEntitlement", "IsRemoved") == true {
 				out = append(out, fmt.Sprint("removed ", get(en, "ChangedEntitlement", "BookEntitlement", "Id")))
 			} else {
-				out = append(out, fmt.Sprint("changed ", get(en, "ChangedEntitlement", "BookMetadata", "Title")))
+				out = append(out, fmt.Sprint("newfile ", get(en, "ChangedEntitlement", "BookMetadata", "Title")))
 			}
+		case en["ChangedProductMetadata"] != nil:
+			out = append(out, fmt.Sprint("changed ", get(en, "ChangedProductMetadata", "BookMetadata", "Title")))
 		case en["ChangedReadingState"] != nil:
 			out = append(out, fmt.Sprint(strings.ToLower(fmt.Sprint(get(en, "ChangedReadingState", "ReadingState", "StatusInfo", "Status"))),
 				" ", get(en, "ChangedReadingState", "ReadingState", "EntitlementId")))

@@ -82,11 +82,21 @@ func (k *fakeKobo) take(entries []map[string]any) {
 				if _, known := k.name[id]; !known && kind == "ChangedEntitlement" {
 					k.e.t.Errorf("the Kobo got a change to a book it does not have: %v", get(v, "BookMetadata", "Title"))
 				}
+				if kind == "ChangedEntitlement" {
+					continue // a new file; a Kobo leaves the details as they are
+				}
 				k.got[id]++
 				k.name[id] = fmt.Sprint(get(v, "BookMetadata", "Title"))
 				if get(v, "ReadingState", "StatusInfo", "Status") == "Finished" {
 					k.done[id] = true
 				}
+			case "ChangedProductMetadata":
+				id := fmt.Sprint(get(v, "BookEntitlement", "Id"))
+				if _, known := k.name[id]; !known {
+					k.e.t.Errorf("the Kobo got new details of a book it does not have: %v", get(v, "BookMetadata", "Title"))
+				}
+				k.got[id]++
+				k.name[id] = fmt.Sprint(get(v, "BookMetadata", "Title"))
 			case "ChangedReadingState":
 				k.done[fmt.Sprint(get(v, "ReadingState", "EntitlementId"))] = get(v, "ReadingState", "StatusInfo", "Status") == "Finished"
 			case "NewTag", "ChangedTag":

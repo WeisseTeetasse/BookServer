@@ -44,9 +44,9 @@ type coverKobo struct {
 func (k *coverKobo) syncCovers(fetch bool) (arrived []string) {
 	k.e.t.Helper()
 	for _, en := range k.sync() {
-		for _, v := range en {
+		for kind, v := range en {
 			md := get(v, "BookMetadata")
-			if md == nil {
+			if md == nil || kind == "ChangedEntitlement" { // a Kobo takes no details from that one
 				continue
 			}
 			u, id := fmt.Sprint(get(md, "EntitlementId")), fmt.Sprint(get(md, "CoverImageId"))
@@ -188,4 +188,49 @@ func TestCoversFromBeforeTracking(t *testing.T) {
 	if k.ids[a.UUID] != a.UUID+"-1" {
 		t.Errorf("id after a fresh start: %q", k.ids[a.UUID])
 	}
+}
+
+// A Kobo takes a known book's details, the cover's id among them, only from
+// ChangedProductMetadata, and downloads a book again after ChangedEntitlement
+// (Libra 2, 2026-12-22). So changed details must not come as a changed file.
+func TestChangedDetailsAreNoNewFile(t *testing.T) {
+	e := newEnv(t)
+	a := e.addBook(bookSpec{Title: "Alpha", Cover: true})
+	k := e.kobo("Libra")
+	expect(t, "first", k.sync(), "new Alpha")
+
+	e.exec("UPDATE books SET cover_version = 2 WHERE id = ?", a.ID)
+	entries := k.lose()
+	expect(t, "new cover, lost", entries, "changed Alpha")
+	entries = k.sync()
+	expect(t, "new cover", entries, "changed Alpha")
+	md := entry(entries, "ChangedProductMetadata", a.UUID)
+	if got := get(md, "BookMetadata", "CoverImageId"); got != a.UUID+"-2" {
+		t.Errorf("cover id %v", got)
+	}
+	if get(md, "BookMetadata", "EntitlementId") != a.UUID || get(md, "BookEntitlement", "IsRemoved") != false {
+		t.Errorf("entry: %v", md)
+	}
+	expect(t, "nothing more", k.sync())
+
+	e.exec("UPDATE books SET title = 'Beta' WHERE id = ?", a.ID)
+	expect(t, "new title", k.sync(), "changed Beta")
+
+	// A new file comes as one, with the details, also after a lost answer.
+	e.exec("UPDATE book_files SET sha256 = 'other' WHERE book_id = ? AND format = 'kepub'", a.ID)
+	expect(t, "new file, lost", k.lose(), "changed Beta", "newfile Beta")
+	e.exec("UPDATE books SET title = 'Gamma' WHERE id = ?", a.ID)
+	expect(t, "new file and title", k.sync(), "changed Gamma", "newfile Gamma")
+	e.exec("UPDATE books SET title = 'Delta' WHERE id = ?", a.ID)
+	expect(t, "title only again", k.sync(), "changed Delta")
+
+	// A missed cover is offered again without a new download.
+	e.exec("UPDATE kobo_device_covers SET offered_at = ?", time.Now().UTC().Add(-coverRetry[0]))
+	expect(t, "missed cover", k.sync(), "changed Delta")
+
+	// Not known which file it has: it gets the present one.
+	k.sync()
+	e.exec("UPDATE kobo_device_books SET file_sha256 = NULL")
+	e.exec("UPDATE books SET title = 'Epsilon' WHERE id = ?", a.ID)
+	expect(t, "file not known", k.sync(), "changed Epsilon", "newfile Epsilon")
 }

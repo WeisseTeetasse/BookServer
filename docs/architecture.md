@@ -313,11 +313,19 @@ books on the way and marks them (`KoboSentBook.waiting`).
 **Large covers** (`covers.go`; owner, 2026-12-19). A Kobo fetches a book's
 large cover once, when the book is new or downloaded, and keeps it under its
 `CoverImageId`. If that fails it never asks again and loads the small cover
-anew on every page. So the id is `<uuid>-<cover version>` (a changed cover is
-fetched), `kobo_device_covers` notes which large covers each Kobo fetched, and
+anew on every page. So the id is `<uuid>-<cover version>` (a changed cover has
+a new id, see below), `kobo_device_covers` notes which large covers each Kobo fetched, and
 a missing one is offered again as a changed book under `...-<attempt>`, after
 waits from 5 minutes to 3 days, five times at most. Books sent before this
 existed count as fetched.
+
+**Changed books** (`sync.go`; 2026-12-22). A Kobo takes a known book's title,
+authors, series, description and cover id only from `ChangedProductMetadata`.
+`ChangedEntitlement` tells it that the file is out of date: it downloads the
+book again and leaves the details as they were. So changed details go out as
+the first alone, a changed file as both. `kobo_device_books.version` covers
+details and file together, `file_sha256` the file. The Kobo shows new details
+once its book list is left (open and close any book).
 
 Reading state rules: a Kobo's report updates `reading_states` (and
 `kobo_reading` keeps its exact position), then calls

@@ -75,14 +75,14 @@ func TestLibrarySyncLifecycle(t *testing.T) {
 	e.exec("UPDATE books SET title = 'Kindred (Revised)', updated_at = ? WHERE id = ?", time.Now().UTC(), a.ID)
 	entries, tok, _ = e.sync(dev, tok)
 	expect(t, "changed title", entries, "changed Kindred (Revised)")
-	if ce := entry(entries, "ChangedEntitlement", a.UUID); ce["ReadingState"] != nil {
+	if ce := entry(entries, "ChangedProductMetadata", a.UUID); ce["ReadingState"] != nil {
 		t.Fatalf("changed book carries reading state: %v", ce)
 	}
 
 	// The failed book gets its KEPUB after all: the Kobo gets the KEPUB.
 	e.makeKepub(b)
 	entries, tok, _ = e.sync(dev, tok)
-	expect(t, "failed book converted", entries, "changed Broken Book")
+	expect(t, "failed book converted", entries, "changed Broken Book", "newfile Broken Book")
 	urls, _ = get(entry(entries, "ChangedEntitlement", b.UUID), "BookMetadata", "DownloadUrls").([]any)
 	if len(urls) != 1 || get(urls[0], "Format") != "KEPUB" {
 		t.Fatalf("after conversion: %v", urls)

@@ -403,7 +403,7 @@ func (d *Device) Sync() (SyncResult, error) {
 	}
 
 	// 3. Library sync, round after round.
-	var downloads []*Book
+	var downloads, changed []*Book
 	for round := 1; round <= 200; round++ {
 		progress("Syncing library… round %d", round)
 		resp, body, err := d.requestH(http.MethodGet, syncURL, nil, map[string]string{"X-Kobo-SyncToken": d.st.SyncToken})
@@ -438,7 +438,9 @@ func (d *Device) Sync() (SyncResult, error) {
 		res.Rounds = round
 		before := res
 		for _, e := range entries {
-			downloads = append(downloads, d.apply(e, &res)...)
+			files, details := d.apply(e, &res)
+			downloads = append(downloads, files...)
+			changed = append(changed, details...)
 		}
 		if len(entries) > 0 || more {
 			d.Log.Infof("Sync round %d: %s%s", round, describe(before, res), map[bool]string{true: " More follow.", false: ""}[more])
@@ -471,6 +473,11 @@ func (d *Device) Sync() (SyncResult, error) {
 		}
 		d.cover(b)
 		_ = d.save()
+	}
+	for _, b := range changed {
+		if d.st.Books[b.UUID] == b {
+			d.cover(b) // under a new id: fetched, without a download
+		}
 	}
 
 	// 5. Highlights, notes and bookmarks.
@@ -557,8 +564,9 @@ type tagJSON struct {
 	} `json:"Items"`
 }
 
-// apply handles one sync entry; it returns books that need a download.
-func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download []*Book) {
+// apply handles one sync entry; it returns books that need a download, and
+// books that got new details.
+func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download, changed []*Book) {
 	for kind, raw := range e {
 		switch kind {
 		case "NewEntitlement", "ChangedEntitlement":
@@ -587,6 +595,14 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download 
 					d.st.Books[id] = &Book{N: d.nextN(), UUID: id, Title: "Kobo store book " + short(id), Store: true, Status: "ReadyToRead", Added: time.Now()}
 					res.Store++
 				}
+				continue
+			}
+			if !isNew && kind == "ChangedEntitlement" {
+				// Like a real Kobo: the file is out of date, the details stay
+				// until a ChangedProductMetadata.
+				d.Log.Infof("New file for %q.", b.Title)
+				b.NeedsFile = true
+				download = append(download, b)
 				continue
 			}
 			if isNew {
@@ -628,6 +644,7 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download 
 				d.setMetadata(b, v.BookMetadata)
 				res.Changed++
 				d.Log.Infof("Book details changed: %s", bookLine(b))
+				changed = append(changed, b)
 			}
 		case "ChangedReadingState":
 			var v struct {
@@ -695,7 +712,7 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download 
 			d.Log.Warnf("Unknown sync entry %q (a real Kobo ignores it).", kind)
 		}
 	}
-	return download
+	return download, changed
 }
 
 func (d *Device) nextN() int {

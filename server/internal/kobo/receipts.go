@@ -137,10 +137,11 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) error {
 	type row struct {
 		kind, item, op  string
 		version, status sql.NullString
+		file            sql.NullString
 		sentAt          time.Time
 		openedAt        sql.NullTime
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind, item, op, version, kobo_status, sent_at, opened_at FROM kobo_sync_pending
+	rows, err := tx.QueryContext(ctx, `SELECT kind, item, op, version, file_sha256, kobo_status, sent_at, opened_at FROM kobo_sync_pending
 		WHERE device_id = ? AND receipt <= ? ORDER BY receipt, op = 'status'`, deviceID, receipt)
 	if err != nil {
 		return err
@@ -149,7 +150,7 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) error {
 	var got []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.kind, &r.item, &r.op, &r.version, &r.status, &r.sentAt, &r.openedAt); err != nil {
+		if err := rows.Scan(&r.kind, &r.item, &r.op, &r.version, &r.file, &r.status, &r.sentAt, &r.openedAt); err != nil {
 			return err
 		}
 		got = append(got, r)
@@ -163,10 +164,10 @@ func confirm(ctx context.Context, tx *sql.Tx, deviceID, receipt int64) error {
 		case "book put":
 			// What the device said itself since then wins: a removal there
 			// (archived) and its own reading status.
-			_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_books (device_id, book_uuid, version, archived, kobo_status, synced_at, opened_at)
-				VALUES (?, ?, ?, 0, ?, ?, ?)
-				ON CONFLICT (device_id, book_uuid) DO UPDATE SET version = excluded.version, synced_at = excluded.synced_at`,
-				deviceID, r.item, r.version, r.status, r.sentAt, r.openedAt)
+			_, err = tx.ExecContext(ctx, `INSERT INTO kobo_device_books (device_id, book_uuid, version, file_sha256, archived, kobo_status, synced_at, opened_at)
+				VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+				ON CONFLICT (device_id, book_uuid) DO UPDATE SET version = excluded.version, file_sha256 = excluded.file_sha256, synced_at = excluded.synced_at`,
+				deviceID, r.item, r.version, r.file, r.status, r.sentAt, r.openedAt)
 		case "book delete":
 			if _, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_covers WHERE device_id = ? AND book_uuid = ?", deviceID, r.item); err == nil {
 				_, err = tx.ExecContext(ctx, "DELETE FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?", deviceID, r.item)
@@ -200,8 +201,17 @@ type answer struct {
 }
 
 func (a answer) send(ctx context.Context, kind, item, op, version, status string) error {
+	return a.record(ctx, kind, item, op, version, "", status)
+}
+
+// put sends a book, new or changed; file is the SHA-256 of the file it has.
+func (a answer) put(ctx context.Context, bookUUID, version, file, status string) error {
+	return a.record(ctx, "book", bookUUID, "put", version, file, status)
+}
+
+func (a answer) record(ctx context.Context, kind, item, op, version, file, status string) error {
 	null := func(v string) sql.NullString { return sql.NullString{String: v, Valid: v != ""} }
-	_, err := a.tx.ExecContext(ctx, `INSERT INTO kobo_sync_pending (device_id, receipt, kind, item, op, version, kobo_status, sent_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, a.device, a.receipt, kind, item, op, null(version), null(status), a.at)
+	_, err := a.tx.ExecContext(ctx, `INSERT INTO kobo_sync_pending (device_id, receipt, kind, item, op, version, file_sha256, kobo_status, sent_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.device, a.receipt, kind, item, op, null(version), null(file), null(status), a.at)
 	return err
 }

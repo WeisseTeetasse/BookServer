@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -266,6 +268,22 @@ func TestKoboSimulator(t *testing.T) {
 	run("sync")
 	if b := byTitle("Book 001"); !b.CoverOK || b.CoverID != b.ImageID {
 		t.Fatalf("the missed cover did not come: %+v", b)
+	}
+
+	// A changed cover comes without downloading the book again.
+	changed := *byTitle("Book 001")
+	if _, err := st.W.ExecContext(context.Background(), "UPDATE books SET cover_version = cover_version + 1 WHERE uuid = ?", changed.UUID); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dev.Dir, "books", changed.UUID+".kepub.epub")); err != nil {
+		t.Fatal(err)
+	}
+	run("sync")
+	if b := byTitle("Book 001"); b.CoverID == changed.CoverID || b.CoverID != b.ImageID || !b.CoverOK || b.NeedsFile {
+		t.Fatalf("the changed cover did not come: %+v", b)
+	}
+	if _, err := os.Stat(filepath.Join(dev.Dir, "books", changed.UUID+".kepub.epub")); err == nil {
+		t.Fatal("a changed cover made the Kobo download the book again")
 	}
 	noProblems(start)
 }

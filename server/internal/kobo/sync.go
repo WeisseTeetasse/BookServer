@@ -21,6 +21,7 @@ const syncBatch = 100
 
 type deviceBook struct {
 	Version    string
+	File       string // SHA-256 of the file it was sent; "" = not known
 	Archived   bool
 	KoboStatus string
 	Ahead      bool // opened on this Kobo since the book got its status here (aheadSQL)
@@ -112,7 +113,8 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 		if full() {
 			break
 		}
-		if _, _, ok := servedFile(b); !ok {
+		_, file, ok := servedFile(b)
+		if !ok {
 			continue // KEPUB not made yet; it comes with a later sync
 		}
 		v := bookVersion(b)
@@ -125,7 +127,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
 				"ReadingState":    readingStateJSON(b, r),
 			}})
-			if err := out.send(ctx, "book", b.UUID, "put", v, r.Status); err != nil {
+			if err := out.put(ctx, b.UUID, v, file.SHA256, r.Status); err != nil {
 				return nil, 0, false, err
 			}
 			if err := offerCover(ctx, tx, dev.ID, b, false, now); err != nil {
@@ -141,11 +143,19 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 				cover.Attempt++
 				coversAgain++
 			}
-			entries = append(entries, obj{"ChangedEntitlement": obj{
+			// A Kobo takes a known book's details (title, authors, cover id, ...)
+			// only from ChangedProductMetadata; ChangedEntitlement makes it
+			// download the file again and leaves the details as they were
+			// (Libra 2, 2026-12-22). It shows them once the book list is left.
+			changed := obj{
 				"BookEntitlement": entitlement(b, false),
 				"BookMetadata":    metadata(b, base, cover.id(b)),
-			}})
-			if err := out.send(ctx, "book", b.UUID, "put", v, db.KoboStatus); err != nil {
+			}
+			if db.File != file.SHA256 {
+				entries = append(entries, obj{"ChangedEntitlement": changed})
+			}
+			entries = append(entries, obj{"ChangedProductMetadata": changed})
+			if err := out.put(ctx, b.UUID, v, file.SHA256, db.KoboStatus); err != nil {
 				return nil, 0, false, err
 			}
 			if err := offerCover(ctx, tx, dev.ID, b, again, now); err != nil {
@@ -276,7 +286,7 @@ const aheadSQL = `db.opened_at IS NOT NULL AND db.kobo_status = 'Reading' AND db
 
 // deviceBooks lists the books the device has, as it confirmed them.
 func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]deviceBook, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT db.book_uuid, db.version, db.archived, COALESCE(db.kobo_status, ''),
+	rows, err := tx.QueryContext(ctx, `SELECT db.book_uuid, db.version, COALESCE(db.file_sha256, ''), db.archived, COALESCE(db.kobo_status, ''),
 			`+fmt.Sprintf(aheadSQL, "db.book_uuid")+`
 		FROM kobo_device_books db WHERE db.device_id = ?`, deviceID)
 	if err != nil {
@@ -287,7 +297,7 @@ func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]de
 	for rows.Next() {
 		var u string
 		var db deviceBook
-		if err := rows.Scan(&u, &db.Version, &db.Archived, &db.KoboStatus, &db.Ahead); err != nil {
+		if err := rows.Scan(&u, &db.Version, &db.File, &db.Archived, &db.KoboStatus, &db.Ahead); err != nil {
 			return nil, err
 		}
 		out[u] = db

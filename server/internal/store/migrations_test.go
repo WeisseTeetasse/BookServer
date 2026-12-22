@@ -550,3 +550,51 @@ func TestMigrationBookEdits(t *testing.T) {
 	}
 	check(`{"title":"One","authors":["A"],"hadCover":true}`, `{"title":"Two","authors":[],"hadCover":false}`, "not json")
 }
+
+// 20261222140000 notes which file a Kobo has: the present one, unless it came
+// after the last sync.
+func TestMigrationKoboFileSent(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261222140000
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	const synced = "2026-12-19 19:34:00.2 +0000 UTC"
+	for _, q := range []string{
+		`INSERT INTO kobo_devices (id, token, name, created_at) VALUES (1, 'tok', 'Libra', '2026-12-01')`,
+		`INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES
+			(1, 'both', 'T', 't', '2026-12-01', '2026-12-01'), (2, 'epub', 'T', 't', '2026-12-01', '2026-12-01'),
+			(3, 'replaced', 'T', 't', '2026-12-01', '2026-12-01')`,
+		`INSERT INTO book_files (book_id, format, path, size, sha256, created_at) VALUES
+			(1, 'epub', 'a', 1, 'a-epub', '2026-12-18 10:00:00 +0000 UTC'), (1, 'kepub', 'b', 1, 'a-kepub', '2026-12-18 10:00:05 +0000 UTC'),
+			(2, 'epub', 'c', 1, 'b-epub', '2026-12-18 10:00:00 +0000 UTC'),
+			(3, 'kepub', 'd', 1, 'c-new', '2026-12-21 10:00:00 +0000 UTC')`,
+		`INSERT INTO kobo_device_books (device_id, book_uuid, version, synced_at) VALUES
+			(1, 'both', 'v', '` + synced + `'), (1, 'epub', 'v', '` + synced + `'), (1, 'replaced', 'v', '` + synced + `'), (1, 'deleted', 'v', '` + synced + `')`,
+		`INSERT INTO kobo_sync_pending (device_id, receipt, kind, item, op, version, sent_at) VALUES
+			(1, 1, 'book', 'both', 'put', 'v', '` + synced + `'), (1, 1, 'book', 'epub', 'status', NULL, '` + synced + `'), (1, 1, 'tag', 'both', 'put', 'v', '` + synced + `')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(query, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: %q %v, want %q", query, got, err, want)
+		}
+	}
+	check(`SELECT group_concat(book_uuid || '=' || COALESCE(file_sha256, '?'), ' ') FROM (SELECT * FROM kobo_device_books ORDER BY book_uuid)`,
+		"both=a-kepub deleted=? epub=b-epub replaced=?")
+	check(`SELECT group_concat(kind || ' ' || op || '=' || COALESCE(file_sha256, '?'), ' ') FROM (SELECT * FROM kobo_sync_pending ORDER BY kind, op)`,
+		"book put=a-kepub book status=? tag put=?")
+	if err := goose.DownToContext(ctx, db, "migrations", version-1); err != nil {
+		t.Fatal(err)
+	}
+	check("SELECT count(*) FROM kobo_device_books", "4")
+}
