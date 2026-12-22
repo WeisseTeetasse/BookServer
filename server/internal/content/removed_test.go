@@ -2,7 +2,9 @@ package content
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // A book deleted while a job reads it does not stay in the index: its
@@ -63,5 +65,43 @@ func TestBookDeletedWhileIndexed(t *testing.T) {
 				t.Errorf("job result %+v, want 1 indexed and none failed", res)
 			}
 		})
+	}
+}
+
+// A new file for a book whose old file is just being read wins, however long
+// that takes: its job waits. Before, it could finish first, and the old text
+// then replaced the new one for good.
+func TestBookReplacedWhileIndexed(t *testing.T) {
+	ctx := t.Context()
+	h := newHarness(t)
+	h.addBook(t, 1, "Replaced", bookEPUB("Old", chapter{"One", "old harbour"}))
+	var first atomic.Bool
+	h.svc.storing = func(id int64) {
+		if first.Swap(true) {
+			return
+		}
+		h.setEPUB(t, id, "Replaced", bookEPUB("New", chapter{"One", "fresh lighthouse"}))
+		if err := h.svc.enqueueStale(ctx, []int64{id}); err != nil { // Start, on the library event
+			t.Error(err)
+		}
+		// Give the second job the chance to overtake this one.
+		for end := time.Now().Add(300 * time.Millisecond); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+			if _, n, err := h.svc.Search(ctx, "lighthouse", 0, 10); err == nil && n > 0 {
+				return
+			}
+		}
+	}
+	if err := h.svc.enqueueStale(ctx, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	for _, j := range h.runJobs(t, 2) {
+		if j.Status != "done" {
+			t.Fatalf("job: %+v", j)
+		}
+	}
+	for word, want := range map[string]int{"harbour": 0, "lighthouse": 1} {
+		if _, n, err := h.svc.Search(ctx, word, 0, 10); err != nil || n != want {
+			t.Errorf("%q: %d found, want %d (%v)", word, n, want, err)
+		}
 	}
 }

@@ -379,7 +379,11 @@ func (c *call) download(bookUUID, format string) {
 		http.NotFound(c.w, c.r)
 		return
 	}
-	fh, err := os.Open(filepath.Join(c.s.Paths.Root, f.Path))
+	fh, err := c.s.Store.OpenDownload(c.ctx(), c.s.Paths.Root, b.ID, format, f.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		http.NotFound(c.w, c.r)
+		return
+	}
 	if err != nil {
 		c.fail(err)
 		return
@@ -391,6 +395,11 @@ func (c *call) download(bookUUID, format string) {
 		return
 	}
 	name := filepath.Base(f.Path)
+	if epub, ok := b.Files["epub"]; ok && format == "kepub" {
+		// The alternating on-disk slot is not part of the download name.
+		source := filepath.Base(epub.Path)
+		name = strings.TrimSuffix(source, filepath.Ext(source)) + ".kepub.epub"
+	}
 	slog.Info(fmt.Sprintf("Kobo %q is downloading %q (%s, %d KB).", c.dev.Name, b.Title, format, st.Size()/1024),
 		"code", "KOB-120", "device", c.dev.ID, "book", b.ID)
 	c.w.Header().Set("Content-Type", "application/epub+zip")

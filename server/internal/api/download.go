@@ -9,8 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"unicode"
@@ -42,7 +40,7 @@ func (s *Server) bookFile(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, errBody("internal error"))
 		return
 	}
-	fh, err := os.Open(filepath.Join(s.Paths.Root, path))
+	fh, err := s.Store.OpenDownload(r.Context(), s.Paths.Root, id, format, path)
 	if err != nil {
 		slog.Error(fmt.Sprintf("The %s file of %q is missing on disk.", strings.ToUpper(format), title), "code", "LIB-220", "book", id, "err", err)
 		writeJSON(w, http.StatusNotFound, errBody("the file is missing"))

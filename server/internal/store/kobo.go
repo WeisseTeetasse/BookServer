@@ -185,7 +185,7 @@ func (s *Store) ids(ctx context.Context, q string, args ...any) ([]int64, error)
 
 // SetKepub records a successful conversion: the book's KEPUB file and how
 // it was made. It returns the path of a previous KEPUB file that is no
-// longer used ("" if none), and sql.ErrNoRows if the book is gone.
+// longer used ("" if none), and sql.ErrNoRows if the source EPUB is gone or has changed.
 func (s *Store) SetKepub(ctx context.Context, bookID int64, f MetaFile, st KepubStatus, now time.Time) (string, error) {
 	tx, err := s.W.BeginTx(ctx, nil)
 	if err != nil {
@@ -193,7 +193,7 @@ func (s *Store) SetKepub(ctx context.Context, bookID int64, f MetaFile, st Kepub
 	}
 	defer tx.Rollback()
 	var one int
-	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM books WHERE id = ?", bookID).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM book_files WHERE book_id = ? AND format = 'epub' AND sha256 = ?", bookID, st.SourceSHA256).Scan(&one); err != nil {
 		return "", err
 	}
 	var old string
@@ -219,6 +219,7 @@ func (s *Store) SetKepub(ctx context.Context, bookID int64, f MetaFile, st Kepub
 
 // SetKepubFailed records a failed conversion; the book keeps no KEPUB. It
 // returns the path of the KEPUB file that was dropped ("" if none).
+// A deleted or replaced source returns sql.ErrNoRows without touching the current file.
 func (s *Store) SetKepubFailed(ctx context.Context, bookID int64, st KepubStatus, now time.Time) (string, error) {
 	tx, err := s.W.BeginTx(ctx, nil)
 	if err != nil {
@@ -226,7 +227,7 @@ func (s *Store) SetKepubFailed(ctx context.Context, bookID int64, st KepubStatus
 	}
 	defer tx.Rollback()
 	var one int
-	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM books WHERE id = ?", bookID).Scan(&one); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT 1 FROM book_files WHERE book_id = ? AND format = 'epub' AND sha256 = ?", bookID, st.SourceSHA256).Scan(&one); err != nil {
 		return "", err
 	}
 	var old string

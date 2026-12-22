@@ -38,7 +38,11 @@ type Service struct {
 	storing func(bookID int64)
 }
 
-func (s *Service) Kind() jobs.Kind { return jobs.Kind{Title: "Index book text", Run: s.run} }
+// Kind is the job kind to register as KindIndex. One job at a time: two that
+// read the same book could store the text of its old file over the new one's.
+func (s *Service) Kind() jobs.Kind {
+	return jobs.Kind{Title: "Index book text", Run: s.run, Lane: KindIndex}
+}
 
 type jobParams struct {
 	BookIDs []int64 `json:"bookIds"`

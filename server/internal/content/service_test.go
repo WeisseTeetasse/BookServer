@@ -46,7 +46,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { ix.Close() })
 	h := &harness{st: st, paths: paths, done: make(chan dbq.Job, 16)}
-	h.jm = jobs.NewManager(st, 1, func(j dbq.Job) {
+	h.jm = jobs.NewManager(st, 2, func(j dbq.Job) {
 		if j.Status == "done" || j.Status == "failed" {
 			h.done <- j
 		}

@@ -267,6 +267,11 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 			s.converting(ctx, r, b)
 		}
 		ok, err := s.convert(ctx, b)
+		if errors.Is(err, sql.ErrNoRows) {
+			// The book disappeared or its EPUB changed during conversion.
+			s.Check(b.ID)
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
@@ -325,7 +330,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 		st.Error = err.Error()
 		old, err := s.Store.SetKepubFailed(ctx, b.ID, st, now)
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, nil // book deleted meanwhile
+			return false, err // source deleted or replaced
 		}
 		if err != nil {
 			return false, err // nothing recorded: the KEPUB is still in use
@@ -338,9 +343,6 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 	old, err := s.Store.SetKepub(ctx, b.ID, store.MetaFile{Path: rel, Size: res.Size, SHA256: res.SHA256}, st, now)
 	if err != nil {
 		os.Remove(dst) // never the file the library names, see newKepubPath
-		if errors.Is(err, sql.ErrNoRows) {
-			return true, nil
-		}
 		return false, err
 	}
 	if old != "" {

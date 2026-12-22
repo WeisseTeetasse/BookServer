@@ -133,7 +133,7 @@ func TestSetKepub(t *testing.T) {
 	if _, ok := ms[0].Files["kepub"]; ok || ms[0].Kepub == nil || ms[0].Kepub.Error != "broken" || ms[0].Files["epub"].Path == "" {
 		t.Fatalf("after failure: %+v %+v", ms[0].Files, ms[0].Kepub)
 	}
-	if dropped, err = s.SetKepubFailed(ctx, 1, KepubStatus{Error: "again"}, later); err != nil || dropped != "" {
+	if dropped, err = s.SetKepubFailed(ctx, 1, KepubStatus{SourceSHA256: "e1", Error: "again"}, later); err != nil || dropped != "" {
 		t.Fatalf("failing again: %q %v", dropped, err)
 	}
 	if _, err := s.SetKepub(ctx, 99, MetaFile{Path: "x"}, KepubStatus{}, later); !errors.Is(err, sql.ErrNoRows) {
@@ -145,5 +145,22 @@ func TestSetKepub(t *testing.T) {
 	ids, _ := s.BookIDs(ctx)
 	if !slices.Equal(ids, []int64{1, 2}) {
 		t.Fatalf("book ids %v", ids)
+	}
+}
+
+func TestSetKepubReplacedSource(t *testing.T) {
+	s, at := metaStore(t)
+	ctx := t.Context()
+	st := KepubStatus{SourceSHA256: "previous"}
+	if _, err := s.SetKepub(ctx, 1, MetaFile{Path: "stale"}, st, at); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	st.Error = "old failure"
+	if _, err := s.SetKepubFailed(ctx, 1, st, at); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatal(err)
+	}
+	b, err := s.LoadBookMeta(ctx, []int64{1})
+	if err != nil || len(b) != 1 || b[0].Kepub == nil || b[0].Kepub.SourceSHA256 != "e1" || b[0].Files["kepub"].SHA256 != "k1" {
+		t.Fatalf("current KEPUB changed: %v %v", b, err)
 	}
 }
