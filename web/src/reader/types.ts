@@ -37,6 +37,10 @@ export interface Engine {
 export interface EngineEvents {
   page: PageInfo; select: void; tap: { x: number; y: number };
   mark: { id: string }; link: { url: string }; error: { message: string };
+  /** A key pressed with the focus on the page: it never reaches the window around it. */
+  key: KeyboardEvent;
+  /** A swipe on the page; 1 is on to the next page. */
+  swipe: { by: 1 | -1 };
 }
 
 export interface Look {
