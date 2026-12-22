@@ -24,10 +24,11 @@ ON CONFLICT (id) DO UPDATE SET
   isbns = CASE WHEN excluded.isbns = '[]' THEN hc_books.isbns ELSE excluded.isbns END,
   fetched_at = excluded.fetched_at;
 
--- name: SetHCBookSeries :exec
--- The series as Hardcover has it, none included (UpsertHCBook keeps what is
--- there when it gets none: search results leave details out).
-UPDATE hc_books SET series_name = ?, series_position = ? WHERE id = ?;
+-- name: SetHCBookRemovable :exec
+-- The details that can be removed on Hardcover as a full answer has them,
+-- none included (UpsertHCBook keeps what is there when it gets none: search
+-- results leave details out).
+UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ? WHERE id = ?;
 
 -- name: GetHCBook :one
 SELECT * FROM hc_books WHERE id = ?;

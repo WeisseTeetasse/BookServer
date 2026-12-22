@@ -114,7 +114,7 @@ type Book struct {
 	UsersCount     int
 	ISBNs          []string
 	Compilation    bool // an omnibus / collection of several books
-	Complete       bool // from the book itself: no series here means none on Hardcover
+	Complete       bool // from the book itself: no subtitle, description, pages or series here means none on Hardcover
 }
 
 // URL is the book's page on hardcover.app.

@@ -33,6 +33,8 @@ type mockHardcover struct {
 	user  int64
 	// books: answers other than mockBooks', for a book changed on Hardcover.
 	books map[int64]string
+	// booksAnswer, when set, is the answer to every request for books.
+	booksAnswer string
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -82,6 +84,13 @@ func (m *mockHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerUserBooksSince":
 		io.WriteString(w, `{"data":{"user_books":[]}}`)
 	case "BookServerBooks":
+		m.mu.Lock()
+		answer := m.booksAnswer
+		m.mu.Unlock()
+		if answer != "" {
+			io.WriteString(w, answer)
+			return
+		}
 		var parts []string
 		for _, id := range req.Variables["ids"].([]any) {
 			b, ok := mockBooks[int64(id.(float64))]

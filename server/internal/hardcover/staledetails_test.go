@@ -452,3 +452,122 @@ func TestIncompleteDetailsAreNotApplied(t *testing.T) {
 		t.Fatalf("series %q", got)
 	}
 }
+
+// extras are the details a book can lose on Hardcover besides its series.
+type extras struct {
+	subtitle, desc string
+	pages          int64
+}
+
+func (f *fixture) extras(t *testing.T, id int64) (e extras) {
+	t.Helper()
+	if err := f.st.R.QueryRow(`SELECT COALESCE(subtitle, ''), COALESCE(description, ''), COALESCE(page_count, 0) FROM books WHERE id = ?`, id).
+		Scan(&e.subtitle, &e.desc, &e.pages); err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+const (
+	extrasWere = `"subtitle":null,"slug":"a-wizard-of-earthsea","release_year":1968,"pages":183,"description":"Ged's story."`
+	extrasFull = `"subtitle":"Book One","slug":"a-wizard-of-earthsea","release_year":1968,"pages":183,"description":"Ged's story."`
+	extrasGone = `"subtitle":null,"slug":"a-wizard-of-earthsea","release_year":1968,"pages":null,"description":null`
+)
+
+// A subtitle, description and page count removed on Hardcover leave the
+// library with the next full refresh: the file's values show again, or none.
+// What the owner set, and a book kept on its file's details, stay.
+func TestDetailsRemovedOnHardcover(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	const plain, withFile, edited, onFile = 1, 2, 3, 4
+	full, file := extras{"Book One", "<p>Ged&#39;s story.</p>", 183}, extras{"From the file", "The file's text.", 200}
+	own := extras{"Mine", "<p>My text.</p>", 210}
+	for id := int64(plain); id <= onFile; id++ {
+		f.addBook(t, id, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	}
+	for _, id := range []int64{withFile, edited, onFile} {
+		if _, err := f.st.W.Exec(`UPDATE books SET subtitle = ?, description = ?, page_count = ? WHERE id = ?`, file.subtitle, file.desc, file.pages, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.mock.change(t, earthsea, extrasWere, extrasFull)
+	for id := int64(plain); id <= onFile; id++ {
+		f.link(t, id, earthsea)
+	}
+	f.edit(t, edited, Edits{Subtitle: &own.subtitle, Description: &own.desc, Pages: &own.pages})
+	if _, err := f.svc.SetMetadataSource(context.Background(), onFile, "file"); err != nil {
+		t.Fatal(err)
+	}
+	f.idle(t)
+	check := func(when string, want map[int64]extras) {
+		t.Helper()
+		for id, w := range want {
+			if got := f.extras(t, id); got != w {
+				t.Errorf("%s: book %d shows %+v, want %+v", when, id, got, w)
+			}
+		}
+	}
+	check("linked", map[int64]extras{plain: full, withFile: full, edited: own, onFile: file})
+
+	f.mock.change(t, earthsea, extrasWere, extrasGone)
+	if n := f.fullRefresh(t); n != 1 {
+		t.Errorf("%d jobs, want 1", n)
+	}
+	gone := map[int64]extras{plain: {}, withFile: file, edited: own, onFile: file}
+	check("removed", gone)
+	if n := f.fullRefresh(t); n != 0 {
+		t.Errorf("%d jobs although the removal is there", n)
+	}
+	check("refreshed again", gone)
+	f.edit(t, edited, Edits{}, "subtitle", "description", "pageCount")
+	check("the owner's reset", map[int64]extras{edited: file})
+
+	f.mock.change(t, earthsea, extrasWere, extrasFull)
+	f.fullRefresh(t)
+	check("back on Hardcover", map[int64]extras{plain: full, withFile: full, edited: full, onFile: file})
+}
+
+// Only a full answer takes details away: not a search result without them,
+// not an answer with an error in it, and not one without the book.
+func TestOnlyAFullAnswerRemovesDetails(t *testing.T) {
+	f, _, _ := reviewFixture(t)
+	ctx := context.Background()
+	f.addBook(t, 1, "A Wizard of Earthsea", "Ursula K. Le Guin", "")
+	f.mock.change(t, earthsea, extrasWere, extrasFull)
+	f.link(t, 1, earthsea)
+	full := extras{"Book One", "<p>Ged&#39;s story.</p>", 183}
+	if got := f.extras(t, 1); got != full {
+		t.Fatalf("setup: %+v", got)
+	}
+
+	if err := f.svc.saveBooks(ctx, []Book{{ID: earthsea, Title: "A Wizard of Earthsea"}}); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.refreshAppliedDetails(ctx)
+	f.idle(t)
+	if got := f.extras(t, 1); got != full {
+		t.Errorf("after a search result: %+v", got)
+	}
+
+	for when, answer := range map[string]string{
+		"an answer with an error": `{"data":{"books":[{"id":427401,"title":"A Wizard of Earthsea",` + extrasGone + `}]},"errors":[{"message":"timeout"}]}`,
+		"an answer without it":    `{"data":{"books":[]}}`,
+	} {
+		f.mock.mu.Lock()
+		f.mock.booksAnswer = answer
+		f.mock.mu.Unlock()
+		if _, err := f.st.W.Exec(`UPDATE hc_books SET fetched_at = ?`, time.Now().UTC().Add(-2*bookDetailsTTL)); err != nil {
+			t.Fatal(err)
+		}
+		j, err := f.svc.EnqueueRefresh(ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.wait(t, j)
+		f.idle(t)
+		f.applyAll(t) // forced: with what is in the cache
+		if got := f.extras(t, 1); got != full {
+			t.Errorf("after %s: %+v", when, got)
+		}
+	}
+}

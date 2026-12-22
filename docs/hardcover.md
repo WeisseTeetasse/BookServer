@@ -67,8 +67,10 @@ authors, series and number, description, cover, page count and year, as
   anything missed, and for every linked book when the settings change. Each
   job first fetches the full details of the Hardcover books involved (one
   request per 100 books); search results in the cache can lack page counts.
-  They can lack a series too, so only a full answer (`Book.Complete`) takes a
-  book out of its series; a number never moves to another series name.
+  They can lack other details too, so only a full answer (`Book.Complete`)
+  removes a subtitle, description, page count or series that is gone on
+  Hardcover. The book then shows the file's value again, or none when the file
+  has none. A number never moves to another series name.
 - An ISBN found inside the book while matching counts as the file's own detail
   (`foundISBN`): it joins `file_values`, so it survives the next apply, and it
   is only shown when the owner did not set the ISBN by hand.

@@ -811,20 +811,31 @@ func (q *Queries) SetBookISBNIfEmpty(ctx context.Context, arg SetBookISBNIfEmpty
 	return err
 }
 
-const setHCBookSeries = `-- name: SetHCBookSeries :exec
-UPDATE hc_books SET series_name = ?, series_position = ? WHERE id = ?
+const setHCBookRemovable = `-- name: SetHCBookRemovable :exec
+UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ? WHERE id = ?
 `
 
-type SetHCBookSeriesParams struct {
+type SetHCBookRemovableParams struct {
+	Subtitle       sql.NullString
+	Description    sql.NullString
+	Pages          sql.NullInt64
 	SeriesName     sql.NullString
 	SeriesPosition sql.NullFloat64
 	ID             int64
 }
 
-// The series as Hardcover has it, none included (UpsertHCBook keeps what is
-// there when it gets none: search results leave details out).
-func (q *Queries) SetHCBookSeries(ctx context.Context, arg SetHCBookSeriesParams) error {
-	_, err := q.db.ExecContext(ctx, setHCBookSeries, arg.SeriesName, arg.SeriesPosition, arg.ID)
+// The details that can be removed on Hardcover as a full answer has them,
+// none included (UpsertHCBook keeps what is there when it gets none: search
+// results leave details out).
+func (q *Queries) SetHCBookRemovable(ctx context.Context, arg SetHCBookRemovableParams) error {
+	_, err := q.db.ExecContext(ctx, setHCBookRemovable,
+		arg.Subtitle,
+		arg.Description,
+		arg.Pages,
+		arg.SeriesName,
+		arg.SeriesPosition,
+		arg.ID,
+	)
 	return err
 }
 

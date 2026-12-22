@@ -995,7 +995,10 @@ func (s *Service) saveBooks(ctx context.Context, books []Book) error {
 				return err
 			}
 			if b.Complete {
-				if err := q.SetHCBookSeries(ctx, dbq.SetHCBookSeriesParams{SeriesName: p.SeriesName, SeriesPosition: p.SeriesPosition, ID: b.ID}); err != nil {
+				if err := q.SetHCBookRemovable(ctx, dbq.SetHCBookRemovableParams{
+					Subtitle: p.Subtitle, Description: p.Description, Pages: p.Pages,
+					SeriesName: p.SeriesName, SeriesPosition: p.SeriesPosition, ID: b.ID,
+				}); err != nil {
 					return err
 				}
 			}
