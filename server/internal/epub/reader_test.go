@@ -143,10 +143,12 @@ func TestContentsFromNCX(t *testing.T) {
 
 func TestContentsWithoutAny(t *testing.T) {
 	book := openBytes(t, epubtest.Package(readerOPF("2.0",
-		`<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+		`<item id="c" href="cover.xhtml" media-type="application/xhtml+xml"/>
+		 <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
 		 <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>`,
-		`<itemref idref="a"/><itemref idref="b"/>`),
-		map[string]string{"OEBPS/a.xhtml": xhtml("<h2>The Door</h2><p>x</p>"), "OEBPS/b.xhtml": xhtml("<p>no heading</p>")}))
+		`<itemref idref="c"/><itemref idref="a"/><itemref idref="b"/>`),
+		map[string]string{"OEBPS/cover.xhtml": xhtml(`<p><img src="c.png" alt=""/></p>`),
+			"OEBPS/a.xhtml": xhtml("<h2>The Door</h2><p>x</p>"), "OEBPS/b.xhtml": xhtml("<p>no heading</p>")}))
 	want := []epub.ContentsEntry{
 		{Label: "The Door", File: "OEBPS/a.xhtml"},
 		{Label: "Chapter 2", File: "OEBPS/b.xhtml"},

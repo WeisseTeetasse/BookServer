@@ -17,6 +17,7 @@ import (
 	"bookserver/internal/epub"
 	"bookserver/internal/epub/epubtest"
 	"bookserver/internal/kepub"
+	"bookserver/internal/readertype"
 	"bookserver/internal/search"
 )
 
@@ -28,7 +29,7 @@ func kpage(body string) []byte {
 	return []byte(`<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>lighthouse</title></head><body>` + body + `</body></html>`)
 }
 
-func spot(s string, c int) content.Spot { return content.Spot{Span: s, Char: c} }
+func spot(s string, c int) readertype.Spot { return readertype.Spot{Span: s, Char: c} }
 
 func TestFindPassage(t *testing.T) {
 	page := kpage(`<p>` + span("kobo.1.1", "The keeper climbed. ") + span("kobo.1.2", "The lighthouse stood dark. ") + `</p>` +
@@ -39,7 +40,7 @@ func TestFindPassage(t *testing.T) {
 	for _, c := range []struct {
 		name, q    string
 		n          int
-		start, end content.Spot
+		start, end readertype.Spot
 	}{
 		// The title says lighthouse too: the head is not part of the page.
 		{"first", "lighthouse", 0, spot("kobo.1.2", 4), spot("kobo.1.2", 14)},
@@ -58,7 +59,7 @@ func TestFindPassage(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got, ok := content.FindPassage(page, content.ParseQuery(c.q), c.n)
-			want := content.Passage{Start: c.start, End: c.end}
+			want := readertype.Range{Start: c.start, End: c.end}
 			if !ok || got != want {
 				t.Errorf("%q #%d = %+v, %v; want %+v", c.q, c.n, got, ok, want)
 			}
@@ -124,7 +125,7 @@ func spans(t *testing.T, data []byte) (ids []string, text map[string][]uint16) {
 }
 
 // selected is the text a reader would mark for a passage.
-func selected(t *testing.T, data []byte, p content.Passage) string {
+func selected(t *testing.T, data []byte, p readertype.Range) string {
 	t.Helper()
 	ids, text := spans(t, data)
 	var out []uint16

@@ -3,7 +3,10 @@
 package reader
 
 import (
+	"context"
+
 	"bookserver/internal/config"
+	"bookserver/internal/content"
 	"bookserver/internal/events"
 	"bookserver/internal/kobo"
 	"bookserver/internal/store"
@@ -17,6 +20,9 @@ type Service struct {
 	Kobo *kobo.Service
 	// PlaceChanged tells UIs that a book's place changed (the API's NotifyPlace).
 	PlaceChanged func(bookID int64)
+	// Settle reads a query the way the search inside books does
+	// (content.Index.Settle), so that Find counts the matches the search did.
+	Settle func(context.Context, content.Query) (content.Query, error)
 
 	files fileCache // open book files (files.go)
 }

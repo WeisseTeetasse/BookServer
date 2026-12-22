@@ -3,6 +3,7 @@ package epub
 import (
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -19,7 +20,8 @@ type ContentsEntry struct {
 }
 
 // Contents is the EPUB 3 nav document's table of contents, else the EPUB 2
-// NCX's. A book with neither lists each chapter once, by its first heading.
+// NCX's. A book with neither lists each chapter once, by its first heading
+// (chapterContents).
 func (b *Book) Contents() []ContentsEntry {
 	if out := b.navContents(); hasTarget(out) {
 		return out
@@ -27,14 +29,31 @@ func (b *Book) Contents() []ContentsEntry {
 	if out := b.ncxContents(); hasTarget(out) {
 		return out
 	}
-	var out []ContentsEntry
-	for i, c := range b.Chapters() {
-		label := ""
+	return b.chapterContents()
+}
+
+// chapterContents is one line per chapter. A page without any words (a
+// cover, or the blank page a KEPUB conversion adds) is no chapter, unless no
+// page has words.
+func (b *Book) chapterContents() []ContentsEntry {
+	chapters := b.Chapters()
+	headings := make([]string, len(chapters))
+	written := make([]bool, len(chapters))
+	for i, c := range chapters {
 		if data, err := b.read(c.File, maxPageSize); err == nil {
-			label, _ = HTMLText(data)
+			title, text := HTMLText(data)
+			headings[i], written[i] = title, text != ""
 		}
+	}
+	all := !slices.Contains(written, true)
+	var out []ContentsEntry
+	for i, c := range chapters {
+		if !written[i] && !all {
+			continue
+		}
+		label := headings[i]
 		if label == "" {
-			label = "Chapter " + strconv.Itoa(i+1)
+			label = "Chapter " + strconv.Itoa(len(out)+1)
 		}
 		out = append(out, ContentsEntry{Label: label, File: c.File})
 	}

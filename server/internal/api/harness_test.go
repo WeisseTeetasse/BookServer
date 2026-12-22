@@ -118,7 +118,7 @@ func newAPIEnv(t *testing.T) *apiEnv {
 	srv.Highlights = &highlights.Service{Store: st, Paths: paths, Changed: srv.NotifyHighlights,
 		Quotes: hardcover.Quotes{S: srv.Hardcover}}
 	srv.Kobo.Highlights = srv.Highlights
-	srv.Reader = &reader.Service{Store: st, Paths: paths, Events: broker, Kobo: srv.Kobo, PlaceChanged: srv.NotifyPlace}
+	srv.Reader = &reader.Service{Store: st, Paths: paths, Events: broker, Kobo: srv.Kobo, PlaceChanged: srv.NotifyPlace, Settle: textIndex.Settle}
 	srv.Kobo.PlaceChanged = srv.NotifyPlace
 
 	mux := http.NewServeMux()
