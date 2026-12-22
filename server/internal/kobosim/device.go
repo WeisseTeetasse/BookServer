@@ -50,7 +50,9 @@ type Book struct {
 	CoverOK     bool      `json:"coverOk"`
 	Status      string    `json:"status"` // ReadyToRead | Reading | Finished
 	Progress    float64   `json:"progress"`
-	Place       string    `json:"place,omitempty"` // where the book opens, "file#span"; "" = at its start
+	Place       string    `json:"place,omitempty"`    // where the book opens, "file#span"; "" = at its start
+	Modified    time.Time `json:"modified,omitempty"` // of the reading state it has, its own or BookServer's
+	Offer       *Offer    `json:"offer,omitempty"`    // asked when it was opened, not answered yet
 	Minutes     int64     `json:"minutes"`
 	Added       time.Time `json:"added"`
 	Opened      time.Time `json:"opened,omitempty"`
@@ -74,6 +76,7 @@ type State struct {
 	NextN       int              `json:"nextN"`
 	Books       map[string]*Book `json:"books"`
 	Tags        map[string]*Tag  `json:"tags"`
+	Open        string           `json:"open,omitempty"` // the open book
 	LastSync    time.Time        `json:"lastSync,omitempty"`
 	Resources   map[string]any   `json:"resources,omitempty"`
 	// NoStore: the Kobo store refused this pretend device's sign-in during
@@ -543,6 +546,7 @@ type metadataJSON struct {
 
 type readingJSON struct {
 	EntitlementID string `json:"EntitlementId"`
+	LastModified  string `json:"LastModified"`
 	StatusInfo    struct {
 		Status string `json:"Status"`
 	} `json:"StatusInfo"`
@@ -746,6 +750,14 @@ func (d *Device) setMetadata(b *Book, m *metadataJSON) {
 
 func (d *Device) setReading(b *Book, r *readingJSON, announce bool) {
 	old := b.Status
+	if to := r.offer(); announce && to != nil && b.Place != "" && b.Status != "ReadyToRead" {
+		// The place of a book that was opened here is not moved behind the
+		// reader's back: opening it asks (places.go).
+		b.Status = r.StatusInfo.Status
+		d.Log.Goodf("BookServer knows a newer place in %q (%.0f%%); opening it asks whether to go there.", b.Title, to.Progress)
+		return
+	}
+	b.Modified = r.modified()
 	if s := r.StatusInfo.Status; s != "" {
 		b.Status = s
 	}
@@ -875,36 +887,49 @@ func (d *Device) SetReading(n int, status string, progress float64, minutes int)
 		spent = b.Minutes + int64(minutes)
 	}
 	b.Status, b.Progress, b.Minutes = status, progress, spent
+	if file, span, _, ok := d.placeAt(b, progress/100); ok {
+		b.Place = file + "#" + span
+	}
+	b.Offer = nil
+	return b, d.report(b, now)
+}
+
+// report sends the book's reading state, as of now.
+func (d *Device) report(b *Book, now time.Time) error {
+	b.Modified = now
 	_ = d.save()
 	ts := now.Format("2006-01-02T15:04:05.0000000Z")
-	remaining := int64((100 - progress) * 3)
+	remaining := int64((100 - b.Progress) * 3)
+	place := map[string]any{"Value": "kobo.1.1", "Type": "KoboSpan", "Source": "OEBPS/Text/chapter.xhtml"} // no file to look it up in
+	if file, span, ok := strings.Cut(b.Place, "#"); ok {
+		place["Source"], place["Value"] = file, span
+	}
 	body := map[string]any{"ReadingStates": []any{map[string]any{
 		"EntitlementId": b.UUID,
 		"LastModified":  ts,
 		"CurrentBookmark": map[string]any{
-			"LastModified": ts, "ProgressPercent": progress, "ContentSourceProgressPercent": progress,
-			"Location": map[string]any{"Value": "kobo.1.1", "Type": "KoboSpan", "Source": "OEBPS/Text/chapter.xhtml"},
+			"LastModified": ts, "ProgressPercent": b.Progress, "ContentSourceProgressPercent": b.Progress, "Location": place,
 		},
-		"Statistics": map[string]any{"LastModified": ts, "SpentReadingMinutes": spent, "RemainingTimeMinutes": remaining},
-		"StatusInfo": map[string]any{"LastModified": ts, "Status": status, "TimesStartedReading": 1},
+		"Statistics": map[string]any{"LastModified": ts, "SpentReadingMinutes": b.Minutes, "RemainingTimeMinutes": remaining},
+		"StatusInfo": map[string]any{"LastModified": ts, "Status": b.Status, "TimesStartedReading": 1},
 	}}}
 	if err := d.linked(); err != nil {
-		return b, err
+		return err
 	}
 	resp, data, err := d.request(http.MethodPut, d.base()+"/v1/library/"+b.UUID+"/state", body)
 	if err != nil {
-		return b, fmt.Errorf("sending the reading state failed: %w", err)
+		return fmt.Errorf("sending the reading state failed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return b, fmt.Errorf("BookServer answered the reading state with %s", resp.Status)
+		return fmt.Errorf("BookServer answered the reading state with %s", resp.Status)
 	}
 	var out struct {
 		RequestResult string `json:"RequestResult"`
 	}
 	if json.Unmarshal(data, &out) != nil || out.RequestResult != "Success" {
-		return b, fmt.Errorf("BookServer's answer was not a success: %s", strings.TrimSpace(string(data)))
+		return fmt.Errorf("BookServer's answer was not a success: %s", strings.TrimSpace(string(data)))
 	}
-	return b, nil
+	return nil
 }
 
 // Remove is deleting a book on the device.

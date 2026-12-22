@@ -400,7 +400,7 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 		st.RatingAverage = &avg
 	}
 
-	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(MAX(spent_minutes - look_minutes, 0)), 0) + (SELECT coalesce(sum(minutes),0) FROM removed_minutes) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
+	if err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(SUM(MAX(COALESCE(spent_minutes, 0) + web_minutes - look_minutes, 0)), 0) + (SELECT coalesce(sum(minutes),0) FROM removed_minutes) FROM kobo_reading`).Scan(&st.KoboMinutesAll); err != nil {
 		return st, err
 	}
 

@@ -15,10 +15,13 @@
 //   - Every book goes to every Kobo, and every shelf as a collection.
 //   - Books are sent as KEPUB (internal/kepub makes them right after import);
 //     a book whose conversion failed is sent as EPUB.
-//   - Reading progress comes only from the Kobo. The server sends a Kobo a
-//     book's reading state only when it first sends the book (so a new Kobo
-//     starts where the last one was), and later only "Finished" when a book
-//     became read elsewhere (e.g. marked read on Hardcover).
+//   - Reading progress comes only from where books are read: the Kobos and the
+//     web reader, which follows the same rules (2026-12-22, web.go). The newest
+//     place wins (places.go).
+//   - The server sends a Kobo a book's reading state when it first sends the
+//     book (so a new Kobo starts where the last one was), when the book was read
+//     on in the web reader, and "Finished" when a book became read elsewhere
+//     (e.g. marked read on Hardcover).
 //   - Opening a book is not reading it (2026-12-22): see looks.go.
 //   - Shelves go to the Kobo as collections, one way.
 //   - Removing a book on the Kobo never deletes it from the library; a book
@@ -88,6 +91,8 @@ type Service struct {
 	// StoreURL overrides the Kobo store address (tests).
 	StoreURL string
 	Client   *http.Client
+
+	measures measures // page files places were last looked up in (places.go)
 
 	syncMu  sync.Map // device id -> *sync.Mutex: one sync per device at a time
 	uploads sync.Map // book id -> *bookUploads: highlight uploads, see beginUpload

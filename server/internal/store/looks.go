@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// Looks: time spent on a Kobo in a book that is not being read here (owner,
-// 2026-12-22). Opening a book to check something, or to see whether it is any
+// Looks: time spent on a Kobo, or in the web reader, in a book that is not being
+// read here (owner, 2026-12-22). Opening a book to check something, or to see whether it is any
 // good, is not reading: it changes no status and counts in no figure. What the
 // Kobo reports is held in kobo_looks. When the book becomes one that is being
 // read, the looks since the day that reading began turn into reading done
@@ -108,12 +108,22 @@ func SettleLooksTx(ctx context.Context, tx *sql.Tx, bookID int64, from *time.Tim
 	return DropLooksTx(ctx, tx, bookID)
 }
 
-func countLooks(ctx context.Context, tx *sql.Tx, bookID int64, days []LookDay, from string) error {
-	pages := float64(unknownPages)
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(b.page_count, 0),
+// BookPages is how many pages a book has; one that does not say counts as
+// unknownPages.
+func BookPages(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, bookID int64) (float64, error) {
+	var pages float64
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(b.page_count, 0),
 			(SELECT NULLIF(hu.edition_pages, 0) FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id),
 			(SELECT NULLIF(hb.pages, 0) FROM hc_books hb WHERE hb.id = b.hardcover_id), ?)
-		FROM books b WHERE b.id = ?`, unknownPages, bookID).Scan(&pages); err != nil {
+		FROM books b WHERE b.id = ?`, unknownPages, bookID).Scan(&pages)
+	return pages, err
+}
+
+func countLooks(ctx context.Context, tx *sql.Tx, bookID int64, days []LookDay, from string) error {
+	pages, err := BookPages(ctx, tx, bookID)
+	if err != nil {
 		return err
 	}
 	furthest := 0.0 // pages are read once

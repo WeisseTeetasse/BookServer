@@ -1,7 +1,7 @@
 package kobo
 
 // Looks into books that are not being read (owner, 2026-12-22). A Kobo calls a
-// book "Reading" as soon as it is opened. Here it takes more: a book to read
+// book "Reading" as soon as it is opened, and so does the web reader. Here it takes more: a book to read
 // is being read from the first day with Settings.ReadingMinutes in it, and a
 // read or given-up book only when the person says so. reading.go holds the
 // looks and asks, store/looks.go turns them into reading.
@@ -112,6 +112,22 @@ func (s *Service) startReread(ctx context.Context, bookID int64) error {
 		kr, err := koboReadingOf(ctx, tx, bookID)
 		if err != nil {
 			return err
+		}
+		// The look may have been in the web reader, which leaves kobo_reading as
+		// it was: with a Finished of the reading before.
+		ps, err := placesOf(ctx, tx, bookID)
+		if err != nil {
+			return err
+		}
+		web := ps[webKey]
+		if web != nil && !web.At.Before(from.Start) && (kr == nil || kr.Status != "Reading" && ps.at(kr).Before(web.At) || web.At.After(ps.at(kr))) {
+			kr = web.take(kr)
+			if web.finished() {
+				kr.Status, kr.LastModified = "Finished", web.At
+			}
+			if err := adopt(ctx, tx, bookID, kr); err != nil {
+				return err
+			}
 		}
 		u := store.ReadingUpdate{Status: ptr("reading"), Again: true, StartedAt: &from.Start}
 		if kr != nil {

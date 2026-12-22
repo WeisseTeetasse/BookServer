@@ -176,6 +176,8 @@ type koboReading struct {
 	RemainMinutes   *int64
 	TimesStarted    int64
 	LastModified    time.Time
+	Device          int64           // the Kobo that reported last, and whose SpentMinutes these are; 0: none
+	Source          int64           // whose place it is: a Kobo or webKey; 0: nobody's
 	Seed            sql.NullFloat64 // the library's progress seed (see progressSeed), read along with a stored state
 }
 

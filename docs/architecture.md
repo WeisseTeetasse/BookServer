@@ -347,13 +347,44 @@ opened the book again (the row in `kobo_sync_pending` is kept as Reading), a
 lost one is sent again. Whether opening a book makes it Reading here is the
 next section. A report that only brings reading time publishes the `library` event,
 so pages refresh, but does not call `ReadingChanged`. The server
-sends reading state to a Kobo only when it first sends a book (a new Kobo
-starts where the last one was), and afterwards only "Finished" for books
-that became read elsewhere. The web page is `/kobo`; the management API is
+sends reading state to a Kobo when it first sends a book (a new Kobo
+starts where the last one was), and afterwards "Finished" for books
+that became read elsewhere and the place of books read on in the web reader
+(below). The web page is `/kobo`; the management API is
 `/api/kobo*`.
 
+**Places** (`kobo/places.go`, `kobo/web.go`; owner, 2026-12-22). The web reader
+is one more source of reading beside the Kobos, with the key -1, and
+`applyReadingTx` is the one set of rules for all of them: looks, minutes,
+rereads, finishing, the push to Hardcover.
+
+- `reading_places` has every source's last place: a page file, a sentence
+  (`kobo.29.5`) and whole percent, cut off as the Kobo does. The newest one is
+  the book's; `kobo_reading` holds it, `source_key` says whose it is.
+- A source that names the place it named before has not moved. Its minutes and
+  status count, but a newer place of another source stays: a Kobo reports a
+  book also when it is closed with no page turned.
+- A late report (from a Kobo that was offline, a phone without signal) counts
+  its minutes on their day, and a Finished makes the book Read. Its place loses
+  to a newer one. A losing place that is more than two pages further ahead is
+  `offered`: the web reader asks once which to keep.
+- `lookup` reports of the web reader (a jump from search or contents) count
+  minutes and move no place before `kobo.readingMinutes` in that passage.
+- The web's minutes are `kobo_reading.web_minutes`, summed from
+  `web_reading_sessions`. `spent_minutes` stays the Kobo's own total, which is
+  what it gets back.
+- A look in the web reader into a book that is not being read stays in
+  `reading_places`: no Kobo hears of it. It becomes the book's place when the
+  book turns into one being read that day.
+- A Kobo asks "go to the newer place?" when a book is opened and
+  `GET .../state` has a later time and another place. So the answer is made to
+  look newer than what that Kobo last said, until a page is turned on it. A sync
+  brings the web's place as `ChangedReadingState` (receipt op `place`). A place
+  that has no sentence to name is not sent: the Kobo would open the book at its
+  start.
+
 **Looks** (`kobo/looks.go`, `store/looks.go`; owner, 2026-12-22). A Kobo calls
-a book Reading as soon as it is opened. In the library that is only a look
+a book Reading as soon as it is opened, and so does the web reader. In the library that is only a look
 until enough minutes came together on one local day:
 
 - **Want to read:** `kobo.readingMinutes` (5) in a day make it Reading. It was
