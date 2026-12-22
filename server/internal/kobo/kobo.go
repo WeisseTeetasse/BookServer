@@ -87,7 +87,8 @@ type Service struct {
 	StoreURL string
 	Client   *http.Client
 
-	syncMu sync.Map // device id -> *sync.Mutex: one sync per device at a time
+	syncMu  sync.Map // device id -> *sync.Mutex: one sync per device at a time
+	uploads sync.Map // book id -> *bookUploads: highlight uploads, see beginUpload
 }
 
 func (s *Service) storeURL() string {

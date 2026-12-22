@@ -122,7 +122,15 @@ func (a KoboAnnotation) color() string {
 // changed). An older copy than the one stored is ignored. createdAt, when
 // set, is when the Kobo made them (imports).
 func (s *Service) FromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
-	return s.upsert(ctx, deviceID, bookID, raws, nil, false)
+	return s.upsert(ctx, deviceID, bookID, raws, nil, addSent)
+}
+
+// MergeFromKobo stores a list from the Kobo cloud that a Kobo's own upload
+// may have overtaken: made before the upload, kept after it. It adds and
+// updates (the newer copy wins), but what is missing in it is not deleted,
+// and what a Kobo deleted stays deleted.
+func (s *Service) MergeFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
+	return s.upsert(ctx, deviceID, bookID, raws, nil, addListed)
 }
 
 // ReplaceFromKobo stores the complete set of a book's annotations as the
@@ -138,16 +146,25 @@ func (s *Service) FromKobo(ctx context.Context, deviceID int64, bookID int64, ra
 //     factory reset or for a book it does not know. Deleting the last
 //     highlight on a Kobo still arrives, by its id (DeletedOnKobo).
 func (s *Service) ReplaceFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
-	return s.upsert(ctx, deviceID, bookID, raws, nil, true)
+	return s.upsert(ctx, deviceID, bookID, raws, nil, replaceAll)
 }
 
 // ImportFromKobo stores annotations read from a Kobo's database; created
 // gives each one's creation time (by Kobo id).
 func (s *Service) ImportFromKobo(ctx context.Context, bookID int64, raws []json.RawMessage, created map[string]time.Time) (int, error) {
-	return s.upsert(ctx, 0, bookID, raws, created, false)
+	return s.upsert(ctx, 0, bookID, raws, created, addSent)
 }
 
-func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage, created map[string]time.Time, replace bool) (int, error) {
+// How upsert treats what it is given.
+type upsertMode int
+
+const (
+	addSent    upsertMode = iota // sent just now: also brings back what a Kobo deleted
+	addListed                    // a list that may be out of date: see MergeFromKobo
+	replaceAll                   // the complete set: what is missing was deleted
+)
+
+func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage, created map[string]time.Time, mode upsertMode) (int, error) {
 	ix, pages := s.index(ctx, bookID)
 	now := time.Now().UTC()
 	tx, err := s.Store.W.BeginTx(ctx, nil)
@@ -186,6 +203,9 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		exists := err == nil
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return 0, err
+		}
+		if mode == addListed && deletedBy.String == "kobo" {
+			continue
 		}
 		if exists && restored && dev != nil {
 			// Back on the Kobo side, whichever copy this is: from now on its
@@ -260,7 +280,7 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 		}
 		changed++
 	}
-	if replace && len(seen) > 0 {
+	if mode == replaceAll && len(seen) > 0 {
 		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL AND restored = 0`, bookID)
 		if err != nil {
 			return 0, err

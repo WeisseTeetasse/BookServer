@@ -323,3 +323,31 @@ func TestLocalRestoreNeedsNoMark(t *testing.T) {
 	e.wantTrashed(t, "gone from the cloud", "k3", "kobo")
 	e.wantTrashed(t, "still protected", "k2", "")
 }
+
+// A list an upload may have overtaken only adds: nothing missing is deleted,
+// nothing a Kobo deleted comes back, and the newer copy still wins.
+func TestMergeFromKobo(t *testing.T) {
+	e := hlSetup(t)
+	ctx := t.Context()
+	a := func(id, text, mod string) kann { return kann{id: id, typ: "highlight", text: text, mod: mod} }
+	newer := time.Now().UTC().Format(time.RFC3339)
+	if _, err := e.s.FromKobo(ctx, 1, 1, raws(a("fresh", "fresh", mod1), a("gone", "gone", mod1), a("edited", "new text", newer))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.s.DeletedOnKobo(ctx, 1, []string{"gone"}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.s.MergeFromKobo(ctx, 1, 1, raws(a("gone", "gone", mod1), a("edited", "old text", mod1), a("cloud", "cloud", mod1)))
+	if err != nil || n != 1 {
+		t.Fatalf("MergeFromKobo = %d, %v; want 1 change", n, err)
+	}
+	if e.mustRow(t, "fresh").DeletedAt.Valid || e.mustRow(t, "cloud").DeletedAt.Valid {
+		t.Error("a highlight went to the trash")
+	}
+	if !e.mustRow(t, "gone").DeletedAt.Valid {
+		t.Error("a deleted highlight came back")
+	}
+	if got := e.mustRow(t, "edited").Text; got != "new text" {
+		t.Errorf("text %q, want the newer one", got)
+	}
+}

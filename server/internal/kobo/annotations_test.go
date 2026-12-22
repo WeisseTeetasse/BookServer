@@ -49,6 +49,11 @@ func (f *fakeAnnotations) ReplaceFromKobo(_ context.Context, deviceID, bookID in
 	return len(raws), nil
 }
 
+func (f *fakeAnnotations) MergeFromKobo(_ context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error) {
+	f.add(fmt.Sprintf("merge device=%d book=%d n=%d", deviceID, bookID, len(raws)))
+	return len(raws), nil
+}
+
 func (f *fakeAnnotations) DeletedOnKobo(_ context.Context, bookID int64, ids []string) (int, error) {
 	f.add(fmt.Sprintf("deleted book=%d ids=%s", bookID, strings.Join(ids, ",")))
 	return len(ids), nil

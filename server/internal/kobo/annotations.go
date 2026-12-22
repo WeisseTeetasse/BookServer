@@ -55,6 +55,7 @@ const (
 type Annotations interface {
 	FromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
 	ReplaceFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
+	MergeFromKobo(ctx context.Context, deviceID, bookID int64, raws []json.RawMessage) (int, error)
 	DeletedOnKobo(ctx context.Context, bookID int64, koboIDs []string) (int, error)
 }
 
@@ -264,13 +265,14 @@ const backfillMaxPages = 200
 // then is the book marked as copied (BS-23). stop: no use trying further
 // books now (cloud unreachable or the sign-in refused).
 func (s *Service) backfillBook(ctx context.Context, h http.Header, base string, dev Device, b bookRef) (n int, stop bool, err error) {
+	asked := s.askList(b.bookID)
 	var all []json.RawMessage
 	etag, token := "", ""
 	for page := 0; ; page++ {
 		if page == backfillMaxPages {
 			// Endless paging: keep what came, but leave the book unmarked so
 			// that nothing is taken as the complete set.
-			n, err := s.Highlights.FromKobo(ctx, dev.ID, b.bookID, all)
+			n, _, err := s.keepList(ctx, dev, b.bookID, all, false, asked)
 			return n, false, err
 		}
 		u := base + "/api/v3/content/" + b.uuid + "/annotations?limit=1000"
@@ -309,9 +311,9 @@ func (s *Service) backfillBook(ctx context.Context, h http.Header, base string, 
 		}
 		token = doc.next
 	}
-	n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, b.bookID, all)
-	if err != nil {
-		return n, false, err
+	n, current, err := s.keepList(ctx, dev, b.bookID, all, true, asked)
+	if err != nil || !current {
+		return n, false, err // not marked: a later sync copies the book again
 	}
 	return n, false, s.markCopied(ctx, b.bookID, etag)
 }
@@ -353,17 +355,17 @@ func parseAnnotationPage(data []byte) (annotationPage, error) {
 // storeDownload keeps a book's annotations from a reading-services GET
 // answer the Kobo asked for. Only a complete answer (the first page, with no
 // further pages) replaces the book's set; any other page only adds. The book
-// counts as copied once the last page went through.
-func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool) (int, error) {
+// counts as copied once the last page went through. asked is from before the
+// request; if an upload overtook the answer, the book is copied again later.
+func (s *Service) storeDownload(ctx context.Context, dev Device, bookID int64, data []byte, etag string, partial bool, asked listMark) (int, error) {
 	doc, err := parseAnnotationPage(data)
 	if err != nil {
 		return 0, err
 	}
-	var n int
-	if partial || doc.next != "" {
-		n, err = s.Highlights.FromKobo(ctx, dev.ID, bookID, doc.annotations)
-	} else {
-		n, err = s.Highlights.ReplaceFromKobo(ctx, dev.ID, bookID, doc.annotations)
+	n, current, err := s.keepList(ctx, dev, bookID, doc.annotations, !partial && doc.next == "", asked)
+	if err == nil && !current {
+		_, err = s.Store.W.ExecContext(ctx, "DELETE FROM annotation_books WHERE book_id = ?", bookID)
+		return n, err
 	}
 	if err != nil || doc.next != "" {
 		return n, err
@@ -393,16 +395,14 @@ func (c *call) getAnnotations(bookUUID string) {
 		http.Error(c.w, "highlights are not served to the Kobo", http.StatusUnauthorized)
 		return
 	}
-	resp, data := c.toReadingServices(nil)
-	if resp == nil || resp.StatusCode != http.StatusOK || c.s.Highlights == nil {
-		return
-	}
 	id, err := c.bookID(bookUUID)
-	if err != nil || id == 0 {
+	asked := c.s.askList(id)
+	resp, data := c.toReadingServices(nil)
+	if resp == nil || resp.StatusCode != http.StatusOK || c.s.Highlights == nil || err != nil || id == 0 {
 		return
 	}
 	partial := c.r.URL.Query().Get("pageOffsetToken") != ""
-	n, err := c.s.storeDownload(context.WithoutCancel(c.ctx()), c.dev, id, data, resp.Header.Get("ETag"), partial)
+	n, err := c.s.storeDownload(context.WithoutCancel(c.ctx()), c.dev, id, data, resp.Header.Get("ETag"), partial, asked)
 	if err != nil {
 		slog.Warn("Could not keep the highlights a Kobo downloaded", "code", "KOB-254", "book", id, "err", err)
 	} else if n > 0 {
@@ -431,6 +431,7 @@ func (c *call) patchAnnotations(bookUUID string) {
 			return
 		}
 		if id > 0 {
+			defer c.s.beginUpload(id)() // until Kobo's cloud has it too
 			ctx := context.WithoutCancel(c.ctx())
 			n, err := c.s.Highlights.FromKobo(ctx, c.dev.ID, id, req.Updated)
 			if err != nil {
