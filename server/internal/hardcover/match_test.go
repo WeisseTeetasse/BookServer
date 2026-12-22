@@ -214,3 +214,24 @@ func TestForeignPrintedISBNDistrusted(t *testing.T) {
 		t.Fatalf("lone isbn match: %v %+v", Decide(r), summary(r))
 	}
 }
+
+// A mistyped ISBN is refused, whether it has 10 or 13 digits: it could name
+// another book.
+func TestMistypedISBN(t *testing.T) {
+	if got := NormalizeISBN("0-306-40615-2"); got != "9780306406157" {
+		t.Errorf("valid ISBN-10: %q", got)
+	}
+	for _, s := range []string{
+		"0-306-40615-3", // wrong check digit
+		"0-306-40651-2", // two digits swapped
+		"030640X152",    // X anywhere but at the end
+		"978-0-306-40615-8",
+	} {
+		if got := NormalizeISBN(s); got != "" {
+			t.Errorf("NormalizeISBN(%q) = %q, want it refused", s, got)
+		}
+		if got := ISBNForms(s); got != nil {
+			t.Errorf("ISBNForms(%q) = %v, want none", s, got)
+		}
+	}
+}

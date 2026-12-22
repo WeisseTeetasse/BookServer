@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"image/color"
 	"io/fs"
 	"mime/multipart"
 	"os"
@@ -343,5 +344,37 @@ func TestCleanUploadNameUndoesBrowserEscapes(t *testing.T) {
 		if got := cleanUploadName(in); got != want {
 			t.Errorf("cleanUploadName(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A file over the size limit is refused and leaves nothing behind; one just
+// at the limit is taken.
+func TestUploadSizeLimit(t *testing.T) {
+	e := newEnv(t)
+	big := epubtest.Make(epubtest.Book{Title: "Big", Cover: epubtest.JPEG(300, 450, color.RGBA{1, 2, 3, 255})})
+	small := epubtest.Make(epubtest.Book{Title: "Small"})
+	if len(big) <= len(small) {
+		t.Fatalf("sizes %d and %d", len(big), len(small))
+	}
+	e.im.MaxFileSize = int64(len(small))
+	b := e.stage(t, "", upload{"big.epub", big}, upload{"small.epub", small})
+	if len(b.Files) != 1 || b.Files[0].Name != "small.epub" || b.Files[0].Size != int64(len(small)) {
+		t.Errorf("taken: %+v, want only small.epub", b.Files)
+	}
+	if len(b.Rejected) != 1 || b.Rejected[0].File != "big.epub" || !strings.Contains(b.Rejected[0].Error, "larger than") {
+		t.Errorf("refused: %+v, want big.epub", b.Rejected)
+	}
+	var kept []string
+	err := filepath.WalkDir(e.paths.Root, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && strings.HasSuffix(p, ".epub") {
+			kept = append(kept, filepath.Base(p))
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) != 1 {
+		t.Errorf("files kept: %v, want one", kept)
 	}
 }

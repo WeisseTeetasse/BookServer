@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // bookHits searches books only and returns title -> (score, matched field).
@@ -220,5 +221,25 @@ func TestSearchHostileInput(t *testing.T) {
 		if _, err := svc.Search(ctx, q, "", 6); err != nil {
 			t.Errorf("Search(%q): %v", q, err)
 		}
+	}
+}
+
+// The best match comes first, even when the text index ranks another book
+// higher (here: one that repeats the word).
+func TestSearchBestMatchFirst(t *testing.T) {
+	s := seed(t)
+	now := time.Now().UTC()
+	if _, err := s.W.Exec(`INSERT INTO books (id, uuid, title, subtitle, sort_title, added_at, updated_at) VALUES
+		(10, 'u10', 'Quill Quill Quill', NULL, 'Quill Quill Quill', ?1, ?1),
+		(11, 'u11', 'Quill', 'Being a long account of many other things, told slowly and at great length by someone else', 'Quill', ?1, ?1)`, now); err != nil {
+		t.Fatal(err)
+	}
+	svc := &Service{Store: s}
+	res, err := svc.Search(context.Background(), "quill", KindBook, 10)
+	if err != nil || len(res.Groups) != 1 {
+		t.Fatal(res, err)
+	}
+	if got := titles(res.Groups[0]); !slices.Equal(got, []string{"Quill", "Quill Quill Quill"}) {
+		t.Errorf("order %v, want the exact title first", got)
 	}
 }

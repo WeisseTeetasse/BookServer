@@ -120,7 +120,11 @@ func (im *Importer) stageOne(r io.Reader, dir, rel, name string) (StagedFile, st
 		return StagedFile{}, "", err
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(br, MaxFileSize+1))
+	limit := int64(MaxFileSize)
+	if im.MaxFileSize > 0 {
+		limit = im.MaxFileSize
+	}
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(br, limit+1))
 	if cerr := out.Close(); err == nil {
 		err = cerr
 	}
@@ -128,9 +132,9 @@ func (im *Importer) stageOne(r io.Reader, dir, rel, name string) (StagedFile, st
 		os.Remove(full)
 		return StagedFile{}, "", fmt.Errorf("receiving %s: %w", name, err)
 	}
-	if n > MaxFileSize {
+	if n > limit {
 		os.Remove(full)
-		return StagedFile{}, fmt.Sprintf("file is larger than %d MiB", MaxFileSize>>20), nil
+		return StagedFile{}, fmt.Sprintf("file is larger than %d MiB", limit>>20), nil
 	}
 	return StagedFile{Name: name, Path: rel, Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, "", nil
 }
