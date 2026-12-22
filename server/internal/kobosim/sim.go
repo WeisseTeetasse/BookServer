@@ -96,6 +96,10 @@ type Command struct {
 var Commands = []Command{
 	{"sync", "sync now (\"Sync now\")"},
 	{"read <#> <%> [min]", "read up to a percent"},
+	{"open <#>", "open a book; asks about a newer place"},
+	{"yes | no", "go to the newer place, or stay"},
+	{"turn [%]", "read on in the open book (1% or to a percent)"},
+	{"close [min]", "close the book after minutes in it"},
 	{"finish <#>", "mark a book finished"},
 	{"unread <#>", "mark a book unread (0%)"},
 	{"remove <#>", "remove a book"},
@@ -317,7 +321,61 @@ func (s *Sim) Exec(line, from string) ([]string, error) {
 		}
 		s.setView(View{Screen: "collection", Page: 1, Item: n})
 		return nil, nil
-	case "book", "open", "b":
+	case "open", "o":
+		n, err := num(0)
+		if err != nil {
+			return nil, err
+		}
+		b, err := s.Dev.Open(n)
+		if err != nil {
+			return nil, err
+		}
+		s.setView(View{Screen: "book", Item: n})
+		if b.Offer != nil {
+			ask := fmt.Sprintf("%q is at %.0f%% here. Go to the newer place at %.0f%%? (yes or no)", b.Title, b.Progress, b.Offer.Progress)
+			s.Log.Goodf("%s", ask)
+			return []string{ask}, nil
+		}
+		at := fmt.Sprintf("%q is open at %.0f%%.", b.Title, b.Progress)
+		s.Log.Infof("%s", at)
+		return []string{at}, nil
+	case "yes", "no", "turn", "close":
+		var b *Book
+		var err error
+		switch cmd {
+		case "yes", "no":
+			b, err = s.Dev.Answer(cmd == "yes")
+		case "turn":
+			to := nextPage
+			if len(args) > 0 {
+				if to, err = num(0); err != nil {
+					return nil, err
+				}
+				if to < 0 || to > 100 {
+					return nil, errors.New("percent must be 0 to 100")
+				}
+			}
+			b, err = s.Dev.Turn(to)
+		case "close":
+			minutes := 0
+			if len(args) > 0 {
+				if minutes, err = num(0); err != nil || minutes < 0 {
+					return nil, errors.New("the minutes must be a number, e.g. close 5")
+				}
+			}
+			b, err = s.Dev.Close(minutes)
+		}
+		if err != nil {
+			return nil, err
+		}
+		at := fmt.Sprintf("%q is at %.0f%%.", b.Title, b.Progress)
+		if cmd == "close" {
+			at = fmt.Sprintf("Closed %q at %.0f%%; sent to BookServer.", b.Title, b.Progress)
+		}
+		s.Log.Infof("%s", at)
+		s.notify()
+		return []string{at}, nil
+	case "book", "b":
 		n, err := num(0)
 		if err != nil {
 			return nil, err

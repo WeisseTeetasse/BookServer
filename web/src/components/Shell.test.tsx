@@ -57,3 +57,16 @@ describe("Shell search field", () => {
     await waitFor(() => expect(field()).not.toBeInTheDocument());
   });
 });
+
+// The top bar logo is the same moon icon as the browser tab, from a file the
+// build serves.
+describe("Shell logo", () => {
+  it("uses the tab icon from public/", () => {
+    serve(() => apiError(503));
+    const { container } = renderAt(<Shell />, { url: "/library" });
+    const logo = container.querySelector<HTMLImageElement>(".brand img");
+    expect(logo?.getAttribute("src")).toBe("/icons/tab.svg");
+    const icons = import.meta.glob("../../public/icons/*.svg", { query: "?raw", eager: true });
+    expect(Object.keys(icons)).toContain("../../public/icons/tab.svg");
+  });
+});

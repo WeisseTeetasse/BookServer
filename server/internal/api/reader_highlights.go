@@ -29,7 +29,6 @@ func (s *Server) CreateReaderHighlight(ctx context.Context, req CreateReaderHigh
 	if err != nil {
 		return nil, err
 	}
-	s.NotifyHighlights([]int64{req.BookId})
 	return CreateReaderHighlight200JSONResponse(readerHighlightOut(h)), nil
 }
 
@@ -38,7 +37,6 @@ func (s *Server) UpdateReaderHighlight(ctx context.Context, req UpdateReaderHigh
 	if err != nil {
 		return nil, err
 	}
-	s.NotifyHighlights([]int64{req.BookId})
 	return UpdateReaderHighlight200JSONResponse(readerHighlightOut(h)), nil
 }
 

@@ -1,0 +1,95 @@
+/* Highlights in the web reader: the two bars, the panel and the note window.
+   The look is the approved mockup's. The paper's colours come from the reader
+   window; the fallbacks are the light ones. */
+.hl-bar, .hl-panel, .hl-shade, .hl-notice {
+  --hl-page: var(--page, #fffdf9);
+  --hl-ink: var(--ink, #2b2a26);
+  --hl-ink2: var(--ink2, #5d594f);
+  --hl-ink3: var(--ink3, #8c8679);
+  --hl-soft: var(--soft, #f3eddf);
+  --hl-line: var(--line, #e6dfd0);
+  --hl-accent: var(--accent, #2f4a3a);
+  --hl-on: var(--on, #f6f1e7);
+  --hl-mark: var(--mark, #ffe28a);
+  color: var(--hl-ink);
+  font: 15px/1.45 var(--sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+}
+.hl-bar button, .hl-panel button, .hl-dlg button, .hl-notice button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.hl-bar button:focus-visible, .hl-panel button:focus-visible, .hl-dlg button:focus-visible, .hl-dlg textarea:focus-visible { outline: 2px solid var(--hl-accent); outline-offset: 2px; }
+.hl-icon { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* ---- the bars at the bottom ---- */
+.hl-bar {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: max(8px, env(safe-area-inset-bottom));
+  max-width: calc(100vw - 20px); padding: 7px; border-radius: 16px;
+  background: color-mix(in srgb, var(--hl-page) 96%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hl-ink) 7%, transparent), 0 14px 40px -18px #2a1c0c80;
+  -webkit-user-select: none; user-select: none;
+}
+@media (min-width: 1001px) { .hl-bar { bottom: 32px; } }
+.hl-bar-row { display: flex; justify-content: center; gap: 6px; white-space: nowrap; }
+.hl-bar .hl-ib, .hl-panel .hl-ib {
+  height: 40px; min-width: 40px; padding: 0 10px; border-radius: 11px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  color: var(--hl-ink2); font-weight: 600; font-size: 14px;
+}
+.hl-bar .hl-ib:hover, .hl-panel .hl-ib:hover { background: var(--hl-soft); }
+.hl-swatch { width: 16px; height: 16px; border-radius: 5px; background: var(--hl-mark); border: 1px solid #0002; }
+.hl-bar-note { margin: 4px 9px 8px; max-width: 420px; max-height: 6.5em; overflow: auto; font: italic 14px/1.4 var(--serif, Georgia, serif); white-space: pre-wrap; -webkit-user-select: text; user-select: text; }
+.hl-bar-hint { margin: 2px 9px 6px; max-width: 420px; font-size: 12.5px; color: var(--hl-ink3); text-align: center; }
+
+.hl-notice {
+  position: fixed; z-index: 31; left: 50%; transform: translateX(-50%);
+  bottom: max(12px, env(safe-area-inset-bottom));
+  margin: 0; padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 8px;
+  max-width: calc(100vw - 24px); border-radius: 14px; font-size: 14px;
+  background: var(--hl-page); box-shadow: 0 0 0 1px color-mix(in srgb, var(--hl-ink) 7%, transparent), 0 14px 40px -18px #2a1c0c80;
+}
+.hl-notice:not(:has(button)) { padding-right: 16px; }
+.hl-notice.above { bottom: 130px; }
+
+/* ---- the panel ---- */
+.hl-panel {
+  position: fixed; z-index: 22; right: 16px; width: 350px;
+  top: max(76px, calc(env(safe-area-inset-top) + 62px)); bottom: 78px;
+  display: flex; flex-direction: column; overflow: hidden; border-radius: 18px;
+  background: color-mix(in srgb, var(--hl-page) 96%, var(--hl-ink));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hl-ink) 7%, transparent), 0 14px 40px -18px #2a1c0c80;
+}
+:root:not([data-paper]) .hl-panel, [data-paper="light"] .hl-panel { background: var(--hl-page); }
+.hl-ph { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px 18px; }
+.hl-ph h3 { flex: 1; margin: 0; font: 600 20px var(--serif, Georgia, serif); }
+.hl-pb { flex: 1; overflow: auto; overscroll-behavior: contain; padding: 0 10px 12px; }
+.hl-item { margin-top: 8px; }
+.hl-panel .hl-hit {
+  display: block; width: 100%; text-align: left; padding: 10px 12px 10px 14px;
+  border-left: 4px solid var(--hl-mark); border-radius: 0 11px 11px 0;
+  font: 15.5px/1.45 var(--serif, Georgia, serif); overflow-wrap: break-word;
+}
+.hl-panel .hl-hit:not(:disabled):hover { background: var(--hl-soft); }
+.hl-panel .hl-hit:disabled { cursor: default; }
+.hl-hit small { display: block; margin-bottom: 2px; font: 12.5px var(--sans, -apple-system, sans-serif); color: var(--hl-ink3); }
+.hl-hit i { display: block; margin-top: 5px; font: italic 14px/1.4 var(--sans, -apple-system, sans-serif); color: var(--hl-ink2); white-space: pre-wrap; }
+.hl-waiting { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 0 12px 2px 18px; font-size: 12.5px; color: var(--hl-ink3); }
+.hl-empty { margin: 4px 8px; font-size: 14px; color: var(--hl-ink3); }
+
+@media (max-width: 700px) {
+  .hl-panel { left: 8px; right: 8px; width: auto; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); height: 72dvh; z-index: 26; }
+}
+
+/* ---- the note window ---- */
+.hl-shade { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 20px; background: #1c150a59; }
+.hl-dlg { width: min(420px, 100%); max-height: 100%; overflow: auto; border-radius: 20px; padding: 24px; background: var(--hl-page); box-shadow: 0 30px 80px -20px #0009; }
+.hl-dlg h3 { margin: 0 0 14px; font: 600 23px/1.2 var(--serif, Georgia, serif); }
+.hl-dlg blockquote { margin: 0 0 14px; padding-left: 14px; max-height: 6.5em; overflow: auto; border-left: 4px solid var(--hl-mark); font: 16.5px/1.5 var(--serif, Georgia, serif); }
+.hl-dlg textarea { display: block; width: 100%; box-sizing: border-box; height: 96px; resize: none; padding: 12px; border-radius: 12px; border: 1px solid var(--hl-line); background: var(--hl-soft); color: var(--hl-ink); font: 16px/1.45 var(--sans, -apple-system, sans-serif); }
+.hl-dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.hl-go { height: 36px; padding: 0 14px !important; border-radius: 10px !important; font-weight: 600 !important; font-size: 14px !important; }
+.hl-go:not(.primary):hover { background: var(--hl-soft) !important; }
+.hl-go.primary { background: var(--hl-accent) !important; color: var(--hl-on) !important; }
+.hl-go:disabled { opacity: .6; cursor: default; }
+.hl-error { margin: 10px 0 0; font-size: 13.5px; font-weight: 600; color: var(--bad, #b5523b); }
+/* With words of its own, the text under the bar must not shine through them. */
+.hl-bar:has(.hl-bar-note, .hl-bar-hint) { background: var(--hl-page); }

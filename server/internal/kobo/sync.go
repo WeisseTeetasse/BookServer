@@ -24,7 +24,8 @@ type deviceBook struct {
 	File       string // SHA-256 of the file it was sent; "" = not known
 	Archived   bool
 	KoboStatus string
-	Ahead      bool // opened on this Kobo since the book got its status here (aheadSQL)
+	Ahead      bool      // opened on this Kobo since the book got its status here (aheadSQL)
+	PlaceAt    time.Time // of the web reader's place it has; zero: none
 }
 
 // librarySync works out what the device needs: new and changed books,
@@ -54,6 +55,23 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 	readings, err := s.koboReadings(ctx)
 	if err != nil {
 		return nil, 0, false, err
+	}
+
+	allPlaces, err := loadPlaces(ctx, s.Store.R, "")
+	if err != nil {
+		return nil, 0, false, err
+	}
+	// Where a book was read on in the web reader, and when it came there.
+	webPlace := func(b *store.BookMeta) *time.Time {
+		if kr := readings[b.ID]; kr != nil && kr.Source == webKey && kr.Status == "Reading" && b.Reading.Status == "reading" {
+			return ptr(allPlaces[b.ID].at(kr))
+		}
+		return nil
+	}
+	for _, b := range books {
+		if kr := allPlaces[b.ID].reading(readings[b.ID], b.Reading); kr != nil {
+			readings[b.ID] = kr
+		}
 	}
 
 	now := time.Now().UTC()
@@ -127,7 +145,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
 				"ReadingState":    readingStateJSON(b, r),
 			}})
-			if err := out.put(ctx, b.UUID, v, file.SHA256, r.Status); err != nil {
+			if err := out.put(ctx, b.UUID, v, file.SHA256, r.Status, webPlace(b)); err != nil {
 				return nil, 0, false, err
 			}
 			if err := offerCover(ctx, tx, dev.ID, b, false, now); err != nil {
@@ -155,7 +173,7 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 				entries = append(entries, obj{"ChangedEntitlement": changed})
 			}
 			entries = append(entries, obj{"ChangedProductMetadata": changed})
-			if err := out.put(ctx, b.UUID, v, file.SHA256, db.KoboStatus); err != nil {
+			if err := out.put(ctx, b.UUID, v, file.SHA256, db.KoboStatus, nil); err != nil {
 				return nil, 0, false, err
 			}
 			if err := offerCover(ctx, tx, dev.ID, b, again, now); err != nil {
@@ -179,6 +197,24 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 			}
 			entries = append(entries, obj{"ChangedReadingState": obj{"ReadingState": readingStateJSON(b, r)}})
 			if err := out.send(ctx, "book", b.UUID, "status", "", r.Status); err != nil {
+				return nil, 0, false, err
+			}
+		}
+
+		// Books read on in the web reader: the Kobo asks whether to go there
+		// when they are opened (see newerFor).
+		for _, b := range books {
+			db, known := has[b.UUID]
+			at := webPlace(b)
+			if !known || db.Archived || at == nil || !at.After(db.PlaceAt) {
+				continue
+			}
+			r := allPlaces[b.ID].newerFor(dev, s.withPlace(b, seedReading(b, readings[b.ID])))
+			if len(r.Location) == 0 {
+				continue // a place without a name would open the book at its start
+			}
+			entries = append(entries, obj{"ChangedReadingState": obj{"ReadingState": readingStateJSON(b, r)}})
+			if err := out.place(ctx, b.UUID, *at); err != nil {
 				return nil, 0, false, err
 			}
 		}
@@ -286,7 +322,7 @@ const aheadSQL = `db.opened_at IS NOT NULL AND db.kobo_status = 'Reading' AND db
 
 // deviceBooks lists the books the device has, as it confirmed them.
 func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]deviceBook, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT db.book_uuid, db.version, COALESCE(db.file_sha256, ''), db.archived, COALESCE(db.kobo_status, ''),
+	rows, err := tx.QueryContext(ctx, `SELECT db.book_uuid, db.version, COALESCE(db.file_sha256, ''), db.archived, COALESCE(db.kobo_status, ''), db.place_at,
 			`+fmt.Sprintf(aheadSQL, "db.book_uuid")+`
 		FROM kobo_device_books db WHERE db.device_id = ?`, deviceID)
 	if err != nil {
@@ -297,9 +333,11 @@ func deviceBooks(ctx context.Context, tx *sql.Tx, deviceID int64) (map[string]de
 	for rows.Next() {
 		var u string
 		var db deviceBook
-		if err := rows.Scan(&u, &db.Version, &db.File, &db.Archived, &db.KoboStatus, &db.Ahead); err != nil {
+		var place sql.NullTime
+		if err := rows.Scan(&u, &db.Version, &db.File, &db.Archived, &db.KoboStatus, &place, &db.Ahead); err != nil {
 			return nil, err
 		}
+		db.PlaceAt = place.Time
 		out[u] = db
 	}
 	return out, rows.Err()

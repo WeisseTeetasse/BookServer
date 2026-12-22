@@ -1,8 +1,8 @@
 // Package highlights keeps the highlights, notes and bookmarks made on a
-// Kobo (feat/highlights).
+// Kobo (feat/highlights) and in the web reader (web.go).
 //
 // Rules (decided by the user, 2026-12-16):
-//   - They come only from the Kobo, never go back to it (one way). Notes can
+//   - A Kobo's go one way: they are never changed on it from here. Notes can
 //     be starred and deleted here; that never changes the Kobo.
 //   - Deleted on the Kobo: deleted here too, into a trash kept 30 days.
 //   - Page numbers: the printed page when the book has a page list, else an
@@ -151,7 +151,9 @@ func (s *Service) PartFromKobo(ctx context.Context, deviceID int64, bookID int64
 //   - everything, when the cloud has nothing at all for the book, as after a
 //     factory reset or for a book it does not know. Deleting the last
 //     highlight on a Kobo still arrives, by its id (DeletedOnKobo).
-//   - one the Kobo sent that the cloud has not confirmed (pending.go).
+//   - one the Kobo sent that the cloud has not confirmed (pending.go);
+//   - highlights made in the web reader, also after a Kobo has sent one back:
+//     only a deletion by id takes one away (DeletedOnKobo).
 func (s *Service) ReplaceFromKobo(ctx context.Context, deviceID int64, bookID int64, raws []json.RawMessage) (int, error) {
 	return s.upsert(ctx, deviceID, bookID, raws, nil, replaceAll)
 }
@@ -311,7 +313,8 @@ func (s *Service) upsert(ctx context.Context, deviceID, bookID int64, raws []jso
 				}
 			}
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL AND restored = 0`, bookID)
+		rows, err := tx.QueryContext(ctx, `SELECT kobo_id FROM annotations WHERE book_id = ? AND deleted_at IS NULL AND device_id IS NOT NULL AND restored = 0
+			AND source = 'kobo'`, bookID)
 		if err != nil {
 			return 0, err
 		}

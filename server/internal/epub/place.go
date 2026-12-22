@@ -19,22 +19,9 @@ var koboSpan = regexp.MustCompile(`\bid\s*=\s*["'](kobo\.\d+\.\d+)["']`)
 // places: then it is the start of the next file that has some, or the end of
 // the last one before. ok is false when the book has no spans.
 func (b *Book) KoboPlace(fraction float64) (p Place, ok bool) {
-	size := func(i int) float64 { return float64(b.files[b.spine[i]].UncompressedSize64) }
-	var total float64
-	for i := range b.spine {
-		total += size(i)
-	}
-	if total == 0 {
+	file, in, ok := b.fileAt(fraction)
+	if !ok {
 		return Place{}, false
-	}
-	at, file := min(max(fraction, 0), 1)*total, 0
-	for file < len(b.spine)-1 && at >= size(file) {
-		at -= size(file)
-		file++
-	}
-	in := 0.0
-	if size(file) > 0 {
-		in = min(at/size(file), 1)
 	}
 	if p, ok := b.placeIn(file, in); ok {
 		return p, true
@@ -50,6 +37,28 @@ func (b *Book) KoboPlace(fraction float64) (p Place, ok bool) {
 		}
 	}
 	return Place{}, false
+}
+
+// fileAt is the file of the reading order a fraction of the book lies in, and
+// how far into it.
+func (b *Book) fileAt(fraction float64) (file int, in float64, ok bool) {
+	size := func(i int) float64 { return float64(b.files[b.spine[i]].UncompressedSize64) }
+	var total float64
+	for i := range b.spine {
+		total += size(i)
+	}
+	if total == 0 {
+		return 0, 0, false
+	}
+	at := min(max(fraction, 0), 1) * total
+	for file < len(b.spine)-1 && at >= size(file) {
+		at -= size(file)
+		file++
+	}
+	if size(file) > 0 {
+		in = min(at/size(file), 1)
+	}
+	return file, in, true
 }
 
 // placeIn is the place a fraction through one file of the reading order.

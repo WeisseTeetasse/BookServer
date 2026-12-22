@@ -20,7 +20,7 @@ func prepareRemoval(ctx context.Context, tx *sql.Tx, id int64) (bool, error) {
 		return false, err
 	}
 	// Match the source of KoboMinutesAll, not the sum of device baselines.
-	_, err = tx.ExecContext(ctx, `INSERT INTO removed_minutes SELECT book_id,max(spent_minutes-look_minutes,0) FROM kobo_reading WHERE book_id=? AND spent_minutes IS NOT NULL`, id)
+	_, err = tx.ExecContext(ctx, `INSERT INTO removed_minutes SELECT book_id,max(coalesce(spent_minutes,0)+web_minutes-look_minutes,0) FROM kobo_reading WHERE book_id=? AND (spent_minutes IS NOT NULL OR web_minutes>0)`, id)
 	if err != nil {
 		return false, err
 	}
