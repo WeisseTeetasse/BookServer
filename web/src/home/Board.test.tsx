@@ -25,6 +25,7 @@ function setup(items = START) {
     "GET /api/home/hardcover-lists": loading,
     "GET /api/home/hardcover-list": loading,
     "GET /api/review": loading,
+    "GET /api/books": loading,
   });
   const saves = vi.fn<(next: LayoutItem[], persist?: boolean) => void>();
   let current = items;
@@ -224,6 +225,25 @@ describe("rows on the board", () => {
   });
 });
 
+describe("a widget's Max books setting", () => {
+  it("is saved when the field is left or Enter is pressed, kept within 200, and removed when emptied", async () => {
+    const t = setup([{ id: "n", type: "recent", w: 8, h: 4, opts: {} }]);
+    await t.user.click(screen.getByRole("button", { name: "Settings for Recently added" }));
+    const field = within(screen.getByRole("dialog")).getByLabelText("Max books");
+    const saved = () => t.saves.mock.calls.filter((c) => c[1]).map((c) => c[0][0].opts?.max);
+    await t.user.type(field, "6");
+    expect(saved()).toEqual([]); // not on every key
+    await t.user.tab();
+    expect(saved()).toEqual([6]);
+    await t.user.clear(field);
+    await t.user.type(field, "999{Enter}");
+    expect(saved()).toEqual([6, 200]);
+    await t.user.clear(field);
+    await t.user.tab();
+    expect(saved()).toEqual([6, 200, undefined]);
+  });
+});
+
 // BS-59: a drag the browser cancels (pointercancel: a system gesture, a call)
 // is not a drop. Nothing is removed or saved, the board goes back to how it
 // was, and only the pointer that started a gesture can move or end it.
@@ -282,6 +302,18 @@ describe("cancelled drags", () => {
     expect(document.body).toHaveClass("home-dragging");
     await cancel();
     expect(t.saves.mock.calls.filter((c) => c[1])).toHaveLength(0);
+  });
+
+  it("a tile dropped in a new place stays there and the order is saved", async () => {
+    const t = setup();
+    down(tile("g"));
+    under = tile("r");
+    await move();
+    expect(persisted(t)).toHaveLength(0); // nothing is saved while dragging
+    await up();
+    expect(t.order()).toEqual(["s", "r", "g"]);
+    expect(persisted(t).map((c) => c[0].map((i) => i.id))).toEqual([["s", "r", "g"]]);
+    expect(document.body).not.toHaveClass("home-dragging");
   });
 
   it("after moving over other tiles: the old order comes back, unsaved", async () => {

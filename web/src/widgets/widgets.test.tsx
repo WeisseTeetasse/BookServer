@@ -258,6 +258,17 @@ describe("Library", () => {
     expect(screen.getByRole("combobox", { name: "Sort" })).toHaveDisplayValue("Random");
   });
 
+  it.each([
+    ["", "All"],
+    ["reading", "Reading"],
+  ])("marks only the chip of the chosen status (%j)", async (status, label) => {
+    serve(routes);
+    show("library", { opts: { status } });
+    const chips = within(screen.getByRole("group", { name: "Reading status" }));
+    expect(chips.getAllByRole("button").filter((b) => b.classList.contains("on")).map((b) => b.textContent)).toEqual([label]);
+    await waitFor(() => expect(query().status ?? "").toBe(status));
+  });
+
   it("keeps a sort chosen earlier", async () => {
     serve(routes);
     show("library", { opts: { sort: "added", status: "" } });
@@ -271,5 +282,40 @@ describe("Activity", () => {
     serve({ "GET /api/jobs": { items: [job({ id: 1, status: "done", title: "Import" })] } });
     show("activity");
     expect(await screen.findByRole("link", { name: /All/ })).toHaveAttribute("href", "/settings/activity");
+  });
+});
+
+describe("Hardcover list", () => {
+  const source = { key: "list:4", kind: "list" as const, name: "Summer", booksCount: 2, ranked: true, own: true, listId: 4 };
+
+  it("shows the list's books in order: owned ones as links, the others only listed", async () => {
+    serve({
+      "GET /api/home/hardcover-lists": { items: [source], connected: true },
+      "GET /api/home/hardcover-list": {
+        source,
+        total: 2,
+        owned: 1,
+        books: [
+          { position: 1, hardcoverBookId: 11, title: "Salt Road", authors: ["Ada Example"], libraryBook: book({ id: 5, title: "Salt Road" }) },
+          { position: 2, hardcoverBookId: 12, title: "Far Shore", authors: ["Bo Sample"] },
+        ],
+      },
+    });
+    show("hclist", { opts: { source: "list:4" } });
+    expect((await screen.findByTitle("Salt Road")).getAttribute("href")).toBe("/books/5");
+    expect(screen.getByTitle("Far Shore (not in your library)").closest("a")).toBeNull();
+    expect(screen.getByText("Summer")).toBeInTheDocument();
+    expect(screen.getByText("1 of 2 in library")).toBeInTheDocument();
+    expect(screen.queryByText("This list is gone")).toBeNull();
+    expect(sent("GET", "/api/home/hardcover-list")[0].query.get("source")).toBe("list:4");
+  });
+
+  it("says the list is gone only when the server says it does not have it", async () => {
+    serve({
+      "GET /api/home/hardcover-lists": { items: [], connected: true },
+      "GET /api/home/hardcover-list": () => apiError(404, "list not found"),
+    });
+    show("hclist", { opts: { source: "list:4" } });
+    expect(await screen.findByText("This list is gone")).toBeInTheDocument();
   });
 });

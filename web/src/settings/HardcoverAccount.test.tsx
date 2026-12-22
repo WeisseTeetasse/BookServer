@@ -87,9 +87,41 @@ describe("Hardcover account", () => {
     expect(screen.getByLabelText("Hardcover API token")).toBeInTheDocument();
   });
 
-  it("never shows the token itself", async () => {
-    setup({ configured: true, tokenRejected: false, tokenHint: "9f3a", user: { id: 1, username: "reader" } });
+  it("does not wait for the next live message: it reads the status again and lists the check job", async () => {
+    let conn: Conn = { configured: false, tokenRejected: false };
+    serve((r) => {
+      if (r.method === "GET" && r.path === "/api/hardcover") return json({ ...conn, counts });
+      if (r.method === "PUT" && r.path === "/api/hardcover/token") {
+        conn = { configured: true, tokenRejected: true, tokenHint: "rong" }; // already refused when the answer is in
+        return json(job({ id: 41, kind: "hc_refresh", status: "queued" }), 202);
+      }
+      return noAnswer(r);
+    });
+    const { qc } = renderAt(<HardcoverAccount />);
+    qc.setQueryData(keys.jobs, { items: [] });
+    qc.setQueryData(keys.hcSyncPreview, { from: "before the token" });
+    await userEvent.type(await screen.findByLabelText("Hardcover API token"), "wrong");
+    await userEvent.click(screen.getByRole("button", { name: "Save and check" }));
+    expect(await screen.findByText(/Hardcover refused the token/)).toBeInTheDocument();
+    expect(qc.getQueryData<{ items: { id: number }[] }>(keys.jobs)?.items.map((j) => j.id)).toEqual([41]);
+    expect(qc.getQueryState(keys.hcSyncPreview)?.isInvalidated).toBe(true);
+  });
+
+  it("never shows the typed token back: not while checking, not afterwards, not in the field", async () => {
+    const { qc, server } = setup({ configured: false, tokenRejected: false });
+    const token = "Bearer abc.def.ghi1234";
+    /** Everything on the page: its text and what the fields hold. */
+    const shown = () => [document.body.textContent, ...[...document.querySelectorAll("input")].map((i) => i.value)].join(" ");
+    await userEvent.type(await screen.findByLabelText("Hardcover API token"), token);
+    await userEvent.click(screen.getByRole("button", { name: "Save and check" }));
+    await screen.findByText(/Checking the token/);
+    expect(shown()).not.toContain("abc.def");
+    server.set({ configured: true, tokenRejected: false, tokenHint: "1234", user: { id: 7, username: "reader" }, lastRefreshAt: "2026-12-18T17:40:00Z" });
+    await qc.invalidateQueries({ queryKey: keys.hardcover });
     await screen.findByText("reader");
-    expect(document.body.textContent).not.toMatch(/Bearer|abc\.def/);
+    expect(shown()).not.toContain("abc.def");
+    await userEvent.click(screen.getByRole("button", { name: "Change token" }));
+    expect(screen.getByLabelText("Hardcover API token")).toHaveValue("");
+    expect(shown()).not.toContain("abc.def");
   });
 });

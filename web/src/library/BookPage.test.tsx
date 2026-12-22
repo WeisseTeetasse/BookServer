@@ -155,6 +155,28 @@ describe("book page", () => {
     expect(document.querySelector('input[type="range"], input[type="number"]')).toBeNull();
   });
 
+  /** Every figure in the banner as "value|label", in the order shown. */
+  const figures = () =>
+    [...banner().querySelectorAll(".bp-srow .bp-sc:not(.bp-hero)")].map((c) => `${c.querySelector("b")?.textContent}|${c.querySelector("span")?.textContent}`);
+
+  it("shows a read book's start, length, pace, reading time, pages and highlights", async () => {
+    setup(
+      { status: "read", pageCount: 466 },
+      { stats: { startedAt: day(11, 14), finishedAt: day(11, 27), days: 14, pagesPerDay: 33.3, minutesSpent: 610, pageCount: 466, highlights: 3 } },
+    );
+    await within(await screen.findByRole("heading", { level: 1 }).then(() => banner())).findByText("Finished");
+    expect(figures()).toEqual(["14 Nov|Started", "14days|Start to finish", "33p/day|Pace", "10 h 10|Reading time", "466|Pages", "3|Highlights", "27 Nov|Finished"]);
+  });
+
+  it("shows how long a book given up was read, how fast, and since when", async () => {
+    setup(
+      { status: "dnf", progress: 0.2, pageCount: 300 },
+      { stats: { progress: 0.2, page: 60, pageCount: 300, days: 1, pagesPerDay: 8.5, minutesSpent: 95, startedAt: day(10, 3) } },
+    );
+    expect(await screen.findByText("Page 60 of 300")).toBeInTheDocument();
+    expect(figures()).toEqual(["1day|Read for", "8.5p/day|Pace", "1 h 35|Time spent", "3 Oct|Started"]);
+  });
+
   it("says 'Finish by' for a book not started, and shows no date it was added", async () => {
     setup(
       { status: "want", pageCount: 444, series: { id: 3, name: "Harbour Saga", index: 2 }, addedAt: "2026-12-15T10:00:00Z" },

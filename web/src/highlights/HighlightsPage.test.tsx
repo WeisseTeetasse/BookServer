@@ -110,8 +110,11 @@ describe("highlights page", () => {
     const answer = deferred<Response>();
     const { user } = setup({ patch: () => answer.promise });
     await screen.findByText("Made-up line number 1");
+    expect(within(card("Made-up line number 1")).getByRole("button", { name: "Star" })).not.toHaveClass("on");
     await user.click(within(card("Made-up line number 1")).getByRole("button", { name: "Star" }));
     expect(within(card("Made-up line number 1")).getByRole("button", { name: "Unstar" })).toHaveAttribute("aria-pressed", "true");
+    // "on" is what draws the star filled.
+    expect(within(card("Made-up line number 1")).getByRole("button", { name: "Unstar" })).toHaveClass("on");
     await waitFor(() => expect(sent("PATCH", "/api/highlights/1")[0]?.body).toEqual({ starred: true }));
     answer.resolve(json({ ...LIVE[0], starred: true }));
   });

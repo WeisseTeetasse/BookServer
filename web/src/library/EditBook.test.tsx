@@ -227,6 +227,15 @@ describe("choosing a cover", () => {
     expect(writes()[1]).toEqual(write("PUT", "/api/books/7/covers", { source: "file" }));
   });
 
+  it("says why the server did not take the choice, and can pick again", async () => {
+    const { user } = setup({ put: () => apiError(409, "a cover is already being fetched for this book") });
+    await user.click(screen.getByRole("button", { name: "Change cover" }));
+    await user.click(await screen.findByRole("button", { name: /Paperback/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/a cover is already being fetched for this book/i);
+    expect(screen.getByRole("button", { name: /Paperback/ })).not.toHaveTextContent("Getting it…");
+    expect(screen.getByRole("button", { name: /From the book file/ })).toBeEnabled();
+  });
+
   it("explains a book without a Hardcover link", async () => {
     const { user } = setup({ covers: () => json({ choice: "automatic", linked: false, items: [COVERS[0]] }) });
     await user.click(screen.getByRole("button", { name: "Change cover" }));
