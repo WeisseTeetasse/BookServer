@@ -74,7 +74,16 @@
 }
 .hero-also button { width: 40px; display: block; padding: 0; border: 0; background: none; cursor: pointer; transition: transform .15s; }
 .hero-also button:hover, .hero-also button:focus-visible { transform: translateY(-4px) scale(1.06); }
-@media (max-width: 900px) { .hero-also { display: none; } }
+/* Narrow screens: the other books get a row of their own under the featured
+   one, and the landscape grows to hold it. */
+@media (max-width: 900px) {
+  .vista { height: auto; }
+  .vista-hero { position: relative; min-height: var(--vh); flex-wrap: wrap; align-content: flex-end; row-gap: 16px; }
+  .hero-cover { height: 260px; }
+  .hero-text { flex: 1 1 0; }
+  .hero-also { margin: 0; max-width: 100%; }
+  .hero-also button { flex: 0 1 40px; min-width: 0; }
+}
 @media (max-width: 640px) { .hero-cover { height: 150px; } .hero-text .by { font-size: 15.5px; } }
 
 /* ---------- the board ---------- */
