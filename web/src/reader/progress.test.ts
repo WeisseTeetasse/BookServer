@@ -153,7 +153,7 @@ describe("the outbox", () => {
   let outcome: Outcome;
   let posted: Unsent[];
   let answered: number[];
-  let waiting: boolean[];
+  let waiting: number[][];
   const boxes: Outbox[] = [];
   const box = () => {
     const b = new Outbox(
@@ -189,7 +189,7 @@ describe("the outbox", () => {
     first.add(7, report({ session: "a", page: 1 }));
     first.add(8, report({ session: "b", page: 2 }));
     await idle();
-    expect(waiting).toContain(true);
+    expect(waiting.at(-1)).toEqual([7, 8]);
     first.stop();
     outcome = taken;
     posted = [];
@@ -198,7 +198,7 @@ describe("the outbox", () => {
     expect(posted.map((u) => [u.bookId, u.report.page])).toEqual([[7, 1], [8, 2]]);
     expect(next.list()).toEqual([]);
     expect(answered).toEqual([1, 2]);
-    expect(waiting.at(-1)).toBe(false);
+    expect(waiting.at(-1)).toEqual([]);
   });
 
   it("tries again by itself, waiting longer each time up to half a minute", async () => {
@@ -235,7 +235,70 @@ describe("the outbox", () => {
     await idle();
     expect(b.list()).toEqual([]);
     expect(answered).toEqual([]);
-    expect(waiting.at(-1)).toBe(false);
+    expect(waiting.at(-1)).toEqual([]);
+  });
+
+  // Codex's reader audit, 2026-12-23: the click on "Finished" first settles
+  // what was read, often within the same millisecond.
+  it.each([
+    ["Finished", (t: Tracker) => t.finish({ file: "c", span: "s.9", page: 9, pages: 9 }), { page: 9, finished: true, lookup: false }],
+    ["Read on", (t: Tracker) => t.readOn({ file: "c", span: "s.9", page: 9, pages: 9 }), { page: 9, finished: false, lookup: false }],
+  ])("delivers %s although the report before it has the same time", async (name, act, last) => {
+    outcome = taken;
+    const b = box();
+    const t = new Tracker("window-1", (r) => b.add(7, r));
+    if (name === "Read on") t.setLookup(true);
+    t.turned({ file: "c", span: "s.8", page: 8, pages: 9 });
+    await vi.advanceTimersByTimeAsync(12 * SEC);
+    posted = [];
+    act(t);
+    await idle();
+    expect(posted).toHaveLength(2);
+    expect(posted[0].report.at).toBe(posted[1].report.at);
+    expect(posted[1].report).toMatchObject(last);
+    expect(b.list()).toEqual([]);
+  });
+
+  it("sends the reports an older version left, two of one time as well", async () => {
+    const old = [{ bookId: 7, report: report({ page: 1 }) }, { bookId: 7, report: report({ page: 2, finished: true }) }];
+    localStorage.setItem("bookserver.reader.reports", JSON.stringify(old));
+    outcome = taken;
+    const b = box();
+    await b.flush();
+    expect(posted).toEqual(old);
+    expect(b.list()).toEqual([]);
+  });
+
+  it("holds back only the reports of the book the server cannot take, in their order", async () => {
+    const b = box();
+    b.add(1, report({ session: "a", page: 1 }));
+    b.add(1, report({ session: "b", page: 2 }));
+    b.add(2, report({ session: "c", page: 3 }));
+    await idle();
+    let sick = true;
+    posted = [];
+    waiting = [];
+    vi.spyOn(b as unknown as { post(u: Unsent): Promise<Outcome> }, "post").mockImplementation(async (u) => {
+      posted.push(u);
+      return sick && u.bookId === 1 ? { kind: "failed" } : taken;
+    });
+    await vi.advanceTimersByTimeAsync(5 * SEC);
+    expect(posted.map((u) => u.report.page)).toEqual([1, 3]);
+    expect(pages(b)).toEqual([1, 2]);
+    expect(waiting).toEqual([[1]]);
+    sick = false;
+    await vi.advanceTimersByTimeAsync(10 * SEC);
+    expect(posted.map((u) => u.report.page)).toEqual([1, 3, 1, 2]);
+    expect(waiting.at(-1)).toEqual([]);
+  });
+
+  it("asks no further when there is no answer at all", async () => {
+    const b = box();
+    b.add(1, report({ session: "a" }));
+    b.add(2, report({ session: "b" }));
+    await idle();
+    expect(posted.map((u) => u.bookId)).toEqual([1]);
+    expect(waiting.at(-1)).toEqual([1, 2]);
   });
 
   it("holds reports in the window when the store takes nothing", async () => {
@@ -272,7 +335,7 @@ describe("sending one report", () => {
 
   it.each([
     [400, "refused"], [404, "refused"], [409, "refused"],
-    [408, "later"], [429, "later"], [500, "later"], [503, "later"],
+    [408, "failed"], [429, "failed"], [500, "failed"], [503, "failed"],
   ])("after %i it is %s", async (status, kind) => {
     expect(await answer(status)).toBe(kind);
   });

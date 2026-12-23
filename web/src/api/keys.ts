@@ -39,7 +39,9 @@ export const keys = {
   // Kobo highlights (feat/highlights): everything under ["highlights"] refetches on `highlights` events.
   highlights: ["highlights"] as const,
   // The web reader. Its book is under "books" (a replaced file is a library
-  // event), its highlights under "highlights"; the place follows `place` events.
+  // event), its highlights under "highlights"; both keep
+  // "reader" and the book's id there, which events.ts looks for. The place
+  // follows `place` events.
   readerBook: (id: number) => ["books", "reader", id] as const,
   readerPlace: (id: number) => ["readerPlace", id] as const,
   readerHighlights: (id: number) => ["highlights", "reader", id] as const,

@@ -119,6 +119,10 @@ export function SearchPanel() {
   const field = useRef<HTMLInputElement>(null);
   const current = useRef<HTMLButtonElement>(null);
   const isOpen = panel === "search";
+  // Closed before the answer: nothing opens any more. (A hit that was clicked still does.)
+  useEffect(() => {
+    if (!isOpen) setWanted(null);
+  }, [isOpen]);
   const empty = typed === "";
   useEffect(() => {
     // Not over a list of hits: on a phone the keyboard would cover it.
@@ -162,6 +166,7 @@ export function SearchPanel() {
           autoCapitalize="off"
           spellCheck={false}
           onChange={(e) => {
+            asked.current++; // a hit of the old words that is still looked up is no longer wanted
             setTyped(e.target.value);
             setHit(null);
             setNote(null);

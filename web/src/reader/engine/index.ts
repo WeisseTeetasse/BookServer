@@ -64,21 +64,24 @@ class PageEngine implements Engine {
 
   // ---- moving ----
 
-  async goTo(t: Target): Promise<void> {
-    await this.jump(t, "jump");
+  goTo(t: Target): Promise<boolean> {
+    return this.jump(t, "jump");
   }
 
-  private async jump(t: Target, cause: Cause): Promise<void> {
+  private async jump(t: Target, cause: Cause): Promise<boolean> {
     // The Kobo can name the filler page as the place of a book just begun.
     if (t.kind !== "start" && t.kind !== "range" && FILLER.test(t.file)) t = { kind: "start" };
     const file = t.kind === "start" ? this.book.chapters[0]?.file : t.kind === "range" ? t.range.file : t.file;
     const i = this.book.chapters.findIndex((c) => c.file === file);
     if (i < 0) {
       this.emit("error", { message: "This place is not in the book." });
-      return;
+      return false;
     }
     const s = await this.reach(i);
-    if (s) this.show(s, s.find(t), cause, 0);
+    if (!s) return false;
+    s.fit(this.layout); // before looking for the place: it may have been built for another size
+    this.show(s, s.find(t), cause, 0);
+    return true;
   }
 
   next(): void {
@@ -172,7 +175,7 @@ class PageEngine implements Engine {
 
   private show(s: Section, page: number, cause: Cause, slide: -1 | 0 | 1): void {
     const old = this.cur;
-    s.fit(this.layout); // it may have been built for another size
+    s.fit(this.layout);
     // Infinity: the last page, known only after fitting.
     s.turnTo(Math.min(page, s.pages - 1));
     this.cur = s;

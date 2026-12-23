@@ -26,7 +26,8 @@ export interface PageInfo {
 export interface Mark { id: string; range: TextRange; style: "highlight" | "note" | "hit" }
 
 export interface Engine {
-  goTo(t: Target): Promise<void>;
+  /** False if the page did not change: the chapter could not be had, or another move came first. */
+  goTo(t: Target): Promise<boolean>;
   next(): void;
   prev(): void;
   setLook(l: Look): void;            // font, size, margins, line height, colours, columns

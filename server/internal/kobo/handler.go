@@ -511,7 +511,7 @@ func (c *call) state(bookUUID string) {
 		// New reading time alone refreshes the pages that show it, but is
 		// nothing Hardcover needs to hear about.
 		if (reading || stats) && c.s.Library != nil {
-			c.s.Library("updated", []int64{b.ID})
+			c.s.Library("reading", []int64{b.ID})
 		}
 		if reading && c.s.ReadingChanged != nil {
 			c.s.ReadingChanged(context.WithoutCancel(c.ctx()), []int64{b.ID})

@@ -3789,6 +3789,11 @@ components:
         bookIds:
           type: array
           items: { type: integer, format: int64 }
+        reading:
+          type: boolean
+          description: |
+            Sent as true when only the reading state changed (status, progress,
+            time, dates, rating); files, details and highlights are the same.
     PrefsEvent:
       description: "event: prefs. A preference blob changed (another tab or UI)."
       type: object

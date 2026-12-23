@@ -143,6 +143,50 @@ describe("searching in the panel", () => {
     expect(lookUp.mock.calls).toEqual([[{ kind: "range", range: rangeOf(two, 0) }]]);
   });
 
+  it("opens nothing when the words were changed before the hit was found, and says nothing", async () => {
+    for (const answer of [json(rangeOf(one, 3)), apiError(500)]) {
+      const slow = deferred<Response>();
+      const { user, field, hitButton, lookUp, unmount } = setup({ panel: "search", routes: { "GET /api/reader/7/find": () => slow.promise } });
+      await user.type(field(), "lantern");
+      await screen.findByText("3 places");
+      await user.click(hitButton("the second"));
+      await user.clear(field());
+      slow.resolve(answer);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(lookUp).not.toHaveBeenCalled();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("opens the hit that was clicked although the panel was closed since", async () => {
+    const slow = deferred<Response>();
+    const { user, field, hitButton, lookUp } = setup({ panel: "search", routes: { "GET /api/reader/7/find": () => slow.promise } });
+    await user.type(field(), "lantern");
+    await screen.findByText("3 places");
+    await user.click(hitButton("the second"));
+    await user.type(field(), "{Escape}");
+    slow.resolve(json(rangeOf(one, 3)));
+    await waitFor(() => expect(lookUp).toHaveBeenCalledTimes(1));
+  });
+
+  it("opens nothing after Enter and then Escape, before the search was answered", async () => {
+    const slow = deferred<Response>();
+    const { user, field, lookUp } = setup({
+      panel: "search",
+      routes: { "GET /api/books/7/text-search": (r: Req) => slow.promise.then(() => results(r)) },
+    });
+    await user.type(field(), "lantern{Enter}");
+    await waitFor(() => expect(sent("GET", "/api/books/7/text-search")).toHaveLength(1));
+    await user.type(field(), "{Escape}");
+    slow.resolve(json({}));
+    await new Promise((r) => setTimeout(r, 50));
+    await user.click(screen.getByRole("button", { name: "magnifier" }));
+    expect(await screen.findByText("3 places")).toBeInTheDocument();
+    expect(finds()).toEqual([]);
+    expect(lookUp).not.toHaveBeenCalled();
+  });
+
   it("says when there is nothing, and when the book's text is not there yet", async () => {
     const { user, field } = setup({
       panel: "search",

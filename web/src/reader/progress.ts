@@ -15,7 +15,7 @@ export const EVERY_MS = 10_000;
 /** A page read in less than this was only passed by. */
 const PASSED_MS = 5_000;
 
-/** A name for one reader window (the usual UUID call does not exist over plain http). */
+/** A name nobody else has, for a window or a waiting report (the usual UUID call does not exist over plain http). */
 export function newSession(): string {
   const random = crypto.getRandomValues(new Uint32Array(2));
   return `w${Date.now().toString(36)}-${random[0].toString(36)}${random[1].toString(36)}`;
@@ -183,9 +183,11 @@ export class Tracker {
 
 // ---- getting reports through ----
 
-export interface Unsent { bookId: number; report: Report }
+/** `id` names the entry in the queue; one kept by an older version has none. */
+export interface Unsent { bookId: number; report: Report; id?: string }
 
-export type Outcome = { kind: "taken"; places: Places } | { kind: "refused" } | { kind: "later" };
+/** `failed`: the server answered, but could not take this one now. `later`: no answer. */
+export type Outcome = { kind: "taken"; places: Places } | { kind: "refused" } | { kind: "failed" } | { kind: "later" };
 
 const KEY = "bookserver.reader.reports";
 const ANSWER_MS = 20_000;
@@ -203,7 +205,7 @@ export async function putReport({ bookId, report }: Unsent): Promise<Outcome> {
     });
     if (res.data) return { kind: "taken", places: res.data };
     const s = res.response.status;
-    return s >= 500 || s === 408 || s === 429 ? { kind: "later" } : { kind: "refused" };
+    return s >= 500 || s === 408 || s === 429 ? { kind: "failed" } : { kind: "refused" };
   } catch {
     return { kind: "later" };
   } finally {
@@ -218,9 +220,20 @@ function replaces(next: Report, old: Report): boolean {
   return next.session === old.session && next.lookup === old.lookup && !old.finished && !next.finished && day(next.at) === day(old.at);
 }
 
-const same = (a: Unsent, b: Unsent) => a.bookId === b.bookId && a.report.session === b.report.session && a.report.at === b.report.at;
+/**
+ * The queue without one entry. Only by its id: a window can say two things in
+ * one millisecond (what was read, then "Finished"), and both must arrive.
+ */
+function without(list: Unsent[], sent: Unsent): Unsent[] {
+  const i = list.findIndex((u) => (sent.id ? u.id === sent.id : !u.id && JSON.stringify(u) === JSON.stringify(sent)));
+  return i < 0 ? list : list.toSpliced(i, 1);
+}
 
-/** The reports that wait, oldest first, shared by all reader windows. */
+/**
+ * The reports that wait, oldest first, shared by all reader windows. Those of
+ * one book go out in order; one the server cannot take holds back only its own
+ * book's.
+ */
 export class Outbox {
   private memory: Unsent[] = [];
   /** localStorage took the last change not: what is in memory counts. */
@@ -231,8 +244,8 @@ export class Outbox {
 
   constructor(
     private readonly answered: (u: Unsent, places: Places) => void = () => {},
-    /** True while reports wait because they did not get through. */
-    private readonly waiting: (w: boolean) => void = () => {},
+    /** The books whose reports wait because they did not get through. */
+    private readonly waiting: (books: number[]) => void = () => {},
     private readonly post: (u: Unsent) => Promise<Outcome> = putReport,
   ) {}
 
@@ -261,7 +274,7 @@ export class Outbox {
     const list = this.list();
     const last = list.findLastIndex((u) => u.report.session === report.session);
     if (last >= 0 && replaces(report, list[last].report)) list.splice(last, 1);
-    this.keep([...list, { bookId, report }]);
+    this.keep([...list, { bookId, report, id: newSession() }]);
     void this.flush();
   }
 
@@ -269,21 +282,27 @@ export class Outbox {
     if (this.busy) return;
     this.busy = true;
     clearTimeout(this.timer);
+    /** Books that wait for the next try. */
+    const held = new Set<number>();
+    const next = () => this.list().find((u) => !held.has(u.bookId));
     try {
-      for (let next = this.list()[0]; next; next = this.list()[0]) {
-        const outcome = await this.post(next);
+      for (let u = next(); u; u = next()) {
+        const outcome = await this.post(u);
         if (outcome.kind === "later") {
-          this.waiting(true);
-          this.timer = setTimeout(() => void this.flush(), this.pause);
-          this.pause = Math.min(30_000, this.pause * 2);
-          return;
+          for (const { bookId } of this.list()) held.add(bookId);
+        } else if (outcome.kind === "failed") {
+          held.add(u.bookId);
+        } else {
+          this.keep(without(this.list(), u));
+          this.pause = 5000;
+          if (outcome.kind === "taken") this.answered(u, outcome.places);
         }
-        const sent = next;
-        this.keep(this.list().filter((u) => !same(u, sent)));
-        this.pause = 5000;
-        if (outcome.kind === "taken") this.answered(sent, outcome.places);
       }
-      this.waiting(false);
+      this.waiting([...held]);
+      if (held.size) {
+        this.timer = setTimeout(() => void this.flush(), this.pause);
+        this.pause = Math.min(30_000, this.pause * 2);
+      }
     } finally {
       this.busy = false;
     }

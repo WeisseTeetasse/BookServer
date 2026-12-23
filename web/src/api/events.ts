@@ -3,7 +3,7 @@
 // this module patches or invalidates those queries as events arrive.
 import type { QueryClient } from "@tanstack/react-query";
 import type { QueryKey } from "@tanstack/react-query";
-import { API_ORIGIN, type HardcoverEvent, type HelloEvent, type HighlightsEvent, type Job, type JobEvent, type JobTask, type PlaceEvent, type PrefsEvent } from "./client";
+import { API_ORIGIN, type HardcoverEvent, type HelloEvent, type HighlightsEvent, type Job, type JobEvent, type JobTask, type LibraryEvent, type PlaceEvent, type PrefsEvent } from "./client";
 import { keys } from "./keys";
 import { useConnection } from "../state/connection";
 
@@ -147,11 +147,18 @@ export function startEventStream(qc: QueryClient): () => void {
   let lastSeen = Date.now();
   let lastId = 0;
 
-  const libraryChanged = throttled<boolean>(BURST_MS, (removed) => {
-    qc.invalidateQueries({ queryKey: keys.books });
-    if (removed.some(Boolean)) qc.invalidateQueries({ queryKey: keys.review }); // deleted books lose review items
+  const libraryChanged = throttled<LibraryEvent>(BURST_MS, (batch) => {
+    // Being read further changes neither a book's file nor its details, and an
+    // open reader reports it every few seconds: its book and the highlights
+    // (which the server looks up in the text) stay as they are. An open reader
+    // needs them again only for its own book.
+    const changed = batch.filter((ev) => !ev.reading);
+    const predicate = ({ queryKey: k }: { queryKey: QueryKey }) =>
+      k[1] !== "reader" || changed.some((ev) => ev.bookIds.length === 0 || ev.bookIds.includes(k[2] as number));
+    qc.invalidateQueries({ queryKey: keys.books, predicate });
+    if (batch.some((ev) => ev.action === "removed")) qc.invalidateQueries({ queryKey: keys.review }); // deleted books lose review items
     qc.invalidateQueries({ queryKey: keys.kobo }); // KEPUB counts
-    qc.invalidateQueries({ queryKey: keys.highlights }); // titles, covers, deleted books
+    if (changed.length) qc.invalidateQueries({ queryKey: keys.highlights, predicate }); // titles, covers, deleted books
   });
   // Highlights changed for these books (none = any book): the lists, the
   // count on those books' pages, which lives with the book's figures (BS-53),
@@ -221,8 +228,7 @@ export function startEventStream(qc: QueryClient): () => void {
     // Books changed. The books prefix holds every book query (lists, shelves,
     // home, search, each book's detail and page), so no per-book pass is needed.
     es.addEventListener("library", (e) => {
-      seen(e);
-      libraryChanged(parse<{ action: string }>(e as MessageEvent).action === "removed");
+      libraryChanged(parse<LibraryEvent>(e as MessageEvent));
     });
     es.addEventListener("prefs", (e) => {
       qc.invalidateQueries({ queryKey: keys.pref(parse<PrefsEvent>(e as MessageEvent).key) });

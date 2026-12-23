@@ -386,3 +386,61 @@ test("a jump asked for while the two-places question is open waits for the answe
   await expect.poll(async () => (await shown(page))[0]?.chapter, "back is the chosen place").toBe(3);
   expect(server.reports, "nothing was read").toEqual([]);
 });
+
+test("Finished arrives after reading to the end, also in the millisecond of the report before it", async ({ page, request }) => {
+  const { id, chapters } = await voyage(request);
+  const server = await places(page, id, {
+    place: { file: chapters[3].file, span: "", share: 0, percent: 75, at: "2026-12-22T07:00:00Z", from: "web" },
+    otherPlace: null,
+    lookupMinutes: 5,
+  });
+  await open(page, id);
+  while (!(await page.getByText("The end.").isVisible())) await turn(page);
+  await page.waitForTimeout(1100); // a second of reading is still to be told
+  await page.evaluate(() => {
+    const now = Date.now();
+    Date.now = () => now;
+  });
+  await page.getByRole("button", { name: "Finished", exact: true }).click();
+  await expect.poll(() => server.reports.at(-1)).toMatchObject({ file: chapters[3].file, finished: true });
+  expect(server.reports.at(-2)).toMatchObject({ finished: false, at: server.reports.at(-1)!.at });
+});
+
+test("a jump to a chapter that does not load is no lookup: the page stays the place", async ({ page, request }) => {
+  const { id, chapters } = await voyage(request);
+  const server = await places(page, id);
+  await page.route(`**/files/**/${chapters[2].file.split("/").at(-1)}`, (r) => r.abort("internetdisconnected"));
+  await open(page, id);
+  await page.getByRole("button", { name: "Contents" }).click();
+  await page.getByRole("complementary", { name: "Contents" }).getByRole("button", { name: /The calm/ }).click();
+  await expect(page.getByText("This chapter is not loaded yet.")).toBeVisible();
+  await page.getByRole("button", { name: "OK" }).click();
+  await expect(page.getByText("Looking something up")).toBeHidden();
+  await turn(page);
+  await expect.poll(() => server.reports.at(-1)).toMatchObject({ file: chapters[0].file, page: 2, lookup: false });
+});
+
+test("the slider's keys move the place, as a lookup, and turn no page", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  const server = await places(page, id);
+  await open(page, id);
+  const slider = page.getByRole("slider");
+  const value = async () => Number(await slider.getAttribute("aria-valuenow"));
+  await slider.focus();
+  const first = await value();
+  let before = first;
+  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowRight"]) {
+    await page.keyboard.press(key);
+    await expect.poll(value).toBeGreaterThan(before);
+    before = await value();
+  }
+  await expect(page.getByText("Looking something up")).toBeVisible();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(value).toBeLessThan(before);
+  await page.keyboard.press("End");
+  await expect.poll(value).toBe(100);
+  await page.keyboard.press("Home");
+  await expect.poll(value).toBe(first);
+  await expect(page.locator(".reader")).toHaveAttribute("data-bars", "on");
+  expect(server.reports).toEqual([]);
+});

@@ -245,7 +245,7 @@ func TestTimeOnlyReportRefreshesPages(t *testing.T) {
 		e0, p0, q0 := len(r.libraryCalls()), len(r.readingCalls()), prompts()
 		r.send(rep)
 		lib := r.libraryCalls()[e0:]
-		if len(lib) != events || events > 0 && lib[0] != fmt.Sprint("updated ", []int64{r.b.ID}) {
+		if len(lib) != events || events > 0 && lib[0] != fmt.Sprint("reading ", []int64{r.b.ID}) {
 			t.Errorf("%s: library events %v, want %d", label, lib, events)
 		}
 		if n := len(r.readingCalls()) - p0; n != pushes {

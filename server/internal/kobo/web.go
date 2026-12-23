@@ -92,7 +92,7 @@ func (s *Service) WebReading(ctx context.Context, b *store.BookMeta, r WebReport
 		return err
 	}
 	if (res.changed() || res.stats) && s.Library != nil {
-		s.Library("updated", []int64{b.ID})
+		s.Library("reading", []int64{b.ID})
 	}
 	if res.changed() && s.ReadingChanged != nil {
 		s.ReadingChanged(context.WithoutCancel(ctx), []int64{b.ID})
@@ -422,7 +422,7 @@ func (s *Service) KeepPlace(ctx context.Context, b *store.BookMeta, other bool, 
 	}
 	s.readingApplied(ctx, source{Key: webKey}, b.ID, b.Title, res)
 	if s.Library != nil {
-		s.Library("updated", []int64{b.ID})
+		s.Library("reading", []int64{b.ID})
 	}
 	if s.ReadingChanged != nil {
 		s.ReadingChanged(context.WithoutCancel(ctx), []int64{b.ID})

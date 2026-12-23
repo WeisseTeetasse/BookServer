@@ -157,7 +157,7 @@ func (s *Service) startReread(ctx context.Context, bookID int64) error {
 		s.Review.CloseRated(ctx, bookID)
 	}
 	if s.Library != nil {
-		s.Library("updated", []int64{bookID})
+		s.Library("reading", []int64{bookID})
 	}
 	if s.ReadingChanged != nil {
 		s.ReadingChanged(context.WithoutCancel(ctx), []int64{bookID})

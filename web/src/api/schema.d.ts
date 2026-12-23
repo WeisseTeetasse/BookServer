@@ -2965,6 +2965,11 @@ export interface components {
             /** @enum {string} */
             action: "added" | "updated" | "removed";
             bookIds: number[];
+            /**
+             * @description Sent as true when only the reading state changed (status, progress,
+             *     time, dates, rating); files, details and highlights are the same.
+             */
+            reading?: boolean;
         };
         /** @description event: prefs. A preference blob changed (another tab or UI). */
         PrefsEvent: {

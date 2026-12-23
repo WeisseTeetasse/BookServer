@@ -233,3 +233,19 @@ test("read on the web, open on the Kobo, read on there, open on the web", async 
   expect((await device.open()).Location).toMatchObject({ Source: chapters[2].file, Value: further });
   errors.expectNone();
 });
+
+test("reading on loads neither the book's details nor its highlights again", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  await request.patch(`/api/books/${id}/reading`, { data: { status: "reading" } });
+  await open(page, id);
+  await page.waitForTimeout(1000); // the event of the change above, if it is late
+  const asked: string[] = [];
+  page.on("request", (r) => asked.push(`${r.method()} ${new URL(r.url()).pathname}`));
+  await turn(page);
+  // The report's own event has reached the window: it asks for the place again.
+  await expect.poll(() => asked).toContain(`GET /api/reader/${id}/place`);
+  await page.waitForTimeout(700);
+  expect(asked).toContain(`PUT /api/reader/${id}/place`);
+  expect(asked).not.toContain(`GET /api/reader/${id}`);
+  expect(asked).not.toContain(`GET /api/reader/${id}/highlights`);
+});

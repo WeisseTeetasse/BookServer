@@ -663,3 +663,17 @@ test.describe("when the connection is gone", () => {
     expect((await shown(page)).filter((s) => s.starts).map((s) => s.id)).toContain(firstSpan);
   });
 });
+
+test("a jump into the next chapter right after a new text size finds the sentence", async ({ page }) => {
+  await open(page, { columns: 2 });
+  await go(page, { kind: "place", file: TWO, span: "", share: 0.7, from: "web" });
+  const span = (await info(page)).firstSpan!;
+  await go(page, { kind: "href", file: ONE });
+  await settled(page);
+  const there = await page.evaluate(async ({ look, file, span }) => {
+    window.E.setLook(look);
+    return window.E.goTo({ kind: "place", file, span, from: "web" });
+  }, { look: { ...LOOK, size: 30 }, file: TWO, span });
+  expect(there).toBe(true);
+  expect((await shown(page)).map((s) => s.id)).toContain(span);
+});

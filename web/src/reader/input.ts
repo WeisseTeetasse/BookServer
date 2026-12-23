@@ -34,6 +34,17 @@ export function keyAction(e: Key): KeyAction | null {
   }
 }
 
+/**
+ * Where a key moves the slider to, as a share of the book; null for other keys.
+ * An arrow goes one percent, Page Up and Down ten, but at least to the next
+ * `page` (the share of the book a page has), or a long page would hold it.
+ */
+export function slideTo(key: string, at: number, page: number): number | null {
+  const by = { ArrowRight: 0.01, ArrowUp: 0.01, PageUp: 0.1, ArrowLeft: -0.01, ArrowDown: -0.01, PageDown: -0.1 }[key];
+  const to = key === "Home" ? 0 : key === "End" ? 1 : by === undefined ? null : at + Math.sign(by) * Math.max(Math.abs(by), page) + 1e-6;
+  return to === null ? null : Math.min(0.999999, Math.max(0, to));
+}
+
 /** A tap at the left or right quarter of the page turns it; in the middle it shows the bars. */
 export function tapZone(x: number, width: number): "prev" | "next" | "middle" {
   return x < width * 0.25 ? "prev" : x > width * 0.75 ? "next" : "middle";

@@ -521,6 +521,11 @@ the web and on a Kobo (rules under Places, above).
   columns and keeps the previous and next one ready. It is plain TypeScript
   behind `types.ts`; the window, bars, panels and highlights are React around
   it.
+- A `library` event with `reading: true` means only the reading state
+  changed. The window sends a report every few seconds, so it does not load
+  the book and its highlights again for those.
+- Reports go out in order per book. One the server fails on holds back only
+  its own book's; without any answer all of them wait.
 - Without a connection: the engine keeps the book's text (up to 10 MB), so
   reading goes on across chapters. Reports and new highlights wait in
   `localStorage` and go out when the connection is back, the reports of a

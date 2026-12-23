@@ -99,7 +99,7 @@ function Reading({ bookId }: { bookId: number }) {
   /** What this window reported itself, so that it is not offered back. */
   const own = useRef({ places: new Set<string>(), times: new Set<number>() });
   const answeredRef = useRef<(u: Unsent, places: Places) => void>(() => {});
-  const [outbox] = useState(() => new Outbox((u, p) => answeredRef.current(u, p), setWaiting));
+  const [outbox] = useState(() => new Outbox((u, p) => answeredRef.current(u, p), (books) => setWaiting(books.includes(bookId))));
   const [tracker] = useState(
     () =>
       new Tracker(
@@ -161,10 +161,12 @@ function Reading({ bookId }: { bookId: number }) {
       held.current = t;
       return;
     }
-    if (!homeRef.current) setHome(at);
-    tracker.setLookup(true);
-    setOffer(null);
-    void e.goTo(t);
+    void e.goTo(t).then((there) => {
+      if (!there) return; // still on the old page, so still reading there
+      if (!homeRef.current) setHome(at);
+      tracker.setLookup(true);
+      setOffer(null);
+    });
   }, [tracker, setHome]);
 
   const openPanel = useCallback((p: Panel | null) => {
@@ -176,10 +178,12 @@ function Reading({ bookId }: { bookId: number }) {
   const goThere = useCallback((p: Place | null) => {
     const e = engineRef.current;
     if (!e || !book) return;
-    if (homeRef.current) endLookup();
-    else tracker.jumped();
-    setOffer(null);
-    moving.current = e.goTo(targetOf(book, p));
+    moving.current = e.goTo(targetOf(book, p)).then((there) => {
+      if (!there) return;
+      if (homeRef.current) endLookup();
+      else tracker.jumped();
+      setOffer(null);
+    });
   }, [book, endLookup, tracker]);
 
   const turn = (by: 1 | -1) => (by > 0 ? engineRef.current?.next() : engineRef.current?.prev());
@@ -585,9 +589,8 @@ function Reading({ bookId }: { bookId: number }) {
                 className="reader-go"
                 onClick={() => {
                   const h = homeRef.current;
-                  endLookup();
                   setMarks("search", []);
-                  if (h) void engineRef.current?.goTo(backTo(h));
+                  if (h) void engineRef.current?.goTo(backTo(h)).then((there) => there && endLookup());
                 }}
               >
                 Back to your place

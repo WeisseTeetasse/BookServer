@@ -34,6 +34,16 @@ func (s *Server) UploadBooks(ctx context.Context, req UploadBooksRequestObject) 
 
 // NotifyLibrary publishes a `library` event. Feature packages get it as a
 // callback, so they need not know the API types.
+// The action "reading" is an update of nothing but the reading state.
 func (s *Server) NotifyLibrary(action string, ids []int64) {
+	if action == "reading" {
+		s.notifyReading(ids...)
+		return
+	}
 	s.Events.Publish("library", LibraryEvent{Action: LibraryEventAction(action), BookIds: ids})
+}
+
+func (s *Server) notifyReading(ids ...int64) {
+	only := true
+	s.Events.Publish("library", LibraryEvent{Action: LibraryEventActionUpdated, BookIds: ids, Reading: &only})
 }

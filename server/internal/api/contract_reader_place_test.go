@@ -74,6 +74,7 @@ func (c *contract) readerPlace() {
 	p = decode[ReaderPlaces](c.t, c.call(200, "PUT", base, report(now.Add(-time.Hour), "one", "kobo.51.1", nil)))
 	is("reported", p.Place, "one", "kobo.51.1", 26, ReadingSourceWeb, now.Add(-time.Hour))
 	c.sent(at, "place", `{"bookId":%d}`, book.Id)
+	c.sent(at, "library", `{"action":"updated","bookIds":[%d],"reading":true}`, book.Id)
 	if b := decode[Book](c.t, c.call(200, "GET", fmt.Sprintf("/books/%d", book.Id), nil)); b.Status != "reading" || b.Progress == nil || *b.Progress != 0.26 {
 		c.t.Errorf("after eleven minutes: %v at %v, want reading at 0.26", b.Status, b.Progress)
 	}

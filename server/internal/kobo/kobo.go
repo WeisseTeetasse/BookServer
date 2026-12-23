@@ -67,7 +67,8 @@ type Service struct {
 	Store *store.Store
 	Paths config.Paths
 
-	// Library publishes a library event (the API's NotifyLibrary).
+	// Library publishes a library event (the API's NotifyLibrary); a Kobo or
+	// the web reader only ever changes how far a book was read ("reading").
 	Library func(action string, ids []int64)
 	// Changed tells UIs that devices changed (a sync). May be nil.
 	Changed func()

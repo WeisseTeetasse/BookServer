@@ -414,7 +414,7 @@ func TestReadingStateFromKobo(t *testing.T) {
 	if calls := e.readingCalls(); len(calls[0]) != 1 || calls[0][0] != a.ID {
 		t.Fatalf("ReadingChanged ids: %v", calls)
 	}
-	if lib := e.libraryCalls(); len(lib) != 1 || lib[0] != fmt.Sprint("updated ", []int64{a.ID}) {
+	if lib := e.libraryCalls(); len(lib) != 1 || lib[0] != fmt.Sprint("reading ", []int64{a.ID}) {
 		t.Fatalf("library events: %v", lib)
 	}
 

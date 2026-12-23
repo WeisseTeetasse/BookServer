@@ -1,6 +1,7 @@
 // The bar at the bottom: the page in the chapter, a slider through the book
 // and how far that is.
 import { useRef } from "react";
+import { slideTo } from "./input";
 import { PHONE } from "./settings";
 import { useView } from "./view";
 
@@ -32,6 +33,15 @@ export function BottomBar() {
         aria-valuenow={percent ?? 0}
         tabIndex={0}
         ref={slider}
+        onKeyDown={(e) => {
+          const c = book.chapters.find((c) => c.file === page.file);
+          if (!c || e.metaKey || e.ctrlKey || e.altKey) return;
+          const share = c.share / page.pages;
+          const to = slideTo(e.key, c.start + share * (page.page - 1), share);
+          if (to === null) return;
+          e.preventDefault(); // or the window turns the page
+          seek(to);
+        }}
         onClick={(e) => {
           const r = slider.current!.getBoundingClientRect();
           if (r.width) seek(Math.min(0.999999, Math.max(0, (e.clientX - r.left) / r.width)));

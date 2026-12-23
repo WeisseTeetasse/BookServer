@@ -115,6 +115,30 @@ describe("what each event refreshes", () => {
     );
   });
 
+  // Codex's reader audit, 2026-12-23: an open reader reports every few seconds.
+  it("library, only read further: not the book in the reader and no highlights", () => {
+    es().emit("library", { action: "updated", bookIds: [7], reading: true }, 5);
+    expect(invalidated().sort()).toEqual(
+      (["bookList", "book7", "book8", "stats7", "stats8", "review7", "shelves", "homeReading", "search", "kobo", "koboActivity"] as Name[]).sort(),
+    );
+  });
+
+  it("library, another book: not the one in the reader; for any book it is", () => {
+    es().emit("library", { action: "updated", bookIds: [8] }, 5);
+    expect(invalidated()).toContain("highlights");
+    expect(invalidated()).not.toContain("readerBook");
+    expect(invalidated()).not.toContain("readerHighlights");
+    // In a burst, one real change of the book is enough.
+    es().emit("library", { action: "updated", bookIds: [7], reading: true }, 6);
+    es().emit("library", { action: "updated", bookIds: [7] }, 7);
+    vi.advanceTimersByTime(events.BURST_MS);
+    expect(invalidated()).toEqual(expect.arrayContaining(["readerBook", "readerHighlights"]));
+    vi.advanceTimersByTime(events.BURST_MS * 4);
+    fill();
+    es().emit("library", { action: "updated", bookIds: [] }, 8);
+    expect(invalidated()).toEqual(expect.arrayContaining(["readerBook", "readerHighlights"]));
+  });
+
   it("refreshes Review when a removal is part of a library burst", () => {
     es().emit("library", { action: "updated", bookIds: [1] }, 5);
     expect(invalidated()).not.toContain("review");

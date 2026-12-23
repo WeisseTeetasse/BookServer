@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { keyAction, swipeOf, tapZone } from "./input";
+import { keyAction, slideTo, swipeOf, tapZone } from "./input";
 
 const press = (key: string, over: Partial<Parameters<typeof keyAction>[0]> = {}) =>
   keyAction({ key, shiftKey: false, metaKey: false, ctrlKey: false, altKey: false, defaultPrevented: false, target: null, ...over });
@@ -56,4 +56,26 @@ describe("taps and swipes", () => {
     expect(swipeOf(from, { x: 100, y: 370, at: 200 })).toBeNull();
     expect(swipeOf(from, { x: 100, y: 300, at: 900 })).toBeNull();
   });
+});
+
+describe("the slider's keys", () => {
+  it("go one or ten percent, or to an end", () => {
+    expect(slideTo("ArrowRight", 0.5, 0.001)).toBeCloseTo(0.51, 4);
+    expect(slideTo("ArrowUp", 0.5, 0.001)).toBeCloseTo(0.51, 4);
+    expect(slideTo("ArrowLeft", 0.5, 0.001)).toBeCloseTo(0.49, 4);
+    expect(slideTo("ArrowDown", 0.5, 0.001)).toBeCloseTo(0.49, 4);
+    expect(slideTo("PageUp", 0.5, 0.001)).toBeCloseTo(0.6, 4);
+    expect(slideTo("PageDown", 0.5, 0.001)).toBeCloseTo(0.4, 4);
+    expect(slideTo("Home", 0.5, 0.001)).toBeCloseTo(0, 4);
+    expect(slideTo("End", 0.5, 0.001)).toBeCloseTo(1, 4);
+  });
+
+  it("reach the next page also when a page is more than one percent, and stay in the book", () => {
+    expect(slideTo("ArrowRight", 0.25, 0.125)).toBeGreaterThanOrEqual(0.375);
+    expect(slideTo("ArrowLeft", 0.375, 0.125)).toBeGreaterThanOrEqual(0.25);
+    expect(slideTo("ArrowLeft", 0, 0.125)).toBe(0);
+    expect(slideTo("ArrowRight", 0.99, 0.125)).toBeLessThan(1);
+  });
+
+  it("are no others", () => expect(slideTo("a", 0.5, 0.01)).toBeNull());
 });

@@ -254,12 +254,16 @@ func TestAPIContract(t *testing.T) {
 		t.Helper()
 		c.sent(since, "library", `{"action":"updated","bookIds":[%d]}`, lighthouse)
 	}
+	onlyRead := func(since int64) {
+		t.Helper()
+		c.sent(since, "library", `{"action":"updated","bookIds":[%d],"reading":true}`, lighthouse)
+	}
 	at := c.mark()
 	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"status": "reading"})
-	lighthouseChanged(at)
+	onlyRead(at)
 	at = c.mark()
 	c.call(200, "PATCH", fmt.Sprintf("/books/%d/reading", lighthouse), map[string]any{"rating": 4.5})
-	lighthouseChanged(at)
+	onlyRead(at)
 	// The change is stored: a fresh read returns it.
 	if b := decode[Book](t, c.call(200, "GET", fmt.Sprintf("/books/%d", lighthouse), nil)); b.Status != "reading" || b.Rating == nil || *b.Rating != 4.5 {
 		t.Errorf("reading state after PATCH: status %q rating %v, want reading 4.5", b.Status, b.Rating)
