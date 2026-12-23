@@ -78,7 +78,7 @@
    one, and the landscape grows to hold it. */
 @media (max-width: 900px) {
   .vista { height: auto; }
-  .vista-hero { position: relative; min-height: var(--vh); flex-wrap: wrap; align-content: flex-end; row-gap: 16px; }
+  .vista-hero { position: relative; min-height: var(--vh); flex-wrap: wrap; align-content: flex-end; row-gap: 16px; padding-bottom: 32px; }
   .hero-cover { height: 260px; }
   .hero-text { flex: 1 1 0; }
   .hero-also { margin: 0; max-width: 100%; }
