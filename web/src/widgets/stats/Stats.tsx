@@ -141,11 +141,9 @@ function PaceRing({ g }: { g: HardcoverGoal }) {
         {done > 0 && <circle cx="50" cy="50" r={r} className="done" strokeDasharray={`${c * done} ${c}`} />}
         <line x1={50 + r - 8} y1="50" x2={50 + r + 8} y2="50" className="due" transform={`rotate(${due * 360} 50 50)`} />
       </g>
-      <text x="50" y="50" className="num" fontSize={num.length > 4 ? 15 : 22}>
+      {/* Only the number, as big as the hole takes: the goal is in the figure row above. */}
+      <text x="50" y="50" dy="0.35em" className="st-ring-num" fontSize={num.length <= 2 ? 38 : num.length === 3 ? 31 : 22}>
         {num}
-      </text>
-      <text x="50" y="65" className="of">
-        of {fmt(g.goal)}
       </text>
     </svg>
   );

@@ -1,5 +1,5 @@
 // Stats widget: the figures GET /home/stats computed, one tile each, with the number of a bar, the ring or an author on hover.
-import { fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ComponentType } from "react";
 import type { ReadingStats } from "../../api/home";
@@ -125,6 +125,18 @@ describe("Stats", () => {
     expect(document.querySelector(".st")).toHaveClass("odd");
   });
 
+  it("puts only the number read in the pace ring, smaller the more digits it has", async () => {
+    for (const [progress, size] of [[7, "38"], [36, "38"], [120, "31"], [1000, "22"]] as const) {
+      const data = stats();
+      await show({ ...data, pace: { ...data.pace!, progress, goal: 1200 } });
+      const texts = document.querySelectorAll(".st-ring text");
+      expect(texts).toHaveLength(1);
+      expect(texts[0]).toHaveTextContent(progress.toLocaleString());
+      expect(texts[0]).toHaveAttribute("font-size", size);
+      cleanup();
+    }
+  });
+
   it("reads out each figure as the server worked it out", async () => {
     await show(stats());
     expect(within(tileOf("pace")).getByText("2.6 behind")).toBeInTheDocument();
@@ -164,7 +176,7 @@ describe("Stats", () => {
     check(bars("finish")[0], /^8 books took up to a week$/);
     check(bars("finish")[2], /^1 book took 2 to 3 weeks$/);
     check(bars("finish")[5], /^2 books took over 6 weeks$/);
-    check(tileOf("pace").querySelector(".st-ring .num")!, /^36 of 40 38\.6 due by today$/);
+    check(tileOf("pace").querySelector(".st-ring .st-ring-num")!, /^36 of 40 38\.6 due by today$/);
     check(tileOf("author").querySelector("li")!, /^4 books Ada Example, 3,115 pages$/);
   });
 

@@ -28,14 +28,13 @@
 /* pace: ring and a small table that takes the rest of the width */
 .st-pace { flex: 1; min-height: 0; display: flex; align-items: center; gap: 14px; margin-top: 4px; }
 .st-ring { height: 100%; max-height: 112px; max-width: 50%; aspect-ratio: 1; flex: none; overflow: visible; }
-.st-ring circle { fill: none; stroke-width: 10; }
+.st-ring circle { fill: none; stroke-width: 9; }
 .st-ring .track { stroke: var(--line); }
 .st-ring .gap { stroke: color-mix(in srgb, var(--bad) 22%, var(--paper)); }
 .st-ring .done { stroke: var(--home-acc); stroke-linecap: round; }
 .st-ring .due { stroke: var(--bad); stroke-width: 2.5; stroke-linecap: round; }
 .st-ring text { text-anchor: middle; }
-.st-ring .num { font-family: var(--serif); font-weight: 600; fill: var(--ink); }
-.st-ring .of { font-size: 10px; fill: var(--ink-3); }
+.st-ring .st-ring-num { font-family: var(--serif); font-weight: 600; fill: var(--ink); }
 .st-pace dl { flex: 1; min-width: 0; margin: 0; font-size: 11.5px; color: var(--ink-3); }
 .st-pace dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line); }
 .st-pace dl div:last-child { border-bottom: 0; }

@@ -50,7 +50,7 @@
 .switch.on { background: var(--accent-2); }
 .switch.on span { transform: translateX(18px); }
 
-.num { font: inherit; width: 76px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
+input.num { font: inherit; width: 76px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); }
 
 .btn-quiet { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 .btn-quiet:hover { background: color-mix(in srgb, var(--ink) 14%, transparent); }
