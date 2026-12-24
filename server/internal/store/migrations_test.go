@@ -636,3 +636,36 @@ func TestMigrationAutoCoverURL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 20261224090000 keeps the cover ids the Kobos have, and starts the requests
+// for missing covers over.
+func TestMigrationKoboCoverIDs(t *testing.T) {
+	ctx := context.Background()
+	db := rawDB(t)
+	const version = 20261224090000
+	if err := goose.UpToContext(ctx, db, "migrations", version-1, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO kobo_devices (id, token, name, created_at) VALUES (1, 'tok', 'Libra', '2026-12-01')`,
+		`INSERT INTO kobo_device_covers (device_id, book_uuid, cover_version, attempt, fetched, offered_at) VALUES
+			(1, 'a', 2, 0, 1, '2026-12-22'), (1, 'b', 3, 3, 0, '2026-12-22'), (1, 'c', 1, 2, 1, '2026-12-22'), (1, 'd', 4, 0, 0, '2026-12-22')`,
+	} {
+		if _, err := db.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := goose.UpToContext(ctx, db, "migrations", version, goose.WithAllowMissing()); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := db.QueryRowContext(ctx, `SELECT group_concat(image_id || ' ' || attempt || ' ' || fetched, ', ') FROM (SELECT * FROM kobo_device_covers ORDER BY book_uuid)`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := "a-2 0 1, b-3-3 0 0, c-1-2 2 1, d-4 0 0"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if err := goose.DownToContext(ctx, db, "migrations", version-1); err != nil {
+		t.Fatal(err)
+	}
+}

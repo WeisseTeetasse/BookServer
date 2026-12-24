@@ -311,20 +311,26 @@ What the Kobo says outside a sync wins over what is on the way: a book removed
 there stays off it, and its own reading status stays. Settings > Kobo counts
 books on the way and marks them (`KoboSentBook.waiting`).
 
-**Large covers** (`covers.go`; owner, 2026-12-19). A Kobo fetches a book's
-large cover once, when the book is new or downloaded, and keeps it under its
-`CoverImageId`. If that fails it never asks again and loads the small cover
-anew on every page. So the id is `<uuid>-<cover version>` (a changed cover has
-a new id, see below), `kobo_device_covers` notes which large covers each Kobo fetched, and
-a missing one is offered again as a changed book under `...-<attempt>`, after
-waits from 5 minutes to 3 days, five times at most. Books sent before this
-existed count as fetched.
+**Large covers** (`covers.go`; owner, 2026-12-19 and 24). A Kobo keeps cover
+files under the cover's id (`CoverImageId`) and has only those when offline.
+It fetches them for a new book, with a book's download, and on a
+`ChangedEntitlement` for a book whose id has no files yet. A new id in
+`ChangedProductMetadata` alone is not enough: the cover then shows online
+only. So the id is `<uuid>-<cover version>` and stays while the picture does,
+whatever else changes (`kobo_device_covers.image_id`: what the Kobo has;
+older books have the bare uuid). After a changed cover the answer says "more
+to come", and the next round of the same sync asks for the picture with a
+`ChangedEntitlement` under that id. The table notes which large covers each
+Kobo fetched; a missing one is asked for again after waits from 5 minutes to
+3 days. Books sent before this existed count as fetched. The setting
+`kobo.coverTrial` (book uuids, comma separated) limits these requests to some
+books; not set means all.
 
 **Changed books** (`sync.go`; 2026-12-22). A Kobo takes a known book's title,
 authors, series, description and cover id only from `ChangedProductMetadata`.
-`ChangedEntitlement` tells it that the file is out of date: it downloads the
-book again and leaves the details as they were. So changed details go out as
-the first alone, a changed file as both. `kobo_device_books.version` covers
+`ChangedEntitlement` tells it to look at the file (and the cover, above)
+again and leaves the details as they were. So changed details go out as the
+first alone, a changed file as both. `kobo_device_books.version` covers
 details and file together, `file_sha256` the file. The Kobo shows new details
 once its book list is left (open and close any book).
 

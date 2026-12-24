@@ -406,7 +406,8 @@ func (d *Device) Sync() (SyncResult, error) {
 	}
 
 	// 3. Library sync, round after round.
-	var downloads, changed []*Book
+	var downloads []*Book
+	var covers []coverWant
 	for round := 1; round <= 200; round++ {
 		progress("Syncing library… round %d", round)
 		resp, body, err := d.requestH(http.MethodGet, syncURL, nil, map[string]string{"X-Kobo-SyncToken": d.st.SyncToken})
@@ -441,9 +442,9 @@ func (d *Device) Sync() (SyncResult, error) {
 		res.Rounds = round
 		before := res
 		for _, e := range entries {
-			files, details := d.apply(e, &res)
+			files, asked := d.apply(e, &res)
 			downloads = append(downloads, files...)
-			changed = append(changed, details...)
+			covers = append(covers, asked...)
 		}
 		if len(entries) > 0 || more {
 			d.Log.Infof("Sync round %d: %s%s", round, describe(before, res), map[bool]string{true: " More follow.", false: ""}[more])
@@ -477,9 +478,9 @@ func (d *Device) Sync() (SyncResult, error) {
 		d.cover(b)
 		_ = d.save()
 	}
-	for _, b := range changed {
-		if d.st.Books[b.UUID] == b {
-			d.cover(b) // under a new id: fetched, without a download
+	for _, c := range covers {
+		if d.st.Books[c.b.UUID] == c.b {
+			d.fetchCover(c.b, c.id)
 		}
 	}
 
@@ -568,9 +569,15 @@ type tagJSON struct {
 	} `json:"Items"`
 }
 
+// coverWant is a cover to fetch, under the id the book had when it was asked for.
+type coverWant struct {
+	b  *Book
+	id string
+}
+
 // apply handles one sync entry; it returns books that need a download, and
-// books that got new details.
-func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download, changed []*Book) {
+// covers to fetch without one.
+func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download []*Book, covers []coverWant) {
 	for kind, raw := range e {
 		switch kind {
 		case "NewEntitlement", "ChangedEntitlement":
@@ -602,11 +609,20 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download,
 				continue
 			}
 			if !isNew && kind == "ChangedEntitlement" {
-				// Like a real Kobo: the file is out of date, the details stay
-				// until a ChangedProductMetadata.
-				d.Log.Infof("New file for %q.", b.Title)
-				b.NeedsFile = true
-				download = append(download, b)
+				// Like a real Kobo (Libra 2, 2026-12-24): it fetches the cover
+				// if it has none under the book's id, and a file of another
+				// size. The details stay until a ChangedProductMetadata.
+				if b.CoverID != b.ImageID {
+					covers = append(covers, coverWant{b, b.ImageID})
+				}
+				for _, u := range v.BookMetadata.DownloadUrls {
+					if u.Format == b.Format && u.Size != b.FileSize {
+						d.Log.Infof("New file for %q.", b.Title)
+						b.NeedsFile = true
+						download = append(download, b)
+						break
+					}
+				}
 				continue
 			}
 			if isNew {
@@ -648,7 +664,6 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download,
 				d.setMetadata(b, v.BookMetadata)
 				res.Changed++
 				d.Log.Infof("Book details changed: %s", bookLine(b))
-				changed = append(changed, b)
 			}
 		case "ChangedReadingState":
 			var v struct {
@@ -716,7 +731,7 @@ func (d *Device) apply(e map[string]json.RawMessage, res *SyncResult) (download,
 			d.Log.Warnf("Unknown sync entry %q (a real Kobo ignores it).", kind)
 		}
 	}
-	return download, changed
+	return download, covers
 }
 
 func (d *Device) nextN() int {
@@ -731,6 +746,7 @@ func (d *Device) setMetadata(b *Book, m *metadataJSON) {
 	}
 	b.Title = m.Title
 	b.ImageID = m.CoverImageID
+	b.CoverOK = b.CoverID != "" && b.CoverID == b.ImageID // none is kept under a new id
 	b.Authors = m.Contributors
 	b.Series, b.SeriesNum = "", ""
 	if m.Series != nil {
@@ -808,13 +824,16 @@ func (d *Device) download(b *Book) error {
 }
 
 // cover fetches the large cover a book is kept with, once per cover id, like a
-// real Kobo: when the book is new, changed or downloaded, with no retry.
-func (d *Device) cover(b *Book) {
-	if b.ImageID == "" {
+// real Kobo: when the book is new or downloaded, or on a ChangedEntitlement,
+// with no retry. New details with a new id alone fetch nothing.
+func (d *Device) cover(b *Book) { d.fetchCover(b, b.ImageID) }
+
+func (d *Device) fetchCover(b *Book, id string) {
+	if id == "" {
 		d.Log.Warnf("%q has no cover id.", b.Title)
 		return
 	}
-	if b.CoverID == b.ImageID {
+	if b.CoverID == id {
 		return // kept already
 	}
 	b.CoverOK = false
@@ -825,7 +844,7 @@ func (d *Device) cover(b *Book) {
 	if tpl == "" {
 		return
 	}
-	u := strings.NewReplacer("{ImageId}", b.ImageID, "{width}", "1264", "{height}", "1680", "{Quality}", "85", "{IsGreyscale}", "true").Replace(tpl)
+	u := strings.NewReplacer("{ImageId}", id, "{width}", "1264", "{height}", "1680", "{Quality}", "85", "{IsGreyscale}", "true").Replace(tpl)
 	resp, body, err := d.request(http.MethodGet, u, nil)
 	switch {
 	case err != nil:
@@ -837,7 +856,7 @@ func (d *Device) cover(b *Book) {
 	case !bytes.HasPrefix(body, []byte{0xFF, 0xD8}):
 		d.Log.Warnf("Cover of %q is not a JPEG.", b.Title)
 	default:
-		b.CoverOK, b.CoverID = true, b.ImageID
+		b.CoverOK, b.CoverID = id == b.ImageID, id
 	}
 }
 

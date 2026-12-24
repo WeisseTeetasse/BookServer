@@ -125,8 +125,12 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 		n++
 	}
 
-	// New and changed books, and books whose large cover the device missed.
-	coversAgain := 0
+	// New and changed books, and books whose large cover the device lacks.
+	mayAsk, err := s.coverTrial(ctx)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	coversAsked, newCovers := 0, false
 	for _, b := range books {
 		if full() {
 			break
@@ -142,29 +146,25 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 			r := s.withPlace(b, seedReading(b, readings[b.ID]))
 			entries = append(entries, obj{"NewEntitlement": obj{
 				"BookEntitlement": entitlement(b, false),
-				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
+				"BookMetadata":    metadata(b, base, imageID(b)),
 				"ReadingState":    readingStateJSON(b, r),
 			}})
 			if err := out.put(ctx, b.UUID, v, file.SHA256, r.Status, webPlace(b)); err != nil {
 				return nil, 0, false, err
 			}
-			if err := offerCover(ctx, tx, dev.ID, b, false, now); err != nil {
+			if err := offerCover(ctx, tx, dev.ID, b, true, now); err != nil {
 				return nil, 0, false, err
 			}
 			n++
 		case db.Archived:
 			// Removed on the device: stays off it.
-		case db.Version != v || covers[b.UUID].due(b, now):
-			cover := covers[b.UUID]
-			again := cover.due(b, now)
-			if again {
-				cover.Attempt++
-				coversAgain++
-			}
+		case db.Version != v:
 			// A Kobo takes a known book's details (title, authors, cover id, ...)
-			// only from ChangedProductMetadata; ChangedEntitlement makes it
-			// download the file again and leaves the details as they were
-			// (Libra 2, 2026-12-22). It shows them once the book list is left.
+			// only from ChangedProductMetadata; ChangedEntitlement tells it to
+			// look at the file and the cover again and leaves the details as
+			// they were (Libra 2, 2026-12-22 and 24). It shows them once the
+			// book list is left.
+			cover := covers[b.UUID]
 			changed := obj{
 				"BookEntitlement": entitlement(b, false),
 				"BookMetadata":    metadata(b, base, cover.id(b)),
@@ -176,10 +176,30 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 			if err := out.put(ctx, b.UUID, v, file.SHA256, db.KoboStatus, nil); err != nil {
 				return nil, 0, false, err
 			}
-			if err := offerCover(ctx, tx, dev.ID, b, again, now); err != nil {
-				return nil, 0, false, err
+			if !cover.current(b) && b.CoverVersion > 0 {
+				if err := offerCover(ctx, tx, dev.ID, b, false, now); err != nil {
+					return nil, 0, false, err
+				}
+				newCovers = newCovers || mayAsk(b.UUID)
 			}
 			n++
+		case covers[b.UUID].due(b, now) && mayAsk(b.UUID):
+			// It has the cover's id but not the picture. With the details, in
+			// case it never got that id: then the next request works.
+			ask := obj{
+				"BookEntitlement": entitlement(b, false),
+				"BookMetadata":    metadata(b, base, covers[b.UUID].id(b)),
+			}
+			entries = append(entries, obj{"ChangedEntitlement": ask}, obj{"ChangedProductMetadata": ask})
+			if err := askCover(ctx, tx, dev.ID, b.UUID, now); err != nil {
+				return nil, 0, false, err
+			}
+			coversAsked++
+			n++
+		case covers[b.UUID].ImageID == "" && b.CoverVersion > 0:
+			if err := oldCover(ctx, tx, dev.ID, b, now); err != nil {
+				return nil, 0, false, err
+			}
 		}
 	}
 
@@ -232,11 +252,13 @@ func (s *Service) librarySync(ctx context.Context, dev Device, base string, tok 
 	if err := tx.Commit(); err != nil {
 		return nil, 0, false, err
 	}
-	if coversAgain > 0 {
-		slog.Info(fmt.Sprintf("Kobo %q never fetched the large cover of %d book(s); they are offered again.", dev.Name, coversAgain),
+	if coversAsked > 0 {
+		slog.Info(fmt.Sprintf("Kobo %q has no saved cover for %d book(s); it is asked to fetch them.", dev.Name, coversAsked),
 			"code", "KOB-112", "device", dev.ID)
 	}
-	return entries, receipt, more, nil
+	// The Kobo fetches a changed cover only when asked under the id it got in
+	// this answer: another round follows at once.
+	return entries, receipt, more || newCovers, nil
 }
 
 func ptr[T any](v T) *T { return &v }

@@ -409,7 +409,7 @@ func (c *call) download(bookUUID, format string) {
 
 // cover: /<uuid>/<w>/<h>/<grey>/image.jpg or /<uuid>/<w>/<h>/<quality>/<grey>/image.jpg
 func (c *call) cover(parts []string) {
-	bookUUID, version, attempt := parseImageID(parts[0])
+	bookUUID, _, _ := parseImageID(parts[0])
 	b, err := c.book(bookUUID)
 	if err != nil {
 		c.fail(err)
@@ -433,7 +433,7 @@ func (c *call) cover(parts []string) {
 	w := &sentWriter{ResponseWriter: c.w, status: http.StatusOK}
 	http.ServeFile(w, c.r, c.s.Paths.CoverPath(b.UUID, size))
 	if size == "full" && w.whole() && c.ctx().Err() == nil {
-		c.s.coverFetched(context.WithoutCancel(c.ctx()), c.dev.ID, b, version, attempt)
+		c.s.coverFetched(context.WithoutCancel(c.ctx()), c.dev.ID, b, parts[0])
 	}
 }
 

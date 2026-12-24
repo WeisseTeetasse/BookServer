@@ -245,7 +245,7 @@ func TestKoboSimulator(t *testing.T) {
 	}
 
 	// Wi-Fi drops before the covers: the Kobo never asks again by itself, so
-	// BookServer offers the missing one under a new id (kobo/covers.go).
+	// BookServer asks it to fetch the missing one (kobo/covers.go).
 	dev.LoseCovers = true
 	run("sync")
 	dev.LoseCovers = false
