@@ -855,6 +855,9 @@ func (d *Device) fetchCover(b *Book, id string) {
 		d.Log.Warnf("Cover of %q answered %s.", b.Title, resp.Status)
 	case !bytes.HasPrefix(body, []byte{0xFF, 0xD8}):
 		d.Log.Warnf("Cover of %q is not a JPEG.", b.Title)
+	case len(body) > 2<<20:
+		// A real Kobo hangs on it for two minutes and does not keep it.
+		d.Log.Badf("Cover of %q is too large (%s): a real Kobo does not keep it.", b.Title, kb(int64(len(body))))
 	default:
 		b.CoverOK, b.CoverID = id == b.ImageID, id
 	}

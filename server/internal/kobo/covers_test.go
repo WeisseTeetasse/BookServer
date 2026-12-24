@@ -1,13 +1,18 @@
 package kobo
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"bookserver/internal/epub/epubtest"
 	"bookserver/internal/store"
 )
 
@@ -308,4 +313,46 @@ func TestChangedDetailsAreNoNewFile(t *testing.T) {
 	e.exec("UPDATE kobo_device_books SET file_sha256 = NULL")
 	e.exec("UPDATE books SET title = 'Epsilon' WHERE id = ?", a.ID)
 	expect(t, "file not known", k.sync(), "changed Epsilon", "newfile Epsilon")
+}
+
+// A Kobo gets a large cover at the size it asks for: it does not keep one
+// over 2 MiB, and the sync hangs on it (2026-12-24).
+func TestHugeCoverIsMadeSmaller(t *testing.T) {
+	e := newEnv(t)
+	a := e.addBook(bookSpec{Title: "Alpha", Cover: true})
+	k := newCoverKobo(e, "Libra")
+	k.comes("first", false, "new Alpha")
+	get := func(size string) image.Config {
+		t.Helper()
+		res, body := e.do("GET", e.base(k.dev)+"/"+a.UUID+"-1/"+size+"/80/False/image.jpg", "")
+		cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
+		if err != nil || res.StatusCode != http.StatusOK || format != "jpeg" || res.Header.Get("Content-Type") != "image/jpeg" || len(body) > maxCoverBytes {
+			t.Fatalf("%s: %d %s, %d bytes, %v", size, res.StatusCode, format, len(body), err)
+		}
+		return cfg
+	}
+	if c := get("1264/1680"); c.Width != 120 || c.Height != 180 {
+		t.Errorf("small cover: %dx%d", c.Width, c.Height)
+	}
+	e.exec("UPDATE kobo_device_covers SET fetched = 0")
+
+	// 3000 x 4475, with bytes after the picture up to 4 MB.
+	huge := epubtest.JPEG(3000, 4475, color.RGBA{200, 20, 30, 255})
+	huge = append(huge, make([]byte, 4_000_000)...)
+	if err := os.WriteFile(e.paths.CoverPath(a.UUID, "full"), huge, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if c := get("1264/1680"); c.Width != 1126 || c.Height != 1680 {
+		t.Errorf("huge cover: %dx%d", c.Width, c.Height)
+	}
+	// It is noted after the picture went out, so the answer can be here first.
+	fetched := func() bool {
+		return slices.Equal(e.lines("SELECT fetched FROM kobo_device_covers"), []string{"1"})
+	}
+	for end := time.Now().Add(5 * time.Second); !fetched() && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !fetched() {
+		t.Error("the smaller cover does not count as fetched")
+	}
 }

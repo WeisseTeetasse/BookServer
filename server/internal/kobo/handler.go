@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"bookserver/internal/covers"
 	"bookserver/internal/store"
 )
 
@@ -425,13 +427,26 @@ func (c *call) cover(parts []string) {
 		return
 	}
 	size := "full"
-	if h, _ := strconv.Atoi(parts[2]); h > 0 && h <= largeCover {
+	width, _ := strconv.Atoi(parts[1])
+	height, _ := strconv.Atoi(parts[2])
+	if height > 0 && height <= largeCover {
 		size = "thumb"
 	}
 	c.w.Header().Set("Content-Type", "image/jpeg")
 	c.w.Header().Set("Cache-Control", "public, max-age=86400")
 	w := &sentWriter{ResponseWriter: c.w, status: http.StatusOK}
-	http.ServeFile(w, c.r, c.s.Paths.CoverPath(b.UUID, size))
+	path := c.s.Paths.CoverPath(b.UUID, size)
+	var smaller []byte
+	if size == "full" {
+		if smaller, err = covers.Fit(path, max(width, 0), max(height, 0), maxCoverBytes); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			slog.Warn(fmt.Sprintf("Could not make the cover of %q smaller for the Kobo; it gets the original", b.Title), "code", "KOB-244", "book", b.ID, "err", err)
+		}
+	}
+	if smaller != nil {
+		http.ServeContent(w, c.r, "", time.Time{}, bytes.NewReader(smaller))
+	} else {
+		http.ServeFile(w, c.r, path)
+	}
 	if size == "full" && w.whole() && c.ctx().Err() == nil {
 		c.s.coverFetched(context.WithoutCancel(c.ctx()), c.dev.ID, b, parts[0])
 	}

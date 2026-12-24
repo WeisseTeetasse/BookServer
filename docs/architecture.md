@@ -322,7 +322,9 @@ older books have the bare uuid). After a changed cover the answer says "more
 to come", and the next round of the same sync asks for the picture with a
 `ChangedEntitlement` under that id. The table notes which large covers each
 Kobo fetched; a missing one is asked for again after waits from 5 minutes to
-3 days. Books sent before this existed count as fetched. The setting
+3 days. Books sent before this existed count as fetched. A Kobo does not keep
+a picture over 2 MiB and hangs on it for minutes, so covers go out no larger
+than it asks for (`covers.Fit`). The setting
 `kobo.coverTrial` (book uuids, comma separated) limits these requests to some
 books; not set means all.
 

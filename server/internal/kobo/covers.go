@@ -42,6 +42,11 @@ const keyCoverTrial = "kobo.coverTrial"
 // smaller ones are served from the thumbnail.
 const largeCover = 540
 
+// maxCoverBytes is the largest picture a Kobo takes. One over 2 MiB is not
+// saved, and the sync hangs on it for about two minutes (Libra 2, 2026-12-24:
+// 2.0 MB was saved, 2.1 to 4.0 MB were not).
+const maxCoverBytes = 2_000_000
+
 // imageID is the id a Kobo gets for the book's present cover:
 // "<book uuid>-<version>", or the uuid for a book without a cover.
 func imageID(b *store.BookMeta) string {
