@@ -1,6 +1,7 @@
 // How the reader looks on this device: page colour, text and window. Kept in
 // localStorage, because a phone needs other sizes than the Mac.
 import { useCallback, useState } from "react";
+import { geometry } from "./engine/look";
 import type { Look } from "./types";
 
 export type Paper = "light" | "sepia" | "dark";
@@ -17,8 +18,14 @@ export interface Settings {
   window: WindowStyle;
 }
 
-/** Above this width the window shows two pages, and can be an open book. */
-export const TWO_PAGES = 1000;
+/**
+ * Two pages only when each of them still gets lines at least this long, in em
+ * of the text size (about 45 letters); otherwise one page. So a smaller window,
+ * larger text or wider margins turn the open book into a single page.
+ */
+export const TWO_PAGES_EM = 22;
+/** What the open book's desk takes from the window's width (reader.css: inset 26px 34px). */
+export const DESK = 68;
 /** At and below this width panels come up from the bottom. */
 export const PHONE = 700;
 export const SIZE = { min: 14, max: 30 };
@@ -101,6 +108,12 @@ export function useSettings(): [Settings, (change: Partial<Settings>) => void] {
   return [settings, change];
 }
 
+/** One page or two, for a window this wide. The same for both window styles, so that choosing one does not take the choice away. */
+export function columnsFor(s: Pick<Settings, "size" | "margin">, width: number): 1 | 2 {
+  const g = geometry(Math.max(1, width - DESK), 1, { columns: 2, margin: s.margin, size: s.size });
+  return g.column >= TWO_PAGES_EM * s.size ? 2 : 1;
+}
+
 export function lookOf(s: Settings, width: number): Look {
   const t = THEMES[s.paper];
   return {
@@ -108,7 +121,7 @@ export function lookOf(s: Settings, width: number): Look {
     size: s.size,
     lineHeight: s.lineHeight,
     margin: s.margin,
-    columns: width > TWO_PAGES ? 2 : 1,
+    columns: columnsFor(s, width),
     colors: { page: t.page, ink: t.ink, accent: t.accent, highlight: t.mark, hit: t.hit, selection: t.sel },
   };
 }

@@ -5,7 +5,7 @@ import { useView } from "./view";
 
 export function TopBar() {
   const { panel, openPanel } = useReader();
-  const { book, current, barsShown, close } = useView();
+  const { book, current, barsShown, close, fullscreen } = useView();
   const chapter = book.contents[current]?.title;
   const button = (p: Panel) => ({
     type: "button" as const,
@@ -32,6 +32,17 @@ export function TopBar() {
       <button {...button("highlights")} aria-label="Highlights">
         <ReaderIcon name="pen" />
       </button>
+      {fullscreen.can && (
+        <button
+          type="button"
+          className="reader-ib"
+          aria-label={fullscreen.on ? "Leave fullscreen" : "Fullscreen"}
+          title={fullscreen.on ? "Leave fullscreen (F)" : "Fullscreen (F)"}
+          onClick={fullscreen.toggle}
+        >
+          <ReaderIcon name={fullscreen.on ? "shrink" : "expand"} />
+        </button>
+      )}
       <button {...button("settings")} aria-label="Text and page">
         <span className="reader-aa">
           <small>A</small>A

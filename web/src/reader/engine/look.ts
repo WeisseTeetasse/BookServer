@@ -12,6 +12,11 @@ const MARGINS = {
   phone: { narrow: 0.05, normal: 0.07, wide: 0.1 },
 };
 const PHONE = 700;
+/**
+ * The widest one page's line gets, in em of the text size: a single page in a
+ * wide window stays a readable column in the middle instead of long lines.
+ */
+export const MEASURE = { narrow: 40, normal: 36, wide: 32 };
 
 export interface Geometry {
   width: number;
@@ -28,10 +33,11 @@ export interface Geometry {
   text: number;
 }
 
-export function geometry(width: number, height: number, look: Pick<Look, "margin" | "columns">): Geometry {
+export function geometry(width: number, height: number, look: Pick<Look, "margin" | "columns" | "size">): Geometry {
   const columns = look.columns;
   const kind = columns === 2 ? "two" : width < PHONE ? "phone" : "one";
-  const pad = Math.round(width * MARGINS[kind][look.margin]);
+  let pad = Math.round(width * MARGINS[kind][look.margin]);
+  if (kind === "one") pad = Math.max(pad, Math.round((width - MEASURE[look.margin] * look.size) / 2));
   const gap = 2 * pad;
   const column = Math.max(40, Math.floor((width - 2 * pad - (columns - 1) * gap) / columns));
   return { width, height, columns, pad, gap, column, step: columns * (column + gap), text: Math.max(40, height - 2 * EDGE) };

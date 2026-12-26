@@ -1,6 +1,6 @@
 // Keys, taps and swipes: what the reader means by them.
 
-export type KeyAction = "next" | "prev" | "home" | "end" | "escape";
+export type KeyAction = "next" | "prev" | "home" | "end" | "escape" | "fullscreen";
 
 type Key = Pick<KeyboardEvent, "key" | "shiftKey" | "metaKey" | "ctrlKey" | "altKey" | "defaultPrevented" | "target">;
 
@@ -29,6 +29,9 @@ export function keyAction(e: Key): KeyAction | null {
       return "end";
     case "Escape":
       return "escape";
+    case "f":
+    case "F":
+      return "fullscreen";
     default:
       return null;
   }

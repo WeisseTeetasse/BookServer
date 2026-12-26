@@ -18,7 +18,8 @@ import { keyAction, type Press, swipeOf, tapZone } from "./input";
 import { Dialog } from "./Panel";
 import { bookPercent, chapterAt, minutesLeft, newSession, Outbox, type Places, type Shown, Tracker, type Unsent } from "./progress";
 import { SearchPanel } from "./SearchPanel";
-import { lookOf, PHONE, THEMES, TWO_PAGES, useSettings } from "./settings";
+import { exitFullscreen, useFullscreen } from "./fullscreen";
+import { lookOf, PHONE, THEMES, useSettings } from "./settings";
 import { SettingsPanel } from "./SettingsPanel";
 import { TopBar } from "./TopBar";
 import type { Engine, Mark, PageInfo, Target } from "./types";
@@ -51,9 +52,10 @@ const retry = (n: number, e: Error) => !gone(e) && n < 2;
 function Reading({ bookId }: { bookId: number }) {
   const qc = useQueryClient();
   const [settings, change] = useSettings();
+  const fullscreen = useFullscreen();
   const width = useWindowWidth();
-  const columns = width > TWO_PAGES ? 2 : 1;
   const look = lookOf(settings, width);
+  const columns = look.columns;
   const lookRef = useRef(look);
   lookRef.current = look;
 
@@ -220,7 +222,9 @@ function Reading({ bookId }: { bookId: number }) {
     if (!action || !engineRef.current) return;
     e.preventDefault();
     const at = pageRef.current;
-    if (action === "escape") {
+    if (action === "fullscreen") {
+      if (fullscreen.can) fullscreen.toggle();
+    } else if (action === "escape") {
       if (panel) setPanel(null);
       else if (!barUp()) setBars((on) => !on);
     } else if (question) return;
@@ -402,6 +406,7 @@ function Reading({ bookId }: { bookId: number }) {
 
   const close = useCallback(() => {
     tracker.settle();
+    void exitFullscreen().catch(() => {});
     window.close();
     // A window the app did not open itself stays: go to the book instead.
     setTimeout(() => location.assign(`/books/${bookId}`), 200);
@@ -423,6 +428,7 @@ function Reading({ bookId }: { bookId: number }) {
         book,
         page,
         width,
+        columns,
         settings,
         change,
         barsShown: bars,
@@ -430,6 +436,7 @@ function Reading({ bookId }: { bookId: number }) {
         percent,
         minutes: page ? minutesLeft(page.pages - page.page, columns, tracker.pace) : 0,
         close,
+        fullscreen,
         home: homePercent === null ? null : homePercent / 100,
         seek: (at) => {
           const c = chapterAt(book.chapters, at);
@@ -458,6 +465,7 @@ function Reading({ bookId }: { bookId: number }) {
         className="reader"
         data-paper={settings.paper}
         data-window={openBook ? "book" : "full"}
+        data-columns={columns}
         data-bars={bars ? "on" : "off"}
         style={Object.fromEntries(Object.entries(theme).map(([k, v]) => [`--${k}`, v])) as CSSProperties}
         onClick={(e) => e.target === e.currentTarget && clickBeside(e)}

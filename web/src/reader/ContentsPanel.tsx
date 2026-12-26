@@ -13,11 +13,10 @@ export function ContentsPanel() {
 
 function Contents() {
   const { bookId, lookUp } = useReader();
-  const { book, page, current, percent, width } = useView();
+  const { book, page, current, percent, columns } = useView();
   const cover = useBook(bookId).data?.coverUrl;
   const now = useRef<HTMLButtonElement>(null);
   useEffect(() => now.current?.scrollIntoView({ block: "center" }), []);
-  const columns = width > 1000 ? 2 : 1;
   const start = new Map(book.chapters.map((c) => [c.file, c.start]));
   return (
     <Panel side="left" title="Contents" lead={cover ? <img className="reader-cover" src={absoluteUrl(cover)} alt="" /> : undefined}>

@@ -14,6 +14,8 @@ export interface View {
   page: PageInfo | null;
   /** The window's width, for two pages and the phone's sheets. */
   width: number;
+  /** Pages side by side: 2 when the window has room for them at this text size. */
+  columns: 1 | 2;
   settings: Settings;
   change(c: Partial<Settings>): void;
   barsShown: boolean;
@@ -24,6 +26,8 @@ export interface View {
   /** Minutes to the end of the chapter. */
   minutes: number;
   close(): void;
+  /** Fullscreen like a video, where the browser can (not Safari on the iPhone). */
+  fullscreen: { can: boolean; on: boolean; toggle(): void };
   /** Jumps to a share of the book (0 to 1), as a lookup. */
   seek(at: number): void;
   /** Where the lookup started, as a share of the book. */

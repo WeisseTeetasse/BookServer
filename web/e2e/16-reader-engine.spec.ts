@@ -227,7 +227,8 @@ test.describe("places and layout", () => {
       expect(await edges()).toEqual(first);
     }
     await page.evaluate((l) => window.E.setLook(l), { ...LOOK, columns: 1 as const, margin: "wide" as const });
-    expect(await edges()).toEqual([233, 1139]);
+    // One page in a wide window: lines of at most 32 em (wide margins) at 19 px, in the middle.
+    expect(await edges()).toEqual([382, 990]);
   });
 
   test("another text size keeps the sentence, also over many changes", async ({ page }) => {

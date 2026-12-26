@@ -11,7 +11,8 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent), 0 14px 40px -18px #2a1c0c80;
   -webkit-user-select: none; user-select: none;
 }
-@media (min-width: 1001px) { .hl-bar { bottom: 32px; } }
+/* Over the open book's desk, below its pages. */
+.reader[data-window="book"] .hl-bar { bottom: 32px; }
 /* With words of its own, the text under the bar must not shine through them. */
 .hl-bar:has(.hl-bar-note, .hl-bar-hint) { background: var(--page); }
 /* It takes the place of the window's bottom bar. */

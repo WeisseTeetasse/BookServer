@@ -14,7 +14,7 @@ describe("keys", () => {
   it.each([
     ["ArrowRight", "next"], ["PageDown", "next"], [" ", "next"],
     ["ArrowLeft", "prev"], ["PageUp", "prev"],
-    ["Home", "home"], ["End", "end"], ["Escape", "escape"], ["a", null], ["ArrowDown", null],
+    ["Home", "home"], ["End", "end"], ["Escape", "escape"], ["f", "fullscreen"], ["F", "fullscreen"], ["a", null], ["ArrowDown", null],
   ])("%s means %s", (key, action) => {
     expect(press(key)).toBe(action);
   });

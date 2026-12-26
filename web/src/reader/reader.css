@@ -35,11 +35,9 @@
 .reader-folios { bottom: max(18px, env(safe-area-inset-bottom, 0px)); font-style: normal; }
 
 /* A single page on a wide screen (an iPad) has more air above the text. */
-@media (max-width: 1000px) {
-  .reader-box { top: calc(80px + max(0px, env(safe-area-inset-top, 0px) - 22px)); }
-}
+.reader[data-columns="1"] .reader-box { top: calc(80px + max(0px, env(safe-area-inset-top, 0px) - 22px)); }
 @media (max-width: 700px) {
-  .reader-box {
+  .reader[data-columns] .reader-box {
     top: calc(64px + max(0px, env(safe-area-inset-top, 0px) - 22px));
     bottom: calc(54px + max(0px, env(safe-area-inset-bottom, 0px) - 18px));
   }
@@ -71,7 +69,7 @@
   background: var(--glass); -webkit-backdrop-filter: blur(18px) saturate(1.2); backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent), 0 14px 40px -18px #2a1c0c80;
 }
-.reader-bar { position: absolute; z-index: 20; left: 16px; right: 16px; border-radius: 16px; display: flex; align-items: center; gap: 6px; padding: 7px; transition: transform .2s, opacity .2s; }
+.reader-bar { position: absolute; z-index: 20; left: max(16px, env(safe-area-inset-left, 0px)); right: max(16px, env(safe-area-inset-right, 0px)); border-radius: 16px; display: flex; align-items: center; gap: 6px; padding: 7px; transition: transform .2s, opacity .2s; }
 .reader-top { top: max(14px, env(safe-area-inset-top, 0px)); }
 .reader-bottom { bottom: max(14px, env(safe-area-inset-bottom, 0px)); padding: 10px 18px; gap: 16px; }
 .reader[data-bars="off"] .reader-top { transform: translateY(-90px); opacity: 0; pointer-events: none; }
@@ -101,8 +99,8 @@
   top: max(76px, calc(env(safe-area-inset-top, 0px) + 62px)); bottom: 78px;
 }
 .reader-panel.reader-glass { background: var(--panel); }
-.reader-panel-left { left: 16px; }
-.reader-panel-right { right: 16px; }
+.reader-panel-left { left: max(16px, env(safe-area-inset-left, 0px)); }
+.reader-panel-right { right: max(16px, env(safe-area-inset-right, 0px)); }
 .reader-ph { display: flex; align-items: center; gap: 12px; padding: 16px 16px 12px 18px; }
 .reader-ph h2 { margin: 0; font: 600 20px var(--serif); flex: 1; min-width: 0; }
 .reader-pb { overflow: auto; overscroll-behavior: contain; padding: 0 10px 12px; flex: 1; }
@@ -202,6 +200,32 @@
   .reader-bottom .reader-t:last-child { margin-left: auto; }
   .reader-pill { padding-left: 12px; font-size: 13px; }
   .reader .reader-go { padding: 0 11px; font-size: 13px; }
+}
+/* ---- a low window: a phone held sideways ----
+   Little height, so the text gets nearly all of it: titles and page numbers
+   move into the edges, panels use the whole height above the bars, and
+   nothing goes under the notch at either side. */
+@media (max-height: 500px) {
+  .reader[data-columns] .reader-box {
+    top: calc(30px + max(0px, env(safe-area-inset-top, 0px) - 8px));
+    bottom: calc(26px + max(0px, env(safe-area-inset-bottom, 0px) - 8px));
+  }
+  .reader-heads { top: max(10px, env(safe-area-inset-top, 0px)); }
+  .reader-folios { bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
+  .reader-top { top: max(8px, env(safe-area-inset-top, 0px)); }
+  .reader-bottom { bottom: max(8px, env(safe-area-inset-bottom, 0px)); }
+  .reader .reader-panel {
+    top: max(8px, env(safe-area-inset-top, 0px)); bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    height: auto; z-index: 26;
+  }
+  .reader .reader-set { bottom: auto; max-height: calc(100dvh - 16px); }
+  .reader-pill { bottom: 66px; }
+}
+@media (max-height: 500px) and (max-width: 700px) {
+  /* A small phone sideways: a side panel, not a sheet from the bottom. */
+  .reader .reader-panel { width: min(350px, calc(100vw - 16px)); left: auto; right: auto; }
+  .reader .reader-panel-left { left: max(8px, env(safe-area-inset-left, 0px)); }
+  .reader .reader-panel-right { right: max(8px, env(safe-area-inset-right, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .reader * { transition: none !important; animation: none !important; }

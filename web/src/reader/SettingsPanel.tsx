@@ -1,7 +1,7 @@
 // Page colour, text size, font, margins, line spacing and the window.
 import type { ReactNode } from "react";
 import { useReader } from "./context";
-import { FONTS, type Margin, SIZE, THEMES, TWO_PAGES, type Paper, type WindowStyle } from "./settings";
+import { FONTS, type Margin, SIZE, THEMES, type Paper, type WindowStyle } from "./settings";
 import { useView } from "./view";
 
 const FONT_NAMES: Record<keyof typeof FONTS, string> = { book: "Book", iowan: "Iowan", charter: "Charter", georgia: "Georgia", sans: "Sans" };
@@ -16,7 +16,7 @@ export function SettingsPanel() {
 }
 
 function Settings() {
-  const { settings, change, width } = useView();
+  const { settings, change, columns } = useView();
   return (
     <aside className="reader-panel reader-glass reader-panel-right reader-set" aria-label="Text and page">
       <Group label="Page">
@@ -62,7 +62,7 @@ function Settings() {
       </Group>
       <Choice label="Margins" value={settings.margin} options={MARGINS} pick={(margin) => change({ margin })} />
       <Choice label="Line spacing" value={settings.lineHeight} options={SPACING} pick={(lineHeight) => change({ lineHeight })} />
-      {width > TWO_PAGES && (
+      {columns === 2 && (
         <Choice label="Window" value={settings.window} options={WINDOWS} pick={(window) => change({ window })} />
       )}
     </aside>

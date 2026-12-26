@@ -9,6 +9,8 @@ const P = {
   ),
   pen: <path d="M9 14.5l-3.5 3.5H3.5l2.6-6.1 8.5-8.4 5.9 5.9-8.5 8.5L9 14.5M6.5 11.5l6 6M13 21h8" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
+  expand: <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
+  shrink: <path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
   note: <path d="M5 4h14v11l-5 5H5zM14 20v-5h5M8.5 9h7M8.5 12.5h4" />,
   ereader: (
     <>

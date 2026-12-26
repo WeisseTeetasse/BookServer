@@ -444,3 +444,105 @@ test("the slider's keys move the place, as a lookup, and turn no page", async ({
   await expect(page.locator(".reader")).toHaveAttribute("data-bars", "on");
   expect(server.reports).toEqual([]);
 });
+
+test("a smaller window shows one page, a wider one two again, at the same place", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  await places(page, id);
+  await open(page, id);
+  await turn(page);
+  await turn(page);
+  const sentence = (s: { chapter: number; sentence: number }) => `${s.chapter}.${s.sentence}`;
+  const before = (await shown(page)).map(sentence);
+  await expect(page.locator(".reader")).toHaveAttribute("data-columns", "2");
+
+  // Two pages of 18 em at 1100 px would be cramped: one page with a readable line.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await expect(page.locator(".reader")).toHaveAttribute("data-columns", "1");
+  await expect(page.locator(".reader")).toHaveAttribute("data-window", "full");
+  await expect.poll(async () => (await folios(page))[0]).toMatch(/^\d+ of \d+$/);
+  await still(page);
+  const one = (await shown(page)).map(sentence);
+  expect(before, "the sentence at the top stays on screen").toContain(one[0]);
+  const line = await page.evaluate(() => {
+    const frame = [...document.querySelectorAll<HTMLIFrameElement>(".reader-box iframe")].find((f) => f.style.visibility === "visible")!;
+    const body = frame.contentWindow!.getComputedStyle(frame.contentDocument!.body);
+    return parseFloat(body.columnWidth) / parseFloat(body.fontSize);
+  });
+  expect(line).toBeLessThanOrEqual(36.1);
+  await page.mouse.click(550, 400); // turning hid the bars
+  await expect(page.locator(".reader")).toHaveAttribute("data-bars", "on");
+  await page.getByRole("button", { name: "Text and page" }).click();
+  await expect(page.getByRole("group", { name: "Window" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".reader")).toHaveAttribute("data-columns", "2");
+  await expect(page.locator(".reader")).toHaveAttribute("data-window", "book");
+  await expect.poll(async () => (await folios(page)).length).toBe(2);
+  await still(page);
+  expect((await shown(page)).map(sentence)).toContain(one[0]);
+
+  // Larger text needs more room for two pages.
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await expect(page.locator(".reader")).toHaveAttribute("data-columns", "2");
+  await page.getByRole("button", { name: "Text and page" }).click();
+  for (let i = 0; i < 4; i++) await page.getByRole("button", { name: "Larger text" }).click();
+  await expect(page.locator(".reader")).toHaveAttribute("data-columns", "1");
+});
+
+test("goes fullscreen with the button or F, and back", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  await places(page, id);
+  await open(page, id);
+  const fs = () => page.evaluate(() => !!document.fullscreenElement);
+  await page.getByRole("button", { name: "Fullscreen", exact: true }).click();
+  await expect.poll(fs).toBe(true);
+  await expect(page.getByRole("button", { name: "Leave fullscreen" })).toBeVisible();
+  await page.getByRole("button", { name: "Leave fullscreen" }).click();
+  await expect.poll(fs).toBe(false);
+  await page.keyboard.press("f");
+  await expect.poll(fs).toBe(true);
+  await page.keyboard.press("f");
+  await expect.poll(fs).toBe(false);
+  await expect(page.getByRole("button", { name: "Fullscreen", exact: true })).toBeVisible();
+});
+
+test("a phone or iPad turned sideways and back keeps the place, and nothing runs off the screen", async ({ browser, request, baseURL }) => {
+  const { id } = await voyage(request);
+  const context = await browser.newContext({ baseURL, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await places(page, id);
+  await open(page, id);
+  await page.touchscreen.tap(360, 420);
+  await page.touchscreen.tap(360, 420);
+  await still(page);
+  const top = (await shown(page))[0];
+
+  const sideways = async (width: number, height: number) => {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => (await shown(page)).map((s) => s.id)).toContain(top.id);
+    await still(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    // The text gets nearly all of a low window.
+    const box = (await page.locator(".reader-box").boundingBox())!;
+    return { box, columns: await page.locator(".reader").getAttribute("data-columns") };
+  };
+  const phone = await sideways(844, 390);
+  expect(phone.columns).toBe("1");
+  expect(phone.box.height).toBeGreaterThanOrEqual(330);
+  // A panel stays inside the low window.
+  if ((await page.locator(".reader").getAttribute("data-bars")) === "off") await page.touchscreen.tap(422, 195);
+  await expect(page.locator(".reader")).toHaveAttribute("data-bars", "on");
+  await page.getByRole("button", { name: "Text and page" }).tap();
+  const set = (await page.getByRole("complementary", { name: "Text and page" }).boundingBox())!;
+  expect(set.y).toBeGreaterThanOrEqual(0);
+  expect(set.y + set.height).toBeLessThanOrEqual(390);
+  await page.keyboard.press("Escape");
+
+  await sideways(390, 844);
+  // An 11-inch iPad: one page upright, two sideways.
+  expect((await sideways(820, 1180)).columns).toBe("1");
+  expect((await sideways(1180, 820)).columns).toBe("2");
+  expect((await sideways(820, 1180)).columns).toBe("1");
+  await context.close();
+});

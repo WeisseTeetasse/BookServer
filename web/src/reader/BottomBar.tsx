@@ -9,11 +9,10 @@ import { useView } from "./view";
 const PIECES = 40;
 
 export function BottomBar() {
-  const { book, page, width, percent, minutes, seek, home, barsShown, settings } = useView();
+  const { book, page, width, columns, percent, minutes, seek, home, barsShown, settings } = useView();
   const slider = useRef<HTMLDivElement>(null);
   if (!page) return null;
   const phone = width <= PHONE;
-  const columns = width > 1000 ? 2 : 1;
   const first = (page.page - 1) * columns + 1;
   const last = page.page * columns;
   const pages = page.pages * columns;
