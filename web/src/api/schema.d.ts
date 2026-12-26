@@ -758,6 +758,15 @@ export interface paths {
          * @description `hardcoverBookId` links the library book to that Hardcover book
          *     (state `confirmed`); `null` says none is right (state `rejected`,
          *     link removed). Automatic matching leaves both states alone.
+         *
+         *     Changing the link of a linked book to another Hardcover book (Change
+         *     match): reading values the sync took over from the old book and not
+         *     changed since go back to their value from before (`restored`), its
+         *     open conflicts go, a place on Up next moves to the new book, and the
+         *     first comparison with the new book runs as for a newly linked book.
+         *     Details and covers edited by hand stay. `removeOld` also takes the
+         *     old book off the Hardcover shelves and Up next lists, unless another
+         *     library book is linked to it (`removingOld`).
          */
         put: operations["setHardcoverMatch"];
         post?: never;
@@ -2925,6 +2934,19 @@ export interface components {
             candidates: components["schemas"]["HardcoverCandidate"][];
             /** Format: date-time */
             updatedAt: string;
+            linked?: components["schemas"]["HardcoverLinkedShelf"];
+            /** @description Answer to a change only; reading values that went back to their value from before the old book */
+            restored?: ("status" | "progress" | "rating" | "started" | "finished")[];
+            /** @description Answer to a change only; the old book is being taken off the Hardcover shelves */
+            removingOld?: boolean;
+        };
+        /** @description The Hardcover book a library book is linked to now, as it stands on the user's account */
+        HardcoverLinkedShelf: {
+            book: components["schemas"]["HardcoverBook"];
+            /** @description Its status on the Hardcover shelves (want, reading, read, paused, dnf); absent when not there */
+            shelfStatus?: string;
+            /** @description On an Up next list */
+            upNext: boolean;
         };
         HardcoverCandidate: {
             book: components["schemas"]["HardcoverBook"];
@@ -5075,6 +5097,11 @@ export interface operations {
                 "application/json": {
                     /** Format: int64 */
                     hardcoverBookId: number | null;
+                    /**
+                     * @description Take the book linked before off the Hardcover shelves
+                     * @default false
+                     */
+                    removeOld?: boolean;
                 };
             };
         };

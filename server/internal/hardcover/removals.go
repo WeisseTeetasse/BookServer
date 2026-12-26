@@ -79,8 +79,22 @@ func (s *Service) removeEntry(ctx context.Context, r removal) error {
 		if n, err := res.RowsAffected(); err != nil || n == 0 {
 			return err
 		}
+		if err = s.leaveUpNextFor(ctx, r); err != nil {
+			return err
+		}
 		if err = s.Client.DeleteUserBook(ctx, ub.ID); err != nil {
 			return err
+		}
+	} else if !found {
+		// Off the shelves already; a place on Up next may be left.
+		var linked bool
+		if err := s.Store.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM books WHERE hardcover_id = ?)`, r.book).Scan(&linked); err != nil {
+			return err
+		}
+		if !linked {
+			if err := s.leaveUpNextFor(ctx, r); err != nil {
+				return err
+			}
 		}
 	}
 	return s.commitFor(ctx, func() error {
@@ -112,4 +126,31 @@ func (s *Service) removeEntry(ctx context.Context, r removal) error {
 			return err
 		})
 	})
+}
+
+// leaveUpNextFor takes a book being removed from the shelves off the Up next
+// lists too: Hardcover keeps list entries of a deleted shelf entry (checked
+// live 2026-12-26).
+func (s *Service) leaveUpNextFor(ctx context.Context, r removal) error {
+	lists, err := s.upNextLists(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range lists {
+		var listed bool
+		if err := s.Store.R.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM hc_list_books WHERE list_id = ? AND hc_book_id = ?)`, id, r.book).Scan(&listed); err != nil {
+			return err
+		}
+		if !listed {
+			continue
+		}
+		e := upNextEntry{listID: id, hcBookID: r.book, title: r.title, why: "removed from shelves"}
+		if err := s.Store.R.QueryRowContext(ctx, `SELECT name FROM hc_lists WHERE id = ?`, id).Scan(&e.list); err != nil {
+			return err
+		}
+		if err := s.leaveList(ctx, e); err != nil {
+			return err
+		}
+	}
+	return nil
 }

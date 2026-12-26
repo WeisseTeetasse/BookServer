@@ -1,0 +1,22 @@
+/* Change match (ChangeMatch.tsx): the review screen's rows in a dialog. */
+.dlg:has(> .cm) { width: min(760px, 100%); }
+.cm { display: grid; gap: 18px; }
+.cm .kick { display: block; margin-bottom: 10px; }
+.dlg .cm p { margin: 0; }
+.cm-now .rv-row.still { cursor: default; grid-template-columns: 52px 1fr auto; background: var(--l-soft); box-shadow: none; }
+.cm-now .rv-row.still:hover, .cm-now .rv-row.still:active { box-shadow: none; transform: none; }
+.cm-shelf { margin-top: 8px !important; font-size: 13.5px; color: var(--l-ink2); }
+.cm-pick .rv-search { margin: 14px 0 10px; }
+.cm-pick .rv-rows { max-height: min(46vh, 520px); overflow: auto; padding: 2px; }
+.cm-foot { display: grid; gap: 10px; }
+.cm-note { font-size: 13.5px; color: var(--l-ink2); }
+.cm-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14.5px; cursor: pointer; }
+.cm-check input { margin-top: 3px; accent-color: var(--l-acc); }
+.cm-check small { display: block; font-size: 13px; color: var(--l-ink3); }
+.cm-err { color: var(--bad, #b5523b); font-weight: 600; font-size: 13.5px; }
+.cm .dlg-actions { margin-top: 0; }
+.cm-done p + p { margin-top: 10px !important; }
+@media (max-width: 600px) {
+  .cm .dlg-actions { flex-wrap: wrap; }
+  .cm .dlg-actions .btn-dark { flex: 1 1 100%; }
+}

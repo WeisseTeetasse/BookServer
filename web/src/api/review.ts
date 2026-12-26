@@ -14,6 +14,7 @@ export type ReviewPage = components["schemas"]["ReviewPage"];
 export type HardcoverBook = components["schemas"]["HardcoverBook"];
 export type HardcoverMatch = components["schemas"]["HardcoverMatch"];
 export type HardcoverCandidate = components["schemas"]["HardcoverCandidate"];
+export type HardcoverLinkedShelf = components["schemas"]["HardcoverLinkedShelf"];
 export type MetadataSettings = components["schemas"]["HardcoverMetadataSettings"];
 export type MetadataFieldMode = components["schemas"]["MetadataFieldMode"];
 export type MetadataSource = components["schemas"]["MetadataSource"];
@@ -214,6 +215,25 @@ export function useHardcoverMatch(bookId: number | undefined) {
 
 export function prefetchHardcoverMatch(qc: QueryClient, bookId: number) {
   return qc.prefetchQuery(matchQuery(bookId));
+}
+
+/**
+ * Change match (book page): link the book to another Hardcover book. The
+ * server takes back what came from the old one; removeOld also takes the old
+ * one off the Hardcover shelves.
+ */
+export function useChangeMatch(bookId: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { hardcoverBookId: number; removeOld: boolean }) =>
+      unwrap(await api.PUT("/hardcover/matches/{bookId}", { params: { path: { bookId } }, body: v })),
+    onSuccess: (m) => {
+      qc.setQueryData(keys.hcMatch(bookId), m);
+      qc.invalidateQueries({ queryKey: keys.books });
+      qc.invalidateQueries({ queryKey: keys.upNext(bookId) });
+      qc.invalidateQueries({ queryKey: keys.review });
+    },
+  });
 }
 
 /** Live Hardcover search (cached a day on the server). */

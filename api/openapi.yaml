@@ -1042,6 +1042,15 @@ paths:
         `hardcoverBookId` links the library book to that Hardcover book
         (state `confirmed`); `null` says none is right (state `rejected`,
         link removed). Automatic matching leaves both states alone.
+
+        Changing the link of a linked book to another Hardcover book (Change
+        match): reading values the sync took over from the old book and not
+        changed since go back to their value from before (`restored`), its
+        open conflicts go, a place on Up next moves to the new book, and the
+        first comparison with the new book runs as for a newly linked book.
+        Details and covers edited by hand stay. `removeOld` also takes the
+        old book off the Hardcover shelves and Up next lists, unless another
+        library book is linked to it (`removingOld`).
       requestBody:
         required: true
         content:
@@ -1054,6 +1063,10 @@ paths:
                   type: integer
                   format: int64
                   nullable: true
+                removeOld:
+                  type: boolean
+                  default: false
+                  description: Take the book linked before off the Hardcover shelves
       responses:
         "200":
           description: OK
@@ -3746,6 +3759,25 @@ components:
           type: array
           items: { $ref: "#/components/schemas/HardcoverCandidate" }
         updatedAt: { type: string, format: date-time }
+        linked: { $ref: "#/components/schemas/HardcoverLinkedShelf" }
+        restored:
+          type: array
+          items: { type: string, enum: [status, progress, rating, started, finished] }
+          description: Answer to a change only; reading values that went back to their value from before the old book
+        removingOld:
+          type: boolean
+          description: Answer to a change only; the old book is being taken off the Hardcover shelves
+
+    HardcoverLinkedShelf:
+      type: object
+      description: The Hardcover book a library book is linked to now, as it stands on the user's account
+      required: [book, upNext]
+      properties:
+        book: { $ref: "#/components/schemas/HardcoverBook" }
+        shelfStatus:
+          type: string
+          description: Its status on the Hardcover shelves (want, reading, read, paused, dnf); absent when not there
+        upNext: { type: boolean, description: On an Up next list }
 
     HardcoverCandidate:
       type: object

@@ -1069,3 +1069,45 @@ func (c *Client) UpdateUserBookRead(ctx context.Context, readID int64, read map[
 	_, err := out.R.check("update read")
 	return err
 }
+
+// hardcoverSlug is the book's slug in a hardcover.app book link
+// (https://hardcover.app/books/echoes-1998, with or without the scheme, and
+// with any edition or page after it), or "".
+func hardcoverSlug(q string) string {
+	q = strings.TrimSpace(q)
+	for _, p := range []string{"https://", "http://"} {
+		q = strings.TrimPrefix(q, p)
+	}
+	q = strings.TrimPrefix(q, "www.")
+	rest, ok := strings.CutPrefix(q, "hardcover.app/books/")
+	if !ok {
+		return ""
+	}
+	slug, _, _ := strings.Cut(rest, "/")
+	slug, _, _ = strings.Cut(slug, "?")
+	slug, _, _ = strings.Cut(slug, "#")
+	return slug
+}
+
+const qBookBySlug = `query BookServerBookBySlug($slug: String!) {
+  books(where: {slug: {_eq: $slug}}, limit: 1) { id }
+}`
+
+// BookIDsBySlug finds the Hardcover book with this slug (none: empty).
+func (c *Client) BookIDsBySlug(ctx context.Context, prio Priority, slug string) ([]int64, error) {
+	var out struct {
+		Books []struct {
+			ID flexInt `json:"id"`
+		} `json:"books"`
+	}
+	if err := c.Do(ctx, prio, "BookServerBookBySlug", qBookBySlug, map[string]any{"slug": slug}, &out); err != nil {
+		return nil, err
+	}
+	var ids []int64
+	for _, b := range out.Books {
+		if b.ID != 0 {
+			ids = append(ids, int64(b.ID))
+		}
+	}
+	return ids, nil
+}

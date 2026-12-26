@@ -17,6 +17,7 @@ import { useBookShelves } from "../api/shelves";
 import { useBookUpNext, useSetUpNext } from "../api/upnext";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { EditBook } from "./EditBook";
+import { ChangeMatch } from "./ChangeMatch";
 import { OpenBook, openWidth, textWidth } from "../components/OpenBook";
 import { Icon } from "./icons";
 import { Popover } from "./overlay";
@@ -407,6 +408,7 @@ function About({ b }: { b: Book }) {
         {b.otherEdition && <span>Other edition · Hardcover metadata only</span>}
         <Downloads b={b} />
         <EditBook b={b} />
+        <ChangeMatch b={b} />
         <DeleteBooks ids={[b.id]} />
         {shelves && shelves.length > 0 && (
           <span className="bp-shelves">

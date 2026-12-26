@@ -170,6 +170,6 @@ describe("Hardcover match review", () => {
     setup([], [], { ...ITEM, reason: "notFound" });
     expect(await screen.findByText("Hardcover found nothing that fits.")).toBeInTheDocument();
     expect(await screen.findByText("No candidates. Search for it below.")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("Search Hardcover by title, author or ISBN")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("Search Hardcover by title, author, ISBN or link")).toBeInTheDocument();
   });
 });

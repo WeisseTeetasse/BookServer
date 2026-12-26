@@ -133,6 +133,29 @@ on top of both.
   chosen cover is an edit like the others, so the size rule above does not
   apply to it.
 
+## Change match (owner, 2026-12-26)
+
+A linked book can be linked to another Hardcover book from its book page
+("Change match", same candidates and search as the review screen; a pasted
+hardcover.app book link finds that book). `PUT /hardcover/matches/{bookId}`
+does it (`Service.ChangeMatch`, changematch.go):
+
+- Reading values the sync took over from the old book and not changed here
+  since go back to their value from before: per field, the newest finished
+  lines of `hc_sync_log`, while they are pulls from the old book, lead back
+  to the value before them (history line with direction `none`). The log
+  keeps 5000 lines; an older pull stays.
+- The agreement with the old book does not count for the new one, so the
+  first comparison runs as for a newly linked book (the library's own values
+  go to the new book, an empty or want-to-read side takes the other's).
+- Open conflicts go. A place on Up next moves to the new book.
+- `removeOld` takes the old book off the Hardcover shelves and its Up next
+  lists through `hc_removals`, unless another library book is linked to it.
+  Removing a shelf entry now always takes it off Up next too: Hardcover
+  keeps list entries of a deleted shelf entry (checked live 2026-12-26).
+- Details and covers edited by hand stay; quotes sent to the old book stay
+  there.
+
 ## Where the ISBN comes from
 
 1. `books.isbn`, which the import chunk fills from the EPUB's OPF metadata

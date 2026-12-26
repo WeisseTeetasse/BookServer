@@ -226,14 +226,26 @@ func (s *Server) SetHardcoverMatch(ctx context.Context, req SetHardcoverMatchReq
 	if req.Body.HardcoverBookId != nil {
 		id = *req.Body.HardcoverBookId
 	}
-	m, err := s.Hardcover.SetMatch(ctx, req.BookId, id)
+	removeOld := req.Body.RemoveOld != nil && *req.Body.RemoveOld
+	res, err := s.Hardcover.ChangeMatch(ctx, req.BookId, id, removeOld)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SetHardcoverMatch404JSONResponse{NotFoundJSONResponse(errBody("book %d not found", req.BookId))}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return SetHardcoverMatch200JSONResponse(hcMatch(m)), nil
+	out := hcMatch(res.Match)
+	if len(res.Restored) > 0 {
+		r := make([]HardcoverMatchRestored, len(res.Restored))
+		for i, f := range res.Restored {
+			r[i] = HardcoverMatchRestored(f)
+		}
+		out.Restored = &r
+	}
+	if res.Removing {
+		out.RemovingOld = &res.Removing
+	}
+	return SetHardcoverMatch200JSONResponse(out), nil
 }
 
 // ---- conversions ----
@@ -313,6 +325,9 @@ func hcMatch(m hardcover.MatchView) HardcoverMatch {
 			src := HardcoverCandidateIsbnSource(c.ISBNSource)
 			out.Candidates[i].IsbnSource = &src
 		}
+	}
+	if l := m.Linked; l != nil {
+		out.Linked = &HardcoverLinkedShelf{Book: hcBook(l.Book), ShelfStatus: strPtr(l.Status), UpNext: l.UpNext}
 	}
 	return out
 }

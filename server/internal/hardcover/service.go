@@ -1611,7 +1611,13 @@ func (s *Service) Search(ctx context.Context, q string, page int) ([]BookView, e
 	}
 	var books []Book
 	var err error
-	if forms := ISBNForms(q); len(forms) > 0 && page == 1 {
+	if slug := hardcoverSlug(q); slug != "" {
+		// A link copied from hardcover.app: that book, whatever the page.
+		var ids []int64
+		if ids, err = s.Client.BookIDsBySlug(ctx, Interactive, slug); err == nil && len(ids) > 0 && page == 1 {
+			books, err = s.Client.Books(ctx, Interactive, ids)
+		}
+	} else if forms := ISBNForms(q); len(forms) > 0 && page == 1 {
 		var ids []int64
 		if ids, err = s.Client.BookIDsByISBN(ctx, Interactive, forms); err == nil && len(ids) > 0 {
 			books, err = s.Client.Books(ctx, Interactive, ids[:min(len(ids), 25)])
@@ -1667,6 +1673,9 @@ type MatchView struct {
 	Method     string
 	Candidates []CandidateView
 	UpdatedAt  time.Time
+	// Linked is the Hardcover book the library book is linked to now, as
+	// it stands on the user's account (Match only; nil when not linked).
+	Linked *LinkedShelf
 }
 
 type CandidateView struct {
@@ -1718,7 +1727,23 @@ func (s *Service) Match(ctx context.Context, bookID int64) (MatchView, error) {
 	if err != nil {
 		return MatchView{}, err
 	}
-	return s.matchView(ctx, m)
+	v, err := s.matchView(ctx, m)
+	if err != nil {
+		return v, err
+	}
+	b, err := s.Store.RQ.BookForMatching(ctx, bookID)
+	if err != nil || !b.HardcoverID.Valid {
+		return v, err
+	}
+	l, err := s.linkedShelf(ctx, b.HardcoverID.Int64)
+	if errors.Is(err, errNotLinked) {
+		return v, nil // not cached yet (fetched after a new link)
+	}
+	if err != nil {
+		return v, err
+	}
+	v.Linked = &l
+	return v, nil
 }
 
 // Matches pages through matches in the given states (oldest first, which
@@ -1745,6 +1770,11 @@ func (s *Service) Matches(ctx context.Context, states []string, limit, offset in
 // Hardcover book (hcBookID > 0) or to none (hcBookID == 0, "rejected").
 // Details of a chosen book that is not cached yet are fetched in a refresh.
 func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchView, error) {
+	return s.setMatch(ctx, bookID, hcBookID, nil)
+}
+
+// setMatch is SetMatch; also runs in its transaction, after the new link.
+func (s *Service) setMatch(ctx context.Context, bookID, hcBookID int64, also func(*dbq.Queries, *sql.Tx) error) (MatchView, error) {
 	if _, err := s.Store.RQ.BookForMatching(ctx, bookID); err != nil {
 		return MatchView{}, err
 	}
@@ -1773,8 +1803,10 @@ func (s *Service) SetMatch(ctx context.Context, bookID, hcBookID int64) (MatchVi
 		if err := q.SetBookHardcoverID(ctx, dbq.SetBookHardcoverIDParams{HardcoverID: link, UpdatedAt: now(), ID: bookID}); err != nil {
 			return err
 		}
-		editions, err = store.LinkedEditions(ctx, tx, bookID)
-		return err
+		if editions, err = store.LinkedEditions(ctx, tx, bookID); err != nil || also == nil {
+			return err
+		}
+		return also(q, tx)
 	})
 	if err != nil {
 		return MatchView{}, err
