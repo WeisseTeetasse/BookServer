@@ -225,6 +225,8 @@ export function prefetchHardcoverMatch(qc: QueryClient, bookId: number) {
 export function useChangeMatch(bookId: number) {
   const qc = useQueryClient();
   return useMutation({
+    // The dialog shows what failed while it is open.
+    meta: { failed: "The match was not changed", inline: useShownHere() },
     mutationFn: async (v: { hardcoverBookId: number; removeOld: boolean }) =>
       unwrap(await api.PUT("/hardcover/matches/{bookId}", { params: { path: { bookId } }, body: v })),
     onSuccess: (m) => {

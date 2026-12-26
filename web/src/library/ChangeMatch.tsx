@@ -4,6 +4,7 @@
 // book and moves Up next; this only shows the choice and sends it.
 import { useState } from "react";
 import { ApiError, type Book } from "../api/client";
+import { reason } from "../api/queryClient";
 import { useChangeMatch, useHardcoverMatch, type HardcoverBook, type HardcoverLinkedShelf, type HardcoverMatch } from "../api/review";
 import { HCRow, MatchPicker } from "../review/MatchPicker";
 import { Icon } from "./icons";
@@ -130,7 +131,7 @@ function ChangeDialog({ b, onClose }: { b: Book; onClose: () => void }) {
             {old && others.length > 0 && (
               <p className="cm-note">“{old.book.title}” stays on your Hardcover shelf: another book in your library is matched to it.</p>
             )}
-            {change.isError && <p className="cm-err">{(change.error as Error).message}</p>}
+            {change.isError && <p className="cm-err">The match was not changed: {reason(change.error)}.</p>}
           </div>
         )}
         <div className="dlg-actions">
