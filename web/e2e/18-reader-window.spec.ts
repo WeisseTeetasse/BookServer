@@ -547,6 +547,23 @@ test("a phone or iPad turned sideways and back keeps the place, and nothing runs
   await context.close();
 });
 
+/**
+ * The layer iOS 26 would colour the strip by the notch from: a fixed (or sticky)
+ * element at the middle of the top edge, as WebKit looks for it. One as big as
+ * the screen keeps the colour iOS first took from it, so it must not be there.
+ */
+const screenSizedFixedAtTop = (page: Page) =>
+  page.evaluate(() => {
+    const [w, h] = [innerWidth, innerHeight];
+    for (let e = document.elementFromPoint(w / 2, 1); e; e = e.parentElement) {
+      const position = getComputedStyle(e).position;
+      if (position !== "fixed" && position !== "sticky") continue;
+      const r = e.getBoundingClientRect();
+      if (Math.abs(r.width - w) < w * 0.1 && Math.abs(r.height - h) < h * 0.1) return e.className || e.tagName;
+    }
+    return null;
+  });
+
 test("the page behind the reader has the paper's colour, for the strip by the iPhone's notch", async ({ page, request }) => {
   const { id } = await voyage(request);
   await places(page, id);
@@ -554,17 +571,28 @@ test("the page behind the reader has the paper's colour, for the strip by the iP
   await page.goto("/");
   const behind = () =>
     page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor]);
+  const scrolls = () => page.evaluate(() => getComputedStyle(document.documentElement).overflowY);
   // The rest of the app: its cream paper, not white.
   expect(await behind()).toEqual(["rgb(246, 241, 231)", "rgb(246, 241, 231)"]);
   // iOS keeps a white status bar for a Home Screen app that says it is web-app capable.
   expect(await page.locator('meta[name="apple-mobile-web-app-capable"]').count()).toBe(0);
+  expect(await scrolls()).not.toBe("hidden");
 
   await page.setViewportSize({ width: 390, height: 844 });
   await open(page, id);
+  // iOS follows the page's background at once, but not a screen-sized fixed layer.
+  expect(await screenSizedFixedAtTop(page)).toBeNull();
+  // The page under the reader does not scroll, so the reader stays where it is.
+  expect(await scrolls()).toBe("hidden");
   expect(await behind()).toEqual(["rgb(255, 253, 249)", "rgb(255, 253, 249)"]);
   await page.getByRole("button", { name: "Text and page" }).click();
+  // With the settings panel open too.
+  expect(await screenSizedFixedAtTop(page)).toBeNull();
   await page.getByRole("button", { name: "Dark", exact: true }).click();
   await expect.poll(behind).toEqual(["rgb(31, 30, 27)", "rgb(31, 30, 27)"]);
   await page.getByRole("button", { name: "Sepia", exact: true }).click();
   await expect.poll(behind).toEqual(["rgb(246, 234, 211)", "rgb(246, 234, 211)"]);
+  await page.getByRole("button", { name: "Light", exact: true }).click();
+  await expect.poll(behind).toEqual(["rgb(255, 253, 249)", "rgb(255, 253, 249)"]);
+  expect(await screenSizedFixedAtTop(page)).toBeNull();
 });

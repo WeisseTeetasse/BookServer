@@ -741,7 +741,8 @@ function useWindowHead(title: string | undefined, color: string, dark: boolean) 
     const before = theme?.content ?? "";
     theme?.setAttribute("content", color);
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
-    // Both: the Home Screen app colours the strip by the notch from them.
+    // iOS colours the strip by the notch from the page's background (the reader
+    // is no fixed layer, see reader.css), in Safari and in the Home Screen app.
     document.documentElement.style.background = color;
     document.body.style.background = color;
     return () => {

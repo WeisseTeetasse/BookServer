@@ -2,8 +2,15 @@
    --ink, --accent …) are set on .reader by ReaderWindow from settings.ts.
    The classes are shared by all parts of the reader. */
 
+/* Not position: fixed. iOS 26 colours the strip by the notch from a fixed layer
+   at the top edge, but a fixed layer as big as the screen keeps the colour iOS
+   first took from it (WebKit treats it like a dialog's backdrop), so the strip
+   stayed on the old paper until the book was opened again. Without one, iOS
+   takes the strip from the page's background, which ReaderWindow sets to the
+   paper and which iOS follows at once. The page under the reader never scrolls. */
+html:has(.reader), html:has(.reader) body { overflow: hidden; overscroll-behavior: none; }
 .reader {
-  position: fixed; inset: 0; height: 100dvh; overflow: hidden;
+  position: absolute; inset: 0; height: 100dvh; overflow: hidden;
   background: var(--page, #fffdf9); color: var(--ink, #2b2a26);
   font: 15px/1.45 var(--sans); -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none; touch-action: manipulation;
