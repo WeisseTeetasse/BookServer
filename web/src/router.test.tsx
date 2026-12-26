@@ -13,6 +13,7 @@ const MISSING = [
   "/api/books/42/related",
   "/api/books/42/shelves",
   "/api/books/42/stats",
+  "/api/books/42/up-next",
   "/api/hardcover",
   "/api/hardcover/duplicates",
   "/api/hardcover/sync",

@@ -421,6 +421,12 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/hardcover", nil)
 	c.call(409, "POST", "/hardcover/refresh", nil) // no token yet
 	c.call(409, "POST", fmt.Sprintf("/hardcover/duplicates/%d/check", lighthouse), nil)
+	upNext := fmt.Sprintf("/books/%d/up-next", harbour)
+	if u := decode[BookUpNext](t, c.call(200, "GET", upNext, nil)); u.On || u.Available {
+		t.Errorf("up next without a token: %+v", u)
+	}
+	c.call(409, "PUT", upNext, nil)
+	c.call(409, "DELETE", upNext, nil)
 	c.call(400, "PUT", "/hardcover/token", map[string]any{"token": ""})
 	at = c.mark()
 	tokenJob := decode[Job](t, c.call(202, "PUT", "/hardcover/token", map[string]any{"token": "Bearer good-token"}))
@@ -454,6 +460,19 @@ func TestAPIContract(t *testing.T) {
 		t.Errorf("match after choosing 501: state %q book %v, want confirmed 501", m.State, m.HardcoverBookId)
 	}
 	c.call(404, "PUT", "/hardcover/matches/999999", map[string]any{"hardcoverBookId": 501})
+
+	// Up next by hand; this book is not on Hardcover, so it waits here.
+	at = c.mark()
+	if u := decode[BookUpNext](t, c.call(200, "PUT", upNext, nil)); !u.On || !u.Available || u.Waiting == nil || *u.Waiting != "link" {
+		t.Errorf("up next before the book is linked: %+v", u)
+	}
+	c.sent(at, "hardcover", `{"what":"upNext","bookIds":[%d]}`, harbour)
+	if u := decode[BookUpNext](t, c.call(200, "DELETE", upNext, nil)); u.On || u.Waiting != nil {
+		t.Errorf("up next after taking it off: %+v", u)
+	}
+	c.call(404, "GET", "/books/999999/up-next", nil)
+	c.call(404, "PUT", "/books/999999/up-next", nil)
+	c.call(404, "DELETE", "/books/999999/up-next", nil)
 	meta := c.call(200, "GET", "/hardcover/metadata", nil)
 	c.call(200, "PUT", "/hardcover/metadata", json.RawMessage(meta))
 	c.call(400, "PUT", "/hardcover/metadata", map[string]any{"title": "sometimes"})

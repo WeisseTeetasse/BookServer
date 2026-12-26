@@ -254,6 +254,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/books/{bookId}/up-next": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        /** Whether a book is on the owner's Up next list */
+        get: operations["getBookUpNext"];
+        /**
+         * Put a book on the Up next list
+         * @description Up next is the owner's own Hardcover list with that name. The change is
+         *     kept here at once and sent to Hardcover in the background; a book not
+         *     linked to Hardcover yet goes on the list as soon as it is. `hardcover`
+         *     events (`upNext`, `lists`) follow. 409 when it cannot be done: no
+         *     Hardcover token, no such list, or the book is being read (such books
+         *     leave the list by themselves).
+         */
+        put: operations["addBookToUpNext"];
+        post?: never;
+        /**
+         * Take a book off the Up next list
+         * @description Works like putting it on; 409 without a Hardcover token.
+         */
+        delete: operations["takeBookOffUpNext"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/books/{bookId}/related": {
         parameters: {
             query?: never;
@@ -2616,6 +2648,14 @@ export interface components {
                 dnf: number;
             };
         };
+        BookUpNext: {
+            /** @description On the list, or about to be */
+            on: boolean;
+            /** @description Whether putting it on or taking it off is possible; false without a Hardcover token, and for a book being read that is not on the list */
+            available: boolean;
+            /** @description What a change still waits for: link (the book is not linked to Hardcover yet) or hardcover (Hardcover did not take it; it is tried again). Absent when nothing holds it up. */
+            waiting?: string;
+        };
         ReadingStateUpdate: {
             status?: components["schemas"]["ReadingStatus"];
             /** Format: double */
@@ -2997,7 +3037,7 @@ export interface components {
         /** @description event: hardcover. Part of the Hardcover cache changed; refetch what is shown of it. */
         HardcoverEvent: {
             /** @enum {string} */
-            what: "status" | "lists" | "userBooks" | "matches" | "sync" | "journal";
+            what: "status" | "lists" | "userBooks" | "matches" | "sync" | "journal" | "upNext";
             listIds?: number[];
             /** @description Library books whose match (what = matches) or synced data (what = sync) changed; empty = any book. A sync event without bookIds also means a sync run ended or the sync rules changed. */
             bookIds?: number[];
@@ -3185,7 +3225,7 @@ export interface components {
             /** @description Hardcover requests left today, if known */
             requestsLeft?: number;
         };
-        /** @description status | progress | rating | started | finished | review (its size only) | list (a Hardcover list the book was taken off; no enum: its values would rename other enums' generated constants) */
+        /** @description status | progress | rating | started | finished | review (its size only) | list (a Hardcover list the book was put on or taken off; no enum: its values would rename other enums' generated constants) */
         HardcoverSyncField: string;
         /** @description One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none. */
         HardcoverSyncChange: {
@@ -4355,6 +4395,85 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    getBookUpNext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookUpNext"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+        };
+    };
+    addBookToUpNext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookUpNext"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description It cannot be done; the message says why */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    takeBookOffUpNext: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                bookId: components["parameters"]["BookId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state after the change */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BookUpNext"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["HardcoverNotConfigured"];
         };
     };
     getBookRelated: {

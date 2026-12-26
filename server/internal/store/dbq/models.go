@@ -314,6 +314,15 @@ type HcSyncQueue struct {
 	LastError sql.NullString
 }
 
+type HcUpNextQueue struct {
+	BookID    int64
+	Wanted    int64
+	ChangeNo  int64
+	NextAt    time.Time
+	Attempts  int64
+	LastError sql.NullString
+}
+
 type HcUserBook struct {
 	HcBookID        int64
 	UserBookID      int64
@@ -389,6 +398,7 @@ type KoboDeviceCover struct {
 	Attempt      int64
 	Fetched      int64
 	OfferedAt    time.Time
+	ImageID      string
 }
 
 type KoboDeviceMinute struct {

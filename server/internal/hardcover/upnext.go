@@ -1,15 +1,13 @@
 package hardcover
 
 import (
+	"cmp"
 	"context"
-	"database/sql"
 	"errors"
 	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
-
-	"bookserver/internal/store/dbq"
 )
 
 // A book being read is not up next any more (owner, 2026-12-19): it is taken
@@ -31,6 +29,7 @@ type upNextEntry struct {
 	listID, hcBookID, bookID int64 // bookID 0: not in the library
 	list, title              string
 	wait                     string // what must happen first ("": nothing, it can go now)
+	why                      string // for the history ("": started reading)
 }
 
 const (
@@ -102,9 +101,10 @@ func (s *Service) upNextLeavers(ctx context.Context, st SyncSettings, pulled map
 	return out, rows.Err()
 }
 
-// upNextLists are the ids of the own lists books may be taken off (isUpNext).
+// upNextLists are the ids of the own lists called Up next (isUpNext), in the
+// order the home widget picks from.
 func (s *Service) upNextLists(ctx context.Context) ([]int64, error) {
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, name FROM hc_lists WHERE own = 1 ORDER BY id`)
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT id, name FROM hc_lists WHERE own = 1 ORDER BY position, name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +125,7 @@ func (s *Service) upNextLists(ctx context.Context) ([]int64, error) {
 
 // change is the entry as a line of the preview or the history.
 func (e upNextEntry) change(outcome string) SyncChange {
-	msg := "started reading"
+	msg := cmp.Or(e.why, "started reading")
 	if e.wait != "" {
 		msg += "; " + e.wait
 	}
@@ -191,19 +191,9 @@ func (s *Service) leaveList(ctx context.Context, e upNextEntry) error {
 			return err
 		}
 	}
-	err = s.commitFor(ctx, func() error {
-		return s.Store.InTx(ctx, func(_ *dbq.Queries, tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM hc_list_books WHERE list_id = ? AND hc_book_id = ?`, e.listID, e.hcBookID); err != nil {
-				return err
-			}
-			_, err := tx.ExecContext(ctx, `UPDATE hc_lists SET books_count = (SELECT count(*) FROM hc_list_books WHERE list_id = ?1) WHERE id = ?1`, e.listID)
-			return err
-		})
-	})
-	if err != nil {
+	if err := s.changeCachedList(ctx, e.listID, `DELETE FROM hc_list_books WHERE list_id = ? AND hc_book_id = ?`, e.listID, e.hcBookID); err != nil {
 		return err
 	}
-	s.publish(Event{What: "lists", ListIDs: []int64{e.listID}})
 	if len(ids) > 0 { // else it was off the list already, only the cache was behind
 		s.writeLog(ctx, []SyncChange{e.change("done")})
 	}

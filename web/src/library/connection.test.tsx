@@ -38,6 +38,7 @@ const up = () =>
     "GET /api/books/7/stats": { status: "want", highlights: 0 },
     "GET /api/books/7/related": {},
     "GET /api/books/7/shelves": { items: [] },
+    "GET /api/books/7/up-next": { on: false, available: false },
     "GET /api/books/7/details": { values, automatic: values, edited: [] },
     "GET /api/authors": { items: [], total: 0 },
     "GET /api/series": { items: [], total: 0 },

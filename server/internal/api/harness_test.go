@@ -290,6 +290,12 @@ func (f *fakeHardcover) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "BookServerMyLists":
 		io.WriteString(w, `{"data":{"me":[{"lists":[{"id":10,"name":"Up next","slug":"up-next","description":"",`+
 			`"books_count":1,"ranked":true,"updated_at":"2026-12-15T16:32:56+00:00"}]}]}}`)
+	case "BookServerInsertListBook":
+		io.WriteString(w, `{"data":{"insert_list_book":{"id":71,"list_book":{"position":0}}}}`)
+	case "BookServerListBookIds":
+		io.WriteString(w, `{"data":{"list_books":[{"id":71}]}}`)
+	case "BookServerDeleteListBook":
+		io.WriteString(w, `{"data":{"delete_list_book":{"id":71}}}`)
 	case "BookServerFollowedLists":
 		io.WriteString(w, `{"data":{"followed_lists":[]}}`)
 	case "BookServerListBooks":

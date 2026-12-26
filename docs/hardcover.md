@@ -25,7 +25,7 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
   (`confirmed` / `rejected`), which later runs keep.
 - **Search** (`GET /api/hardcover/search`) is the one live call during a
   request; cached a day; ISBN queries look up the edition.
-- **Events:** `hardcover` with `what` = status | lists | userBooks | matches,
+- **Events:** `hardcover` with `what` = status | lists | userBooks | matches | upNext,
   plus `library` `updated` when a match links a book.
 
 ## Decisions (owner, 2026-12-15)
@@ -254,6 +254,20 @@ went out, and is not undone when the status changes again. The preview lists
 it and the history shows it, as field `list`; a book still waiting in the
 queue, or whose status is about to be taken over, is previewed with that
 condition. Both use the same planner (`upNextLeavers`). 2 requests per book.
+
+**Up next by hand** (`upnextadd.go`; owner, 2026-12-26). The book page has an
+Up next button (`GET`/`PUT`/`DELETE /books/{id}/up-next`). A press is stored in
+`hc_up_next_queue` and sent by the sync loop right away, whatever the sync
+rules and the push timing, like a highlight sent by hand. A book that is not
+linked yet waits there until it is; what Hardcover refuses is tried again with
+the usual backoff. The book goes at the end of the first own list called "Up
+next" and, taken off, leaves all of them. A book being read cannot be put on,
+and one started while it waits is not sent. Without such a list the server
+answers 409; it does not make one. `insert_list_book` without a position adds
+at the end, and for a book already on the list returns the existing entry
+(checked live 2026-12-26). A refresh that asked for the lists before a change
+made here does not undo it in the cache (`listWritten`). 1 request to add, 2
+to take off.
 
 **Cost.** Adding a book as want-to-read: 2 requests (look up, add). A status or rating
 change: 2 (update, refetch). Progress or dates: 2 to 4. Comparing costs

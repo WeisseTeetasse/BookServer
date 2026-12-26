@@ -401,6 +401,61 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /books/{bookId}/up-next:
+    parameters:
+      - $ref: "#/components/parameters/BookId"
+    get:
+      tags: [hardcover]
+      operationId: getBookUpNext
+      summary: Whether a book is on the owner's Up next list
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookUpNext" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      tags: [hardcover]
+      operationId: addBookToUpNext
+      summary: Put a book on the Up next list
+      description: |
+        Up next is the owner's own Hardcover list with that name. The change is
+        kept here at once and sent to Hardcover in the background; a book not
+        linked to Hardcover yet goes on the list as soon as it is. `hardcover`
+        events (`upNext`, `lists`) follow. 409 when it cannot be done: no
+        Hardcover token, no such list, or the book is being read (such books
+        leave the list by themselves).
+      responses:
+        "200":
+          description: The state after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookUpNext" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: It cannot be done; the message says why
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [hardcover]
+      operationId: takeBookOffUpNext
+      summary: Take a book off the Up next list
+      description: Works like putting it on; 409 without a Hardcover token.
+      responses:
+        "200":
+          description: The state after the change
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BookUpNext" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/HardcoverNotConfigured"
+
   /books/{bookId}/related:
     parameters:
       - $ref: "#/components/parameters/BookId"
@@ -3381,6 +3436,15 @@ components:
             read: { type: integer }
             dnf: { type: integer }
 
+    BookUpNext:
+      type: object
+      required: [on, available]
+      properties:
+        on: { type: boolean, description: "On the list, or about to be" }
+        available: { type: boolean, description: "Whether putting it on or taking it off is possible; false without a Hardcover token, and for a book being read that is not on the list" }
+        waiting:
+          type: string
+          description: "What a change still waits for: link (the book is not linked to Hardcover yet) or hardcover (Hardcover did not take it; it is tried again). Absent when nothing holds it up."
     ReadingStateUpdate:
       type: object
       properties:
@@ -3828,7 +3892,7 @@ components:
       type: object
       required: [what]
       properties:
-        what: { type: string, enum: [status, lists, userBooks, matches, sync, journal] }
+        what: { type: string, enum: [status, lists, userBooks, matches, sync, journal, upNext] }
         listIds:
           type: array
           items: { type: integer, format: int64 }
@@ -4039,7 +4103,7 @@ components:
         libraryOnly: { type: integer }
         requestsLeft: { type: integer, description: "Hardcover requests left today, if known" }
     HardcoverSyncField:
-      description: "status | progress | rating | started | finished | review (its size only) | list (a Hardcover list the book was taken off; no enum: its values would rename other enums' generated constants)"
+      description: "status | progress | rating | started | finished | review (its size only) | list (a Hardcover list the book was put on or taken off; no enum: its values would rename other enums' generated constants)"
       type: string
     HardcoverSyncChange:
       description: One field going one way. Values in library terms (status names, progress in whole percent, dates YYYY-MM-DD); empty means none.

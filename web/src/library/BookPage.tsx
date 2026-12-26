@@ -12,8 +12,9 @@ import { absoluteUrl, type Book } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
 import { useBookHighlights, whereLabel } from "../api/highlights";
 import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
-import { missing, useShownHere } from "../api/queryClient";
+import { missing, reason, useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
+import { useBookUpNext, useSetUpNext } from "../api/upnext";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { EditBook } from "./EditBook";
 import { OpenBook, openWidth, textWidth } from "../components/OpenBook";
@@ -21,7 +22,6 @@ import { Icon } from "./icons";
 import { Popover } from "./overlay";
 import { RatingStars, Star } from "./RatingStars";
 import { Cover, Missing, STATUS, fmtIndex, languageName, statusLabel, tintOf } from "./parts";
-import { ShelfPicker } from "./ShelfParts";
 import { BookTextSearch } from "../search/BookTextSearch";
 import "./library.css";
 import "./bookpage.css";
@@ -160,12 +160,12 @@ function Head({ b, related }: { b: Book; related?: BookRelated }) {
   );
 }
 
-/** Status, + Shelf and Hardcover: the same in the banner and the slim bar. */
+/** Status, Up next and Hardcover: the same in the banner and the slim bar. */
 function Actions({ b, stats }: { b: Book; stats?: BookStats }) {
   return (
     <div className="bp-acts">
       <StatusPill b={b} />
-      <ShelfPill bookId={b.id} />
+      <UpNextPill b={b} />
       {stats?.hardcoverUrl && (
         <a className="bp-pill line" href={stats.hardcoverUrl} target="_blank" rel="noreferrer" title="Open on hardcover.app">
           <Icon name="external" size={15} stroke={2.2} />
@@ -209,21 +209,34 @@ function StatusPill({ b }: { b: Book }) {
   );
 }
 
-function ShelfPill({ bookId }: { bookId: number }) {
-  const { data } = useBookShelves(bookId);
-  const btn = useRef<HTMLButtonElement>(null);
-  const [open, setOpen] = useState(false);
-  const manual = (data ?? []).filter((s) => s.kind === "manual");
+/** Puts the book on the owner's Up next list, or takes it off (owner, 2026-12-26). */
+function UpNextPill({ b }: { b: Book }) {
+  const { data } = useBookUpNext(b.id, b.status);
+  const set = useSetUpNext(b.id);
+  if (!data?.available) return null;
+  const note =
+    data.waiting === "link"
+      ? "Goes on Up next once the book is matched on Hardcover"
+      : data.waiting
+        ? "Hardcover did not take the change yet; it is tried again"
+        : undefined;
   return (
     <>
-      <button ref={btn} type="button" className="bp-pill line" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name="plus" size={14} stroke={2.6} />
-        Shelf
+      <button
+        type="button"
+        className="bp-pill line"
+        aria-pressed={data.on}
+        disabled={set.isPending}
+        title={data.on ? "Take it off your Up next list" : "Put it on your Up next list, here and on Hardcover"}
+        onClick={() => set.mutate({ on: !data.on })}
+      >
+        <Icon name={data.on ? "check" : "plus"} size={14} stroke={2.6} />
+        Up next
       </button>
-      {open && (
-        <Popover anchor={btn.current} onClose={() => setOpen(false)} width={300}>
-          <ShelfPicker bookIds={[bookId]} on={manual} />
-        </Popover>
+      {set.isError ? (
+        <p className="error small bp-err">Could not save: {reason(set.error)}</p>
+      ) : (
+        note && <p className="small bp-err bp-note">{note}</p>
       )}
     </>
   );

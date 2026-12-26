@@ -116,6 +116,8 @@ type fakeShelf struct {
 	failLists bool
 	// listAsked, listDeleted: the "list:book" of each lookup and removal sent.
 	listAsked, listDeleted []string
+	// listAdded: the "list:book" of each addition sent.
+	listAdded []string
 	// unknown: operations it has no answer for; they fail the test.
 	unknown []string
 }
@@ -381,6 +383,31 @@ func (f *fakeShelf) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		fmt.Fprintf(w, `{"data":{"list_books":[%s]}}`, strings.Join(parts, ","))
+	case "BookServerInsertListBook":
+		f.listAdded = append(f.listAdded, fmt.Sprintf("%d:%d", id("listId"), id("bookId")))
+		if f.failLists {
+			io.WriteString(w, `{"errors":[{"message":"try later"}]}`)
+			return
+		}
+		// Checked live 2026-12-26: at the end; a book already there keeps its entry.
+		want := fakeListBook{id("listId"), id("bookId")}
+		var entry, pos int64
+		for i, lb := range f.lists {
+			if lb == want {
+				entry = i
+			} else if lb.List == want.List {
+				pos++
+			}
+		}
+		if entry == 0 {
+			if f.lists == nil {
+				f.lists = map[int64]fakeListBook{}
+			}
+			f.nextID++
+			entry = f.nextID
+			f.lists[entry] = want
+		}
+		fmt.Fprintf(w, `{"data":{"insert_list_book":{"id":%d,"list_book":{"position":%d}}}}`, entry, pos)
 	case "BookServerDeleteListBook":
 		if f.failLists {
 			io.WriteString(w, `{"errors":[{"message":"try later"}]}`)

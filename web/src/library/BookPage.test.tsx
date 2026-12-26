@@ -20,6 +20,8 @@ type Opts = {
   highlights?: object[];
   patch?: (r: Req) => Response | Promise<Response>;
   url?: string;
+  upNext?: object;
+  putUpNext?: (r: Req) => Response | Promise<Response>;
 };
 
 function setup(b: Partial<Book> | null, opts: Opts = {}) {
@@ -40,6 +42,11 @@ function setup(b: Partial<Book> | null, opts: Opts = {}) {
         return opts.patch ? opts.patch(r) : json({ ...server, ...(r.body as object) });
       case "GET /api/books":
         return json(page([]));
+      case "GET /api/books/7/up-next":
+        return json(opts.upNext ?? { on: false, available: false });
+      case "PUT /api/books/7/up-next":
+      case "DELETE /api/books/7/up-next":
+        return opts.putUpNext ? opts.putUpNext(r) : json({ on: r.method === "PUT", available: true });
       case "GET /api/books/7/shelves":
         return json({ items: [] });
       case "GET /api/shelves":
@@ -406,12 +413,13 @@ describe("book page, pass-2 fixes", () => {
       },
     });
     serve((r) => {
-      const m = r.path.match(/^\/api\/books\/(\d+)(\/stats|\/related|\/shelves)?$/);
+      const m = r.path.match(/^\/api\/books\/(\d+)(\/stats|\/related|\/shelves|\/up-next)?$/);
       if (r.method === "GET" && m) {
         const id = Number(m[1]);
         if (m[2] === "/stats") return json({ status: "read", highlights: 0, review: review(id) });
         if (m[2] === "/related") return json(sagaOf(id));
         if (m[2] === "/shelves") return json({ items: [] });
+        if (m[2] === "/up-next") return json({ on: false, available: false });
         return json(fullBook({ id, title: `Saga ${id}`, status: "read", series: { id: 3, name: "Harbour Saga", index: id - 6 } }));
       }
       if (r.method === "GET" && r.path === "/api/highlights") return json({ items: [], total: 0 });
@@ -451,6 +459,8 @@ describe("book page, pass-2 fixes", () => {
           return json({ status: "reading", highlights: 230 });
         case "GET /api/books/7/related":
           return json({});
+        case "GET /api/books/7/up-next":
+          return json({ on: false, available: false });
         case "GET /api/books/7/shelves":
         case "GET /api/shelves":
           return json({ items: [] });
@@ -468,6 +478,57 @@ describe("book page, pass-2 fixes", () => {
     expect(await screen.findByText("Quote 230")).toBeInTheDocument();
     expect(document.querySelectorAll(".bp-q")).toHaveLength(230);
     expect(sent("GET", "/api/highlights").map((r) => r.query.get("offset") ?? "0")).toEqual(["0", "200"]);
+  });
+});
+
+describe("book page: Up next", () => {
+  const pill = async () => {
+    await screen.findByRole("heading", { level: 1 });
+    return within(banner()).findByRole("button", { name: "Up next" });
+  };
+
+  it("puts the book on the list at once, and takes it off again", async () => {
+    const answer = deferred<Response>();
+    const { user } = setup({ status: "want" }, { upNext: { on: false, available: true }, putUpNext: (r) => (r.method === "PUT" ? answer.promise : json({ on: false, available: true })) });
+    expect(await pill()).toHaveAttribute("aria-pressed", "false");
+    await user.click(await pill());
+    await waitFor(async () => expect(await pill()).toHaveAttribute("aria-pressed", "true")); // before the answer
+    answer.resolve(json({ on: true, available: true }));
+    await waitFor(async () => expect(await pill()).toBeEnabled());
+    await user.click(await pill());
+    await waitFor(async () => expect(await pill()).toHaveAttribute("aria-pressed", "false"));
+    expect(writes().map((w) => `${w.method} ${w.path}`)).toEqual(["PUT /api/books/7/up-next", "DELETE /api/books/7/up-next"]);
+  });
+
+  it.each([
+    ["link", /once the book is matched on Hardcover/],
+    ["hardcover", /it is tried again/],
+  ])("says what a change waits for (%s)", async (waiting, text) => {
+    setup({ status: "want" }, { upNext: { on: true, available: true, waiting } });
+    expect(await pill()).toHaveAttribute("aria-pressed", "true");
+    expect(within(banner()).getByText(text)).toBeInTheDocument();
+  });
+
+  it("goes back and says why when the server refuses", async () => {
+    const { user } = setup({ status: "want" }, { upNext: { on: false, available: true }, putUpNext: () => apiError(409, "there is no list called “Up next”") });
+    await user.click(await pill());
+    expect(await within(banner()).findByText("Could not save: there is no list called “Up next”")).toBeInTheDocument();
+    await waitFor(async () => expect(await pill()).toHaveAttribute("aria-pressed", "false"));
+  });
+
+  it("is not there when the server says it cannot be used, and asks again after a status change", async () => {
+    const { user } = setup({ status: "want" }, { upNext: { on: false, available: false } });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(sent("GET", "/api/books/7/up-next")).toHaveLength(1));
+    expect(within(banner()).queryByRole("button", { name: "Up next" })).toBeNull();
+    await user.click(within(await openStatusMenu(user)).getByRole("radio", { name: /^Reading/ }));
+    await waitFor(() => expect(sent("GET", "/api/books/7/up-next").length).toBeGreaterThan(1));
+  });
+
+  it("no longer offers the shelf picker", async () => {
+    setup({ status: "want" }, { upNext: { on: false, available: true } });
+    await pill();
+    expect(within(banner()).queryByRole("button", { name: "Shelf" })).toBeNull();
   });
 });
 

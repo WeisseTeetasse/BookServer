@@ -1394,6 +1394,9 @@ func logChange(ctx context.Context, c SyncChange) {
 		args = append(args, "book", c.BookID)
 	}
 	switch {
+	case c.Outcome == "done" && c.Field == "list" && c.To != "":
+		slog.InfoContext(ctx, fmt.Sprintf("Put %q on your Hardcover list %q: %s.", c.Title, c.To, c.Message),
+			append(args, "code", "HCS-151")...)
 	case c.Outcome == "done" && c.Field == "list":
 		slog.InfoContext(ctx, fmt.Sprintf("Took %q off your Hardcover list %q: %s.", c.Title, c.From, c.Message),
 			append(args, "code", "HCS-150")...)
@@ -1493,6 +1496,7 @@ func (s *Service) syncLoop(ctx context.Context) {
 // syncRound is one turn of the loop at the time at: it sends what the push
 // timing lets out now, and returns when the last batch went out.
 func (s *Service) syncRound(ctx context.Context, at, lastBatch time.Time) time.Time {
+	s.sendUpNext(ctx) // by hand: whatever the rules and the push timing
 	st, ok := s.canSync(ctx)
 	if !ok {
 		return lastBatch

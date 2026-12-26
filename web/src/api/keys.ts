@@ -25,6 +25,7 @@ export const keys = {
   // Hardcover (feat/review): everything under ["hardcover"] refetches on `hardcover` events.
   hardcover: ["hardcover"] as const,
   hcMatch: (bookId: number) => ["hardcover", "match", bookId] as const,
+  upNext: (bookId: number) => ["hardcover", "up-next", bookId] as const,
   hcSearch: (q: string) => ["hardcover", "search", q] as const,
   hcMetadata: ["hardcover", "metadata"] as const,
   hcConflicts: ["hardcover", "sync-conflicts"] as const,

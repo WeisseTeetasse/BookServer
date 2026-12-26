@@ -44,13 +44,17 @@ test("marking a book read puts it at 100 %", async ({ page, request }) => {
     .toBe("read 1");
 });
 
-test("a shelf made on the book page holds the book and is listed", async ({ page, request }) => {
+test("a shelf made for a picked book holds it, and the book page names it", async ({ page, request }) => {
   const errors = watchErrors(page);
   const [id] = await addBooks(request, "lighthouse.epub");
-  await page.goto(`/books/${id}`);
-  await page.locator(".bp-ban").getByRole("button", { name: "Shelf" }).click();
+  await page.goto("/library");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.getByTitle(/^The Lighthouse Keeper/).first().click();
+  await page.getByRole("toolbar", { name: "Selected books" }).getByRole("button", { name: /shelf/i }).click();
   await page.getByRole("textbox", { name: "Name of a new shelf" }).fill("Sea Books");
   await page.getByRole("button", { name: "Create" }).click();
+  await expect.poll(async () => (await (await request.get(`/api/books/${id}/shelves`)).json()).items.length).toBe(1);
+  await page.goto(`/books/${id}`);
   const chip = page.getByRole("link", { name: "Sea Books" });
   await expect(chip).toBeVisible();
   await chip.click();

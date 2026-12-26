@@ -83,6 +83,7 @@ type Service struct {
 	wakeCh       chan struct{} // nudges the sync loop
 	upNextRetry  time.Time     // leaveUpNext waits until then after a failure (under syncMu)
 	upNextFails  int
+	listWritten  sync.Map // list id -> when a book was added or taken off here (saveLists)
 
 	editMu sync.Mutex // edits by hand against jobs reading a book's details (edits.go)
 
@@ -168,9 +169,9 @@ func maxTime(a, b time.Time) time.Time {
 // Event is the payload of `hardcover` events: something in the Hardcover
 // cache changed; refetch what is shown of that part.
 type Event struct {
-	What    string  `json:"what"` // status | lists | userBooks | matches | sync | journal
+	What    string  `json:"what"` // status | lists | userBooks | matches | sync | journal | upNext
 	ListIDs []int64 `json:"listIds,omitempty"`
-	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches, sync); none = any book
+	BookIDs []int64 `json:"bookIds,omitempty"` // library book ids (matches, sync, upNext); none = any book
 }
 
 func (s *Service) publish(e Event) {
@@ -652,6 +653,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	res.User = me.Username
 
 	progress(0.08, "Fetching lists")
+	asked := now()
 	lists, err := s.Client.MyLists(ctx)
 	if err != nil {
 		return res, err
@@ -683,7 +685,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 		}
 		entries[l.ID] = e
 	}
-	if err := s.saveLists(ctx, lists, entries, followedOK); err != nil {
+	if err := s.saveLists(ctx, lists, entries, followedOK, asked); err != nil {
 		return res, err
 	}
 	res.Lists = len(lists)
@@ -832,13 +834,18 @@ func (s *Service) switchUser(ctx context.Context, me User) error {
 
 // saveLists stores the fetched lists. Lists no longer there are deleted, but
 // only among the kinds that were fetched: with followedFetched false (the
-// followed lists could not be loaded) the cached followed lists stay.
-func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64][]ListEntry, followedFetched bool) error {
+// followed lists could not be loaded) the cached followed lists stay. A list
+// changed from here since the refresh asked is newer than the answer and stays
+// as it is until the next refresh.
+func (s *Service) saveLists(ctx context.Context, lists []List, entries map[int64][]ListEntry, followedFetched bool, asked time.Time) error {
 	t := now()
 	return s.Store.InTx(ctx, func(q *dbq.Queries, tx *sql.Tx) error {
 		keep := make([]int64, 0, len(lists))
 		for i, l := range lists {
 			keep = append(keep, l.ID)
+			if at, ok := s.listWritten.Load(l.ID); ok && !at.(time.Time).Before(asked) {
+				continue
+			}
 			if err := q.UpsertHCList(ctx, dbq.UpsertHCListParams{
 				ID: l.ID, Name: l.Name, Slug: nullStr(l.Slug), Description: nullStr(l.Description),
 				BooksCount: int64(l.BooksCount), Ranked: boolInt(l.Ranked), Own: boolInt(l.Own),

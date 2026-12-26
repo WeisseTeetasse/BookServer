@@ -473,8 +473,8 @@ export function SelectionBar({ sel, removeFrom }: { sel: Selection; removeFrom?:
 }
 
 /**
- * The selection bar's shelf picker. One picked book works like the book page
- * (ticks for its shelves; a click puts it on or takes it off); several books
+ * The selection bar's shelf picker. For one picked book it
+ * ticks its shelves, and a click puts it on or takes it off; several books
  * are put on the shelf that is clicked.
  */
 function SelectionShelfPicker({ bookIds, onDone }: { bookIds: number[]; onDone: () => void }) {

@@ -41,6 +41,7 @@ var accountTables = []string{
 	"hc_sync_base",
 	"hc_sync_conflicts",
 	"hc_goals",
+	"hc_up_next_queue",
 }
 
 // globalHCTables are about Hardcover's books, not about an account, and
