@@ -546,3 +546,25 @@ test("a phone or iPad turned sideways and back keeps the place, and nothing runs
   expect((await sideways(820, 1180)).columns).toBe("1");
   await context.close();
 });
+
+test("the page behind the reader has the paper's colour, for the strip by the iPhone's notch", async ({ page, request }) => {
+  const { id } = await voyage(request);
+  await places(page, id);
+  await asOnHomeNetwork(page);
+  await page.goto("/");
+  const behind = () =>
+    page.evaluate(() => [getComputedStyle(document.documentElement).backgroundColor, getComputedStyle(document.body).backgroundColor]);
+  // The rest of the app: its cream paper, not white.
+  expect(await behind()).toEqual(["rgb(246, 241, 231)", "rgb(246, 241, 231)"]);
+  // iOS keeps a white status bar for a Home Screen app that says it is web-app capable.
+  expect(await page.locator('meta[name="apple-mobile-web-app-capable"]').count()).toBe(0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, id);
+  expect(await behind()).toEqual(["rgb(255, 253, 249)", "rgb(255, 253, 249)"]);
+  await page.getByRole("button", { name: "Text and page" }).click();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await expect.poll(behind).toEqual(["rgb(31, 30, 27)", "rgb(31, 30, 27)"]);
+  await page.getByRole("button", { name: "Sepia", exact: true }).click();
+  await expect.poll(behind).toEqual(["rgb(246, 234, 211)", "rgb(246, 234, 211)"]);
+});

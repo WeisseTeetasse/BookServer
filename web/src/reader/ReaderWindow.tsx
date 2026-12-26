@@ -741,10 +741,13 @@ function useWindowHead(title: string | undefined, color: string, dark: boolean) 
     const before = theme?.content ?? "";
     theme?.setAttribute("content", color);
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    // Both: the Home Screen app colours the strip by the notch from them.
+    document.documentElement.style.background = color;
     document.body.style.background = color;
     return () => {
       theme?.setAttribute("content", before);
       document.documentElement.style.colorScheme = "";
+      document.documentElement.style.background = "";
       document.body.style.background = "";
     };
   }, [color, dark]);

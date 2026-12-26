@@ -21,6 +21,8 @@
 
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; }
+/* The Home Screen app takes the strip by the notch from this colour. */
+html { background: var(--paper); }
 body {
   margin: 0;
   background: var(--paper);
