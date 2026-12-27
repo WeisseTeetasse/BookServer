@@ -595,4 +595,10 @@ test("the page behind the reader has the paper's colour, for the strip by the iP
   await page.getByRole("button", { name: "Light", exact: true }).click();
   await expect.poll(behind).toEqual(["rgb(255, 253, 249)", "rgb(255, 253, 249)"]);
   expect(await screenSizedFixedAtTop(page)).toBeNull();
+  // The open book on a wide screen: no screen-sized fixed layer either, and the
+  // page under it is exactly one screen high.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator(".reader")).toHaveAttribute("data-window", "book");
+  expect(await screenSizedFixedAtTop(page)).toBeNull();
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(900);
 });
