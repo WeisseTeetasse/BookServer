@@ -6,7 +6,7 @@ import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
-import { useNewestSave } from "./saves";
+import { isLastSave, useNewestSave } from "./saves";
 import type { components } from "./schema";
 import { NotSentError, useShownHere, type Inline } from "./queryClient";
 
@@ -46,7 +46,6 @@ export function useSyncStatus() {
  */
 const settingsScope = { id: "hardcover-sync-settings" };
 const saveKey = ["hardcover-sync-settings", "save"] as const;
-let lastSave = 0;
 
 /** The rules to show and to build the next change on (saves.ts). */
 export function useShownRules(saved: SyncSettings | undefined): SyncSettings | undefined {
@@ -61,14 +60,9 @@ export function useSaveSyncSettings() {
     scope: settingsScope,
     mutationKey: saveKey,
     mutationFn: async (body: SyncSettings) => unwrap(await api.PUT("/hardcover/sync/settings", { body })),
-    onMutate: (body) => {
-      qc.setQueryData<SyncStatus>(k.status, (old) => (old ? { ...old, settings: body } : old));
-      return { save: ++lastSave };
-    },
-    // Only after the last save: an earlier save's answer would show older
-    // rules while newer ones still wait their turn.
-    onSettled: (_d, _e, _v, ctx) => {
-      if (ctx?.save === lastSave) return qc.invalidateQueries({ queryKey: k.status });
+    onMutate: (body) => qc.setQueryData<SyncStatus>(k.status, (old) => (old ? { ...old, settings: body } : old)),
+    onSettled: () => {
+      if (isLastSave(qc, saveKey)) return qc.invalidateQueries({ queryKey: k.status });
     },
   });
 }

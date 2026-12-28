@@ -3,6 +3,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
+import { isLastSave } from "./saves";
 import type { components } from "./schema";
 
 export type LogEntry = components["schemas"]["LogEntry"];
@@ -47,6 +48,7 @@ export function useLogs(f: LogFilter) {
 }
 
 const settingsKey = [...keys.logs, "settings"] as const;
+const levelSaveKey = ["log-level", "save"] as const;
 
 export function useLogSettings() {
   return useQuery({
@@ -62,8 +64,11 @@ export function useSetLogLevel() {
   return useMutation({
     meta: { failed: "The log level was not saved" },
     scope: { id: "log-level" }, // one at a time, so the last pick is the one kept
+    mutationKey: levelSaveKey,
     mutationFn: async (level: LogLevel) => unwrap(await api.PUT("/logs/settings", { body: { level } })),
     onMutate: (level) => qc.setQueryData<LogSettings>(settingsKey, (old) => (old ? { ...old, level } : old)),
-    onSettled: () => qc.invalidateQueries({ queryKey: settingsKey }),
+    onSettled: () => {
+      if (isLastSave(qc, levelSaveKey)) return qc.invalidateQueries({ queryKey: settingsKey });
+    },
   });
 }

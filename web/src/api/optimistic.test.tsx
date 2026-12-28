@@ -302,15 +302,24 @@ describe("quick changes in a row", () => {
     expect(result.current.now.data).toEqual(state.value);
   });
 
-  it("log level: the last pick is the one kept", async () => {
+  it("log level: the last pick is the one kept, and the switch never goes back to the one before", async () => {
     const { state, first } = slowFirst("/api/logs/settings", { level: "info" });
-    const { result, qc } = renderHookWithQuery(() => ({ now: useLogSettings(), save: useSetLogLevel() }));
+    const shown: (string | undefined)[] = [];
+    const { result, qc } = renderHookWithQuery(() => {
+      const now = useLogSettings();
+      shown.push(now.data?.level);
+      return { now, save: useSetLogLevel() };
+    });
     await waitFor(() => expect(result.current.now.data).toEqual({ level: "info" }));
     act(() => result.current.save.mutate("debug"));
     act(() => result.current.save.mutate("warn"));
+    await waitFor(() => expect(result.current.now.data).toEqual({ level: "warn" }));
+    const picked = shown.length;
     first.resolve();
     await waitFor(() => expect(qc.isMutating()).toBe(0));
     expect(state.value).toEqual({ level: "warn" });
+    expect(new Set(shown.slice(picked))).not.toContain("debug");
+    expect(sent("GET", "/api/logs/settings")).toHaveLength(2); // at the start and after the last save
   });
 
   it("UI preferences: the last value is the one kept", async () => {
