@@ -54,6 +54,7 @@ type Book struct {
 
 	zr      *zip.ReadCloser
 	files   map[string]*zip.File
+	opfPath string
 	opfDir  string
 	cover   string // path inside the zip; "" = none found
 	coverMT string
@@ -165,6 +166,7 @@ func (b *Book) load() error {
 	if pkg.name != "package" {
 		return fmt.Errorf("%w: package document has no <package>", ErrNotEPUB)
 	}
+	b.opfPath = opfPath
 	b.opfDir = path.Dir(opfPath)
 	if b.opfDir == "." {
 		b.opfDir = ""

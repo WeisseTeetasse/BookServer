@@ -31,7 +31,14 @@ import (
 // version it was made with; a book whose KEPUB was made with another
 // version is converted again. Bump the suffix when this package changes
 // what it writes.
-var ConverterVersion = kepubifyVersion() + "+bs1"
+//
+// bs2 fills in contents lists that lack chapters (contents.go) and is
+// otherwise like bs1, so a bs1 KEPUB is brought up to date without
+// converting it again (Service.upgrade).
+var (
+	ConverterVersion = kepubifyVersion() + "+bs2"
+	beforeContents   = kepubifyVersion() + "+bs1"
+)
 
 func kepubifyVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -48,6 +55,9 @@ func kepubifyVersion() string {
 type Result struct {
 	Size   int64
 	SHA256 string
+
+	Contents    *ContentsChange // nil = the book's own list was kept
+	ContentsErr error           // why the list could not be looked at or written
 }
 
 // Convert reads the EPUB src, converts it with md as its metadata and
@@ -79,11 +89,9 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 		return Result{}, err
 	}
 	defer os.Remove(tmp.Name())
-	h := sha256.New()
-	cw := &countWriter{w: io.MultiWriter(tmp, h)}
 
 	conv := kepub.NewConverter() // kepubify defaults, like the kepubify command
-	if err := conv.Convert(ctx, cw, root); err != nil {
+	if err := conv.Convert(ctx, tmp, root); err != nil {
 		tmp.Close()
 		return Result{}, fmt.Errorf("kepubify: %w", err)
 	}
@@ -94,10 +102,31 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	if err := tmp.Close(); err != nil {
 		return Result{}, err
 	}
-	if err := os.Rename(tmp.Name(), dst); err != nil {
+	// A book whose list can't be filled in is still a book: it keeps its own.
+	change, contentsErr := FillContents(tmp.Name(), dst, tmpDir)
+	if change == nil {
+		if err := os.Rename(tmp.Name(), dst); err != nil {
+			return Result{}, err
+		}
+	}
+	res, err := describe(dst)
+	res.Contents, res.ContentsErr = change, contentsErr
+	return res, err
+}
+
+// describe measures a written KEPUB.
+func describe(name string) (Result, error) {
+	f, err := os.Open(name)
+	if err != nil {
 		return Result{}, err
 	}
-	return Result{Size: cw.n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }
 
 // Check reports whether the EPUB src can be made into a KEPUB, by running
@@ -136,17 +165,6 @@ func findOPF(fsys fs.FS) (string, error) {
 		}
 	}
 	return "", fs.ErrNotExist
-}
-
-type countWriter struct {
-	w io.Writer
-	n int64
-}
-
-func (c *countWriter) Write(p []byte) (int, error) {
-	n, err := c.w.Write(p)
-	c.n += int64(n)
-	return n, err
 }
 
 // overlayFS is base with one file's content replaced.

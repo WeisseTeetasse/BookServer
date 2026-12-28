@@ -111,8 +111,11 @@ func TestConvertSamples(t *testing.T) {
 	}
 	dir := t.TempDir()
 	for _, f := range files {
-		if _, err := Convert(context.Background(), f, filepath.Join(dir, "out.kepub.epub"), dir, Metadata{Title: "T"}); err != nil {
-			t.Errorf("%s: %v", filepath.Base(f), err)
+		res, err := Convert(context.Background(), f, filepath.Join(dir, "out.kepub.epub"), dir, Metadata{Title: "T"})
+		if err != nil || res.ContentsErr != nil {
+			t.Errorf("%s: %v, contents list: %v", filepath.Base(f), err, res.ContentsErr)
+		} else if c := res.Contents; c != nil {
+			t.Logf("%s: contents list filled in, %d to %d lines", filepath.Base(f), c.Before, c.After)
 		}
 	}
 }

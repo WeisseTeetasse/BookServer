@@ -280,6 +280,20 @@ publish the usual `library` event, and its KEPUB follows. The KEPUB is the
 `kepub_status` records how it was made or why it failed (then the Kobo gets
 the EPUB).
 
+**Contents lists.** Many EPUBs list only some of their chapters (calibre
+stops at 50 lines, or lists just the part pages). `epub.FullContents` spots
+such a list and makes a whole, nested one from the book's own contents page
+or its chapter headings: at least three numbered chapters or a tenth of all
+must be missing, or one from a list of exactly 50. `kepub.FillContents`
+writes it into the KEPUB (nav and NCX; the EPUB stays as it came), so the
+Kobo and the web reader show the same. The chapter files stay byte for byte,
+as places and highlights name a spot in them. A book whose headings say
+nothing keeps its list, and so does a complete one, flat or not.
+
+A KEPUB is never the same file twice, and a new file makes the Kobo download
+the book again. So when a new `ConverterVersion` changes little, do as
+`Service.upgrade` does: keep the file of every book that needs nothing.
+
 **Kobo protocol.** `internal/kobo` serves a Kobo at `/kobo-sync/<token>/`
 (the device's `api_endpoint`; one token and sync state per device, tables
 `kobo_*`). It answers initialization, library sync, downloads, covers,

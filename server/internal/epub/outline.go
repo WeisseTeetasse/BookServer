@@ -1,0 +1,260 @@
+package epub
+
+import (
+	"bytes"
+	"strings"
+
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
+)
+
+// A book's pages as rows of text blocks (paragraphs, headings), for finding
+// the chapter headings in them.
+
+type block struct {
+	level int    // 1 to 6 for h1 to h6, else 0
+	style string // element and class: what looks alike
+	text  string
+	lines []string // text as <br> breaks it
+	id    string   // an id to link to: its own, else its first Kobo sentence
+	at    int      // characters of the page before it
+	size  int      // its characters
+	links []link
+}
+
+type link struct {
+	href, text string
+	depth      int // block elements around it
+}
+
+type page struct {
+	file   string
+	blocks []block
+	ids    map[string]int // element id: characters of the page before it
+	size   int            // characters
+	list   bool           // a contents page or an index, see isList
+}
+
+// readOutline reads one page. A page that cannot be read has no blocks.
+func (b *Book) readOutline(file string) *page {
+	p := &page{file: file, ids: map[string]int{}}
+	data, err := b.read(file, maxPageSize)
+	if err != nil {
+		return p
+	}
+	doc, err := html.Parse(bytes.NewReader(data))
+	if err != nil {
+		return p
+	}
+	if body := findElement(doc, atom.Body); body != nil {
+		w := outliner{page: p}
+		w.children(body)
+		w.flush()
+	}
+	p.list = file == b.navPath || p.isList()
+	return p
+}
+
+// lineBreak stands for a <br> in the text being read.
+const lineBreak = "\u2028"
+
+type outliner struct {
+	page    *page
+	cur     *block // being written; nil between blocks
+	raw     strings.Builder
+	pending string // id seen since the last block: "<a id=…/><h2>"
+	open    []*html.Node
+}
+
+func (w *outliner) children(n *html.Node) {
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		w.node(c)
+	}
+}
+
+func (w *outliner) node(n *html.Node) {
+	switch n.Type {
+	case html.TextNode:
+		if strings.TrimSpace(n.Data) != "" {
+			w.start()
+		}
+		if w.cur != nil {
+			w.raw.WriteString(n.Data)
+		}
+		return
+	case html.ElementNode:
+	default:
+		return
+	}
+	switch n.DataAtom {
+	case atom.Script, atom.Style, atom.Head, atom.Svg:
+		return
+	case atom.Img:
+		w.picture(n)
+		return
+	case atom.Br:
+		if w.cur != nil {
+			w.raw.WriteString(lineBreak)
+		}
+		return
+	}
+	isBlock := blockTags[n.DataAtom]
+	if isBlock {
+		w.flush()
+		w.open = append(w.open, n)
+	}
+	if id := attribute(n, "id"); id != "" {
+		if _, seen := w.page.ids[id]; !seen {
+			w.page.ids[id] = w.page.size + len([]rune(collapse(w.raw.String())))
+		}
+		if w.cur != nil && w.cur.id == "" {
+			w.cur.id = id
+		} else if w.cur == nil {
+			w.pending = id
+		}
+	}
+	if n.DataAtom == atom.A {
+		if href := attribute(n, "href"); href != "" {
+			if text := collapse(textOf(n)); text != "" {
+				w.start()
+				w.cur.links = append(w.cur.links, link{href, text, len(w.open)})
+			}
+		}
+	}
+	w.children(n)
+	if isBlock {
+		w.flush()
+		w.open = w.open[:len(w.open)-1]
+	}
+}
+
+// picture takes a chapter's picture for its heading when its alt text says
+// so: "Chapter 3".
+func (w *outliner) picture(n *html.Node) {
+	alt := collapse(attribute(n, "alt"))
+	if h := readHeading(alt); w.cur != nil || h.kind != kindPart && h.kind != kindChapter {
+		return
+	}
+	w.page.blocks = append(w.page.blocks, block{level: 1, style: "img", text: alt, lines: []string{alt}, id: w.pending, at: w.page.size})
+	w.pending = ""
+}
+
+// start begins a block in the innermost open block element.
+func (w *outliner) start() {
+	if w.cur != nil {
+		return
+	}
+	w.cur = &block{at: w.page.size, id: w.pending, style: "body"}
+	w.pending = ""
+	if len(w.open) == 0 {
+		return
+	}
+	n := w.open[len(w.open)-1]
+	w.cur.style = n.Data + "." + attribute(n, "class")
+	for i := len(w.open) - 1; i >= 0; i-- { // "<h2><div>One</div></h2>"
+		if l := headingLevel(w.open[i].DataAtom); l > 0 {
+			w.cur.level = l
+			w.cur.style = w.open[i].Data + "." + attribute(w.open[i], "class")
+			break
+		}
+	}
+}
+
+func (w *outliner) flush() {
+	if w.cur == nil {
+		return
+	}
+	for l := range strings.SplitSeq(w.raw.String(), lineBreak) {
+		if l = closeUp(l); l != "" {
+			w.cur.lines = append(w.cur.lines, l)
+		}
+	}
+	w.cur.text = strings.Join(w.cur.lines, " ")
+	w.cur.size = len([]rune(w.cur.text))
+	w.raw.Reset()
+	if w.cur.size > 0 {
+		w.page.size += w.cur.size
+		w.page.blocks = append(w.page.blocks, *w.cur)
+	}
+	w.cur = nil
+}
+
+func headingLevel(a atom.Atom) int {
+	switch a {
+	case atom.H1:
+		return 1
+	case atom.H2:
+		return 2
+	case atom.H3:
+		return 3
+	case atom.H4:
+		return 4
+	case atom.H5:
+		return 5
+	case atom.H6:
+		return 6
+	}
+	return 0
+}
+
+func attribute(n *html.Node, key string) string {
+	for _, a := range n.Attr {
+		if a.Key == key && a.Namespace == "" {
+			return strings.TrimSpace(a.Val)
+		}
+	}
+	return ""
+}
+
+func findElement(n *html.Node, a atom.Atom) *html.Node {
+	for d := range n.Descendants() {
+		if d.Type == html.ElementNode && d.DataAtom == a {
+			return d
+		}
+	}
+	return nil
+}
+
+func textOf(n *html.Node) string {
+	var b strings.Builder
+	for d := range n.Descendants() {
+		if d.Type == html.TextNode {
+			b.WriteString(d.Data)
+		} else if d.DataAtom == atom.Br {
+			b.WriteByte(' ')
+		}
+	}
+	return b.String()
+}
+
+// place is a spot in the book: a page of the reading order and the
+// characters before it there.
+type place struct{ page, at int }
+
+func (a place) before(b place) bool {
+	return a.page < b.page || a.page == b.page && a.at < b.at
+}
+
+// outline is the whole book.
+type outline struct {
+	book  *Book
+	pages []*page
+	index map[string]int // page by file
+}
+
+func (b *Book) outline() *outline {
+	o := &outline{book: b, index: map[string]int{}}
+	for _, c := range b.Chapters() {
+		o.index[c.File] = len(o.pages)
+		o.pages = append(o.pages, b.readOutline(c.File))
+	}
+	return o
+}
+
+func (o *outline) placeOf(file, id string) (place, bool) {
+	i, ok := o.index[file]
+	if !ok {
+		return place{}, false
+	}
+	return place{i, o.pages[i].ids[id]}, true // an id that is not there: the start
+}

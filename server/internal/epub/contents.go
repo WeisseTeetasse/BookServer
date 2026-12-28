@@ -23,13 +23,18 @@ type ContentsEntry struct {
 // NCX's. A book with neither lists each chapter once, by its first heading
 // (chapterContents).
 func (b *Book) Contents() []ContentsEntry {
-	if out := b.navContents(); hasTarget(out) {
-		return out
-	}
-	if out := b.ncxContents(); hasTarget(out) {
+	if out := b.ListedContents(); hasTarget(out) {
 		return out
 	}
 	return b.chapterContents()
+}
+
+// ListedContents is Contents, but empty for a book without a list.
+func (b *Book) ListedContents() []ContentsEntry {
+	if out := b.navContents(); hasTarget(out) {
+		return out
+	}
+	return b.ncxContents()
 }
 
 // chapterContents is one line per chapter. A page without any words (a

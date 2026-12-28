@@ -1,0 +1,350 @@
+package kepub
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"encoding/json"
+	"encoding/xml"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	kepubify "github.com/pgaskin/kepubify/v4/kepub"
+
+	"bookserver/internal/epub"
+	"bookserver/internal/epub/epubtest"
+	"bookserver/internal/store"
+)
+
+// boatBook is a book of two parts with two chapters each. nav and ncx are its
+// contents lists ("" = none), spine what comes before the chapters there.
+func boatBook(nav, ncx, spine string) []byte {
+	text := strings.Repeat("<p>The boat lay still. Nobody looked at the harbour.</p>", 80)
+	files := map[string]string{}
+	manifest, items := "", ""
+	for i, head := range []string{"<h1>Part One</h1>", "<h2>Chapter 1</h2>" + text, "<h2>Chapter 2 &amp; a &lt;half&gt;</h2>" + text,
+		"<h1>Part Two</h1>", "<h2>Chapter 3</h2>" + text, "<p>* * *</p><h2 id=\"x\">Chapter 4</h2>" + text} {
+		name := fmt.Sprintf("text/page %d.xhtml", i)
+		files["OEBPS/"+name] = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body>` + head + `</body></html>`
+		manifest += fmt.Sprintf(`<item id="p%d" href="text/page %[1]d.xhtml" media-type="application/xhtml+xml"/>`, i)
+		items += fmt.Sprintf(`<itemref idref="p%d"/>`, i)
+	}
+	if nav != "" {
+		files["OEBPS/nav/nav.xhtml"] = nav
+		manifest += `<item id="nav" href="nav/nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>`
+	}
+	if ncx != "" {
+		files["OEBPS/toc.ncx"] = ncx
+		manifest += `<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>`
+	}
+	return epubtest.Package(`<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Boats</dc:title></metadata><manifest>`+
+		manifest+`</manifest><spine toc="none">`+spine+items+`</spine></package>`, files)
+}
+
+const (
+	shortNav = `<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>N</title></head><body>
+<nav epub:type="page-list"><ol><li><a href="../text/page%201.xhtml">7</a></li></ol></nav>
+<nav epub:type="toc"><h1>What is in it</h1><ol><li><a href="../text/page%200.xhtml">Part One</a><ol><li><a href="../text/page%201.xhtml">Chapter 1</a></li></ol></li></ol></nav>
+<nav epub:type="landmarks"><ol><li><a href="../text/page%200.xhtml">Begin</a></li></ol></nav></body></html>`
+	shortNCX = `<?xml version="1.0" encoding="UTF-8"?><n:ncx xmlns:n="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><n:head><n:meta name="dtb:depth" content="1"/><n:meta name="dtb:uid" content="u"/></n:head>
+<n:navMap><n:navPoint id="a" playOrder="1"><n:navLabel><n:text>Part One</n:text></n:navLabel><n:content src="text/page%200.xhtml"/></n:navPoint></n:navMap>
+<n:pageList><n:pageTarget id="p7" type="normal" value="7"><n:navLabel><n:text>7</n:text></n:navLabel><n:content src="text/page%201.xhtml"/></n:pageTarget></n:pageList></n:ncx>`
+)
+
+var boatContents = []string{"0 Part One|0", "1 Chapter 1|1", "1 Chapter 2 & a <half>|2", "0 Part Two|3", "1 Chapter 3|4", "1 Chapter 4|5"}
+
+func contentsOf(t *testing.T, name string) []string {
+	t.Helper()
+	b, err := epub.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	var out []string
+	for _, e := range b.ListedContents() {
+		page := strings.TrimSuffix(strings.TrimPrefix(e.File, "OEBPS/text/page "), ".xhtml")
+		if e.ID != "" && !bytes.Contains(entries(t, name)[e.File], []byte(`id="`+e.ID+`"`)) {
+			page += " (no " + e.ID + ")"
+		}
+		out = append(out, fmt.Sprintf("%d %s|%s", e.Depth, e.Label, page))
+	}
+	return out
+}
+
+func entries(t *testing.T, name string) map[string][]byte {
+	t.Helper()
+	zr, err := zip.OpenReader(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	out := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out[f.Name], err = io.ReadAll(rc); err != nil {
+			t.Fatal(err)
+		}
+		rc.Close()
+	}
+	return out
+}
+
+// plain makes the KEPUB of an earlier version, with the book's own list.
+func plain(t *testing.T, epubData []byte, name string) {
+	t.Helper()
+	zr, err := zip.NewReader(bytes.NewReader(epubData), int64(len(epubData)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := kepubify.NewConverter().Convert(context.Background(), &out, zr); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(name, out.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Whatever kind of list a book has, it gets the whole one, nested, and its
+// other files stay byte for byte: reading places and highlights name a spot
+// in them.
+func TestFillContents(t *testing.T) {
+	for _, tt := range []struct {
+		name, nav, ncx, spine string
+		before                int
+		changed               []string
+		keeps                 map[string][]string // file: what stays in it
+	}{
+		{name: "nav", nav: shortNav, before: 2, changed: []string{"OEBPS/nav/nav.xhtml"},
+			keeps: map[string][]string{"OEBPS/nav/nav.xhtml": {"What is in it", "page-list", ">7<", "landmarks", "Begin"}}},
+		{name: "nav as a page of the book", nav: shortNav, spine: `<itemref idref="nav"/>`, before: 2, changed: []string{"OEBPS/nav/nav.xhtml"}},
+		{name: "ncx", ncx: shortNCX, before: 1, changed: []string{"OEBPS/toc.ncx"},
+			keeps: map[string][]string{"OEBPS/toc.ncx": {`<n:meta name="dtb:depth" content="2"/>`, "dtb:uid", "pageTarget"}}},
+		{name: "both", nav: shortNav, ncx: shortNCX, before: 2, changed: []string{"OEBPS/nav/nav.xhtml", "OEBPS/toc.ncx"}},
+		{name: "neither", changed: []string{"OEBPS/bookserver-toc.ncx", "OEBPS/content.opf"},
+			keeps: map[string][]string{"OEBPS/content.opf": {`<spine toc="bookserver-toc">`, `<dc:title>Boats</dc:title>`}}},
+		{name: "a nav without a list", nav: `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>nothing</p></body></html>`, changed: []string{"OEBPS/nav/nav.xhtml"}},
+		{name: "an empty ncx", ncx: `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap/></ncx>`, changed: []string{"OEBPS/toc.ncx"}},
+		{name: "an ncx in another encoding", before: 1, changed: []string{"OEBPS/toc.ncx"},
+			ncx: strings.NewReplacer("UTF-8", "iso-8859-1", "Part One", "Part One \xfc").Replace(shortNCX)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in.kepub.epub"), filepath.Join(dir, "out", "out.kepub.epub")
+			plain(t, boatBook(tt.nav, tt.ncx, tt.spine), src)
+			change, err := FillContents(src, dst, dir)
+			if err != nil || change == nil || *change != (ContentsChange{tt.before, 6}) {
+				t.Fatalf("change %+v, %v", change, err)
+			}
+			want := slices.Clone(boatContents)
+			if strings.Contains(tt.name, "encoding") { // the book's own words stay, read right
+				want[0] = "0 Part One ü|0"
+			}
+			if got := contentsOf(t, dst); !reflect.DeepEqual(got, want) {
+				t.Errorf("contents\n%s", strings.Join(got, "\n"))
+			}
+			was, now := entries(t, src), entries(t, dst)
+			may := map[string]bool{}
+			for _, n := range tt.changed {
+				may[n] = true
+				if bytes.Equal(was[n], now[n]) {
+					t.Errorf("%s did not change", n)
+				}
+				if err := xml.Unmarshal(now[n], new(struct{})); err != nil {
+					t.Errorf("%s: %v\n%s", n, err, now[n])
+				}
+			}
+			for n := range now {
+				if !may[n] && !bytes.Equal(was[n], now[n]) {
+					t.Errorf("%s changed", n)
+				}
+			}
+			for n := range was {
+				if now[n] == nil {
+					t.Errorf("%s is gone", n)
+				}
+			}
+			for n, texts := range tt.keeps {
+				for _, s := range texts {
+					if !bytes.Contains(now[n], []byte(s)) {
+						t.Errorf("%s lost %q:\n%s", n, s, now[n])
+					}
+				}
+			}
+			if nav := now["OEBPS/nav/nav.xhtml"]; nav != nil {
+				seen := map[string]bool{}
+				for _, m := range koboSpan.FindAllString(string(nav), -1) {
+					if seen[m] {
+						t.Errorf("%s twice in the nav", m)
+					}
+					seen[m] = true
+				}
+			}
+			zr, err := zip.OpenReader(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer zr.Close()
+			if f := zr.File[0]; f.Name != "mimetype" || f.Method != zip.Store {
+				t.Errorf("the file begins with %s, method %d", f.Name, f.Method)
+			}
+
+			// Now it is whole: a second time there is nothing to do.
+			if again, err := FillContents(dst, filepath.Join(dir, "again"), dir); again != nil || err != nil {
+				t.Errorf("again: %+v, %v", again, err)
+			}
+			if left, _ := filepath.Glob(filepath.Join(dir, "kepub-*")); len(left) != 0 {
+				t.Errorf("temporary files left: %v", left)
+			}
+		})
+	}
+}
+
+// Convert fills in the list on its way, and describes the file it wrote.
+func TestConvertFillsContents(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "in.epub"), filepath.Join(dir, "out.kepub.epub")
+	if err := os.WriteFile(src, boatBook(shortNav, "", ""), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Convert(t.Context(), src, dst, dir, Metadata{Title: "Boats"})
+	if err != nil || res.ContentsErr != nil || res.Contents == nil || res.Contents.After != 6 {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	if got := contentsOf(t, dst); !reflect.DeepEqual(got, boatContents) {
+		t.Errorf("contents\n%s", strings.Join(got, "\n"))
+	}
+	if again, err := describe(dst); err != nil || again.Size != res.Size || again.SHA256 != res.SHA256 {
+		t.Errorf("%+v does not describe the file: %+v, %v", res, again, err)
+	}
+}
+
+func TestHref(t *testing.T) {
+	for _, tt := range []struct{ doc, file, id, want string }{
+		{"toc.ncx", "a.xhtml", "", "a.xhtml"},
+		{"O/toc.ncx", "O/text/a b.xhtml", "kobo.1.1", "text/a%20b.xhtml#kobo.1.1"},
+		{"O/nav/nav.xhtml", "O/text/a.xhtml", "", "../text/a.xhtml"},
+		{"O/nav.xhtml", "a.xhtml", "", "../a.xhtml"},
+		{"O/nav.xhtml", "O/1:2.xhtml", "", "./1:2.xhtml"},
+		{"O/nav.xhtml", "O/a#b.xhtml", "", "a%23b.xhtml"},
+	} {
+		if got := href(tt.doc, epub.ContentsEntry{File: tt.file, ID: tt.id}); got != tt.want {
+			t.Errorf("%s to %s: %q, want %q", tt.doc, tt.file, got, tt.want)
+		}
+	}
+}
+
+// With this version the library's KEPUBs only need their lists checked. A
+// book whose list is whole keeps the very same file, so the Kobo does not
+// download it again; only the others change.
+func TestServiceUpgradesKepubs(t *testing.T) {
+	h := newHarness(t)
+	whole := epubtest.Make(epubtest.Book{Title: "Whole", Chapters: []epubtest.Chapter{{Title: "Chapter 1"}, {Title: "Chapter 2"}}})
+	h.addBook(t, 1, "Whole", whole)
+	h.addBook(t, 2, "Boats", boatBook("", shortNCX, ""))
+	h.addBook(t, 3, "Lost", whole)
+	for id := range int64(3) {
+		b := h.book(t, id+1)
+		src := b.Files["epub"]
+		rel := newKepubPath(src.Path, "")
+		data, err := os.ReadFile(filepath.Join(h.paths.Root, src.Path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		plain(t, data, filepath.Join(h.paths.Root, rel))
+		d, err := describe(filepath.Join(h.paths.Root, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st := store.KepubStatus{SourceSHA256: src.SHA256, MetaHash: MetaHash(MetadataOf(b)), Converter: beforeContents}
+		if _, err := h.st.SetKepub(t.Context(), b.ID, store.MetaFile{Path: rel, Size: d.Size, SHA256: d.SHA256}, st, b.AddedAt); err != nil {
+			t.Fatal(err)
+		}
+		if !Stale(h.book(t, b.ID)) {
+			t.Fatal("not checked again")
+		}
+	}
+	before := []*store.BookMeta{h.book(t, 1), h.book(t, 2), h.book(t, 3)}
+	if err := os.Remove(filepath.Join(h.paths.Root, before[2].Files["kepub"].Path)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if js := h.jobs(t); len(js) != 1 || js[0].Title != "Checking the contents lists of 3 books" {
+		t.Fatalf("jobs %+v", js)
+	}
+	job := h.runJobs(t, 1)[0]
+	var res struct{ Converted, Contents int }
+	if err := json.Unmarshal([]byte(job.Result.String), &res); err != nil || job.Status != "done" || res.Converted != 1 || res.Contents != 1 {
+		t.Fatalf("job %+v: %v", job, err)
+	}
+
+	for i, b := range before {
+		if Stale(h.book(t, b.ID)) {
+			t.Errorf("book %d is still out of date", i+1)
+		}
+	}
+	if got := h.book(t, 1).Files["kepub"]; got != before[0].Files["kepub"] {
+		t.Errorf("a book with a whole list got another file: %+v", got)
+	}
+	if l := h.kepubs(t); len(l) != 1 {
+		t.Errorf("files %v", l)
+	}
+	boats := h.book(t, 2).Files["kepub"]
+	name := filepath.Join(h.paths.Root, boats.Path)
+	if d, err := describe(name); err != nil || d.SHA256 != boats.SHA256 || d.Size != boats.Size || boats.SHA256 == before[1].Files["kepub"].SHA256 {
+		t.Errorf("the library says %+v, the file is %+v, %v", boats, d, err)
+	}
+	if got := contentsOf(t, name); !reflect.DeepEqual(got, boatContents) {
+		t.Errorf("contents\n%s", strings.Join(got, "\n"))
+	}
+	if _, err := os.Stat(filepath.Join(h.paths.Root, before[1].Files["kepub"].Path)); !os.IsNotExist(err) {
+		t.Errorf("the old KEPUB is still there: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(h.paths.Root, h.book(t, 3).Files["kepub"].Path)); err != nil {
+		t.Errorf("the lost KEPUB was not made again: %v", err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var told []int64
+	for _, ids := range h.library {
+		told = append(told, ids...)
+	}
+	if !reflect.DeepEqual(told, []int64{2, 3}) {
+		t.Errorf("library told about %v, want [2 3]", told)
+	}
+}
+
+// A database write that fails leaves the book with the KEPUB it had.
+func TestUpgradeSurvivesFailedWrite(t *testing.T) {
+	h := newHarness(t)
+	data := boatBook("", shortNCX, "")
+	h.addBook(t, 1, "Boats", data)
+	if ok, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	file := h.book(t, 1).Files["kepub"]
+	plain(t, data, filepath.Join(h.paths.Root, file.Path))
+	h.exec(t, "UPDATE kepub_status SET converter = '"+beforeContents+"'")
+	h.exec(t, "CREATE TRIGGER fail_write BEFORE UPDATE ON kepub_status BEGIN SELECT RAISE(ABORT,'forced failure'); END")
+	if done, rewritten, err := h.svc.upgrade(t.Context(), h.book(t, 1)); err == nil || done || rewritten {
+		t.Fatalf("%v %v %v", done, rewritten, err)
+	}
+	if got := h.book(t, 1).Files["kepub"]; got != file {
+		t.Errorf("the row changed: %+v", got)
+	}
+	if l := h.kepubs(t); len(l) != 1 || l[0] != filepath.Join(h.paths.Root, file.Path) {
+		t.Errorf("files %v", l)
+	}
+}

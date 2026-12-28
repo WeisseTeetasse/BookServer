@@ -1,0 +1,345 @@
+package epub
+
+import (
+	"slices"
+	"strings"
+	"unicode"
+)
+
+// Finding the chapter headings in the text. A heading is an h1 to h6, or a
+// short paragraph that says so ("Chapter 3", "Prologue"), or one in the style
+// that chapters open with in this book.
+
+// headings returns the parts and chapters by their headings, in reading order.
+func (o *outline) headings() []line {
+	text := o.textStyle()
+	openers := o.openerStyles(text)
+	numbers := o.numberStyles()
+
+	var out []line
+	for i, p := range o.pages {
+		if p.list {
+			continue
+		}
+		for j := 0; j < len(p.blocks); {
+			n := 0 // blocks of the heading that begins here
+			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n, openers, numbers) {
+				n++
+			}
+			if n == 0 {
+				j++
+				continue
+			}
+			// "PART ONE" and below it "The Harbour", both plain paragraphs.
+			if n == 1 && p.blocks[j].level == 0 && j+2 < len(p.blocks) {
+				if t := p.blocks[j+1]; t.style == p.blocks[j].style && t.style != text && looksLikeTitle(t) {
+					n++
+				}
+			}
+			out = append(out, headingLines(p.blocks[j:j+n], i, p.file)...)
+			j += n
+		}
+	}
+	return o.tidy(out, numbers)
+}
+
+// textStyle is the style most of the book is written in.
+func (o *outline) textStyle() string {
+	sizes := map[string]int{}
+	best := ""
+	for _, p := range o.pages {
+		for _, b := range p.blocks {
+			sizes[b.style] += b.size
+			if sizes[b.style] > sizes[best] {
+				best = b.style
+			}
+		}
+	}
+	return best
+}
+
+// isList reports whether the page is a contents page or an index: headings
+// with hardly anything between them.
+func (p *page) isList() bool {
+	n := 0
+	for _, b := range p.blocks {
+		if b.size <= maxHeading {
+			switch readHeading(b.text).kind {
+			case kindPart, kindChapter, kindNumber, kindMatter:
+				n++
+			}
+		}
+	}
+	return n >= 4 && p.size/n < 200
+}
+
+// openerStyles are the styles of short paragraphs that most chapters open
+// with. The style of the text itself never counts.
+func (o *outline) openerStyles(text string) map[string]bool {
+	chapters := 0
+	opens := map[string]int{}
+	titles := map[string]map[string]bool{}
+	for _, p := range o.pages {
+		if p.size < chapterText {
+			continue
+		}
+		chapters++
+		if b := p.blocks[0]; b.level == 0 && b.style != text && looksLikeTitle(b) {
+			opens[b.style]++
+			if titles[b.style] == nil {
+				titles[b.style] = map[string]bool{}
+			}
+			titles[b.style][b.text] = true
+		}
+	}
+	out := map[string]bool{}
+	for style, n := range opens {
+		if n >= 3 && n*2 >= chapters && len(titles[style])*10 >= n*7 {
+			out[style] = true
+		}
+	}
+	return out
+}
+
+func looksLikeTitle(b block) bool {
+	return b.size <= maxHeading && strings.ContainsFunc(b.text, isWordRune) &&
+		!strings.ContainsAny(b.text[:1], "\"'") && !strings.HasPrefix(b.text, "“") && !strings.HasPrefix(b.text, "‘") &&
+		!strings.HasPrefix(b.text, "»") && !strings.HasPrefix(b.text, "„") &&
+		!strings.ContainsAny(b.text[len(b.text)-1:], ".,;:")
+}
+
+// numberStyles are the ways bare numbers are set that count chapters: they
+// go 1, 2, 3 through the book (or anew in every part) with text between.
+// Page numbers and the numbers of scenes do not.
+func (o *outline) numberStyles() map[numberStyle]bool {
+	type spot struct {
+		num int
+		at  int // characters of the book before it
+	}
+	rows := map[numberStyle][]spot{}
+	parts, before := 0, 0
+	for _, p := range o.pages {
+		for _, b := range p.blocks {
+			if b.size > maxHeading || p.list {
+				continue
+			}
+			switch h := readHeading(b.text); h.kind {
+			case kindPart:
+				parts++
+			case kindNumber:
+				s := styleOf(b.level, b.style, h.form)
+				rows[s] = append(rows[s], spot{h.num, before + b.at})
+			}
+		}
+		before += p.size
+	}
+	out := map[numberStyle]bool{}
+	for s, row := range rows {
+		steps, anew := 0, 0
+		for i, r := range row {
+			switch {
+			case i > 0 && r.num == row[i-1].num+1:
+				steps++
+			case i == 0 || r.num <= row[i-1].num:
+				anew++
+			}
+		}
+		if len(row) < 3 || row[0].num > 2 || (steps+anew)*10 < len(row)*9 {
+			continue
+		}
+		between := (row[len(row)-1].at - row[0].at) / (len(row) - 1)
+		if anew <= parts+2 && between >= 2*chapterText { // one anew for a foretaste of the next book
+			out[s] = true
+		}
+	}
+	return out
+}
+
+type numberStyle struct {
+	style string
+	form  numberForm
+}
+
+// styleOf takes h1 to h6 as one style: the first chapter of a part is often
+// a level below its date or motto.
+func styleOf(level int, style string, form numberForm) numberStyle {
+	if level > 0 {
+		style = "h"
+	}
+	return numberStyle{style, form}
+}
+
+func isHeading(b block, i int, openers map[string]bool, numbers map[numberStyle]bool) bool {
+	if b.size > maxHeading || !strings.ContainsFunc(b.text, isWordRune) {
+		return false
+	}
+	if b.level > 0 || i < 4 && openers[b.style] && looksLikeTitle(b) {
+		return true
+	}
+	switch h := readHeading(b.text); h.kind {
+	case kindPart, kindChapter:
+		return h.form != formDigits || !startsNumbered(b.text)
+	case kindMatter, kindInside:
+		return b.size <= 40
+	case kindNumber:
+		return numbers[styleOf(b.level, b.style, h.form)]
+	}
+	return false
+}
+
+// headingLines makes contents lines of a heading of one or more blocks: one
+// for a part, one for a chapter, each with the title that goes with it.
+func headingLines(blocks []block, page int, file string) []line {
+	var out []line
+	var before []string // titles above the number
+	for i, b := range blocks {
+		lines := b.lines
+		if k := readHeading(b.lines[0]).kind; len(lines) > 1 && k != kindPart && k != kindChapter && k != kindNumber {
+			lines = []string{b.text}
+		}
+		for _, text := range lines {
+			l := newLine(text, place{page, b.at})
+			l.File, l.ID, l.level, l.style = file, b.id, b.level, b.style
+			if l.kind == kindTitle || l.kind == kindSkip && len(out) > 0 {
+				if len(out) == 0 {
+					before = append(before, text)
+				} else if last := &out[len(out)-1]; !strings.Contains(last.Label, ": ") && len(last.Label)+len(text) < maxHeading {
+					last.Label += ": " + text
+				}
+				continue
+			}
+			if len(out) == 0 && i > 0 { // the heading begins at its first block
+				l.at, l.ID = blocks[0].at, blocks[0].id
+			}
+			out = append(out, l)
+		}
+	}
+	switch {
+	case len(out) == 0:
+		l := newLine(before[0], place{page, blocks[0].at})
+		l.File, l.ID, l.level = file, blocks[0].id, blocks[0].level
+		if len(before) > 1 && len(before[0])+len(before[1]) < maxHeading {
+			l.Label += ": " + before[1]
+		}
+		out = append(out, l)
+	case len(before) > 0 && len(out) == 1 && !strings.Contains(out[0].Label, ": ") && out[0].kind != kindSkip:
+		out[0].Label += ": " + before[len(before)-1]
+	}
+	for i := range out {
+		if out[i].at == 0 {
+			out[i].ID = "" // the page itself
+		}
+	}
+	return out
+}
+
+// tidy drops what is no chapter, and finds the parts that do not say they
+// are one.
+func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
+	parts, numbered := 0, 0
+	levels := map[int]bool{} // h1 to h6 that chapters are in
+	labels := map[string]int{}
+	for i, l := range list {
+		labels[l.Label]++
+		switch l.kind {
+		case kindPart:
+			parts++
+		case kindNumber:
+			if l.level > 0 && !numbers[styleOf(l.level, l.style, l.form)] {
+				list[i].inside = true // scenes: 1, 2, 3 anew in each chapter
+				continue
+			}
+			numbered++
+			levels[l.level] = true
+		case kindChapter:
+			numbered++
+			levels[l.level] = true
+		case kindTitle:
+			if l.at == 0 && o.pages[l.page].size >= chapterText {
+				levels[l.level] = true
+			}
+		}
+	}
+	title := strings.ToLower(o.book.Metadata.Title)
+	var out []line
+	for _, l := range list {
+		switch l.kind {
+		case kindSkip:
+			continue
+		case kindPart:
+			if parts == 1 { // "Book One" of a series
+				continue
+			}
+		case kindTitle:
+			if strings.ToLower(l.Label) == title || !strings.ContainsFunc(l.Label, unicode.IsLetter) || // a year
+				labels[l.Label] > 3 { // who speaks
+				continue
+			}
+			l.inside = l.at > 0 && numbered > 0 && !levels[l.level]
+		}
+		if n := len(out); n > 0 && out[n-1].Label == l.Label && l.kind != kindNumber { // a half title before it
+			continue
+		}
+		out = append(out, l)
+	}
+	out = o.partTitles(o.unnamedParts(out))
+	return slices.DeleteFunc(out, func(l line) bool { // a dedication, an advertisement
+		return l.kind == kindTitle && l.level == 0 && o.pages[l.page].size < chapterText
+	})
+}
+
+// partTitles moves a part's title to it where the page ends after "Part One"
+// and the next one opens with the titles of the part and of its chapter.
+func (o *outline) partTitles(list []line) []line {
+	for i := range list {
+		if i == 0 || list[i-1].kind != kindPart || list[i].kind != kindTitle || list[i].at > 0 ||
+			strings.Contains(list[i-1].Label, ": ") || o.pages[list[i-1].page].size-list[i-1].at > maxHeading {
+			continue
+		}
+		if part, chapter, ok := strings.Cut(list[i].Label, ": "); ok {
+			list[i-1].Label += ": " + part
+			list[i].Label = chapter
+		}
+	}
+	return list
+}
+
+// unnamedParts finds part pages that only have a title.
+func (o *outline) unnamedParts(list []line) []line {
+	isChapter := func(l line) bool { return !l.inside && (l.kind == kindChapter || l.kind == kindNumber) }
+	first := slices.IndexFunc(list, isChapter)
+	if first < 0 {
+		return list
+	}
+	// Titles alone on their page, with a chapter after it.
+	var alone []int
+	for i, l := range list {
+		if l.kind == kindTitle && l.at == 0 && o.pages[l.page].size <= dividerText && i+1 < len(list) && isChapter(list[i+1]) {
+			alone = append(alone, i)
+		}
+	}
+	if len(alone) >= 2 && alone[len(alone)-1] > first {
+		for _, i := range alone {
+			list[i].kind = kindPart
+		}
+	}
+	// The parts are counted from II: part I is the page before chapter 1.
+	i := slices.IndexFunc(list, func(l line) bool { return l.kind == kindPart })
+	if i < first || list[i].num != 2 || list[first].at > 0 || list[first].page < 2 {
+		return list
+	}
+	at := list[first].page - 1
+	p := o.pages[at]
+	if len(p.blocks) == 0 || p.size > maxHeading || strings.EqualFold(p.blocks[0].text, o.book.Metadata.Title) {
+		return list
+	}
+	if first > 0 && list[first-1].page == at {
+		list[first-1].kind = kindPart
+		return list
+	}
+	l := newLine(p.blocks[0].text, place{at, 0})
+	l.kind, l.File = kindPart, p.file
+	return slices.Insert(list, first, l)
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }

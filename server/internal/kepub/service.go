@@ -194,9 +194,14 @@ func (s *Service) enqueueStale(ctx context.Context, ids []int64) error {
 		return err
 	}
 	var stale []int64
+	upgrades, name := 0, ""
 	for _, b := range books {
 		if Stale(b) {
 			stale = append(stale, b.ID)
+			name = b.Title
+			if upgradable(b) {
+				upgrades++
+			}
 		}
 	}
 	if len(stale) == 0 {
@@ -204,11 +209,9 @@ func (s *Service) enqueueStale(ctx context.Context, ids []int64) error {
 	}
 	title := fmt.Sprintf("Converting %d books for Kobo", len(stale))
 	if len(stale) == 1 {
-		for _, b := range books {
-			if b.ID == stale[0] {
-				title = "Converting " + b.Title + " for Kobo"
-			}
-		}
+		title = "Converting " + name + " for Kobo"
+	} else if upgrades == len(stale) {
+		title = fmt.Sprintf("Checking the contents lists of %d books", len(stale))
 	}
 	_, err = s.Jobs.Enqueue(ctx, KindKepubify, title, jobParams{BookIDs: stale})
 	return err
@@ -237,6 +240,7 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 	}
 	type result struct {
 		Converted int      `json:"converted"`
+		Contents  int      `json:"contents"` // KEPUBs that only got a whole contents list
 		Failed    []string `json:"failed"`
 	}
 	res := result{Failed: []string{}}
@@ -266,6 +270,19 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		if s.converting != nil {
 			s.converting(ctx, r, b)
 		}
+		if upgradable(b) {
+			done, rewritten, err := s.upgrade(ctx, b)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return res, err
+			}
+			if rewritten {
+				res.Contents++
+				changed = append(changed, b.ID)
+			}
+			if done {
+				continue
+			}
+		}
 		ok, err := s.convert(ctx, b)
 		if errors.Is(err, sql.ErrNoRows) {
 			// The book disappeared or its EPUB changed during conversion.
@@ -290,6 +307,9 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 	}
 	msg := fmt.Sprintf("%d converted", res.Converted)
+	if res.Contents > 0 {
+		msg += fmt.Sprintf(", %d contents lists filled in", res.Contents)
+	}
 	if len(res.Failed) > 0 {
 		msg += fmt.Sprintf(", %d failed", len(res.Failed))
 	}
@@ -349,7 +369,62 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 		os.Remove(filepath.Join(s.Paths.Root, old))
 	}
 	slog.DebugContext(ctx, fmt.Sprintf("Made the KEPUB of %q (%d KB).", b.Title, res.Size/1024), "code", "KEP-110", "book", b.ID)
+	logContents(ctx, b, res.Contents, res.ContentsErr)
 	return true, nil
+}
+
+// upgradable reports whether the book's KEPUB is current but for its
+// contents list, which nobody has looked at yet.
+func upgradable(b *store.BookMeta) bool {
+	k := b.Kepub
+	_, has := b.Files["kepub"]
+	return has && k != nil && k.Error == "" && k.Converter == beforeContents &&
+		k.SourceSHA256 == b.Files["epub"].SHA256 && k.MetaHash == MetaHash(MetadataOf(b))
+}
+
+// upgrade brings such a KEPUB up to date. Converting it again would give
+// another file, and the Kobo would download every book of the library anew;
+// so one with a fine list stays the very same file, and only the others are
+// written with a new list. done is false when the KEPUB can't be read and
+// needs a conversion after all.
+func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritten bool, err error) {
+	file := b.Files["kepub"]
+	if _, err := os.Stat(filepath.Join(s.Paths.Root, file.Path)); err != nil {
+		return false, false, nil
+	}
+	rel := newKepubPath(b.Files["epub"].Path, file.Path)
+	dst := filepath.Join(s.Paths.Root, rel)
+	change, contentsErr := FillContents(filepath.Join(s.Paths.Root, file.Path), dst, s.Paths.Tmp)
+	if change != nil {
+		res, err := describe(dst)
+		if err != nil {
+			os.Remove(dst)
+			return false, false, err
+		}
+		file = store.MetaFile{Path: rel, Size: res.Size, SHA256: res.SHA256}
+	}
+	st := *b.Kepub
+	st.Converter = ConverterVersion
+	old, err := s.Store.SetKepub(ctx, b.ID, file, st, time.Now().UTC())
+	if err != nil {
+		if change != nil {
+			os.Remove(dst) // never the file the library names, see newKepubPath
+		}
+		return false, false, err
+	}
+	if old != "" {
+		os.Remove(filepath.Join(s.Paths.Root, old))
+	}
+	logContents(ctx, b, change, contentsErr)
+	return true, change != nil, nil
+}
+
+func logContents(ctx context.Context, b *store.BookMeta, change *ContentsChange, err error) {
+	if err != nil {
+		slog.WarnContext(ctx, fmt.Sprintf("Could not check the contents list of %q; it stays as it is", b.Title), "code", "KEP-211", "book", b.ID, "err", err)
+	} else if change != nil {
+		slog.InfoContext(ctx, fmt.Sprintf("The contents list of %q left out chapters: it had %d lines and now has %d.", b.Title, change.Before, change.After), "code", "KEP-111", "book", b.ID)
+	}
 }
 
 // Summary counts the library's books by KEPUB state.
