@@ -307,6 +307,13 @@ describe("book page", () => {
     expect(screen.getByText("p. ~20 · Chapter 2 · from your Kobo")).toBeInTheDocument();
   });
 
+  it("says which highlights were made in the web reader", async () => {
+    const hl = (id: number, source: string) => ({ id, bookId: 7, kind: "highlight", text: `Line ${id}`, chapterTitle: `Chapter ${id}`, source, createdAt: "2026-12-01T10:00:00Z" });
+    setup({ status: "reading", progress: 0.3 }, { highlights: [hl(1, "kobo"), hl(2, "web")] });
+    expect(await screen.findByText("Chapter 1 · from your Kobo")).toBeInTheDocument();
+    expect(screen.getByText("Chapter 2 · from the web reader")).toBeInTheDocument();
+  });
+
   it("links to Hardcover only when the book is linked", async () => {
     setup({ status: "want" }, { stats: { hardcoverUrl: "https://hardcover.app/books/quiet-harbour" } });
     await screen.findByRole("heading", { level: 1 });

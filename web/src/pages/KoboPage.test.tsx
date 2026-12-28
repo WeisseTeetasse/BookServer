@@ -1,10 +1,11 @@
 // The Kobo settings page: its buttons, and the minutes until an opened book counts as being read.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { KoboPage } from "./KoboPage";
 import type { KoboDevice, KoboSettings, KoboWebHighlights } from "../api/kobo";
-import { json, noAnswer, serve, write, writes } from "../test/http";
+import { keys } from "../api/keys";
+import { deferred, json, noAnswer, sent, serve, write, writes } from "../test/http";
 import { renderAt } from "../test/render";
 
 const noWebHighlights: KoboWebHighlights = { waiting: 0, sent: 0, onKobo: 0, failed: 0, books: [] };
@@ -48,6 +49,44 @@ describe("minutes until a look is reading", () => {
     fireEvent.blur(field);
     expect(field).toHaveValue(5);
     expect(writes()).toEqual([]);
+  });
+});
+
+describe("two quick changes", () => {
+  it("are saved one after the other, and a live update in between does not bring the old settings back", async () => {
+    const all: KoboSettings = { proxyStore: true, highlights: true, readingMinutes: 5, rereadMinutes: 30 };
+    let settings = all;
+    const first = deferred<void>();
+    serve((r) => {
+      if (r.method === "GET" && r.path === "/api/kobo")
+        return json({ settings, devices: [], setupSteps: [], kepub: { books: 0, ready: 0, pending: 0, failed: [] }, webHighlights: noWebHighlights });
+      if (r.method === "GET" && r.path === "/api/kobo/activity") return json({ devices: [], recentBooks: [], log: [] });
+      if (r.method !== "PUT" || r.path !== "/api/kobo/settings") return noAnswer(r);
+      const save = () => json((settings = r.body as KoboSettings));
+      return writes().length === 1 ? first.promise.then(save) : save();
+    });
+    const { qc } = renderAt(<KoboPage />, { url: "/settings/kobo", path: "/settings/kobo" });
+    const store = () => screen.getByRole("checkbox", { name: /Keep the Kobo store working/ });
+    const highlights = () => screen.getByRole("checkbox", { name: /Collect highlights/ });
+    await waitFor(() => expect(store()).toBeEnabled());
+
+    await userEvent.click(store());
+    const asked = sent("GET", "/api/kobo").length;
+    await act(() => qc.invalidateQueries({ queryKey: keys.kobo })); // a KEPUB was converted
+    expect(sent("GET", "/api/kobo").length).toBeGreaterThan(asked);
+    expect(store()).not.toBeChecked();
+    await userEvent.click(highlights());
+    expect(writes()).toHaveLength(1);
+
+    first.resolve();
+    await waitFor(() => expect(settings).toEqual({ ...all, proxyStore: false, highlights: false }));
+    await waitFor(() => expect(qc.isMutating() + qc.isFetching()).toBe(0));
+    expect(writes()).toEqual([
+      write("PUT", "/api/kobo/settings", { ...all, proxyStore: false }),
+      write("PUT", "/api/kobo/settings", { ...all, proxyStore: false, highlights: false }),
+    ]);
+    expect(store()).not.toBeChecked();
+    expect(highlights()).not.toBeChecked();
   });
 });
 

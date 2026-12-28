@@ -79,7 +79,7 @@ const SERIES_SORTS = [
 export function SeriesPage() {
   const id = Number(useParams().seriesId);
   const series = useSeries(id);
-  const f = useBookFilterParams({ sort: "series" });
+  const f = useBookFilterParams({ sort: "series" }, SERIES_SORTS);
   const counts = useLibraryCounts({ seriesId: id });
   const s = series.data;
   if (missing(series)) {

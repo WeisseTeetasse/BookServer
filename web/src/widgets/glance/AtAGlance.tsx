@@ -8,9 +8,9 @@ function useCount(status?: ReadingStatus) {
   return useBooks({ status, limit: 1 });
 }
 
-function Stat({ label, value }: { label: string; value?: number }) {
+function Stat({ label, value, status }: { label: string; value?: number; status?: ReadingStatus }) {
   return (
-    <Link to="/library" className="gl-stat">
+    <Link to={status ? `/library?status=${status}` : "/library"} className="gl-stat">
       <b>{value ?? "–"}</b>
       <small>{label}</small>
     </Link>
@@ -31,9 +31,9 @@ function AtAGlance(_: WidgetProps) {
       ) : (
         <div className="gl">
           <Stat label="books" value={all.data?.total} />
-          <Stat label="reading" value={reading.data?.total} />
-          <Stat label="want to read" value={want.data?.total} />
-          <Stat label="read" value={read.data?.total} />
+          <Stat label="reading" value={reading.data?.total} status="reading" />
+          <Stat label="want to read" value={want.data?.total} status="want" />
+          <Stat label="read" value={read.data?.total} status="read" />
         </div>
       )}
     </>

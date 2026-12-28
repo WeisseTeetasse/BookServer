@@ -4,6 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
+import { isLastSave, useNewestSave } from "./saves";
 import type { components } from "./schema";
 
 export type KoboStatus = components["schemas"]["KoboStatus"];
@@ -11,12 +12,16 @@ export type KoboDevice = components["schemas"]["KoboDevice"];
 export type KoboSettings = components["schemas"]["KoboSettings"];
 export type KoboWebHighlights = components["schemas"]["KoboWebHighlights"];
 
+const saveKey = ["kobo-settings", "save"] as const;
+
 export function useKobo() {
-  return useQuery({
+  const status = useQuery({
     queryKey: keys.kobo,
     queryFn: async () => unwrap(await api.GET("/kobo")),
     staleTime: Infinity,
   });
+  const settings = useNewestSave(saveKey, status.data?.settings);
+  return { ...status, data: status.data && settings && { ...status.data, settings } };
 }
 
 function patchDevices(qc: ReturnType<typeof useQueryClient>, fn: (d: KoboDevice[]) => KoboDevice[]) {
@@ -66,13 +71,18 @@ export function useRemoveKobo() {
   });
 }
 
+/** Saves reach the server one at a time, in order, so no change undoes the one before it. */
 export function useKoboSettings() {
   const qc = useQueryClient();
   return useMutation({
     meta: { failed: "The Kobo settings were not saved" },
+    scope: { id: "kobo-settings" },
+    mutationKey: saveKey,
     mutationFn: async (s: KoboSettings) => unwrap(await api.PUT("/kobo/settings", { body: s })),
     onMutate: (s) => qc.setQueryData<KoboStatus>(keys.kobo, (old) => (old ? { ...old, settings: s } : old)),
-    onSettled: () => qc.invalidateQueries({ queryKey: keys.kobo }),
+    onSettled: () => {
+      if (isLastSave(qc, saveKey)) return qc.invalidateQueries({ queryKey: keys.kobo });
+    },
   });
 }
 

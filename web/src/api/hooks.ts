@@ -119,6 +119,7 @@ export function useSavePref<T>(key: string, inline?: Inline) {
   return useMutation({
     meta: { failed: "Your choice was not saved", inline },
     mutationKey: ["savePref", key],
+    scope: { id: `pref-${key}` }, // one at a time, so the last value is the one kept
     mutationFn: async (value: T): Promise<Pref> =>
       unwrap(await api.PUT("/prefs/{key}", { params: { path: { key } }, body: { value } })),
     onMutate: async (value) => {

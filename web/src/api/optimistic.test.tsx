@@ -6,7 +6,8 @@ import type { Book, Job } from "./client";
 import { useBook, useUpdateReading } from "./library";
 import { useBooks, useCancelJob, useJobs, useSavePref, usePref } from "./hooks";
 import { useShelf, useShelfBooks, useShelves, useUpdateShelf, useBookShelves, type Shelf, type ShelfRef } from "./shelves";
-import { useResolveReview, useReviewQueue, type ReviewPage } from "./review";
+import { useMetadataSettings, useResolveReview, useReviewQueue, useSetMetadataSettings, type MetadataSettings, type ReviewPage } from "./review";
+import { useLogSettings, useSetLogLevel } from "./logs";
 import { keys } from "./keys";
 import { apiError, deferred, json, sent, serve, write, writes } from "../test/http";
 import { book, fullBook, job, page } from "../test/data";
@@ -266,3 +267,61 @@ describe("UI preferences (useSavePref)", () => {
   });
 });
 
+// Each save waits for the one before it, so a slow first one cannot undo the second.
+describe("quick changes in a row", () => {
+  /** A server whose first PUT to `path` waits; `stored` is what it has after each save. */
+  function slowFirst(path: string, start: unknown, stored: (body: never) => unknown = (b) => b) {
+    const state = { value: start };
+    const first = deferred<void>();
+    let saves = 0;
+    serve({
+      [`GET ${path}`]: () => json(state.value as object),
+      [`PUT ${path}`]: (r) => {
+        const save = () => json((state.value = stored(r.body as never)) as object);
+        return ++saves === 1 ? first.promise.then(save) : save();
+      },
+    });
+    return { state, first };
+  }
+
+  it("Hardcover details: the second change keeps the first, also when old settings arrive in between", async () => {
+    const start = { title: "auto", authors: "auto", cover: "auto" } as unknown as MetadataSettings;
+    const { state, first } = slowFirst("/api/hardcover/metadata", start);
+    const { result, qc } = renderHookWithQuery(() => ({ now: useMetadataSettings(), save: useSetMetadataSettings() }));
+    await waitFor(() => expect(result.current.now.data).toEqual(start));
+    const change = (p: object) => act(() => result.current.save.mutate({ ...result.current.now.data!, ...p }));
+    change({ title: "file" });
+    await waitFor(() => expect(result.current.now.data).toMatchObject({ title: "file" }));
+    await act(() => qc.invalidateQueries({ queryKey: keys.hardcover })); // a sync ran
+    change({ cover: "file" });
+    await waitFor(() => expect(result.current.now.data).toMatchObject({ title: "file", cover: "file" }));
+    expect(sent("PUT", "/api/hardcover/metadata")).toHaveLength(1);
+    first.resolve();
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    expect(state.value).toEqual({ ...start, title: "file", cover: "file" });
+    expect(result.current.now.data).toEqual(state.value);
+  });
+
+  it("log level: the last pick is the one kept", async () => {
+    const { state, first } = slowFirst("/api/logs/settings", { level: "info" });
+    const { result, qc } = renderHookWithQuery(() => ({ now: useLogSettings(), save: useSetLogLevel() }));
+    await waitFor(() => expect(result.current.now.data).toEqual({ level: "info" }));
+    act(() => result.current.save.mutate("debug"));
+    act(() => result.current.save.mutate("warn"));
+    first.resolve();
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    expect(state.value).toEqual({ level: "warn" });
+  });
+
+  it("UI preferences: the last value is the one kept", async () => {
+    const pref = (value: unknown) => ({ key: "web.test", value, updatedAt: "2026-12-17T10:00:00Z" });
+    const { state, first } = slowFirst("/api/prefs/web.test", pref(1), (b: { value: unknown }) => pref(b.value));
+    const { result, qc } = renderHookWithQuery(() => ({ save: useSavePref<number>("web.test") }));
+    act(() => result.current.save.mutate(2));
+    act(() => result.current.save.mutate(3));
+    await waitFor(() => expect(sent("PUT", "/api/prefs/web.test")).toHaveLength(1));
+    first.resolve();
+    await waitFor(() => expect(qc.isMutating()).toBe(0));
+    expect(state.value).toEqual(pref(3));
+  });
+});

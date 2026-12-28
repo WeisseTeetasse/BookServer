@@ -2,10 +2,11 @@
 // `hardcover` events (events.ts invalidates keys.hardcover, and the preview
 // once a sync run ends).
 import { useEffect, useState } from "react";
-import { hashKey, keepPreviousData, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import { keys } from "./keys";
 import { upsertJob } from "./events";
+import { useNewestSave } from "./saves";
 import type { components } from "./schema";
 import { NotSentError, useShownHere, type Inline } from "./queryClient";
 
@@ -47,17 +48,9 @@ const settingsScope = { id: "hardcover-sync-settings" };
 const saveKey = ["hardcover-sync-settings", "save"] as const;
 let lastSave = 0;
 
-/**
- * The rules to show and to build the next change on: the newest ones still
- * being saved, else the server's. A status answer that arrives while saves
- * wait (a live update) can be older than them, so it never replaces them.
- */
+/** The rules to show and to build the next change on (saves.ts). */
 export function useShownRules(saved: SyncSettings | undefined): SyncSettings | undefined {
-  const pending = useMutationState({
-    filters: { mutationKey: saveKey, status: "pending" },
-    select: (m) => m.state.variables as SyncSettings,
-  });
-  return pending.at(-1) ?? saved;
+  return useNewestSave(saveKey, saved);
 }
 
 /** Saves the rules; the page shows the new values right away. */

@@ -4,6 +4,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { api, unwrap, type Book } from "./client";
 import { keys } from "./keys";
+import { isLastSave, useNewestSave } from "./saves";
 import { upsertJob } from "./events";
 import type { components } from "./schema";
 import { useShownHere } from "./queryClient";
@@ -252,22 +253,29 @@ export function useHardcoverSearch(q: string) {
 
 // ---- Hardcover metadata on books ----
 
+const metadataSaveKey = ["hardcover-metadata", "save"] as const;
+
 export function useMetadataSettings() {
-  return useQuery({
+  const saved = useQuery({
     queryKey: keys.hcMetadata,
     queryFn: async () => unwrap(await api.GET("/hardcover/metadata")),
     staleTime: Infinity,
   });
+  return { ...saved, data: useNewestSave(metadataSaveKey, saved.data) };
 }
 
+/** Saves reach the server one at a time, in order, so no change undoes the one before it. */
 export function useSetMetadataSettings() {
   const qc = useQueryClient();
   return useMutation({
     meta: { failed: "The details settings were not saved" },
+    scope: { id: "hardcover-metadata" },
+    mutationKey: metadataSaveKey,
     mutationFn: async (body: MetadataSettings) => unwrap(await api.PUT("/hardcover/metadata", { body })),
     onMutate: (body) => qc.setQueryData(keys.hcMetadata, body),
-    onSuccess: (data) => qc.setQueryData(keys.hcMetadata, data),
-    onError: () => qc.invalidateQueries({ queryKey: keys.hcMetadata }),
+    onSettled: () => {
+      if (isLastSave(qc, metadataSaveKey)) return qc.invalidateQueries({ queryKey: keys.hcMetadata });
+    },
   });
 }
 

@@ -44,12 +44,15 @@ const SORTS: { value: BookSort; label: string; order: "asc" | "desc" }[] = [
 /** The library page's sorts; Random has no direction. */
 const LIBRARY_SORTS: typeof SORTS = [...SORTS, { value: "random", label: "Random", order: "asc" }];
 
-/** Reads and writes the book filter in the URL's query string. */
-export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "added" }) {
+/**
+ * Reads and writes the book filter in the URL's query string. `sorts` are the
+ * page's own (the ones its Toolbar offers), for the direction each starts in.
+ */
+export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "added" }, sorts: typeof SORTS = SORTS) {
   const [sp, setSp] = useSearchParams();
   const sort = (sp.get("sort") as BookSort | null) ?? defaults.sort;
-  const def = SORTS.find((s) => s.value === sort)?.order ?? "asc";
-  const order = (sp.get("order") as "asc" | "desc" | null) ?? def;
+  const startOrder = (by: BookSort) => sorts.find((s) => s.value === by)?.order ?? "asc";
+  const order = (sp.get("order") as "asc" | "desc" | null) ?? startOrder(sort);
   const status = (sp.get("status") as ReadingStatus | null) ?? undefined;
   const q = sp.get("q") ?? "";
   // More filters (feat/shelves): rating, language, when added.
@@ -68,7 +71,7 @@ export function useBookFilterParams(defaults: { sort: BookSort } = { sort: "adde
         }
         if (next.get("sort") === defaults.sort) next.delete("sort");
         const nextSort = (next.get("sort") as BookSort | null) ?? defaults.sort;
-        if (next.get("order") === (SORTS.find((s) => s.value === nextSort)?.order ?? "asc")) next.delete("order");
+        if (next.get("order") === startOrder(nextSort)) next.delete("order");
         return next;
       },
       { replace: true, state },

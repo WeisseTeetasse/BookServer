@@ -608,7 +608,7 @@ function Highlights({ bookId }: { bookId: number }) {
           <figure key={h.id} className="bp-q">
             <blockquote>{h.text || h.note}</blockquote>
             {h.text && h.note && <p className="bp-q-note">{h.note}</p>}
-            <figcaption>{[whereLabel(h), "from your Kobo"].filter(Boolean).join(" · ")}</figcaption>
+            <figcaption>{[whereLabel(h), h.source === "web" ? "from the web reader" : "from your Kobo"].filter(Boolean).join(" · ")}</figcaption>
           </figure>
         ))}
       </div>

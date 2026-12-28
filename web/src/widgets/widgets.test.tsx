@@ -51,6 +51,18 @@ describe("Recently added", () => {
   });
 });
 
+describe("At a glance", () => {
+  it("links each number to the books it counts", async () => {
+    const totals: Record<string, number> = { reading: 2, want: 30, read: 12 };
+    serve({ "GET /api/books": (r) => json(page([], totals[r.query.get("status") ?? ""] ?? 50)) });
+    show("glance");
+    const links = await screen.findAllByRole("link");
+    await waitFor(() => expect(links.map((l) => l.textContent)).toEqual(["50books", "2reading", "30want to read", "12read"]));
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(
+      ["/library", "/library?status=reading", "/library?status=want", "/library?status=read"]);
+  });
+});
+
 describe("Now reading", () => {
   const read = (id: number, p: Partial<CurrentRead> = {}): CurrentRead => ({
     book: book({ id, title: `Book ${id}`, status: "reading", progress: 0.42 }),
