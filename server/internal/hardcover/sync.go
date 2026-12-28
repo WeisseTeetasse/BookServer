@@ -52,6 +52,10 @@ var errReplan = errors.New("hardcover: compare again after taking over values")
 // refreshed; compare again.
 var errStaleCache = errors.New("hardcover: cached entry was out of date")
 
+// errOldAnswer: Hardcover still shows the entry as it was before the status
+// just sent. Nothing about the new read can be sent yet; the retry looks again.
+var errOldAnswer = errors.New("hardcover: the new read does not show yet")
+
 var (
 	ErrSyncOff         = errors.New("two-way sync is turned off")
 	ErrBadSyncSettings = errors.New("invalid sync settings")
@@ -80,6 +84,9 @@ type syncRow struct {
 	RemoteRaw string // Hardcover status as it is (paused, ignored, ...)
 	UBID      int64
 	ReadID    int64
+	// ReadFinished is the day that read was finished, also on a book put back
+	// to want to read, whose dates Remote leaves out.
+	ReadFinished string
 	// EditionPages: of the edition on the shelf (0: unknown or none). Pages:
 	// what Hardcover's percentage is a share of, else the edition's, else the book's.
 	EditionPages int64
@@ -362,7 +369,7 @@ func scanSyncRow(q *sql.Rows) (syncRow, error) {
 	if ubID.Valid {
 		r.HasRemote = true
 		r.UBID, r.ReadID = ubID.Int64, readID.Int64
-		r.RemoteRaw = rStatus.String
+		r.RemoteRaw, r.ReadFinished = rStatus.String, remoteDate(rFinish)
 		r.Remote = map[string]string{
 			"status": remoteStatus(rStatus.String), "progress": pctStr(rProg), "rating": ratingStr(rRating),
 			"started": remoteDate(rStart), "finished": remoteDate(rFinish),
@@ -874,7 +881,7 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			if !readFields {
 				return showsPushed(ub, r, pushes)
 			}
-			return !opens || ub.ReadID != 0
+			return !opens || ub.ReadID != 0 && !earlierRead(ub, r, status)
 		})
 		if err != nil {
 			return nil, err
@@ -885,6 +892,14 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		cur = ub
 		if !readFields {
 			return &cur, nil
+		}
+		if opens && earlierRead(ub, r, status) {
+			if remoteStatus(ub.Status) != status {
+				return nil, errOldAnswer
+			}
+			// The status arrived and no read was opened for it.
+			cur.ReadID, cur.StartedAt, cur.FinishedAt = 0, nil, nil
+			cur.Progress, cur.ProgressPages, cur.ProgressSecs = nil, nil, nil
 		}
 	} else {
 		cur = UserBook{ID: ubID, ReadID: r.ReadID}
@@ -1074,6 +1089,22 @@ func keepPushed(ub *UserBook, r syncRow, pushes []SyncChange) {
 			ub.FinishedAt = dateP(v)
 		}
 	}
+}
+
+// earlierRead reports whether the read an entry shows after status (reading
+// or read) was sent is one finished before, whose dates and pages must stay:
+// the answer is an old one, or Hardcover opened no read for the new reading.
+func earlierRead(ub UserBook, r syncRow, status string) bool {
+	if ub.ReadID == 0 || ub.FinishedAt == nil {
+		return false
+	}
+	if status == "reading" {
+		return true
+	}
+	if ub.ReadID != r.ReadID || r.ReadFinished == "" {
+		return false // finished by the status just sent
+	}
+	return remoteStatus(ub.Status) != status || r.Local["started"] > r.ReadFinished
 }
 
 // settleWaits are the pauses between looks at an entry that does not show

@@ -144,17 +144,29 @@ func (s *Service) nextRefresh(ctx context.Context, full bool) (time.Time, string
 	if st.TokenRejected {
 		return time.Time{}, "Hardcover rejected the token."
 	}
-	last, every := st.LastRefreshAt, s.RefreshEvery
-	if every <= 0 {
-		every = defaultRefreshEvery
-	}
+	last, every := st.LastRefreshAt, s.refreshEvery()
 	if full {
 		last, every = st.LastFullRefreshAt, fullRefreshEvery
+		if !s.cacheReady(ctx) {
+			last = nil // the sync waits for a full fetch with this token
+		}
 	}
-	if last == nil {
-		return time.Now(), ""
+	next := time.Now()
+	if last != nil {
+		next = maxTime(last.Add(every), next)
 	}
-	return maxTime(last.Add(every), time.Now()), ""
+	// After a failure neither is tried again before the next regular one.
+	if st.RefreshFailedAt != nil {
+		next = maxTime(st.RefreshFailedAt.Add(s.refreshEvery()), next)
+	}
+	return next, ""
+}
+
+func (s *Service) refreshEvery() time.Duration {
+	if s.RefreshEvery <= 0 {
+		return defaultRefreshEvery
+	}
+	return s.RefreshEvery
 }
 
 func maxTime(a, b time.Time) time.Time {
@@ -197,6 +209,8 @@ func (s *Service) publishLibrary(ids []int64) {
 type syncState struct {
 	LastRefreshAt     *time.Time `json:"lastRefreshAt,omitempty"`
 	LastFullRefreshAt *time.Time `json:"lastFullRefreshAt,omitempty"`
+	// RefreshFailedAt is when the last refresh failed; nil once one worked.
+	RefreshFailedAt *time.Time `json:"refreshFailedAt,omitempty"`
 	// UserBooksSince is when the last status fetch started; the next quick
 	// sync asks only for statuses changed after it.
 	UserBooksSince *time.Time `json:"userBooksSince,omitempty"`
@@ -320,7 +334,9 @@ func (s *Service) SetToken(ctx context.Context, token string) (dbq.Job, error) {
 	if changed {
 		s.cancelAccountJobs(ctx)
 	}
-	s.updateState(ctx, func(st *syncState) { st.TokenRejected, st.LastError, st.LastErrorAt = false, "", nil })
+	s.updateState(ctx, func(st *syncState) {
+		st.TokenRejected, st.LastError, st.LastErrorAt, st.RefreshFailedAt = false, "", nil, nil
+	})
 	return s.enqueueRefresh(ctx, true, true)
 }
 
@@ -465,24 +481,16 @@ func (s *Service) EnqueueMatch(ctx context.Context, p MatchParams) (dbq.Job, err
 // Start runs the background parts: the periodic refresh and matching of
 // newly added library books. It returns when ctx ends.
 func (s *Service) Start(ctx context.Context) {
-	every := s.RefreshEvery
-	if every <= 0 {
-		every = defaultRefreshEvery
-	}
+	every := s.refreshEvery()
 	go s.watchLibrary(ctx)
 	go s.syncLoop(ctx)
 
 	check := func() {
-		if !s.Client.HasToken() {
-			return
+		due := func(full bool) bool {
+			next, why := s.nextRefresh(ctx, full)
+			return why == "" && !next.After(time.Now())
 		}
-		st := s.state(ctx)
-		if st.TokenRejected {
-			return
-		}
-		full := st.LastFullRefreshAt == nil || time.Since(*st.LastFullRefreshAt) >= fullRefreshEvery ||
-			!s.cacheReady(ctx) // the sync waits for a full fetch with this token
-		if full || st.LastRefreshAt == nil || time.Since(*st.LastRefreshAt) >= every {
+		if full := due(true); full || due(false) {
 			if _, err := s.EnqueueRefresh(ctx, full); err != nil && ctx.Err() == nil {
 				slog.Warn("Could not schedule the regular Hardcover refresh", "code", "HC-902", "err", err)
 			}
@@ -589,6 +597,10 @@ func (s *Service) runRefresh(ctx context.Context, r *jobs.Run) (any, error) {
 	res, err := s.refresh(ctx, p.Full, r.Progress)
 	if err != nil {
 		s.failState(ctx, err)
+		if !errors.Is(err, context.Canceled) {
+			t := now()
+			s.updateState(ctx, func(st *syncState) { st.RefreshFailedAt = &t })
+		}
 		return nil, err
 	}
 	s.matchNeverMatched(ctx)
@@ -764,6 +776,7 @@ func (s *Service) refresh(ctx context.Context, full bool, progress func(float64,
 	t := now()
 	s.updateState(ctx, func(st *syncState) {
 		st.LastRefreshAt, st.LastError, st.LastErrorAt, st.TokenRejected = &t, "", nil, false
+		st.RefreshFailedAt = nil
 		st.UserBooksSince = &started
 		if full {
 			st.LastFullRefreshAt = &t

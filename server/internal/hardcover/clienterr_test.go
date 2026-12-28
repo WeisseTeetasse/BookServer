@@ -35,7 +35,6 @@ func TestClientTokenRefusals(t *testing.T) {
 	}
 	cases := map[string]http.HandlerFunc{
 		"401":                 func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusUnauthorized) },
-		"403":                 func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) },
 		"expired jwt":         gql(`{"errors":[{"message":"Could not verify JWT: JWTExpired","extensions":{"code":"invalid-jwt"}}]}`),
 		"bad jwt":             gql(`{"errors":[{"message":"Could not verify JWT: JWSError","extensions":{"code":"invalid-jwt"}}]}`),
 		"bad header":          gql(`{"errors":[{"message":"Malformed Authorization header","extensions":{"code":"invalid-headers"}}]}`),
@@ -51,6 +50,26 @@ func TestClientTokenRefusals(t *testing.T) {
 			}
 			if n.Load() != 1 {
 				t.Errorf("%d requests, want 1 (no retry)", n.Load())
+			}
+		})
+	}
+}
+
+// A 403 refuses one request, not the token (Hardcover's API docs): it is an
+// error with Hardcover's reason in it, not retried, and the sync goes on.
+func TestClientForbiddenIsNotTheToken(t *testing.T) {
+	for name, body := range map[string]string{
+		"missing scope": `{"error":"insufficient_scope","error_description":"needs another scope"}`,
+		"a proxy":       `<html>Attention required</html>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, n := countingClient(t, func(w http.ResponseWriter, r *http.Request) { http.Error(w, body, http.StatusForbidden) })
+			_, err := c.Me(context.Background())
+			if err == nil || errors.Is(err, ErrUnauthorized) || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), body) {
+				t.Errorf("err %v", err)
+			}
+			if n.Load() != 1 {
+				t.Errorf("%d requests, want 1", n.Load())
 			}
 		})
 	}

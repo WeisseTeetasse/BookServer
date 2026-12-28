@@ -294,8 +294,13 @@ func (c *Client) send(ctx context.Context, token string, body []byte, out any) (
 	}
 
 	switch {
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+	case resp.StatusCode == http.StatusUnauthorized:
 		return -1, ErrUnauthorized
+	case resp.StatusCode == http.StatusForbidden:
+		// This request was refused, not the token: a bad one is a 401
+		// (Hardcover's API docs, 2026-12-28). A proxy in front of Hardcover
+		// says 403 too. The sync must not stop for good because of it.
+		return -1, fmt.Errorf("hardcover: request refused (403): %s", snippet(raw))
 	case resp.StatusCode == http.StatusTooManyRequests:
 		wait := max(parseRetryAfter(resp.Header.Get("Retry-After"), 10*time.Second), time.Millisecond)
 		c.Limiter.Backoff(wait)

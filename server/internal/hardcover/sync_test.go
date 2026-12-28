@@ -102,8 +102,10 @@ type fakeShelf struct {
 	loseReadInserts int
 	// stale: after an update, this many fetches of the entry still answer
 	// with it as it was before (seen live 2026-12-19).
-	stale  int
-	behind map[int64]*staleUB
+	stale int
+	// opensNone: status 2 opens no read, as if Hardcover never got to it.
+	opensNone bool
+	behind    map[int64]*staleUB
 	// search answers BookServerSearch: Hardcover's search hits (documents).
 	search []map[string]any
 	// editions by id. paged: the one BookServerPagedEdition answers with (0: none).
@@ -154,7 +156,7 @@ func (f *fakeShelf) setStatus(ub *fakeUB, s int) {
 	d := f.today()
 	switch s {
 	case 2:
-		if f.open(ub) == nil {
+		if f.open(ub) == nil && !f.opensNone {
 			f.nextID++
 			ub.Reads = append([]*fakeRead{{ID: f.nextID, Started: &d}}, ub.Reads...)
 		}

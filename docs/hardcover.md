@@ -13,7 +13,10 @@ Code: `server/internal/hardcover`. API: the `hardcover` tag in `api/openapi.yaml
   sync (lists, plus only lists and statuses that changed: about 3 requests
   when nothing changed, ~150 a day) and every 6 hours as a full sync, which
   also picks up books removed on Hardcover. `POST /api/hardcover/refresh`
-  runs a full sync now.
+  runs a full sync now. A refresh that failed is tried again after the
+  regular 30 minutes, not earlier. Only a 401 (or GraphQL saying the token is
+  bad) counts as a rejected token and stops the sync; a 403 refuses one
+  request (missing scope, a proxy in between) and is a failure like any other.
 - **Matching.** `hardcover.match` jobs look a library book up by ISBN
   (editions), then search by title, then title + author. Candidates are
   scored (`match.go`): title 60 %, author 30 %, year and popularity 5 % each,
@@ -418,7 +421,10 @@ next try fetches the entry and changes the read Hardcover may have added
 the old entry (seen live: a new review missing, and the read that status 3
 opens missing). `settledUserBook` looks again for up to 7 seconds, so a
 review is not taken for lost (nor an old one for ours) and no second read
-is added. The values just
+is added. When a book is started again, the old answer shows the read that was
+finished before; its dates and pages are never written over (`earlierRead`):
+the sync waits for the new read, and tries again later if the entry still has
+its old status after those 7 seconds. The values just
 sent go into the cache whatever it answers (`keepPushed`): an old answer
 would look like a change made on Hardcover and undo the library's.
 For the same reason a refresh does not save its answer over an entry cached

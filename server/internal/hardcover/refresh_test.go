@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -58,6 +59,15 @@ func TestNextRefresh(t *testing.T) {
 	next, _ = s.nextRefresh(ctx, false)
 	within("overdue", next, before, time.Now())
 
+	// After a failure both wait for the next regular refresh.
+	failed := time.Now().UTC().Add(-10 * time.Minute)
+	s.updateState(ctx, func(st *syncState) { st.RefreshFailedAt, st.LastFullRefreshAt = &failed, nil })
+	for _, all := range []bool{false, true} {
+		if next, _ := s.nextRefresh(ctx, all); !next.Equal(failed.Add(30 * time.Minute)) {
+			t.Errorf("failed, full %v: %v, want %v", all, next, failed.Add(30*time.Minute))
+		}
+	}
+
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected = true })
 	next, rejected := s.nextRefresh(ctx, true)
 	if !next.IsZero() || rejected == "" {
@@ -67,6 +77,50 @@ func TestNextRefresh(t *testing.T) {
 	next, noToken := s.nextRefresh(ctx, false)
 	if !next.IsZero() || noToken == "" || noToken == rejected {
 		t.Errorf("no token: %v %q", next, noToken)
+	}
+}
+
+// While Hardcover refuses or fails, the regular refresh is tried once per
+// interval, not on every look at the clock, and goes on by itself afterwards.
+func TestFailedRefreshWaitsForTheNextOne(t *testing.T) {
+	f := newSyncFixture(t)
+	var down atomic.Bool
+	var asked atomic.Int32
+	down.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			asked.Add(1)
+			http.Error(w, "not now", http.StatusForbidden)
+			return
+		}
+		f.shelf.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	f.svc.Client.Endpoint = srv.URL
+	f.svc.RefreshEvery = 1500 * time.Millisecond // looked at every 500 ms
+	ctx, stop := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); f.svc.Jobs.Run(ctx) }()
+	go func() { defer wg.Done(); f.svc.Start(ctx) }()
+	defer func() { stop(); wg.Wait() }()
+
+	time.Sleep(4 * time.Second)
+	// At 0 s, then at most every 1.5 s; retried on every look it would be 8.
+	if n := asked.Load(); n < 2 || n > 3 {
+		t.Errorf("%d tries in 4 s, want 2 or 3", n)
+	}
+	down.Store(false)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if st := f.svc.state(ctx); st.LastRefreshAt != nil {
+			if st.RefreshFailedAt != nil || st.LastError != "" || st.TokenRejected {
+				t.Errorf("state after a refresh that worked: %+v", st)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no refresh once Hardcover was back")
+		}
 	}
 }
 
