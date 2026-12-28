@@ -32,6 +32,7 @@ type line struct {
 	holds  bool   // its source lists others below it
 	alone  bool   // hardly anything else is on its page
 
+	lost  bool   // its link leads to an element that is not there
 	title *place // the title of a heading that goes over two pages, see joinPages
 }
 
@@ -58,7 +59,7 @@ func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) {
 		lines := o.ownLines(ncx)
 		g := o.gaps(lines, found)
-		if g.numbered == 0 && !o.incomplete(lines, found) && !slices.ContainsFunc(ncx, o.dead) {
+		if g.numbered == 0 && g.alike == 0 && !o.incomplete(lines, found) && !slices.ContainsFunc(ncx, o.dead) {
 			return ncx, true
 		}
 		if g.missing < o.gaps(own, found).missing {
@@ -103,7 +104,7 @@ func (o *outline) ownLines(list []ContentsEntry) []line {
 		l := newLine(e.Label, p)
 		l.File, l.ID = e.File, e.ID
 		if o.dead(e) {
-			l.ID = ""
+			l.ID, l.lost = "", true
 		}
 		l.alone = o.pages[p.page].size <= maxHeading
 		if n := len(out); n > 0 && out[n-1].place == p && out[n-1].Label == e.Label {
@@ -255,7 +256,8 @@ func (o *outline) incomplete(own, found []line) bool {
 type gaps struct {
 	missing  int
 	numbered int // of these, parts and chapters with a number
-	after    int // of these, after the end of the list and set like most in it
+	alike    int // of these, set like most that are in the list
+	after    int // of these, after its end
 }
 
 func (o *outline) gaps(own, found []line) (g gaps) {
@@ -293,8 +295,11 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 		if l.kind != kindTitle {
 			g.numbered++
 		}
-		if own != nil && own[len(own)-1].before(l.place) && listed[lookOf(l)]*2 >= len(own) {
-			g.after++
+		if own != nil && listed[lookOf(l)]*2 >= len(own) {
+			g.alike++
+			if own[len(own)-1].before(l.place) {
+				g.after++
+			}
 		}
 	}
 	return g
@@ -329,7 +334,9 @@ func same(a, b line) bool {
 // -1 = there is none. "Part One" and "Chapter 1" can stand close together,
 // so lines that name the same go first, then those that lead to the very
 // same place, then what is near, and last a number and its title on two pages,
-// where the one list leads to the first and the other to the second.
+// where the one list leads to the first and the other to the second. A line
+// whose link is lost can be about any heading of its page: it goes by its name
+// or number, or to the only one there.
 func pair(own, found []line) []int {
 	out := make([]int, len(found))
 	for i := range out {
@@ -347,12 +354,17 @@ func pair(own, found []line) []int {
 	}
 	chapter := func(l line) bool { return l.kind == kindChapter || l.kind == kindNumber }
 	apart := func(a, b line) bool { return a.kind == kindPart && chapter(b) || chapter(a) && b.kind == kindPart }
+	onPage := map[int]int{} // headings
+	for _, l := range found {
+		onPage[l.page]++
+	}
+	near := func(o, l line) bool { return same(o, l) && (!o.lost || onPage[l.page] == 1) }
 	match(func(o, l line) bool {
-		return same(o, l) && (strings.EqualFold(o.Label, l.Label) || o.kind != kindTitle && o.num == l.num &&
+		return (same(o, l) || o.lost && o.page == l.page) && (strings.EqualFold(o.Label, l.Label) || o.kind != kindTitle && o.num == l.num &&
 			(o.kind == l.kind || chapter(o) && chapter(l)))
 	})
-	match(func(o, l line) bool { return o.place == l.place && !apart(o, l) })
-	match(func(o, l line) bool { return same(o, l) && !apart(o, l) })
+	match(func(o, l line) bool { return o.place == l.place && near(o, l) && !apart(o, l) })
+	match(func(o, l line) bool { return near(o, l) && !apart(o, l) })
 	match(func(o, l line) bool {
 		if l.title != nil {
 			return same(o, line{place: *l.title}) && !apart(o, l)

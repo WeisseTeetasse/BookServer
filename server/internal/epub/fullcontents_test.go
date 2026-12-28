@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -423,17 +422,34 @@ func TestFullContentsHeadingOnTwoPages(t *testing.T) {
 	}
 }
 
-// A number alone on its page is a part when most chapters have only a title.
+// Numbers alone on their pages are parts when most chapters have only a title.
 func TestFullContentsPartNumbersBeforeTitles(t *testing.T) {
 	title := func(s string) string { return chapter(h(2, s)) }
-	b := textBook(t, pages(h(1, "I"), title("The Harbour"), title("The Sea"), title("The Island"),
-		h(1, "II"), title("The Storm"), title("The Way Home"), title("The Lamp")), "")
-	got, _ := b.FullContents()
-	var labels []string
-	for _, e := range got {
-		labels = append(labels, e.Label)
+	for name, n := range map[string][]string{"roman": {"I", "II", "III"}, "digits": {"1", "2", "3"}} {
+		three := pages(h(1, n[0]), title("The Harbour"), title("The Sea"), title("The Island"),
+			h(1, n[1]), title("The Storm"), title("The Way Home"), title("The Lamp"),
+			h(1, n[2]), title("The Net"), title("The Rope"), title("The Mast"))
+		want := n[0] + "|0\n\tThe Harbour|1\n\tThe Sea|2\n\tThe Island|3\n" +
+			n[1] + "|4\n\tThe Storm|5\n\tThe Way Home|6\n\tThe Lamp|7\n"
+		for parts, want := range map[int]string{2: want, 3: want + n[2] + "|8\n\tThe Net|9\n\tThe Rope|10\n\tThe Mast|11\n"} {
+			got, _ := textBook(t, three[:parts*4], "").FullContents()
+			if written(got) != want {
+				t.Errorf("%s, %d parts:\n%s", name, parts, written(got))
+			}
+		}
 	}
-	if want := []string{"I", "The Harbour", "The Sea", "The Island", "II", "The Storm", "The Way Home", "The Lamp"}; !slices.Equal(labels, want) {
-		t.Errorf("%s", written(got))
+}
+
+// A line whose link leads nowhere is about the chapter it names, wherever
+// that is on the page, and not one more.
+func TestFullContentsLostLink(t *testing.T) {
+	page := strings.Join(seq(1, 6, func(i int) string {
+		return chapter(fmt.Sprintf(`<h2 id="c%d">Chapter %d</h2>`, i, i))
+	}), "")
+	want := "Chapter 1|0\n" + strings.Join(seq(2, 6, func(i int) string { return fmt.Sprintf("Chapter %d|0#c%d\n", i, i) }), "")
+	for _, list := range []string{"Chapter 1|0#c1\nChapter 2|0#missing", "Chapter 2|0#missing"} {
+		if got, _ := textBook(t, []string{page}, list).FullContents(); written(got) != want {
+			t.Errorf("%s:\n%s", list, written(got))
+		}
 	}
 }

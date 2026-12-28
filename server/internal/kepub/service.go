@@ -408,7 +408,9 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (ok, rewritten
 }
 
 // isSame reports whether the KEPUB in use has the same files in it as a new
-// one. The zips themselves always differ, by their times.
+// one. The zips themselves always differ, by their times. One that can't be
+// read is not the same: the new one is good, and converting anew is how to get
+// rid of a file on a bad spot of the disk.
 func (s *Service) isSame(current store.MetaFile, name string) bool {
 	if current.Path == "" {
 		return false
@@ -438,22 +440,31 @@ func sameFiles(a, b []*zip.File) bool {
 	}) {
 		return false
 	}
-	read := func(f *zip.File) ([]byte, error) {
-		r, err := f.Open()
-		if err != nil {
-			return nil, err
-		}
-		defer r.Close()
-		return io.ReadAll(r)
+	return slices.EqualFunc(a, b, sameContent)
+}
+
+func sameContent(x, y *zip.File) bool {
+	a, err := x.Open()
+	if err != nil {
+		return false
 	}
-	return slices.EqualFunc(a, b, func(x, y *zip.File) bool {
-		xs, err := read(x)
-		if err != nil {
+	defer a.Close()
+	b, err := y.Open()
+	if err != nil {
+		return false
+	}
+	defer b.Close()
+	as, bs := make([]byte, 32<<10), make([]byte, 32<<10)
+	for {
+		n, errA := io.ReadFull(a, as)
+		m, errB := io.ReadFull(b, bs)
+		if !bytes.Equal(as[:n], bs[:m]) || errA != errB {
 			return false
 		}
-		ys, err := read(y)
-		return err == nil && bytes.Equal(xs, ys)
-	})
+		if errA != nil {
+			return errA == io.EOF || errA == io.ErrUnexpectedEOF // else a bad checksum
+		}
+	}
 }
 
 // upgradable reports whether the book's KEPUB is current but for its

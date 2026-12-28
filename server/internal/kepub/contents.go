@@ -171,7 +171,11 @@ func checkList(name string, want []epub.ContentsEntry) error {
 		return err
 	}
 	defer book.Close()
-	if !slices.Equal(book.ListedContents(), want) {
+	got := book.ListedContents()
+	if err := book.ReadErr(); err != nil {
+		return err
+	}
+	if !slices.Equal(got, want) {
 		return errors.New("the new list does not come back from the book as it was written")
 	}
 	return nil

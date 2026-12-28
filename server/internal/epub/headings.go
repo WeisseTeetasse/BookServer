@@ -49,7 +49,8 @@ func (o *outline) headings() []line {
 // joinPages makes one line of a heading that goes over two pages: a page with
 // only the number, and the title at the top of the next one. Converters split
 // a chapter there when both are headings. Where most titles have no number
-// before them, "I" is a part and not the number of its first chapter.
+// before them, "I" and "II" are parts and not the numbers of the chapters that
+// come next.
 func (o *outline) joinPages(list []line) []line {
 	onTwo := func(number, title line) bool {
 		return number.at == 0 && number.page == title.page-1 && title.at == 0 && o.pages[number.page].size <= maxHeading &&
@@ -57,14 +58,28 @@ func (o *outline) joinPages(list []line) []line {
 	}
 	isTitle := func(l line) bool { return l.kind == kindTitle && l.at == 0 && o.pages[l.page].size >= chapterText }
 	numbered, bare := 0, 0 // titles
+	var divide []int       // the numbers alone before a title
+	count := true          // these go up by one
 	for i, l := range list {
 		if !isTitle(l) {
 			continue
 		}
 		if i > 0 && onTwo(list[i-1], l) {
 			numbered++
+			if list[i-1].kind == kindNumber {
+				if n := len(divide); n > 0 && list[i-1].num != list[divide[n-1]].num+1 {
+					count = false
+				}
+				divide = append(divide, i-1)
+			}
 		} else {
 			bare++
+		}
+	}
+	if len(divide) >= 2 && count && numbered < bare {
+		list = slices.Clone(list)
+		for _, i := range divide {
+			list[i].kind = kindPart
 		}
 	}
 	var out []line

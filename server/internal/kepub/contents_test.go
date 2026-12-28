@@ -289,6 +289,38 @@ func TestFillContentsFromTheOtherList(t *testing.T) {
 	}
 }
 
+// The same with chapters that have only names: a second list that stops one or
+// two short is not whole, but one with every chapter is.
+func TestFillContentsFromTheOtherListNames(t *testing.T) {
+	names := []string{"The Harbour", "The Sea", "The Island", "The Storm", "The Way Home", "The Lamp"}
+	text := strings.Repeat("<p>The boat lay still. Nobody looked at the harbour.</p>", 80)
+	files, manifest, items, points := map[string]string{}, "", "", make([]string, len(names))
+	for i, n := range names {
+		files[fmt.Sprintf("OEBPS/text/page %d.xhtml", i)] = `<html xmlns="http://www.w3.org/1999/xhtml"><head><title>x</title></head><body><h2>` + n + `</h2>` + text + `</body></html>`
+		manifest += fmt.Sprintf(`<item id="p%d" href="text/page %[1]d.xhtml" media-type="application/xhtml+xml"/>`, i)
+		items += fmt.Sprintf(`<itemref idref="p%d"/>`, i)
+		points[i] = fmt.Sprintf(`<navPoint><navLabel><text>%s</text></navLabel><content src="text/page%%20%d.xhtml"/></navPoint>`, n, i)
+	}
+	files["OEBPS/nav/nav.xhtml"] = strings.NewReplacer("Part One", names[0], "Chapter 1", names[1]).Replace(shortNav)
+	opf := `<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Boats</dc:title></metadata><manifest>` +
+		manifest + `<item id="nav" href="nav/nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">` + items + `</spine></package>`
+	for _, listed := range []int{4, 5, 6} {
+		files["OEBPS/toc.ncx"] = `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>` + strings.Join(points[:listed], "") + `</navMap></ncx>`
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "in.kepub.epub"), filepath.Join(dir, "out.kepub.epub")
+		plain(t, epubtest.Package(opf, files), src)
+		if change, err := FillContents(src, dst, dir); err != nil || change == nil || change.After != 6 {
+			t.Errorf("%d listed: %+v, %v", listed, change, err)
+			continue
+		}
+		for i, line := range contentsOf(t, dst) {
+			if want := fmt.Sprintf("0 %s|%d", names[i], i); line != want {
+				t.Errorf("%d listed: %s, want %s", listed, line, want)
+			}
+		}
+	}
+}
+
 // A table of contents without the list it should have gets one in its place,
 // and there is still only one.
 func TestFillContentsBrokenNav(t *testing.T) {
