@@ -62,7 +62,7 @@ var (
 		"excerpt from", "a preview of", "about this book", "about the type", "further reading", "cast of characters",
 	}
 	// Only alone: "Credits", but not "Credits and Debts".
-	matterTitles = words("credits permissions praise extras index characters sources endnotes footnotes colophon preview leseprobe quellen register")
+	matterTitles = words("credits permissions praise extras index characters sources endnotes footnotes colophon preview leseprobe fußnoten quellen register")
 	// Of those beside the chapters, the ones people read.
 	storyWords = words("prologue prolog prelude epilogue epilog coda")
 	skipWords  = []string{
@@ -125,7 +125,7 @@ func readHeading(text string) heading {
 			case chapterWords[f[0]]:
 				return heading{kindChapter, n, form}
 			case n > maxNumber:
-			case used == len(rest) || rest[used] != "of" && rest[used] != "in" && rest[used] != "der": // "Book 3 of the Series"
+			case used == len(rest) || rest[used] != "of" && rest[used] != "in" && rest[used] != "der" || titleAfter.MatchString(s): // "Book 3 of the Series"
 				return heading{kindPart, n, form}
 			}
 		}
@@ -153,6 +153,8 @@ func readHeading(text string) heading {
 var numberedTitle = regexp.MustCompile(`^\d{1,3}\s?[.:–—]\s*\p{L}`)
 
 var numberedAbove = regexp.MustCompile(`^\d{3}\.\s*\p{L}`) // "300: The Battle" is a title
+
+var titleAfter = regexp.MustCompile(`^\S+ \S+:`) // "Part 3: In the Harbour"
 
 func startsNumbered(s string) bool { return numberedTitle.MatchString(s) }
 

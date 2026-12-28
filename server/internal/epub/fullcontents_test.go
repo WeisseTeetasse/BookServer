@@ -803,6 +803,11 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 					h(2, "Pictures")+"<ol>"+strings.Join(seq(1, 6, func(i int) string { return link(2*i-1, "The Chart") }), "")+"</ol>"),
 			strings.Repeat("Unnamed|12\n", 12), lines(1, 12, "%d. The Boat|%d"),
 		},
+		"a list of maps among the chapters": {
+			pages(seq(1, 14, func(int) string { return prose() }), h(1, "Contents")+strings.Join(seq(1, 11, func(i int) string { return link(i-1, fmt.Sprintf("Chapter %d", i)) }), "")+
+				link(1, "Map 1")+link(3, "Map 2")+link(5, "Map 3")+link(7, "Map 4")+link(11, "Epilogue 1")+link(12, "Epilogue 2")+link(13, "Epilogue 3")),
+			"Chapter 1|0", lines(1, 11, "Chapter %d|%d") + "Epilogue 1|11\nEpilogue 2|12\nEpilogue 3|13\n",
+		},
 		"the names of picture pages at the end": {
 			pages(seq(1, 6, numbered), chapter(h(2, "Epilogue")), h(1, "Chart of the Bay"), h(1, "Anna's Notebook")), lines(1, 3, "Chapter %d|%d"),
 			lines(1, 6, "Chapter %d|%d") + "Epilogue|6\n",
@@ -811,9 +816,9 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 			pages(seq(1, 5, func(i int) string { return numbered(i) + `<p class="t">Maps.</p>` + prose() })), "Chapter 1|0", lines(1, 5, "Chapter %d|%d"),
 		},
 		"interludes with a number": {
-			pages(numbered(1), numbered(2), `<p class="t">INTERLUDES</p><p class="t">I-1. Anna</p>`+prose(), `<p class="t">I-2. Ben</p>`+prose(), numbered(3), numbered(4), numbered(5)),
+			pages(numbered(1), numbered(2), `<p class="t">INTERLUDES</p><p class="t" id="i">I-1. Anna</p>`+prose(), `<p class="t">I-2. Ben</p>`+prose(), numbered(3), numbered(4), numbered(5)),
 			"Chapter 1|0\nChapter 2|1",
-			"Chapter 1|0\nChapter 2|1\nINTERLUDES|2\nI-2. Ben|3\nChapter 3|4\nChapter 4|5\nChapter 5|6\n",
+			"Chapter 1|0\nChapter 2|1\nINTERLUDES|2\nI-1. Anna|2#i\nI-2. Ben|3\nChapter 3|4\nChapter 4|5\nChapter 5|6\n",
 		},
 		"page heads of a scan": {
 			pages(h(2, "Part I")+prose(), seq(1, 4, func(int) string { return chapter(h(2, "The Still Boat")) }), chapter(h(2, "The Stil")), chapter(h(2, "A Writer")),
@@ -821,7 +826,7 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 			"Part I|0\nPart II|7\nPart III|9\nEpilogue|11", "",
 		},
 		"who tells it, several to a page": {
-			pages(h(1, "Book One"), teller("a", "Anna")+teller("b", "Ben")+day(3)+day(4)+teller("c", "Anna"), h(1, "Book Two"), teller("d", "Ben")+day(5)+teller("e", "Anna")+teller("f", "Ben"),
+			pages(h(1, "Book One"), teller("a", "Anna")+teller("b", "Ben")+day(3)+day(3)+day(3)+day(3)+teller("c", "Anna"), h(1, "Book Two"), teller("d", "Ben")+day(5)+teller("e", "Anna")+teller("f", "Ben"),
 				h(1, "Book Three"), teller("g", "Anna")+teller("h", "Ben")+day(6)),
 			"Book One|0\nBook Two|2\nBook Three|4",
 			"Book One|0\n\tAnna|1\n\tBen|1#b\n\tAnna|1#c\nBook Two|2\n\tBen|3\n\tAnna|3#e\n\tBen|3#f\nBook Three|4\n\tAnna|5\n\tBen|5#h\n",
@@ -833,11 +838,28 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 			"Part 1|0\n\t" + names[0] + "|1\n\t" + names[1] + "|1#b\n\t" + names[2] + "|1#c\nPart 2|2\n\t" + names[3] + "|3\n\t" + names[4] + "|3#e\nPart 3|4\n\t" +
 				names[5] + "|5\n\t" + names[6] + "|5#g\n\t" + names[7] + "|5#h\nNote on the Author|6\nCopyright Page|7\n",
 		},
+		"a table in the style of the headings": {
+			pages(seq(1, 5, func(i int) string { return fmt.Sprintf(`<p class="n">%s</p>`, names[i-1]) + prose() }),
+				`<p class="n">Timeline</p>`+strings.Join(seq(1, 20, func(i int) string {
+					return fmt.Sprintf(`<p class="n">%d years ago</p><p class="t">%s</p>`, 50-i, strings.Repeat("Somebody built a boat. ", 6))
+				}), "")),
+			"The Harbour|0\nLow water|1\nA letter|2\nThe storm|3\nTwo lamps|4", "",
+		},
+		"two parts with one link": {
+			pages(seq(1, 8, func(int) string { return prose() }), h(1, "Contents")+link(0, "Part One")+strings.Join(seq(1, 4, func(i int) string { return link(i-1, fmt.Sprintf("Chapter %d", i)) }), "")+
+				link(4, "Part One Drawings")+link(4, "Part Two")+strings.Join(seq(5, 8, func(i int) string { return link(i-1, fmt.Sprintf("Chapter %d", i)) }), "")),
+			"Chapter 1|0",
+			"Part One|0\n" + lines(1, 4, "\tChapter %d|%d") + "Part One Drawings|4\nPart Two|4\n" + lines(5, 8, "\tChapter %d|%d"),
+		},
+		"footnotes": {
+			pages(numbered(1), numbered(2)+`<p>[1]</p>`, numbered(3), numbered(4), h(2, "Footnotes")+"<div>[1]</div><p>A kind of boat.</p>"),
+			"Chapter 1|0", lines(1, 4, "Chapter %d|%d") + "Footnotes|4\n",
+		},
 		"chapters named in the markup only": {
 			pages(pictured("Part One: The Harbour", "Part One"), seq(1, 3, drawn), pictured("Part One Drawings. A long row of boats, and next to it "+strings.Repeat("a mast, ", 12), "Part One Drawings"),
-				pictured("Part Two: The Sea", "Part Two"), seq(4, 7, drawn), `<section aria-label="Epilogue"><p>So it was.</p>`+prose()+"</section>"),
-			"Part One: The Harbour|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\nPart One Drawings|4\nPart Two: The Sea|5\nChapter 4|6",
-			"Part One: The Harbour|0\n\tChapter 1|1\n\tChapter 2|2\n\tChapter 3|3\nPart One Drawings|4\nPart Two: The Sea|5\n\tChapter 4|6\n\tChapter 5|7\n\tChapter 6|8\n\tChapter 7|9\nEpilogue|10\n",
+				`<section role="doc-part" aria-label="At Sea"></section>`, seq(4, 7, drawn), `<section role="doc-part" aria-label="Part Three: In the Lamp"></section>`, `<section aria-label="Epilogue"><p>So it was.</p>`+prose()+"</section>"),
+			"Part One: The Harbour|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\nPart One Drawings|4\nAt Sea|5\nChapter 4|6",
+			"Part One: The Harbour|0\n\tChapter 1|1\n\tChapter 2|2\n\tChapter 3|3\nPart One Drawings|4\nAt Sea|5\n\tChapter 4|6\n\tChapter 5|7\n\tChapter 6|8\n\tChapter 7|9\nPart Three: In the Lamp|10\nEpilogue|11\n",
 		},
 		"lines without a name": {
 			pages(numbered(1), numbered(2)+`<h2 id="c">Chapter 3</h2>`+prose(), prose()+`<h2 id="d">Chapter 4</h2>`+prose()), "(unlabled)|0\n(unlabled)|1\n(unlabled)|2",

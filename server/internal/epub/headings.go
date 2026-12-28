@@ -21,8 +21,11 @@ func (o *outline) headings() []line {
 	})
 	names := o.nameStyles(openers)
 	isName := func(b block) bool { return names[b.style] && b.level == 0 && looksLikeTitle(b) }
+	isInterlude := func(b block, i int) bool {
+		return interludes && i < 4 && b.size <= maxHeading && interludeNumber.MatchString(b.text)
+	}
 	isHeading := func(b block, i int) bool {
-		return isHeading(b, i, text, openers, numbers) || isName(b) && !b.printed || interludes && i == 0 && b.size <= maxHeading && interludeNumber.MatchString(b.text)
+		return isHeading(b, i, text, openers, numbers) || isName(b) && !b.printed || isInterlude(b, i)
 	}
 
 	var out []line
@@ -33,7 +36,7 @@ func (o *outline) headings() []line {
 		before := len(out)
 		for j := 0; j < len(p.blocks); {
 			n := 0 // blocks of the heading that begins here
-			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n) {
+			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n) && (n == 0 || !isInterlude(p.blocks[j+n], j+n)) {
 				n++
 			}
 			if n == 0 {
@@ -56,6 +59,9 @@ func (o *outline) headings() []line {
 		if p.name != "" && (len(out) == before || out[before].at > maxHeading) { // the chapter's name is in a picture
 			l := newLine(p.name, place{page: i})
 			l.File, l.level, l.style = p.file, 1, "name"
+			if l.kind == kindTitle && p.part {
+				l.kind = kindPart
+			}
 			out = slices.Insert(out, before, l)
 		}
 	}
@@ -234,24 +240,33 @@ func (o *outline) openerStyles(text string) map[string]bool {
 // several of them share a page: they come up again within the pages, each time
 // with a new name and a chapter's text.
 func (o *outline) nameStyles(openers map[string]bool) map[string]bool {
-	type row struct{ top, within, first, last int }
+	type row struct {
+		pages, within int // the times it heads a page, and is within one
+		last, apart   int // where it was last, and the times a chapter's text is between two
+	}
 	rows := map[string]*row{}
 	texts := map[string]map[string]bool{}
 	before := 0 // characters of the pages before
 	for _, p := range o.pages {
 		for i, b := range p.blocks {
+			if i > 0 && i < 4 { // a title that goes with the first line
+				continue
+			}
 			if !openers[b.style] || p.list || b.printed || !looksLikeTitle(b) || readHeading(b.text).kind != kindTitle {
 				continue
 			}
 			r := rows[b.style]
 			if r == nil {
-				r = &row{first: before + b.at}
+				r = &row{last: before + b.at}
 				rows[b.style], texts[b.style] = r, map[string]bool{}
 			}
 			if i == 0 {
-				r.top++
+				r.pages++
 			} else {
 				r.within++
+			}
+			if before+b.at-r.last >= chapterText {
+				r.apart++
 			}
 			r.last = before + b.at
 			texts[b.style][b.text] = true
@@ -260,8 +275,8 @@ func (o *outline) nameStyles(openers map[string]bool) map[string]bool {
 	}
 	out := map[string]bool{}
 	for style, r := range rows {
-		n := r.top + r.within
-		if r.within > r.top && len(texts[style])*10 >= n*7 && r.last-r.first >= (n-1)*2*chapterText {
+		n := r.pages + r.within
+		if r.within > r.pages && len(texts[style])*10 >= n*7 && r.apart*10 >= (n-1)*7 {
 			out[style] = true
 		}
 	}
@@ -279,7 +294,7 @@ func (o *outline) speakers(list []line, labels map[string]int) map[string]bool {
 	names := map[string]bool{}
 	n, first, last, opens := 0, 0, 0, false
 	for _, l := range list {
-		if l.kind != kindTitle || labels[l.Label] <= 3 {
+		if l.kind != kindTitle || labels[l.Label] <= 3 || strings.ContainsFunc(l.Label, unicode.IsDigit) { // "Day 3"
 			continue
 		}
 		last = start[l.page] + l.at
@@ -380,8 +395,10 @@ func countsChapters(numbers map[numberStyle]bool, at, level int, style string, f
 	return slices.ContainsFunc(stylesOf(at, level, style, form), func(s numberStyle) bool { return numbers[s] })
 }
 
+var footnote = regexp.MustCompile(`^\[\d+\]$`)
+
 func isHeading(b block, i int, text string, openers map[string]bool, numbers map[numberStyle]bool) bool {
-	if b.printed || b.size > maxHeading || !strings.ContainsFunc(b.text, isWordRune) {
+	if b.printed || b.size > maxHeading || footnote.MatchString(b.text) || !strings.ContainsFunc(b.text, isWordRune) {
 		return false
 	}
 	if b.level > 0 || i < 4 && openers[b.style] && looksLikeTitle(b) {

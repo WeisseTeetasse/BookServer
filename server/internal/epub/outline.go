@@ -2,6 +2,7 @@ package epub
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -36,6 +37,7 @@ type page struct {
 	size   int            // characters
 	list   bool           // a contents page or an index, see isList
 	name   string         // what the markup says it is, for those who cannot see it: "Chapter 3"
+	part   bool           // it says that the page is a part
 }
 
 // readOutline reads one page. A page that cannot be read has no blocks.
@@ -122,8 +124,8 @@ func (w *outliner) node(n *html.Node) {
 			w.pending = id
 		}
 	}
-	if name := collapse(attribute(n, "aria-label")); w.page.name == "" && w.page.size == 0 && w.cur == nil && sectionTags[n.DataAtom] && isOpening(name) {
-		w.page.name = name
+	if sectionTags[n.DataAtom] && w.page.name == "" && w.page.size == 0 && w.cur == nil {
+		w.named(n)
 	}
 	if n.DataAtom == atom.A {
 		if href := attribute(n, "href"); href != "" {
@@ -190,15 +192,28 @@ func (w *outliner) picture(n *html.Node) {
 
 var sectionTags = map[atom.Atom]bool{atom.Body: true, atom.Section: true, atom.Article: true, atom.Div: true}
 
-// isOpening reports whether a section with this name is a part or a chapter.
-func isOpening(name string) bool {
+// named notes the name that the page's section has in the markup, when that is
+// a part or a chapter.
+func (w *outliner) named(n *html.Node) {
+	name := collapse(attribute(n, "aria-label"))
+	if name == "" || len([]rune(name)) > maxHeading {
+		return
+	}
+	role := strings.Fields(attribute(n, "role") + " " + attribute(n, "epub:type"))
+	part := slices.Contains(role, "doc-part") || slices.Contains(role, "part")
+	ok := false
 	switch readHeading(name).kind {
 	case kindPart, kindChapter, kindInside:
-		return len([]rune(name)) <= maxHeading
+		ok = true
 	case kindMatter:
-		return storyWords[splitWords(name)[0]]
+		ok = storyWords[splitWords(name)[0]]
+	case kindTitle:
+		word := strings.ToLower(name)
+		ok = (part || slices.Contains(role, "doc-chapter") || slices.Contains(role, "chapter")) && !partWords[word] && !chapterWords[word]
 	}
-	return false
+	if ok {
+		w.page.name, w.page.part = name, part
+	}
 }
 
 // start begins a block in the innermost open block element.

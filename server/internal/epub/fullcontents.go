@@ -271,12 +271,10 @@ func (o *outline) contentsPage() []line {
 }
 
 // linkLines reads the links of one page. ok is false when it is no contents
-// page. Where a second list follows, of the maps and pictures, the lines are
-// those of the first.
+// page. A second list on it, of the maps and pictures, is left out.
 func (o *outline) linkLines(p *page) (out []line, ok bool) {
-	var lists []linkList
-	var cur, next linkList // next goes back in the book: a stray link, or a new list
-	links, linked := 0, 0
+	var list, second linkList // second goes back in the book
+	links, back, linked := 0, 0, 0
 	for _, b := range p.blocks {
 		for _, k := range b.links {
 			e := o.book.entry(p.file, k.href, "", 0)
@@ -294,27 +292,25 @@ func (o *outline) linkLines(p *page) (out []line, ok bool) {
 				l.ID = "" // the page itself
 			}
 			links++
-			if cur.add(l, k.depth) {
-				next = linkList{}
+			if n := len(list.lines); (len(second.lines) == 0 || list.lines[n-1].place != to) && list.add(l, k.depth) {
 				continue
 			}
-			cur.back++
-			if !next.add(l, k.depth) {
-				next = linkList{}
-				next.add(l, k.depth)
+			back++
+			if !second.add(l, k.depth) { // a stray link, or a third list
+				second = linkList{}
+				second.add(l, k.depth)
 			}
-			if len(next.lines) == minLinks {
-				cur.back -= next.links
-				lists = append(lists, cur)
-				cur, next = next, linkList{}
+			if len(second.lines) == minLinks { // it is a list
+				back -= second.links
+			} else if len(second.lines) > minLinks {
+				back--
 			}
 		}
 	}
-	first := append(lists, cur)[0]
-	out = first.lines
-	o.markContainers(out, first.depths)
+	out = list.lines
+	o.markContainers(out, list.depths)
 	dropPageNumbers(out)
-	return out, len(out) >= minLinks && first.back*10 <= len(out) && first.links*2 >= links && linked*2 >= p.size
+	return out, len(out) >= minLinks && back*10 <= len(out) && list.links*2 >= links && linked*2 >= p.size
 }
 
 // linkList is one list on a contents page.
@@ -322,21 +318,23 @@ type linkList struct {
 	lines  []line
 	depths []int
 	links  int
-	back   int // links that go back in the book
 }
 
 // add adds a line, unless it goes back.
 func (c *linkList) add(l line, depth int) bool {
-	if n := len(c.lines); n > 0 && !c.lines[n-1].place.before(l.place) {
-		last := &c.lines[n-1]
-		if last.place != l.place {
-			return false
-		}
-		if long := last.Label + ": " + l.Label; last.kind != kindTitle && len(long) <= maxHeading {
-			last.Label = long // "1" and "The Harbour" as two links
-		}
-	} else {
+	var last line
+	n := len(c.lines)
+	if n > 0 {
+		last = c.lines[n-1]
+	}
+	switch {
+	case n == 0 || last.before(l.place),
+		last.place == l.place && (l.kind == kindPart || l.kind == kindChapter) && !sameName(last, l): // "Part Two" and "Chapter 5"
 		c.lines, c.depths = append(c.lines, l), append(c.depths, depth)
+	case last.place != l.place:
+		return false
+	case last.kind != kindTitle && len(last.Label)+len(l.Label)+2 <= maxHeading: // "1" and "The Harbour" as two links
+		c.lines[n-1].Label += ": " + l.Label
 	}
 	c.links++
 	return true
