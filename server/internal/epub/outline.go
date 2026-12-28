@@ -31,14 +31,14 @@ type link struct {
 type page struct {
 	file   string
 	blocks []block
-	ids    map[string]int // element id: characters of the page before it
+	ids    map[string]int // element id: characters of the page before it; nil = not read
 	size   int            // characters
 	list   bool           // a contents page or an index, see isList
 }
 
 // readOutline reads one page. A page that cannot be read has no blocks.
 func (b *Book) readOutline(file string) *page {
-	p := &page{file: file, ids: map[string]int{}}
+	p := &page{file: file}
 	data, err := b.read(file, maxPageSize)
 	if err != nil {
 		return p
@@ -47,8 +47,10 @@ func (b *Book) readOutline(file string) *page {
 	if err != nil {
 		return p
 	}
+	p.ids = map[string]int{}
 	if body := findElement(doc, atom.Body); body != nil {
 		w := outliner{page: p}
+		w.mark(body)
 		w.children(body)
 		w.flush()
 	}
@@ -89,9 +91,13 @@ func (w *outliner) node(n *html.Node) {
 		return
 	}
 	switch n.DataAtom {
-	case atom.Script, atom.Style, atom.Head, atom.Svg:
+	case atom.Script, atom.Style, atom.Head:
+		return
+	case atom.Svg:
+		w.mark(n)
 		return
 	case atom.Img:
+		w.mark(n)
 		w.picture(n)
 		return
 	case atom.Br:
@@ -105,10 +111,8 @@ func (w *outliner) node(n *html.Node) {
 		w.flush()
 		w.open = append(w.open, n)
 	}
+	w.mark(n)
 	if id := attribute(n, "id"); id != "" {
-		if _, seen := w.page.ids[id]; !seen {
-			w.page.ids[id] = w.page.size + len([]rune(collapse(w.raw.String())))
-		}
 		if w.cur != nil && w.cur.id == "" {
 			w.cur.id = id
 		} else if w.cur == nil {
@@ -127,6 +131,20 @@ func (w *outliner) node(n *html.Node) {
 	if isBlock {
 		w.flush()
 		w.open = w.open[:len(w.open)-1]
+	}
+}
+
+// mark notes where an element is that a link can lead to: by its id, or by
+// the name an <a> has in old books.
+func (w *outliner) mark(n *html.Node) {
+	ids := []string{attribute(n, "id")}
+	if n.DataAtom == atom.A {
+		ids = append(ids, attribute(n, "name"))
+	}
+	for _, id := range ids {
+		if _, seen := w.page.ids[id]; !seen && id != "" {
+			w.page.ids[id] = w.page.size + len([]rune(collapse(w.raw.String())))
+		}
 	}
 }
 
@@ -251,6 +269,17 @@ func (b *Book) outline() *outline {
 		o.pages = append(o.pages, b.readOutline(c.File))
 	}
 	return o
+}
+
+// dead reports whether a line leads to an element that its page lacks.
+// Readers then show the start of the page.
+func (o *outline) dead(e ContentsEntry) bool {
+	i, ok := o.index[e.File]
+	if !ok || e.ID == "" || o.pages[i].ids == nil {
+		return false
+	}
+	_, ok = o.pages[i].ids[e.ID]
+	return !ok
 }
 
 func (o *outline) placeOf(file, id string) (place, bool) {

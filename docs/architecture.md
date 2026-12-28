@@ -295,12 +295,15 @@ A number and its title on two pages are one chapter. An NCX that the book
 declares as a page gets its proper type before kepubify sees it, which would
 wrap it in a page and lose the list.
 
-A KEPUB is never the same file twice, and a new file makes the Kobo download
-the book again. So when a new `ConverterVersion` changes little, do as
-`Service.upgrade` does: keep the file of every book that needs nothing.
+A new file makes the Kobo download the book again, and two KEPUBs of one book
+are never the same file. So a conversion that gives the same contents leaves
+the KEPUB in use, and `Service.upgrade` spares the books that need nothing
+when only the contents lists of a new `ConverterVersion` differ (`+bsN`).
 
-A `StorageError` (no space, a folder gone) is not the book's fault: the job
-fails, the KEPUB in use stays, and the next check tries again.
+A `StorageError` (no space, a folder gone) or an `epub.ReadError` is not the
+book's fault: the job fails, the KEPUB in use stays, and the next check tries
+again. A file that can't be read does not hold up the other books. Read a
+book's zip with `epub.OpenZip`, which tells such a failure from a broken book.
 
 **Kobo protocol.** `internal/kobo` serves a Kobo at `/kobo-sync/<token>/`
 (the device's `api_endpoint`; one token and sync state per device, tables

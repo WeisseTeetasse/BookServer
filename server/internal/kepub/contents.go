@@ -35,29 +35,29 @@ type ContentsChange struct {
 // FillContents writes the KEPUB src to dst with a whole contents list, if
 // its own one lacks chapters. It returns nil, and writes nothing, when the
 // list is fine as it is. The file appears at once (a temporary file in
-// tmpDir, then a rename). An error is a StorageError, or it is about the
-// book and will come again.
+// tmpDir, then a rename). An error is a StorageError or
+// epub.ReadError, or it is about the book and will come again.
 func FillContents(src, dst, tmpDir string) (*ContentsChange, error) {
-	if _, err := os.Stat(src); err != nil {
-		return nil, StorageError{err}
-	}
 	book, err := epub.Open(src)
 	if err != nil {
 		return nil, fmt.Errorf("contents list: %w", err)
 	}
 	defer book.Close()
 	list, ok := book.FullContents()
+	if err := book.ReadErr(); err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, nil
 	}
 	change := &ContentsChange{Before: len(book.ListedContents()), After: len(list)}
 
-	zr, err := zip.OpenReader(src)
+	zr, err := epub.OpenZip(src)
 	if err != nil {
 		return nil, err
 	}
 	defer zr.Close()
-	files, err := newLists(book, &zr.Reader, list)
+	files, err := newLists(book, zr.Reader, list)
 	if err != nil {
 		return nil, fmt.Errorf("contents list: %w", err)
 	}
@@ -71,7 +71,9 @@ func FillContents(src, dst, tmpDir string) (*ContentsChange, error) {
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	if err := copyWith(tmp, &zr.Reader, files); err != nil {
+	if err := copyWith(tmp, zr.Reader, files); zr.ReadErr() != nil {
+		return nil, zr.ReadErr()
+	} else if err != nil {
 		return nil, StorageError{err}
 	}
 	if err := tmp.Sync(); err != nil {
@@ -89,8 +91,9 @@ func FillContents(src, dst, tmpDir string) (*ContentsChange, error) {
 	return change, nil
 }
 
-// StorageError is a failure to read or write a file of the library: it says
-// nothing about the book, and the next try can succeed.
+// StorageError is a failure to write a file of the library: it says nothing
+// about the book, and the next try can succeed. For one that can't be read
+// there is epub.ReadError.
 type StorageError struct{ error }
 
 func (e StorageError) Unwrap() error { return e.error }
@@ -241,7 +244,7 @@ func href(doc string, e epub.ContentsEntry) string {
 
 // withNavList replaces the list in a nav document's table of contents. The
 // rest of the document stays: its heading, the page list, the landmarks. A
-// document without such a list gets one before everything else.
+// document without a table of contents gets one before everything else.
 func withNavList(doc []byte, name, title string, list []epub.ContentsEntry) []byte {
 	from, to, body := findNavList(doc)
 	before, after := "", ""
@@ -249,7 +252,7 @@ func withNavList(doc []byte, name, title string, list []epub.ContentsEntry) []by
 		before, after = `<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">`, `</nav>`
 		from, to = body, body
 	}
-	if body == 0 && to == 0 {
+	if to == 0 {
 		return []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + esc(title) + `</title></head><body>` + before + navList(name, list, 0) + after + `</body></html>
 `)
@@ -296,12 +299,14 @@ func navList(doc string, list []epub.ContentsEntry, span int) string {
 
 // findNavList finds the outermost <ol> of the table of contents: of the nav
 // element that says it is one, else of one that does not say what it is (as
-// epub.Contents reads it). to is 0 when there is none. body is where the
-// document's content begins.
+// epub.Contents reads it). In one that says so but has no <ol>, it is the <ul>
+// in its place, or the empty spot at its end. to is 0 when there is none. body
+// is where the document's content begins.
 func findNavList(doc []byte) (from, to, body int) {
 	z := html.NewTokenizer(bytes.NewReader(doc))
 	inNav, isTOC, untyped := false, false, true
-	depth, start, pos := 0, 0, 0
+	lists := map[string]*navSpan{} // the first <ol> and <ul> of this nav
+	pos := 0
 	for {
 		kind := z.Next()
 		if kind == html.ErrorToken {
@@ -317,7 +322,8 @@ func findNavList(doc []byte) (from, to, body int) {
 		case t.Data == "body" && kind == html.StartTagToken:
 			body = pos
 		case t.Data == "nav" && kind == html.StartTagToken:
-			inNav, isTOC, untyped, depth, start = true, false, true, 0, -1
+			inNav, isTOC, untyped = true, false, true
+			lists = map[string]*navSpan{"ol": {}, "ul": {}}
 			for _, a := range t.Attr {
 				if a.Key == "type" || strings.HasSuffix(a.Key, ":type") { // the prefix can be any
 					untyped = strings.TrimSpace(a.Val) == ""
@@ -326,25 +332,40 @@ func findNavList(doc []byte) (from, to, body int) {
 					}
 				}
 			}
-		case t.Data == "nav":
+		case t.Data == "nav" && inNav:
 			inNav = false
-		case t.Data == "ol" && inNav && kind == html.StartTagToken:
-			if depth == 0 && start < 0 {
-				start = before
+			ol, ul := lists["ol"], lists["ul"]
+			switch {
+			case isTOC && ol.to > 0:
+				return ol.from, ol.to, body
+			case isTOC && ul.to > 0:
+				return ul.from, ul.to, body
+			case isTOC:
+				return before, before, body
+			case untyped && to == 0:
+				from, to = ol.from, ol.to
 			}
-			depth++
-		case t.Data == "ol" && inNav:
-			depth--
-			if depth != 0 || start < 0 {
-				continue
-			}
-			if isTOC {
-				return start, pos, body
-			}
-			if untyped && to == 0 {
-				from, to = start, pos
-			}
-			inNav = false // its first list is the one
+		case inNav && lists[t.Data] != nil:
+			lists[t.Data].tag(kind == html.StartTagToken, before, pos)
+		}
+	}
+}
+
+// navSpan is where the first outermost list of its kind is.
+type navSpan struct{ from, to, depth int }
+
+func (s *navSpan) tag(start bool, before, after int) {
+	switch {
+	case s.to > 0:
+	case start:
+		if s.depth == 0 {
+			s.from = before
+		}
+		s.depth++
+	case s.depth > 0:
+		s.depth--
+		if s.depth == 0 {
+			s.to = after
 		}
 	}
 }

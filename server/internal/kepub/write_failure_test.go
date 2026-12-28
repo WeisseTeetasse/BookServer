@@ -39,7 +39,7 @@ func TestKepubSurvivesFailedWrite(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.addBook(t, 1, "Alpha", epubtest.Make(epubtest.Book{Title: "Alpha", Version: "3.0", Extra: "Alpha text. More."}))
-			if ok, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+			if ok, _, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
 				t.Fatal(ok, err)
 			}
 			before := h.book(t, 1)
@@ -55,7 +55,7 @@ func TestKepubSurvivesFailedWrite(t *testing.T) {
 			}
 			h.exec(t, "UPDATE books SET title='Alpha, renamed' WHERE id=1")
 			h.exec(t, c.trigger)
-			if _, err := h.svc.convert(t.Context(), h.book(t, 1)); err == nil || !strings.Contains(err.Error(), "forced failure") {
+			if _, _, err := h.svc.convert(t.Context(), h.book(t, 1)); err == nil || !strings.Contains(err.Error(), "forced failure") {
 				t.Fatalf("convert: %v", err)
 			}
 			if got := h.book(t, 1).Files["kepub"]; got != before.Files["kepub"] {
@@ -77,7 +77,7 @@ func TestKepubSurvivesFailedWrite(t *testing.T) {
 				return
 			}
 			h.exec(t, "DROP TRIGGER fail_write")
-			if ok, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+			if ok, _, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
 				t.Fatal(ok, err)
 			}
 			if Stale(h.book(t, 1)) {
@@ -100,7 +100,7 @@ func TestKepubReplacedFilesGo(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if ok, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+		if ok, _, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
 		f := h.book(t, 1).Files["kepub"]

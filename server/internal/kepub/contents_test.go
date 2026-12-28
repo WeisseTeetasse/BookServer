@@ -14,12 +14,21 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	kepubify "github.com/pgaskin/kepubify/v4/kepub"
 
 	"bookserver/internal/epub"
 	"bookserver/internal/epub/epubtest"
 	"bookserver/internal/store"
+)
+
+// Earlier versions: one that left every list as it was, and two that filled
+// some in.
+var (
+	beforeContents = sameFamily + "1"
+	firstContents  = sameFamily + "2"
+	secondContents = sameFamily + "3"
 )
 
 // boatBook is a book of two parts with two chapters each. nav and ncx are its
@@ -241,25 +250,70 @@ func spineOf(t *testing.T, name string) (out []string) {
 }
 
 // Of two lists of which one is whole, that one stays, with its own words,
-// and mends the other.
+// and mends the other. If it lacks chapters too, or a link of it leads
+// nowhere, it is mended itself.
 func TestFillContentsFromTheOtherList(t *testing.T) {
-	var points strings.Builder
-	for i, l := range []string{"Part One", "Chapter 1", "Chapter 2", "Part Two", "The Publisher's Chapter 3", "Chapter 4"} {
-		fmt.Fprintf(&points, `<navPoint><navLabel><text>%s</text></navLabel><content src="text/page%%20%d.xhtml"/></navPoint>`, l, i)
+	labels := []string{"Part One", "Chapter 1", "Chapter 2", "Part Two", "The Publisher's Chapter 3", "Chapter 4"}
+	for name, tt := range map[string]struct {
+		lines  int
+		anchor string // in the link to chapter 3
+		want   []string
+	}{
+		"whole":                {6, "", []string{"0 Part One|0", "0 Chapter 1|1", "0 Chapter 2|2", "0 Part Two|3", "0 The Publisher's Chapter 3|4", "0 Chapter 4|5"}},
+		"without the last two": {4, "", boatContents},
+		"a dead link":          {6, "#not-there", []string{"0 Part One|0", "1 Chapter 1|1", "1 Chapter 2 & a <half>|2", "0 Part Two|3", "1 The Publisher's Chapter 3|4", "1 Chapter 4|5"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var points strings.Builder
+			for i, l := range labels[:tt.lines] {
+				anchor := ""
+				if i == 4 {
+					anchor = tt.anchor
+				}
+				fmt.Fprintf(&points, `<navPoint><navLabel><text>%s</text></navLabel><content src="text/page%%20%d.xhtml%s"/></navPoint>`, l, i, anchor)
+			}
+			ncx := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>` + points.String() + `</navMap></ncx>`
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in.kepub.epub"), filepath.Join(dir, "out.kepub.epub")
+			plain(t, boatBook(shortNav, ncx, ""), src)
+			if change, err := FillContents(src, dst, dir); err != nil || change == nil || *change != (ContentsChange{2, 6}) {
+				t.Fatalf("%+v, %v", change, err)
+			}
+			if was, now := entries(t, src), entries(t, dst); bytes.Equal(was["OEBPS/toc.ncx"], now["OEBPS/toc.ncx"]) != (name == "whole") {
+				t.Errorf("the other list is now\n%s", now["OEBPS/toc.ncx"])
+			}
+			if got := contentsOf(t, dst); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("contents\n%s", strings.Join(got, "\n"))
+			}
+		})
 	}
-	ncx := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>` + points.String() + `</navMap></ncx>`
-	dir := t.TempDir()
-	src, dst := filepath.Join(dir, "in.kepub.epub"), filepath.Join(dir, "out.kepub.epub")
-	plain(t, boatBook(shortNav, ncx, ""), src)
-	if change, err := FillContents(src, dst, dir); err != nil || change == nil || *change != (ContentsChange{2, 6}) {
-		t.Fatalf("%+v, %v", change, err)
-	}
-	if was, now := entries(t, src), entries(t, dst); !bytes.Equal(was["OEBPS/toc.ncx"], now["OEBPS/toc.ncx"]) {
-		t.Error("the whole list changed")
-	}
-	want := []string{"0 Part One|0", "0 Chapter 1|1", "0 Chapter 2|2", "0 Part Two|3", "0 The Publisher's Chapter 3|4", "0 Chapter 4|5"}
-	if got := contentsOf(t, dst); !reflect.DeepEqual(got, want) {
-		t.Errorf("contents\n%s", strings.Join(got, "\n"))
+}
+
+// A table of contents without the list it should have gets one in its place,
+// and there is still only one.
+func TestFillContentsBrokenNav(t *testing.T) {
+	toc := shortNav[strings.Index(shortNav, `<h1>`):strings.Index(shortNav, `<nav epub:type="landmarks">`)]
+	for name, instead := range map[string]string{
+		"ul":      strings.ReplaceAll(toc, "ol>", "ul>"),
+		"no list": "<h1>What is in it</h1></nav>\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in.kepub.epub"), filepath.Join(dir, "out.kepub.epub")
+			plain(t, boatBook(strings.Replace(shortNav, toc, instead, 1), "", ""), src)
+			if change, err := FillContents(src, dst, dir); err != nil || change == nil {
+				t.Fatalf("%+v, %v", change, err)
+			}
+			if got := contentsOf(t, dst); !reflect.DeepEqual(got, boatContents) {
+				t.Errorf("contents\n%s", strings.Join(got, "\n"))
+			}
+			nav := string(entries(t, dst)["OEBPS/nav/nav.xhtml"])
+			for what, n := range map[string]int{`type="toc"`: 1, `type="page-list"`: 1, `type="landmarks"`: 1, "What is in it": 1, "<ul>": 0, "Chapter 1": 1} {
+				if got := strings.Count(nav, what); got != n {
+					t.Errorf("%d times %s in\n%s", got, what, nav)
+				}
+			}
+		})
 	}
 }
 
@@ -374,7 +428,7 @@ func TestUpgradeSurvivesFailedWrite(t *testing.T) {
 	h := newHarness(t)
 	data := boatBook("", shortNCX, "")
 	h.addBook(t, 1, "Boats", data)
-	if ok, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+	if ok, _, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	file := h.book(t, 1).Files["kepub"]
@@ -491,6 +545,95 @@ func TestStorageFailureKeepsKepub(t *testing.T) {
 				t.Errorf("not made up for: %v", l)
 			}
 		})
+	}
+}
+
+// A file that can't be read just now is no broken book: its KEPUB stays,
+// nothing is recorded, the other books are done, and the next try does it.
+func TestReadFailureKeepsKepub(t *testing.T) {
+	data := boatBook("", shortNCX, "")
+	const same, renamed = "UPDATE books SET updated_at = updated_at", "UPDATE books SET title = 'Boats, renamed' WHERE id = 1"
+	for name, tt := range map[string]struct {
+		file, change, converter string
+	}{
+		"the EPUB, upgrade":     {"epub", same, beforeContents},
+		"the EPUB, second list": {"epub", same, secondContents},
+		"the EPUB, conversion":  {"epub", renamed, beforeContents},
+		"the KEPUB":             {"kepub", same, beforeContents},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			before := h.addOld(t, 1, "Boats", data, data, tt.converter)
+			h.addOld(t, 2, "Other", data, data, tt.converter)
+			h.exec(t, tt.change)
+			name := filepath.Join(h.paths.Root, before.Files[tt.file].Path)
+			if err := os.Rename(name, name+".away"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(name, 0o755); err != nil { // opens, but gives an error when read
+				t.Fatal(err)
+			}
+			if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			if j := h.runJobs(t, 1)[0]; j.Status != "failed" {
+				t.Errorf("the job is %s", j.Status)
+			}
+			b := h.book(t, 1)
+			if b.Files["kepub"] != before.Files["kepub"] || *b.Kepub != *before.Kepub || !Stale(b) {
+				t.Errorf("%+v %+v", b.Files["kepub"], b.Kepub)
+			}
+			if Stale(h.book(t, 2)) {
+				t.Error("the other book was not done")
+			}
+
+			if err := os.Remove(name); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(name+".away", name); err != nil {
+				t.Fatal(err)
+			}
+			if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+				t.Fatal(err)
+			}
+			h.runJobs(t, 1)
+			b = h.book(t, 1)
+			if got := contentsOf(t, filepath.Join(h.paths.Root, b.Files["kepub"].Path)); Stale(b) || !reflect.DeepEqual(got, boatContents) {
+				t.Errorf("not made up for: %v", got)
+			}
+		})
+	}
+}
+
+// A conversion that gives the same files again leaves the KEPUB in use, or
+// the Kobo would download the book for nothing.
+func TestSameKepubStays(t *testing.T) {
+	h := newHarness(t)
+	h.addBook(t, 1, "Boats", boatBook(shortNav, shortNCX, ""))
+	if ok, rewritten, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || !rewritten || err != nil {
+		t.Fatal(ok, rewritten, err)
+	}
+	before := h.book(t, 1).Files["kepub"]
+	time.Sleep(2 * time.Second) // the times in a zip count in steps of two
+	h.exec(t, "UPDATE kepub_status SET converter = '"+secondContents+"'")
+	if ok, rewritten, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || rewritten || err != nil {
+		t.Fatal(ok, rewritten, err)
+	}
+	b := h.book(t, 1)
+	if b.Files["kepub"] != before || Stale(b) {
+		t.Errorf("%+v was %+v", b.Files["kepub"], before)
+	}
+	file := filepath.Join(h.paths.Root, before.Path)
+	if l := h.kepubs(t); len(l) != 1 || l[0] != file {
+		t.Errorf("files %v", l)
+	}
+
+	// A damaged one goes.
+	if err := os.Truncate(file, before.Size-1); err != nil {
+		t.Fatal(err)
+	}
+	if ok, rewritten, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || !rewritten || err != nil {
+		t.Error(ok, rewritten, err)
 	}
 }
 

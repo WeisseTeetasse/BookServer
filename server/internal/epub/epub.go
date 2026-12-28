@@ -52,7 +52,7 @@ type Author struct {
 type Book struct {
 	Metadata Metadata
 
-	zr      *zip.ReadCloser
+	zr      *Zip
 	files   map[string]*zip.File
 	opfPath string
 	opfDir  string
@@ -71,11 +71,12 @@ type Book struct {
 	scrambled   map[string]scramble
 }
 
-// Open reads an EPUB's package document.
+// Open reads an EPUB's package document. A file that is no EPUB gives an
+// ErrNotEPUB, and one that could not be read a ReadError as well.
 func Open(name string) (*Book, error) {
-	zr, err := zip.OpenReader(name)
+	zr, err := OpenZip(name)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrNotEPUB, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotEPUB, err)
 	}
 	b := &Book{zr: zr, files: map[string]*zip.File{}}
 	for _, f := range zr.File {
@@ -83,12 +84,19 @@ func Open(name string) (*Book, error) {
 	}
 	if err := b.load(); err != nil {
 		zr.Close()
+		if failed := zr.ReadErr(); failed != nil {
+			err = fmt.Errorf("%w: %w", ErrNotEPUB, failed)
+		}
 		return nil, err
 	}
 	return b, nil
 }
 
 func (b *Book) Close() error { return b.zr.Close() }
+
+// ReadErr is the ReadError met so far, or nil: what the book seemed to lack
+// may be there.
+func (b *Book) ReadErr() error { return b.zr.ReadErr() }
 
 // HasCover reports whether a cover image was found.
 func (b *Book) HasCover() bool { return b.cover != "" }

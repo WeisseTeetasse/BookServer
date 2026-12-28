@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -319,6 +320,7 @@ func TestFullContentsCalibreLimitNames(t *testing.T) {
 		"none":            {named(50), 0},
 		"something else":  {pages(named(50), chapter(`<p class="ad">Boats we like</p>`)), 0},
 		"about the boats": {pages(named(50), chapter(h(2, "About the Author"))), 0},
+		"a smaller title": {pages(named(50), chapter(h(4, "An exclusive preview of the next book"))), 0},
 	} {
 		if got, _ := textBook(t, tt.pages, list).FullContents(); len(got) != tt.want {
 			t.Errorf("%s: %d lines, want %d", what, len(got), tt.want)
@@ -385,6 +387,23 @@ func TestFullContentsHeadingOnTwoPages(t *testing.T) {
 		}
 	}
 
+	// Every heading finds its line, whichever page that leads to.
+	for name, label := range map[string]func(i int) string{
+		"numbers":            func(i int) string { return fmt.Sprintf("%d|%d", i, number(i)) },
+		"numbers, on titles": func(i int) string { return fmt.Sprintf("Chapter %d|%d", i, number(i)+1) },
+		"both, on titles":    func(i int) string { return fmt.Sprintf("%d. %s|%d", i, names[i], number(i)+1) },
+	} {
+		b := textBook(t, book, list(func(i int) string { return "\t" + label(i) + "\n" }))
+		o := b.outline()
+		if g := o.gaps(o.ownLines(b.ListedContents()), o.headings()); g.missing != 0 {
+			t.Errorf("%s: %+v", name, g)
+		}
+		got, _ := textBook(t, book, "Part One|0\n\t"+label(1)+"\n\t"+label(2)).FullContents()
+		if len(got) != 8 {
+			t.Errorf("%s: filled in to\n%s", name, written(got))
+		}
+	}
+
 	want := "Part One|0\n\t1: The Harbour|2\n\t2: The Sea|4\n\t3: The Island|6\n" +
 		"Part Two|8\n\t4: The Storm|10\n\t5: The Way Home|12\n\t6: The Lamp|14\n"
 	got, _ := textBook(t, book, "").FullContents()
@@ -401,5 +420,20 @@ func TestFullContentsHeadingOnTwoPages(t *testing.T) {
 	own := list(func(i int) string { return fmt.Sprintf("\t%d. %s|%d\n", i, names[i], number(i)) })
 	if got, ok := textBook(t, book, own).FullContents(); ok {
 		t.Errorf("pictures: a whole list was replaced by\n%s", written(got))
+	}
+}
+
+// A number alone on its page is a part when most chapters have only a title.
+func TestFullContentsPartNumbersBeforeTitles(t *testing.T) {
+	title := func(s string) string { return chapter(h(2, s)) }
+	b := textBook(t, pages(h(1, "I"), title("The Harbour"), title("The Sea"), title("The Island"),
+		h(1, "II"), title("The Storm"), title("The Way Home"), title("The Lamp")), "")
+	got, _ := b.FullContents()
+	var labels []string
+	for _, e := range got {
+		labels = append(labels, e.Label)
+	}
+	if want := []string{"I", "The Harbour", "The Sea", "The Island", "II", "The Storm", "The Way Home", "The Lamp"}; !slices.Equal(labels, want) {
+		t.Errorf("%s", written(got))
 	}
 }

@@ -31,6 +31,8 @@ type line struct {
 	inside bool   // a heading within a chapter
 	holds  bool   // its source lists others below it
 	alone  bool   // hardly anything else is on its page
+
+	title *place // the title of a heading that goes over two pages, see joinPages
 }
 
 // FullContents returns the book's table of contents with the chapters its
@@ -39,7 +41,7 @@ type line struct {
 // book's own list is fine, or nothing better can be found.
 //
 // A book can have two lists, of which one is whole: that is then the answer
-// for the other.
+// for the other. If neither is, the better one is filled in.
 func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	o := b.outline()
 	own := o.ownLines(b.ListedContents())
@@ -53,8 +55,15 @@ func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	if !o.incomplete(own, found) {
 		return nil, false
 	}
-	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) && !o.incomplete(o.ownLines(ncx), found) {
-		return ncx, true
+	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) {
+		lines := o.ownLines(ncx)
+		g := o.gaps(lines, found)
+		if g.numbered == 0 && !o.incomplete(lines, found) && !slices.ContainsFunc(ncx, o.dead) {
+			return ncx, true
+		}
+		if g.missing < o.gaps(own, found).missing {
+			own = lines
+		}
 	}
 	all := merge(own, found)
 	if len(all) > maxLines || !orderly(all) {
@@ -93,6 +102,9 @@ func (o *outline) ownLines(list []ContentsEntry) []line {
 		}
 		l := newLine(e.Label, p)
 		l.File, l.ID = e.File, e.ID
+		if o.dead(e) {
+			l.ID = ""
+		}
 		l.alone = o.pages[p.page].size <= maxHeading
 		if n := len(out); n > 0 && out[n-1].place == p && out[n-1].Label == e.Label {
 			continue
@@ -234,6 +246,19 @@ func dropPageNumbers(list []line) {
 // that were found: three numbered ones, or a tenth of all. Of a list that is
 // as long as calibre lets it get, one after its end is enough.
 func (o *outline) incomplete(own, found []line) bool {
+	g := o.gaps(own, found)
+	return g.numbered >= 3 || len(own) == calibreLimit && (g.numbered >= 1 || g.after >= 1) ||
+		g.missing >= 3 && g.missing*10 >= countChapters(found)
+}
+
+// gaps counts the chapters that a list leaves out.
+type gaps struct {
+	missing  int
+	numbered int // of these, parts and chapters with a number
+	after    int // of these, after the end of the list and set like most in it
+}
+
+func (o *outline) gaps(own, found []line) (g gaps) {
 	chapters := 0 // numbered ones in its own list
 	for _, l := range own {
 		if l.kind == kindChapter || l.kind == kindNumber {
@@ -241,13 +266,22 @@ func (o *outline) incomplete(own, found []line) bool {
 		}
 	}
 	paired := pair(own, found)
-	listed := map[numberStyle]int{} // what the headings it has are set in
+	type look struct {
+		level int
+		style string // of what is no h1 to h6: a converter gives these many classes
+	}
+	lookOf := func(l line) look {
+		if l.level > 0 {
+			return look{level: l.level}
+		}
+		return look{style: l.style}
+	}
+	listed := map[look]int{} // what the headings it has are set in
 	for i, l := range found {
 		if paired[i] >= 0 {
-			listed[styleOf(l.level, l.style, formNone)]++
+			listed[lookOf(l)]++
 		}
 	}
-	missing, numbered, after := 0, 0, 0
 	for i, l := range found {
 		if !l.isChapter() || paired[i] >= 0 || l.kind == kindTitle && (l.at > maxHeading || o.pages[l.page].size < chapterText) {
 			continue
@@ -255,16 +289,15 @@ func (o *outline) incomplete(own, found []line) bool {
 		if l.kind == kindPart && chapters >= 3 { // all the chapters without their parts are a whole list
 			continue
 		}
-		missing++
+		g.missing++
 		if l.kind != kindTitle {
-			numbered++
+			g.numbered++
 		}
-		if own != nil && own[len(own)-1].before(l.place) && listed[styleOf(l.level, l.style, formNone)]*2 >= len(own) {
-			after++
+		if own != nil && own[len(own)-1].before(l.place) && listed[lookOf(l)]*2 >= len(own) {
+			g.after++
 		}
 	}
-	return numbered >= 3 || len(own) == calibreLimit && (numbered >= 1 || after >= 1) ||
-		missing >= 3 && missing*10 >= countChapters(found)
+	return g
 }
 
 // orderly reports whether the numbers of the chapters go up, but for a new
@@ -320,11 +353,13 @@ func pair(own, found []line) []int {
 	})
 	match(func(o, l line) bool { return o.place == l.place && !apart(o, l) })
 	match(func(o, l line) bool { return same(o, l) && !apart(o, l) })
-	twoPages := func(first, second line) bool {
-		return first.alone && first.page == second.page-1 && second.at <= maxHeading && second.kind == kindTitle &&
-			strings.HasSuffix(strings.ToLower(first.Label), strings.ToLower(second.Label))
-	}
-	match(func(o, l line) bool { return twoPages(o, l) || twoPages(l, o) })
+	match(func(o, l line) bool {
+		if l.title != nil {
+			return same(o, line{place: *l.title}) && !apart(o, l)
+		}
+		return o.alone && o.page == l.page-1 && l.at == 0 && l.kind == kindTitle && (o.kind == kindChapter ||
+			strings.HasSuffix(strings.ToLower(o.Label), strings.ToLower(l.Label)))
+	})
 	return out
 }
 

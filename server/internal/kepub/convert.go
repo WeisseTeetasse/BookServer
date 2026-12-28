@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/pgaskin/kepubify/v4/kepub"
+
+	"bookserver/internal/epub"
 )
 
 // ConverterVersion identifies how KEPUBs are made. Every KEPUB records the
@@ -34,14 +36,13 @@ import (
 // what it writes.
 //
 // bs2 fills in contents lists that lack chapters (contents.go) and is
-// otherwise like bs1; bs3 and bs4 do it better. So an older KEPUB is brought
-// up to date without converting it again (Service.upgrade).
-var (
-	ConverterVersion = kepubifyVersion() + "+bs4"
-	beforeContents   = kepubifyVersion() + "+bs1"
-	firstContents    = kepubifyVersion() + "+bs2"
-	secondContents   = kepubifyVersion() + "+bs3"
-)
+// otherwise like bs1; bs3 to bs5 do it better. So an older KEPUB is brought up
+// to date without converting it again (Service.upgrade).
+var ConverterVersion = sameFamily + "5"
+
+// sameFamily is what the versions begin with that differ only in the
+// contents list.
+var sameFamily = kepubifyVersion() + "+bs"
 
 func kepubifyVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -65,24 +66,25 @@ type Result struct {
 
 // Convert reads the EPUB src, converts it with md as its metadata and
 // writes the KEPUB to dst (atomically: a temporary file in tmpDir, then a
-// rename). An error is a StorageError, or it is about the book.
+// rename). An error is a StorageError or epub.ReadError, or it is about the
+// book.
 func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result, error) {
-	zr, err := zip.OpenReader(src)
+	zr, err := epub.OpenZip(src)
 	if err != nil {
 		return Result{}, fmt.Errorf("not a readable EPUB: %w", err)
 	}
 	defer zr.Close()
 
-	root := fs.FS(&zr.Reader)
-	if opfPath, err := findOPF(&zr.Reader); err == nil {
-		if orig, err := fs.ReadFile(&zr.Reader, opfPath); err == nil {
+	root := fs.FS(zr.Reader)
+	if opfPath, err := findOPF(zr.Reader); err == nil {
+		if orig, err := fs.ReadFile(zr.Reader, opfPath); err == nil {
 			data := withNCXType(orig)
 			// A package document we can't edit still converts; the
 			// Kobo gets its metadata from the sync API anyway.
 			if patched, err := PatchOPF(data, md); err == nil {
 				data = patched
 			}
-			root = overlayFS{base: &zr.Reader, name: opfPath, data: data}
+			root = overlayFS{base: zr.Reader, name: opfPath, data: data}
 		}
 	}
 
@@ -100,6 +102,8 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	w := &storageWriter{w: tmp}
 	if err := conv.Convert(ctx, w, root); w.err != nil {
 		return Result{}, StorageError{w.err}
+	} else if failed := zr.ReadErr(); failed != nil {
+		return Result{}, failed
 	} else if err != nil {
 		return Result{}, fmt.Errorf("kepubify: %w", err)
 	}
@@ -111,7 +115,7 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	}
 	// A book whose list can't be filled in is still a book: it keeps its own.
 	change, contentsErr := FillContents(tmp.Name(), dst, tmpDir)
-	if errors.As(contentsErr, &StorageError{}) {
+	if passing(contentsErr) {
 		return Result{}, contentsErr
 	}
 	if change == nil {
@@ -126,6 +130,12 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	}
 	res.Contents, res.ContentsErr = change, contentsErr
 	return res, nil
+}
+
+// passing reports whether an error is about the disk and not the book, so
+// that the next try can succeed.
+func passing(err error) bool {
+	return errors.As(err, &StorageError{}) || errors.As(err, &epub.ReadError{})
 }
 
 // storageWriter remembers that a write failed: kepubify's error does not

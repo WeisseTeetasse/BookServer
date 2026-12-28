@@ -48,19 +48,35 @@ func (o *outline) headings() []line {
 
 // joinPages makes one line of a heading that goes over two pages: a page with
 // only the number, and the title at the top of the next one. Converters split
-// a chapter there when both are headings.
+// a chapter there when both are headings. Where most titles have no number
+// before them, "I" is a part and not the number of its first chapter.
 func (o *outline) joinPages(list []line) []line {
+	onTwo := func(number, title line) bool {
+		return number.at == 0 && number.page == title.page-1 && title.at == 0 && o.pages[number.page].size <= maxHeading &&
+			(number.kind == kindChapter || number.kind == kindNumber)
+	}
+	isTitle := func(l line) bool { return l.kind == kindTitle && l.at == 0 && o.pages[l.page].size >= chapterText }
+	numbered, bare := 0, 0 // titles
+	for i, l := range list {
+		if !isTitle(l) {
+			continue
+		}
+		if i > 0 && onTwo(list[i-1], l) {
+			numbered++
+		} else {
+			bare++
+		}
+	}
 	var out []line
 	for _, l := range list {
 		if n := len(out); n > 0 {
 			last := &out[n-1]
-			if last.at == 0 && last.page == l.page-1 && l.at == 0 && o.pages[last.page].size <= maxHeading &&
-				(last.kind == kindChapter || last.kind == kindNumber) {
+			if onTwo(*last, l) {
 				switch {
-				case l.kind == kindTitle && o.pages[l.page].size >= chapterText && !strings.Contains(last.Label, ": ") &&
+				case isTitle(l) && (last.kind == kindChapter || numbered >= bare) && !strings.Contains(last.Label, ": ") &&
 					len(last.Label)+len(l.Label) < maxHeading:
 					last.Label += ": " + l.Label
-					last.alone = true
+					last.title = &l.place
 					continue
 				case l.kind == kindPart && last.kind == kindNumber && l.num == last.num: // "II" and "Part Two"
 					l.File, l.ID, l.place = last.File, last.ID, last.place
