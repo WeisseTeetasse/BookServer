@@ -58,9 +58,29 @@ func (b *Book) readOutline(file string) *page {
 		w.children(body)
 		w.flush()
 	}
+	p.joinNumbers()
 	p.list = file == b.navPath || p.isList()
 	p.markLists()
 	return p
+}
+
+// joinNumbers makes one block of "CHAPTER" and the number in the block below.
+func (p *page) joinNumbers() {
+	var out []block
+	for _, b := range p.blocks {
+		if n := len(out); n > 0 && readHeading(b.text).kind == kindNumber {
+			last := &out[n-1]
+			if w := strings.ToLower(last.text); partWords[w] || chapterWords[w] {
+				last.text += " " + b.text
+				last.lines = []string{last.text}
+				last.size += b.size
+				last.links = append(last.links, b.links...)
+				continue
+			}
+		}
+		out = append(out, b)
+	}
+	p.blocks = out
 }
 
 // lineBreak stands for a <br> in the text being read.

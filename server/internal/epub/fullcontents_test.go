@@ -851,6 +851,20 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 			"Chapter 1|0",
 			"Part One|0\n" + lines(1, 4, "\tChapter %d|%d") + "Part One Drawings|4\nPart Two|4\n" + lines(5, 8, "\tChapter %d|%d"),
 		},
+		"the number below the word": {
+			pages(h(1, "PART")+h(2, "ONE")+h(3, "CHAPTER")+`<p id="a">One</p>`+prose(), chapter(h(1, "CHAPTER")+h(3, "Two")), h(1, "PART")+h(2, "TWO"), chapter(h(1, "CHAPTER")+h(3, "Three")), chapter(h(1, "CHAPTER")+h(3, "Four"))),
+			"", "PART ONE|0\n\tCHAPTER One|0\n\tCHAPTER Two|1\nPART TWO|2\n\tCHAPTER Three|3\n\tCHAPTER Four|4\n",
+		},
+		"a scan with an O for the zero": {
+			pages(seq(8, 9, numbered), chapter("CHAPTER 1O<p>.</p>"), chapter("CHAPTER<p> </p>11<p> </p>"), numbered(12)), "Chapter 8|0",
+			"Chapter 8|0\nChapter 9|1\nCHAPTER 1O|2\nCHAPTER 11|3\nChapter 12|4\n",
+		},
+		"a line for the beginning": {
+			pages(h(1, "ONE")+h(1, "The Harbour"), numbered(1), numbered(2), h(1, "TWO")+h(1, "The Sea"), numbered(3), numbered(4), numbered(5),
+				h(1, "Contents")+link(0, "One: The Harbour")+"<div>"+link(1, "Chapter 1")+link(2, "Chapter 2")+"</div>"+link(3, "Two: The Sea")+"<div>"+link(4, "Chapter 3")+link(5, "Chapter 4")+link(6, "Chapter 5")+"</div>"),
+			"Begin Reading|0\nChapter 1|1",
+			"One: The Harbour|0\n\tChapter 1|1\n\tChapter 2|2\nTwo: The Sea|3\n\tChapter 3|4\n\tChapter 4|5\n\tChapter 5|6\n",
+		},
 		"footnotes": {
 			pages(numbered(1), numbered(2)+`<p>[1]</p>`, numbered(3), numbered(4), h(2, "Footnotes")+"<div>[1]</div><p>A kind of boat.</p>"),
 			"Chapter 1|0", lines(1, 4, "Chapter %d|%d") + "Footnotes|4\n",

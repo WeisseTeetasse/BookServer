@@ -695,6 +695,9 @@ func letters(s string) string {
 	}, s)
 }
 
+// beginning is a line for the place where the text begins, whatever is there.
+var beginning = regexp.MustCompile(`(?i)^(start|start reading|begin reading|beginning|text)$`)
+
 // merge adds the lines the book's own list lacks. Its own lines keep their
 // words and links, unless the heading says more ("PART II: The Harbour").
 func merge(own, found []line) []line {
@@ -708,7 +711,7 @@ func merge(own, found []line) []line {
 			label := pageNumber.ReplaceAllString(o.Label, "")
 			if strings.EqualFold(l.Label, label) {
 				l.Label = label
-			} else if !strings.HasPrefix(strings.ToLower(l.Label), strings.ToLower(label)) {
+			} else if !strings.HasPrefix(strings.ToLower(l.Label), strings.ToLower(label)) && !beginning.MatchString(label) {
 				l.Label = o.Label
 				if o.kind != kindTitle {
 					l.heading, l.word = o.heading, o.word

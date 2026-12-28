@@ -165,6 +165,9 @@ func leadingNumber(f []string, limit int) (n int, form numberForm, used int) {
 		return 0, formNone, 0
 	}
 	w := strings.Trim(f[0], "-")
+	if tens, ok := strings.CutSuffix(w, "o"); ok && tens != "" && isDigits(tens) { // "1O" in a scan
+		w = tens + "0"
+	}
 	if w == "zero" || w == "null" {
 		return 0, formWord, 1
 	}
