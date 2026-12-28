@@ -546,10 +546,10 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 	}
 	// A Kobo that has the book as finished or unread since before it was read
 	// in the web reader, and says so again, changes nothing about that.
-	// Nor does one that never had it opened, about what another Kobo said.
-	other := prev != nil && prev.Source != 0 && prev.Source != src.Key
+	// Nor does one that never had it opened, about what another Kobo said (which
+	// may have finished it without a place, so prev.Source does not tell).
 	oldNews := !src.web() && (webHere && says == "Finished" && !finishedNow ||
-		(webHere || other) && says == "ReadyToRead" && onDevice == "ReadyToRead")
+		prev != nil && prev.Status != "ReadyToRead" && says == "ReadyToRead" && onDevice == "ReadyToRead")
 	if reported && !late && !oldNews {
 		r.Status = says
 		if n := u.StatusInfo.TimesStartedReading; n != nil {
@@ -561,7 +561,7 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 	// one, nor when the source did not move and another one read on since.
 	wins := u.place != nil && !stale && !placeLate && !oldNews && (moved || !elsewhere || finishedNow) &&
 		(!late || r.Status == "Reading" && says == "Reading")
-	if cb := u.CurrentBookmark; cb != nil && (wins || u.place == nil && !late && !webHere) {
+	if cb := u.CurrentBookmark; cb != nil && (wins || u.place == nil && !late && !webHere && !oldNews) {
 		if src.web() {
 			r.Location, r.ContentPercent = nil, nil
 		}
@@ -588,7 +588,7 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 		if st.SpentReadingMinutes != nil && !stale && (!late || prev.Device == src.Key || prev.SpentMinutes == nil) {
 			r.SpentMinutes = st.SpentReadingMinutes
 		}
-		if st.RemainingTimeMinutes != nil && !late && (wins || u.place == nil && !webHere) {
+		if st.RemainingTimeMinutes != nil && !late && (wins || u.place == nil && !webHere && !oldNews) {
 			r.RemainMinutes = st.RemainingTimeMinutes
 		}
 	}

@@ -423,8 +423,9 @@ opens missing). `settledUserBook` looks again for up to 7 seconds, so a
 review is not taken for lost (nor an old one for ours) and no second read
 is added. When a book is started again, the old answer shows the read that was
 finished before; its dates and pages are never written over (`earlierRead`):
-the sync waits for the new read, and tries again later if the entry still has
-its old status after those 7 seconds. The values just
+the sync waits for the new read, and adds one if the status arrived without
+it. While the entry still has its old status after those 7 seconds, nothing
+about the read is sent, and the sync tries again later. The values just
 sent go into the cache whatever it answers (`keepPushed`): an old answer
 would look like a change made on Hardcover and undo the library's.
 For the same reason a refresh does not save its answer over an entry cached

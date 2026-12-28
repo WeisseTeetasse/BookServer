@@ -115,3 +115,69 @@ func TestReadAgainFromWantKeepsTheOldRead(t *testing.T) {
 		f.wantReads(t, [3]any{"2026-12-10", "2026-12-18", 200}, november)
 	}
 }
+
+// The status reached Hardcover earlier, without the dates and pages (their
+// rules were off, or a refresh came before the retry): the cached read is
+// still the one finished before.
+func TestRereadSentInTwoSteps(t *testing.T) {
+	for _, opensNone := range []bool{false, true} {
+		for _, raw := range []int{2, 4} { // reading, paused
+			f := rereadFixture(t)
+			f.shelf.opensNone = opensNone
+			f.setLocal(t, 1, libState{status: "reading", progress: ptr(0.05), started: noon(18)}, t0.Add(time.Hour))
+			f.rules(t, func(s *SyncSettings) { s.Dates, s.Progress = DirOff, DirOff })
+			f.syncNow(t, 1)
+			f.shelf.mu.Lock()
+			for _, ub := range f.shelf.ubs {
+				ub.Status = raw
+			}
+			f.shelf.mu.Unlock()
+			execSQL(t, f.st, `UPDATE hc_user_books SET status = ?`, statusByID[raw])
+			f.rules(t, func(s *SyncSettings) { s.Dates, s.Progress = DirTo, DirTo })
+			for range 2 {
+				f.syncNow(t, 1)
+				f.wantReads(t, [3]any{"2026-12-18", "", 10}, november)
+			}
+		}
+	}
+}
+
+// Begun again and given up before Hardcover heard of it.
+func TestRereadGivenUpKeepsTheOldRead(t *testing.T) {
+	f := rereadFixture(t)
+	f.setLocal(t, 1, libState{status: "dnf", progress: ptr(0.05), started: noon(18)}, t0.Add(time.Hour))
+	for range 2 {
+		f.syncNow(t, 1)
+		f.wantReads(t, [3]any{"2026-12-18", "", 10}, november)
+	}
+}
+
+// A first read: while Hardcover still shows the old status, the read it opens
+// may only be late. Adding one would leave two.
+func TestFirstReadIsNotAddedTwice(t *testing.T) {
+	old := settleWaits
+	settleWaits = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { settleWaits = old })
+	f := newSyncFixture(t)
+	f.linked(t, 1, 100, 200)
+	f.shelve(t, 100, hcEntry{status: 1, at: t0})
+	f.agreed(t, 1, 100, kv{"status": "want", "progress": "", "rating": "", "started": "", "finished": ""})
+	f.shelf.stale = 10
+	f.setLocal(t, 1, libState{status: "reading", progress: ptr(0.05), started: noon(18)}, t0.Add(time.Hour))
+	ctx := context.Background()
+	st, err := f.svc.SyncSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.syncBook(ctx, 1, st, true); !errors.Is(err, errOldAnswer) {
+		t.Fatalf("sync: %v, want %v", err, errOldAnswer)
+	}
+	if n := len(f.remote(100).Reads); n != 1 {
+		t.Fatalf("%d reads on Hardcover, want the one it opened", n)
+	}
+	f.shelf.mu.Lock()
+	f.shelf.stale, f.shelf.behind = 0, nil
+	f.shelf.mu.Unlock()
+	f.syncNow(t, 1)
+	f.wantReads(t, [3]any{"2026-12-18", "", 10})
+}

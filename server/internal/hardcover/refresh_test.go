@@ -68,6 +68,17 @@ func TestNextRefresh(t *testing.T) {
 		}
 	}
 
+	// Noted while the clock was two days ahead: due now, not in two days.
+	ahead := time.Now().UTC().Add(48 * time.Hour)
+	s.updateState(ctx, func(st *syncState) {
+		st.RefreshFailedAt, st.LastRefreshAt, st.LastFullRefreshAt = &ahead, &ahead, &ahead
+	})
+	for _, all := range []bool{false, true} {
+		before = time.Now()
+		next, _ := s.nextRefresh(ctx, all)
+		within("clock was ahead", next, before, time.Now())
+	}
+
 	s.updateState(ctx, func(st *syncState) { st.TokenRejected = true })
 	next, rejected := s.nextRefresh(ctx, true)
 	if !next.IsZero() || rejected == "" {

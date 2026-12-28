@@ -124,7 +124,7 @@ func snippetsOut(ss []content.Snippet) []TextSnippet {
 func (s *Server) SearchText(ctx context.Context, req SearchTextRequestObject) (SearchTextResponseObject, error) {
 	offset, limit := 0, 20
 	if req.Params.Offset != nil {
-		offset = *req.Params.Offset
+		offset = max(*req.Params.Offset, 0)
 	}
 	if req.Params.Limit != nil {
 		limit = *req.Params.Limit

@@ -151,13 +151,15 @@ func (s *Service) nextRefresh(ctx context.Context, full bool) (time.Time, string
 			last = nil // the sync waits for a full fetch with this token
 		}
 	}
-	next := time.Now()
-	if last != nil {
+	// A time still to come was noted while the clock was ahead: it says nothing.
+	at := time.Now()
+	next := at
+	if last != nil && !last.After(at) {
 		next = maxTime(last.Add(every), next)
 	}
 	// After a failure neither is tried again before the next regular one.
-	if st.RefreshFailedAt != nil {
-		next = maxTime(st.RefreshFailedAt.Add(s.refreshEvery()), next)
+	if failed := st.RefreshFailedAt; failed != nil && !failed.After(at) {
+		next = maxTime(failed.Add(s.refreshEvery()), next)
 	}
 	return next, ""
 }

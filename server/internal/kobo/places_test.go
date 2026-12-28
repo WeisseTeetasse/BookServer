@@ -693,6 +693,9 @@ func TestUnreadFromAKobo(t *testing.T) {
 	r.kobo(r.dev, lookDay(10, 10, 0), "ReadyToRead", "", 0)
 	r.library("never opened there", "reading", 0.2)
 	r.readsOn("never opened there", "a4 web", "")
+	if _, _, at := r.asks(r.dev); at.Before(lookDay(10, 10, 0)) { // a Kobo keeps its own state over an older one
+		t.Errorf("the Kobo gets a state from %v, older than its own", at)
+	}
 
 	r.kobo(r.dev, lookDay(10, 11, 0), "Reading", "a4", 1)
 	r.kobo(r.dev, lookDay(10, 12, 0), "ReadyToRead", "a0", 1)
@@ -718,6 +721,22 @@ func TestUnreadFromTheOtherKobo(t *testing.T) {
 	other.sync() // it gets the Finished
 	r.kobo(other.dev, lookDay(11, 13, 0), "ReadyToRead", "", 0)
 	r.library("marked unread there", "want", nil)
+}
+
+// The same when it was finished on the other Kobo without a place.
+func TestUnreadAfterAFinishWithoutAPlace(t *testing.T) {
+	r := newSharer(t).reading()
+	other := &fakeKobo{e: r.env, dev: r.device("Clara")}
+	other.wipe()
+	r.status("want", lookDay(1, 8, 0))
+	other.sync()
+	r.kobo(other.dev, lookDay(9, 9, 0), "ReadyToRead", "", 0)
+	r.kobo(r.dev, lookDay(11, 9, 0), "Finished", "", 0)
+	r.library("finished", "read", 1.0)
+	r.kobo(other.dev, lookDay(11, 10, 0), "ReadyToRead", "", 0)
+	r.library("still unread there", "read", 1.0)
+	r.kobo(r.dev, lookDay(11, 11, 0), "ReadyToRead", "", 0)
+	r.library("marked unread where it was finished", "want", nil)
 }
 
 // Progress taken over from Hardcover is where the web reader opens. The first

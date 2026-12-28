@@ -53,8 +53,8 @@ var errReplan = errors.New("hardcover: compare again after taking over values")
 var errStaleCache = errors.New("hardcover: cached entry was out of date")
 
 // errOldAnswer: Hardcover still shows the entry as it was before the status
-// just sent. Nothing about the new read can be sent yet; the retry looks again.
-var errOldAnswer = errors.New("hardcover: the new read does not show yet")
+// just sent. Nothing about the read can be sent yet; the retry looks again.
+var errOldAnswer = errors.New("hardcover: the entry does not show the new status yet")
 
 var (
 	ErrSyncOff         = errors.New("two-way sync is turned off")
@@ -871,9 +871,14 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 
 	readFields := want["progress"] || want["started"] || want["finished"]
 	var cur UserBook
+	status = remoteStatus(status) // paused is reading
+	// The read in the cache was finished before this one began (its status may
+	// have been sent earlier, without the dates): look which read is there now.
+	again := readFields && r.ReadFinished != "" &&
+		(status == "reading" || status == "dnf" && r.Local["started"] > r.ReadFinished)
 	// Without pages it takes the edition as it is now to know what to send.
 	noPages := want["progress"] && r.Local["progress"] != "" && r.EditionPages <= 0
-	if refetch || (readFields && r.ReadID == 0) || !readFields || noPages {
+	if refetch || again || (readFields && r.ReadID == 0) || !readFields || noPages {
 		// A status just sent as reading or read makes Hardcover open a read,
 		// which may not be there at once. Adding one then would leave two.
 		opens := refetch && readFields && (status == "reading" || status == "read")
@@ -881,7 +886,7 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 			if !readFields {
 				return showsPushed(ub, r, pushes)
 			}
-			return !opens || ub.ReadID != 0 && !earlierRead(ub, r, status)
+			return (!opens || remoteStatus(ub.Status) == status && ub.ReadID != 0) && !earlierRead(ub, r, status)
 		})
 		if err != nil {
 			return nil, err
@@ -893,11 +898,11 @@ func (s *Service) applyPushes(ctx context.Context, r syncRow, pushes []SyncChang
 		if !readFields {
 			return &cur, nil
 		}
-		if opens && earlierRead(ub, r, status) {
-			if remoteStatus(ub.Status) != status {
-				return nil, errOldAnswer
-			}
-			// The status arrived and no read was opened for it.
+		earlier := earlierRead(ub, r, status)
+		if (opens || earlier) && remoteStatus(ub.Status) != status {
+			return nil, fmt.Errorf("%w (it shows %q)", errOldAnswer, ub.Status)
+		}
+		if earlier { // the status arrived and no read was opened for it
 			cur.ReadID, cur.StartedAt, cur.FinishedAt = 0, nil, nil
 			cur.Progress, cur.ProgressPages, cur.ProgressSecs = nil, nil, nil
 		}
@@ -1091,9 +1096,9 @@ func keepPushed(ub *UserBook, r syncRow, pushes []SyncChange) {
 	}
 }
 
-// earlierRead reports whether the read an entry shows after status (reading
-// or read) was sent is one finished before, whose dates and pages must stay:
-// the answer is an old one, or Hardcover opened no read for the new reading.
+// earlierRead reports whether the read an entry shows is one finished before
+// the reading that status is about, so its dates and pages must stay: the
+// answer is an old one, or Hardcover opened no read for the new reading.
 func earlierRead(ub UserBook, r syncRow, status string) bool {
 	if ub.ReadID == 0 || ub.FinishedAt == nil {
 		return false
