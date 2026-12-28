@@ -203,6 +203,10 @@ func htmlText(data []byte, spans *spanTracker) (title, text string) {
 		case html.StartTagToken, html.EndTagToken, html.SelfClosingTagToken:
 			name, _ := z.TagName()
 			a := atom.Lookup(name)
+			// XHTML: <title/> or <script/> is empty, not the start of raw text.
+			if tt == html.SelfClosingTagToken {
+				z.NextIsNotRawText()
+			}
 			if spans != nil && a == atom.Span {
 				spans.tag(z, tt)
 			}

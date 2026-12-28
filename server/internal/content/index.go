@@ -26,7 +26,7 @@ import (
 )
 
 // Version of the text extraction; a change re-indexes every book.
-const Version = 3 // 3: contents labels with markup read in the order written
+const Version = 4 // 4: pages with a <title/> or <script/> are read past it
 
 // Index is the content database.
 type Index struct {

@@ -343,6 +343,7 @@ func (s *Service) Search(ctx context.Context, q string, offset, limit int) ([]Bo
 		return nil, 0, err
 	}
 	total := len(hits)
+	offset, limit = max(offset, 0), max(limit, 0)
 	if offset >= total {
 		return []BookResult{}, total, nil
 	}

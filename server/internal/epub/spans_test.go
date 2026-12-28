@@ -56,6 +56,7 @@ func TestSpanTextMatchesHTMLText(t *testing.T) {
 		"<p>one<span> </span>two<span/>three</p><ul><li>x</li><li>y</li></ul>",
 		"<p>broken <span id=\"kobo.1.1\">never closed",
 		"<p>trailing space </p>   ",
+		"<html><head><title/></head><body><p>after an empty title</p></body></html>",
 	} {
 		title, plain := epub.HTMLText([]byte(page))
 		text, runs := epub.SpanText([]byte(page))

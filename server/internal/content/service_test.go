@@ -270,6 +270,23 @@ func TestServiceIndexAndSearch(t *testing.T) {
 	}
 }
 
+// Only a hand-made request has a negative offset or limit.
+func TestSearchOutOfRange(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.addBook(t, 1, "Dragons", bookEPUB("Dragons", chapter{"Waking", "The dragon woke in the cave."}))
+	if err := h.svc.enqueueStale(ctx, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	h.runJobs(t, 1)
+	for _, tt := range []struct{ offset, limit, want int }{{-1, 10, 1}, {0, -1, 0}, {-5, -5, 0}, {1, 10, 0}} {
+		got, total, err := h.svc.Search(ctx, "dragon", tt.offset, tt.limit)
+		if err != nil || total != 1 || len(got) != tt.want {
+			t.Errorf("offset %d, limit %d: %d of %d, %v; want %d of 1", tt.offset, tt.limit, len(got), total, err, tt.want)
+		}
+	}
+}
+
 // Started, the service drops books the library no longer has, queues the
 // ones it lacks, and follows library events: a removed book leaves the
 // index, a new one is queued.
