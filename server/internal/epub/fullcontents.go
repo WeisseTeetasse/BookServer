@@ -202,6 +202,16 @@ func (l line) isChapter() bool {
 	return false
 }
 
+// isStory reports whether the line is something to read, chapter or not:
+// a prologue is, the copyright is not.
+func (l line) isStory() bool {
+	if l.kind == kindMatter {
+		f := splitWords(l.Label)
+		return storyWords[f[0]]
+	}
+	return l.isChapter() || l.kind == kindInside
+}
+
 func countChapters(list []line) int {
 	n := 0
 	for _, l := range list {
@@ -325,7 +335,8 @@ func (g gaps) incomplete(lines int, found []line) bool {
 
 // gaps compares the book's own list with what was found. Headings that are
 // not in it are no chapters where the list itself says so: scenes, sections,
-// who speaks, an excerpt from another book.
+// who speaks, an excerpt from another book. What nobody reads for the story,
+// like the copyright, is not missed.
 func (o *outline) gaps(own, found []line) (g gaps) {
 	paired := pair(own, found)
 	numbered, named := 0, 0 // chapters of its own
@@ -360,10 +371,14 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 	counted := o.newCount(own, found, paired)
 	scenes := named >= 3 && !o.goesOn(counted)
 	for i, l := range found {
-		if !l.isChapter() || paired[i] >= 0 {
+		if !l.isStory() || paired[i] >= 0 {
 			continue
 		}
+		afterAll := own != nil && own[len(own)-1].before(l.place)
 		switch {
+		case l.kind == kindMatter && afterAll && strings.HasPrefix(strings.ToLower(l.Label), "pro"): // of another book
+			continue
+		case l.kind == kindMatter || l.kind == kindInside:
 		case l.kind == kindPart:
 			if o.opened(own, found[i:]) { // all the chapters without their parts are a whole list
 				continue
@@ -381,10 +396,10 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 			continue
 		}
 		g.missing++
-		if l.kind != kindTitle {
+		if l.kind == kindPart || l.numbered() {
 			g.numbered++
 		}
-		if own != nil && own[len(own)-1].before(l.place) && listed[lookOf(l)]*2 >= len(own) {
+		if afterAll && listed[lookOf(l)]*2 >= len(own) {
 			g.after++
 		}
 	}
@@ -560,6 +575,9 @@ func pair(own, found []line) []int {
 	}, func(o, l line, _ int) bool {
 		if l.title != nil {
 			return same(o, line{place: *l.title}) && !apart(o, l)
+		}
+		if l.kind == kindMatter || l.kind == kindInside { // "Epilogue", and the same again above the text
+			return o.alone && l.at == 0 && strings.EqualFold(o.Label, l.Label)
 		}
 		return o.alone && l.at == 0 && l.kind == kindTitle && (o.kind == kindChapter ||
 			strings.HasSuffix(strings.ToLower(o.Label), strings.ToLower(l.Label)))

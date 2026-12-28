@@ -424,7 +424,7 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 			}
 			l.inside = l.at > 0 && numbered > 0 && !levels[l.level]
 		}
-		if n := len(out); n > 0 && out[n-1].Label == l.Label && l.kind != kindNumber &&
+		if n := len(out); n > 0 && strings.EqualFold(out[n-1].Label, l.Label) && l.kind != kindNumber &&
 			(l.kind != kindTitle || same(out[n-1], l) || o.pages[out[n-1].page].size <= dividerText) { // a half title before it
 			continue
 		}

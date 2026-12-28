@@ -503,6 +503,24 @@ func TestFullContentsWholeListStays(t *testing.T) {
 			pages(numbered(1), chapter(h(2, "Anna")), numbered(2), chapter(h(2, "Ben")), numbered(3), chapter(h(2, "Clara")), numbered(4), chapter(h(2, "Dora"))),
 			list(4, number, every(2)),
 		},
+		"nothing missing that is part of the story": {
+			pages(seq(1, 5, numbered), chapter(h(1, "Credits")), chapter(h(1, "Reading Group Guide")), chapter(h(1, "Discussion Questions")),
+				chapter(h(1, "Praise")), chapter(h(1, "Acknowledgments")), chapter(h(1, "Copyright")), chapter(h(1, "An excerpt from The Next Boat")),
+				chapter(h(1, "Prologue"))),
+			list(5, number, every(1)),
+		},
+		"the same with names": {
+			pages(seq(1, 5, func(i int) string { return chapter(h(1, name(i))) }), chapter(h(1, "Credits")), chapter(h(1, "Reading Group Guide")),
+				chapter(h(1, "Discussion Questions")), chapter(h(1, "Praise")), chapter(h(1, "Photo Credits"))),
+			list(5, name, every(1)),
+		},
+		"interludes with their name twice": {
+			pages(numbered(1), h(1, "Interlude"), chapter(h(1, "INTERLUDE")), numbered(2), h(1, "Interlude"), chapter(h(1, "INTERLUDE")),
+				numbered(3), "<p>Interlude</p>", chapter(h(1, "INTERLUDE")),
+				numbered(4), `<p><img src="i.png" alt=""/></p>`, chapter(h(1, "INTERLUDE")), numbered(5), `<p><img src="i.png" alt=""/></p>`, chapter(h(1, "INTERLUDE")),
+				numbered(6), `<p><img src="i.png" alt=""/></p>`, chapter(h(1, "INTERLUDE"))),
+			"Chapter 1|0\nInterlude|1\nChapter 2|3\nInterlude|4\nChapter 3|6\nInterlude|7\nChapter 4|9\nInterlude|10\nChapter 5|12\nInterlude|13\nChapter 6|15\nInterlude|16",
+		},
 		"scenes with numbers": {
 			seq(1, 5, func(i int) string { return chapter(h(1, name(i))) + scenes }),
 			list(5, name, every(1)),
@@ -579,6 +597,11 @@ func TestFullContentsKeepsOwnLines(t *testing.T) {
 		"a dedication, all there is": {
 			pages("<p>For all who wait</p>", seq(1, 3, numbered)), "Dedication|0",
 			"Dedication|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\n",
+		},
+		"a prologue, an interlude and an epilogue are missed": {
+			pages(chapter(h(2, "Prologue")), numbered(1), numbered(2), chapter(h(2, "Interlude")), numbered(3), numbered(4), chapter(h(2, "Epilogue"))),
+			"Chapter 1|1\nChapter 2|2\nChapter 3|4\nChapter 4|5",
+			"Prologue|0\nChapter 1|1\nChapter 2|2\nInterlude|3\nChapter 3|4\nChapter 4|5\nEpilogue|6\n",
 		},
 		// These lines are wrong, and go.
 		"lines back to the printed contents": {

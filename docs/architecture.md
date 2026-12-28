@@ -287,7 +287,9 @@ or its chapter headings: at least three numbered chapters or a tenth of all
 must be missing, or one from a list of exactly 50. Headings that the list
 shows to be no chapters do not count: an excerpt from another book (its
 numbers fill no gap), scenes that begin anew in each listed chapter, sections
-a heading level below the listed ones, parts whose chapters are all there. `kepub.FillContents`
+a heading level below the listed ones, parts whose chapters are all there.
+Nor do pages that are not part of the story: copyright, credits,
+acknowledgments, a reading guide. `kepub.FillContents`
 writes it into the KEPUB (nav and NCX; the EPUB stays as it came), so the
 Kobo and the web reader show the same. The pages of the book stay byte for
 byte, as places and highlights name a spot in them; a nav document that is

@@ -57,8 +57,15 @@ var (
 		"dramatis personae", "about the author", "about the authors", "about the publisher", "über den autor",
 		"über die autorin", "author's note", "a note on", "a note from", "historian's note", "maps", "personenverzeichnis",
 		"timeline", "chronology", "zeittafel",
+		"photo credits", "reading group guide", "a reading group guide", "reader's guide", "a reader's guide",
+		"discussion questions", "questions for discussion", "a conversation with", "an interview with", "an excerpt from",
+		"excerpt from", "a preview of", "about this book", "about the type", "further reading", "cast of characters",
 	}
-	skipWords = []string{
+	// Only alone: "Credits", but not "Credits and Debts".
+	matterTitles = words("credits permissions praise extras index characters sources endnotes footnotes colophon preview leseprobe quellen register")
+	// Of those beside the chapters, the ones people read.
+	storyWords = words("prologue prolog prelude epilogue epilog coda")
+	skipWords  = []string{
 		"contents", "table of contents", "inhalt", "inhaltsverzeichnis", "copyright", "cover", "title page",
 		"dedication", "widmung", "impressum", "also by", "other books by", "books by", "praise for",
 		"by the same author", "newsletter",
@@ -121,6 +128,9 @@ func readHeading(text string) heading {
 		return heading{kind: kindInside}
 	}
 	plain := strings.Join(f, " ")
+	if matterTitles[plain] {
+		return heading{kind: kindMatter}
+	}
 	for _, w := range skipWords {
 		if plain == w || strings.HasPrefix(plain, w+" ") && strings.Contains(w, " ") {
 			return heading{kind: kindSkip}
