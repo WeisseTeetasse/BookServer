@@ -55,7 +55,7 @@ var (
 		"acknowledgments", "acknowledgements", "acknowledgment", "acknowledgement", "danksagung", "dank",
 		"glossary", "glossar", "appendix", "appendices", "anhang", "notes", "anmerkungen", "bibliography",
 		"dramatis personae", "about the author", "about the authors", "about the publisher", "über den autor",
-		"über die autorin", "author's note", "a note on", "a note from", "historian's note", "maps", "personenverzeichnis",
+		"über die autorin", "author's note", "a note on", "a note from", "note on the author", "note on the text", "historian's note", "maps", "personenverzeichnis",
 		"timeline", "chronology", "zeittafel",
 		"photo credits", "reading group guide", "a reading group guide", "reader's guide", "a reader's guide",
 		"discussion questions", "questions for discussion", "a conversation with", "an interview with", "an excerpt from",
@@ -66,7 +66,8 @@ var (
 	// Of those beside the chapters, the ones people read.
 	storyWords = words("prologue prolog prelude epilogue epilog coda")
 	skipWords  = []string{
-		"contents", "table of contents", "inhalt", "inhaltsverzeichnis", "copyright", "cover", "title page",
+		"contents", "table of contents", "inhalt", "inhaltsverzeichnis", "copyright", "copyright page", "cover", "title page",
+		"half-title page", "half title page", "epigraph",
 		"dedication", "widmung", "impressum", "also by", "other books by", "books by", "praise for",
 		"by the same author", "newsletter",
 	}

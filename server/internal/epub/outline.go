@@ -35,6 +35,7 @@ type page struct {
 	ids    map[string]int // element id: characters of the page before it; nil = not read
 	size   int            // characters
 	list   bool           // a contents page or an index, see isList
+	name   string         // what the markup says it is, for those who cannot see it: "Chapter 3"
 }
 
 // readOutline reads one page. A page that cannot be read has no blocks.
@@ -121,6 +122,9 @@ func (w *outliner) node(n *html.Node) {
 			w.pending = id
 		}
 	}
+	if name := collapse(attribute(n, "aria-label")); w.page.name == "" && w.page.size == 0 && w.cur == nil && sectionTags[n.DataAtom] && isOpening(name) {
+		w.page.name = name
+	}
 	if n.DataAtom == atom.A {
 		if href := attribute(n, "href"); href != "" {
 			if text := collapse(textOf(n)); text != "" {
@@ -177,11 +181,24 @@ func (c *counter) to(text string) int {
 // so: "Chapter 3".
 func (w *outliner) picture(n *html.Node) {
 	alt := collapse(attribute(n, "alt"))
-	if h := readHeading(alt); w.cur != nil || h.kind != kindPart && h.kind != kindChapter {
+	if h := readHeading(alt); w.cur != nil || h.kind != kindPart && h.kind != kindChapter || len([]rune(alt)) > maxHeading { // it describes a drawing
 		return
 	}
 	w.page.blocks = append(w.page.blocks, block{level: 1, style: "img", text: alt, lines: []string{alt}, id: w.pending, at: w.page.size})
 	w.pending = ""
+}
+
+var sectionTags = map[atom.Atom]bool{atom.Body: true, atom.Section: true, atom.Article: true, atom.Div: true}
+
+// isOpening reports whether a section with this name is a part or a chapter.
+func isOpening(name string) bool {
+	switch readHeading(name).kind {
+	case kindPart, kindChapter, kindInside:
+		return len([]rune(name)) <= maxHeading
+	case kindMatter:
+		return storyWords[splitWords(name)[0]]
+	}
+	return false
 }
 
 // start begins a block in the innermost open block element.

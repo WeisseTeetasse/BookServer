@@ -758,3 +758,95 @@ func TestCounter(t *testing.T) {
 		t.Errorf("took %v", d)
 	}
 }
+
+// What looks like a heading but is no chapter stays out, and chapters that
+// hardly look like one come in. Each is made like a real book.
+func TestFullContentsOnlyChapters(t *testing.T) {
+	names := []string{"The Harbour", "Low water", "A letter", "The storm", "Two lamps", "The island", "No wind", "The way home"}
+	number := func(i int) string { return fmt.Sprintf("Chapter %d", i) }
+	numbered := func(i int) string { return chapter(h(2, number(i))) }
+	scenes := func(heading string) string {
+		return heading + h(3, "1") + prose() + h(3, "2") + prose() + h(3, "3") + prose()
+	}
+	link := func(page int, label string) string {
+		return fmt.Sprintf(`<li><a href="p%d.xhtml">%s</a></li>`, page, label)
+	}
+	lines := func(from, to int, format string) string {
+		return strings.Join(seq(from, to, func(i int) string { return fmt.Sprintf(format, i, i-1) + "\n" }), "")
+	}
+	unnamed := func(n int) string { return strings.Repeat("Unnamed|0\n", n) }
+	teller := func(id, name string) string { return fmt.Sprintf(`<h1 class="c" id="%s">%s</h1>`, id, name) + prose() }
+	day := func(n int) string { return fmt.Sprintf(`<h1 class="d">Day %d</h1>`, n) + prose() }
+	entry := func(id, title string) string {
+		return fmt.Sprintf(`<p class="entry" id="%s">%s</p><p class="date">that night</p>`, id, title) + prose()
+	}
+	drawn := func(i int) string { // the chapter's name is only in its picture
+		return fmt.Sprintf(`<section aria-label="Chapter %d"><img src="c.jpg" alt="A boat, drawn with a pen"/>`, i) + prose() + "</section>"
+	}
+	pictured := func(alt, name string) string {
+		return fmt.Sprintf(`<section aria-label="%s"><img src="p.jpg" alt="%s"/></section>`, name, alt)
+	}
+
+	for name, tt := range map[string]struct {
+		pages      []string
+		list, want string
+	}{
+		"scenes with numbers": {
+			pages(h(1, "Part I"), scenes(h(2, "Chapter One")), scenes(h(2, "Interlude")), scenes(h(2, "Chapter Two")), scenes(h(2, "Interlude")),
+				h(1, "Part II"), scenes(h(2, "Chapter Three")), scenes(h(2, "Interlude")), scenes(h(2, "Chapter Four"))),
+			"Part I|0\nChapter One|1\nChapter Two|3\nPart II|5\nChapter Three|6\nChapter Four|8",
+			"Part I|0\n\tChapter One|1\n\tInterlude|2\n\tChapter Two|3\n\tInterlude|4\nPart II|5\n\tChapter Three|6\n\tInterlude|7\n\tChapter Four|8\n",
+		},
+		"a list of pictures after the chapters": {
+			pages(seq(1, 12, func(int) string { return h(1, "Nine years ago") + prose() }),
+				h(1, "Contents")+"<ol>"+strings.Join(seq(1, 12, func(i int) string { return link(i-1, fmt.Sprintf("%d. The Boat", i)) }), "")+"</ol>"+
+					h(2, "Pictures")+"<ol>"+strings.Join(seq(1, 6, func(i int) string { return link(2*i-1, "The Chart") }), "")+"</ol>"),
+			strings.Repeat("Unnamed|12\n", 12), lines(1, 12, "%d. The Boat|%d"),
+		},
+		"the names of picture pages at the end": {
+			pages(seq(1, 6, numbered), chapter(h(2, "Epilogue")), h(1, "Chart of the Bay"), h(1, "Anna's Notebook")), lines(1, 3, "Chapter %d|%d"),
+			lines(1, 6, "Chapter %d|%d") + "Epilogue|6\n",
+		},
+		"a word at the end of a paragraph": {
+			pages(seq(1, 5, func(i int) string { return numbered(i) + `<p class="t">Maps.</p>` + prose() })), "Chapter 1|0", lines(1, 5, "Chapter %d|%d"),
+		},
+		"interludes with a number": {
+			pages(numbered(1), numbered(2), `<p class="t">INTERLUDES</p><p class="t">I-1. Anna</p>`+prose(), `<p class="t">I-2. Ben</p>`+prose(), numbered(3), numbered(4), numbered(5)),
+			"Chapter 1|0\nChapter 2|1",
+			"Chapter 1|0\nChapter 2|1\nINTERLUDES|2\nI-2. Ben|3\nChapter 3|4\nChapter 4|5\nChapter 5|6\n",
+		},
+		"page heads of a scan": {
+			pages(h(2, "Part I")+prose(), seq(1, 4, func(int) string { return chapter(h(2, "The Still Boat")) }), chapter(h(2, "The Stil")), chapter(h(2, "A Writer")),
+				h(2, "Part II")+prose(), chapter(h(2, "Boat")), h(2, "Part III")+prose(), chapter(h(2, "A")), chapter(h(2, "Epilogue"))),
+			"Part I|0\nPart II|7\nPart III|9\nEpilogue|11", "",
+		},
+		"who tells it, several to a page": {
+			pages(h(1, "Book One"), teller("a", "Anna")+teller("b", "Ben")+day(3)+day(4)+teller("c", "Anna"), h(1, "Book Two"), teller("d", "Ben")+day(5)+teller("e", "Anna")+teller("f", "Ben"),
+				h(1, "Book Three"), teller("g", "Anna")+teller("h", "Ben")+day(6)),
+			"Book One|0\nBook Two|2\nBook Three|4",
+			"Book One|0\n\tAnna|1\n\tBen|1#b\n\tAnna|1#c\nBook Two|2\n\tBen|3\n\tAnna|3#e\n\tBen|3#f\nBook Three|4\n\tAnna|5\n\tBen|5#h\n",
+		},
+		"paragraphs as headings, several to a page": {
+			pages(h(1, "Part 1"), entry("a", names[0])+entry("b", names[1])+entry("c", names[2]), h(1, "Part 2"), entry("d", names[3])+entry("e", names[4]),
+				h(1, "Part 3"), entry("f", names[5])+entry("g", names[6])+entry("h", names[7]), "<p>Nobody knows the author.</p>", "<p>All rights reserved.</p>"),
+			"Part 1|0\nPart 2|2\nPart 3|4\nNote on the Author|6\nCopyright Page|7",
+			"Part 1|0\n\t" + names[0] + "|1\n\t" + names[1] + "|1#b\n\t" + names[2] + "|1#c\nPart 2|2\n\t" + names[3] + "|3\n\t" + names[4] + "|3#e\nPart 3|4\n\t" +
+				names[5] + "|5\n\t" + names[6] + "|5#g\n\t" + names[7] + "|5#h\nNote on the Author|6\nCopyright Page|7\n",
+		},
+		"chapters named in the markup only": {
+			pages(pictured("Part One: The Harbour", "Part One"), seq(1, 3, drawn), pictured("Part One Drawings. A long row of boats, and next to it "+strings.Repeat("a mast, ", 12), "Part One Drawings"),
+				pictured("Part Two: The Sea", "Part Two"), seq(4, 7, drawn), `<section aria-label="Epilogue"><p>So it was.</p>`+prose()+"</section>"),
+			"Part One: The Harbour|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\nPart One Drawings|4\nPart Two: The Sea|5\nChapter 4|6",
+			"Part One: The Harbour|0\n\tChapter 1|1\n\tChapter 2|2\n\tChapter 3|3\nPart One Drawings|4\nPart Two: The Sea|5\n\tChapter 4|6\n\tChapter 5|7\n\tChapter 6|8\n\tChapter 7|9\nEpilogue|10\n",
+		},
+		"lines without a name": {
+			pages(numbered(1), numbered(2)+`<h2 id="c">Chapter 3</h2>`+prose(), prose()+`<h2 id="d">Chapter 4</h2>`+prose()), "(unlabled)|0\n(unlabled)|1\n(unlabled)|2",
+			"Chapter 1|0\nChapter 2|1\nChapter 3|1#c\nChapter 4|2#d\n",
+		},
+		"lines without a name, and nothing better": {pages(prose(), prose()), unnamed(2), ""},
+	} {
+		if got, _ := textBook(t, tt.pages, tt.list).FullContents(); written(got) != tt.want {
+			t.Errorf("%s:\n%s", name, written(got))
+		}
+	}
+}

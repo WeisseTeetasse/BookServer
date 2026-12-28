@@ -56,7 +56,7 @@ func nest(list []line) []ContentsEntry {
 			} else {
 				e.Depth, below = 0, 0
 			}
-		case l.kind == kindMatter && !chapterFollows(list[i+1:]),
+		case (l.kind == kindMatter || l.kind == kindSkip) && !chapterFollows(list[i+1:]),
 			l.kind == kindTitle && first >= 0 && i > last && !interlude:
 			e.Depth = 0
 			if i > last {

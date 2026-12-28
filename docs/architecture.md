@@ -297,7 +297,9 @@ one of the pages gets a copy with the new list. The written list is read back
 before the file is used. A book whose headings say nothing keeps its list,
 and so does a complete one, flat or not.
 Added chapters go between the lines the book has; those keep their words,
-links and nesting.
+links and nesting. Left out are scene numbers, sections, page heads of a scan
+and picture names after the end. A chapter whose name is only in a picture
+gets it from the `aria-label` of its section.
 A number and its title on two pages are one chapter. An NCX that the book
 declares as a page gets its proper type before kepubify sees it, which would
 wrap it in a page and lose the list.

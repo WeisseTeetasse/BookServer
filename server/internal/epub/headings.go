@@ -16,15 +16,24 @@ func (o *outline) headings() []line {
 	text := o.textStyle()
 	openers := o.openerStyles(text)
 	numbers := o.numberStyles()
+	interludes := slices.ContainsFunc(o.pages, func(p *page) bool {
+		return slices.ContainsFunc(p.blocks, func(b block) bool { return b.size <= 40 && readHeading(b.text).kind == kindInside })
+	})
+	names := o.nameStyles(openers)
+	isName := func(b block) bool { return names[b.style] && b.level == 0 && looksLikeTitle(b) }
+	isHeading := func(b block, i int) bool {
+		return isHeading(b, i, text, openers, numbers) || isName(b) && !b.printed || interludes && i == 0 && b.size <= maxHeading && interludeNumber.MatchString(b.text)
+	}
 
 	var out []line
 	for i, p := range o.pages {
 		if p.list {
 			continue
 		}
+		before := len(out)
 		for j := 0; j < len(p.blocks); {
 			n := 0 // blocks of the heading that begins here
-			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n, text, openers, numbers) {
+			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n) {
 				n++
 			}
 			if n == 0 {
@@ -38,13 +47,23 @@ func (o *outline) headings() []line {
 				}
 			}
 			if j == 0 || !endMark.MatchString(p.blocks[j-1].text) {
-				out = append(out, headingLines(p.blocks[j:j+n], i, p.file)...)
+				lines := headingLines(p.blocks[j:j+n], i, p.file)
+				lines[0].main = isName(p.blocks[j])
+				out = append(out, lines...)
 			}
 			j += n
+		}
+		if p.name != "" && (len(out) == before || out[before].at > maxHeading) { // the chapter's name is in a picture
+			l := newLine(p.name, place{page: i})
+			l.File, l.level, l.style = p.file, 1, "name"
+			out = slices.Insert(out, before, l)
 		}
 	}
 	return o.tidy(o.joinPages(out), numbers)
 }
+
+// interludeNumber begins the interludes of a book that counts them: "I-3. Rysn".
+var interludeNumber = regexp.MustCompile(`^[I1]-\d{1,2}[.:]?\s*\p{L}`)
 
 // joinPages makes one line of a heading that goes over two pages: a page with
 // only the number, and the title at the top of the next one. Converters split
@@ -211,6 +230,71 @@ func (o *outline) openerStyles(text string) map[string]bool {
 	return out
 }
 
+// nameStyles are those of openers that chapters without a number have where
+// several of them share a page: they come up again within the pages, each time
+// with a new name and a chapter's text.
+func (o *outline) nameStyles(openers map[string]bool) map[string]bool {
+	type row struct{ top, within, first, last int }
+	rows := map[string]*row{}
+	texts := map[string]map[string]bool{}
+	before := 0 // characters of the pages before
+	for _, p := range o.pages {
+		for i, b := range p.blocks {
+			if !openers[b.style] || p.list || b.printed || !looksLikeTitle(b) || readHeading(b.text).kind != kindTitle {
+				continue
+			}
+			r := rows[b.style]
+			if r == nil {
+				r = &row{first: before + b.at}
+				rows[b.style], texts[b.style] = r, map[string]bool{}
+			}
+			if i == 0 {
+				r.top++
+			} else {
+				r.within++
+			}
+			r.last = before + b.at
+			texts[b.style][b.text] = true
+		}
+		before += p.size
+	}
+	out := map[string]bool{}
+	for style, r := range rows {
+		n := r.top + r.within
+		if r.within > r.top && len(texts[style])*10 >= n*7 && r.last-r.first >= (n-1)*2*chapterText {
+			out[style] = true
+		}
+	}
+	return out
+}
+
+// speakers are the names that head the chapters again and again, for who tells
+// them: several names, or one name several times, with a chapter's text between
+// them. In a play or an interview there is less.
+func (o *outline) speakers(list []line, labels map[string]int) map[string]bool {
+	start := make([]int, len(o.pages)) // characters of the pages before
+	for i := 1; i < len(start); i++ {
+		start[i] = start[i-1] + o.pages[i-1].size
+	}
+	names := map[string]bool{}
+	n, first, last, opens := 0, 0, 0, false
+	for _, l := range list {
+		if l.kind != kindTitle || labels[l.Label] <= 3 {
+			continue
+		}
+		last = start[l.page] + l.at
+		if n++; n == 1 {
+			first = last
+		}
+		names[l.Label] = true
+		opens = opens || l.at == 0
+	}
+	if !opens || last-first < (n-1)*2*chapterText {
+		return nil
+	}
+	return names
+}
+
 func looksLikeTitle(b block) bool {
 	return b.size <= maxHeading && strings.ContainsFunc(b.text, isWordRune) &&
 		!strings.ContainsAny(b.text[:1], "\"'") && !strings.HasPrefix(b.text, "“") && !strings.HasPrefix(b.text, "‘") &&
@@ -310,7 +394,7 @@ func isHeading(b block, i int, text string, openers map[string]bool, numbers map
 		}
 		return h.form != formDigits || !startsNumbered(b.text)
 	case kindMatter, kindInside:
-		return b.size <= 40
+		return b.size <= 40 && !(b.style == text && strings.HasSuffix(b.text, ".")) // "Maps." is a sentence
 	case kindNumber:
 		return countsChapters(numbers, b.at, b.level, b.style, h.form)
 	}
@@ -395,6 +479,22 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 		}
 	}
 	title := strings.ToLower(o.book.Metadata.Title)
+	running := 0 // times the book's title heads a page: a scan with the page heads left in
+	for _, l := range list {
+		if l.at == 0 && strings.ToLower(l.Label) == title {
+			running++
+		}
+	}
+	var names map[string]bool
+	if numbered == 0 {
+		names = o.speakers(list, labels)
+	}
+	named := map[int]bool{} // pages
+	for i, l := range list {
+		if names[l.Label] {
+			list[i].main, named[l.page] = true, true
+		}
+	}
 	var out []line
 	skip := -1 // page that opens with "Also by the author"
 	for i, l := range list {
@@ -419,7 +519,9 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 			}
 		case kindTitle:
 			if strings.ToLower(l.Label) == title || !strings.ContainsFunc(l.Label, unicode.IsLetter) || // a year
-				labels[l.Label] > 3 && (numbered > 0 || l.at > 0) { // who speaks
+				running > 3 ||
+				labels[l.Label] > 3 && (numbered > 0 || l.at > 0) && !names[l.Label] || // who speaks
+				l.at > 0 && named[l.page] && !names[l.Label] { // scenes
 				continue
 			}
 			l.inside = l.at > 0 && numbered > 0 && !levels[l.level]

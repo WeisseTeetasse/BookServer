@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 // Many EPUBs list only some of their chapters: calibre stops at 50 lines, or
@@ -17,6 +18,7 @@ const (
 	chapterText  = 1500 // characters: a page with a chapter on it, not a title page
 	dividerText  = 600  // characters: at most this on a page that only opens a part
 	maxLines     = 600  // of a list made here; more are no chapters
+	minLinks     = 4    // of a list on a contents page
 	calibreLimit = 50   // lines calibre's conversion puts into a list it makes itself
 )
 
@@ -29,6 +31,7 @@ type line struct {
 	level  int    // h1 to h6 it was printed in, 0 = none
 	style  string // what it was printed in, for its numbers
 	inside bool   // a heading within a chapter
+	main   bool   // looks like the chapters do, also in the middle of a page
 	holds  bool   // its source lists others below it
 	alone  bool   // hardly anything else is on its page
 	below  int    // levels under its chapter in the book's own list: a section
@@ -46,16 +49,14 @@ type line struct {
 // for the other. If neither is, the better one is filled in.
 func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	o := b.outline()
-	own := o.ownLines(b.ListedContents())
-	if len(own) == 1 && strings.EqualFold(own[0].Label, "Start") { // calibre found nothing
-		own = nil
-	}
+	listed := b.ListedContents()
+	own := o.ownLines(listed)
 	found := o.contentsPage()
 	if h := o.headings(); countChapters(h)*4 > countChapters(found)*5 {
 		found = h
 	}
 	g := o.gaps(own, found)
-	if !g.incomplete(len(own), found) {
+	if !g.incomplete(len(listed), found) {
 		return nil, false
 	}
 	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) {
@@ -68,7 +69,7 @@ func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 			own = lines
 		}
 	}
-	all := merge(own, found)
+	all := merge(own, o.worthAdding(own, found))
 	if len(all) > maxLines || !orderly(all) {
 		return nil, false
 	}
@@ -102,6 +103,9 @@ func (o *outline) ownLines(list []ContentsEntry) []line {
 	var unlinked []ContentsEntry
 	back := o.linesBack(list)
 	for _, e := range list {
+		if noName.MatchString(e.Label) || len(list) == 1 && strings.EqualFold(e.Label, "Start") { // calibre found nothing
+			continue
+		}
 		for n := len(unlinked); n > 0 && unlinked[n-1].Depth >= e.Depth; n-- {
 			unlinked = unlinked[:n-1] // nothing is below it
 		}
@@ -131,6 +135,9 @@ func (o *outline) ownLines(list []ContentsEntry) []line {
 	o.markContainers(out, depths)
 	return out
 }
+
+// noName is what converters write for a page whose name they don't know.
+var noName = regexp.MustCompile(`(?i)^\(?(unlabell?ed|unlabled|unnamed|untitled)\)?$`)
 
 // linesBack finds the printed contents pages that lines of a list lead back
 // to, instead of to the chapters. One line is about the page itself.
@@ -264,10 +271,12 @@ func (o *outline) contentsPage() []line {
 }
 
 // linkLines reads the links of one page. ok is false when it is no contents
-// page.
+// page. Where a second list follows, of the maps and pictures, the lines are
+// those of the first.
 func (o *outline) linkLines(p *page) (out []line, ok bool) {
-	var depths []int
-	linked, back := 0, 0
+	var lists []linkList
+	var cur, next linkList // next goes back in the book: a stray link, or a new list
+	links, linked := 0, 0
 	for _, b := range p.blocks {
 		for _, k := range b.links {
 			e := o.book.entry(p.file, k.href, "", 0)
@@ -284,21 +293,53 @@ func (o *outline) linkLines(p *page) (out []line, ok bool) {
 			if to.at == 0 {
 				l.ID = "" // the page itself
 			}
-			if n := len(out); n > 0 && !out[n-1].place.before(to) {
-				if out[n-1].place != to {
-					back++
-				} else if long := out[n-1].Label + ": " + k.text; out[n-1].kind != kindTitle && len(long) <= maxHeading {
-					out[n-1].Label = long // "1" and "The Harbour" as two links
-				}
+			links++
+			if cur.add(l, k.depth) {
+				next = linkList{}
 				continue
 			}
-			out = append(out, l)
-			depths = append(depths, k.depth)
+			cur.back++
+			if !next.add(l, k.depth) {
+				next = linkList{}
+				next.add(l, k.depth)
+			}
+			if len(next.lines) == minLinks {
+				cur.back -= next.links
+				lists = append(lists, cur)
+				cur, next = next, linkList{}
+			}
 		}
 	}
-	o.markContainers(out, depths)
+	first := append(lists, cur)[0]
+	out = first.lines
+	o.markContainers(out, first.depths)
 	dropPageNumbers(out)
-	return out, len(out) >= 4 && back*10 <= len(out) && linked*2 >= p.size
+	return out, len(out) >= minLinks && first.back*10 <= len(out) && first.links*2 >= links && linked*2 >= p.size
+}
+
+// linkList is one list on a contents page.
+type linkList struct {
+	lines  []line
+	depths []int
+	links  int
+	back   int // links that go back in the book
+}
+
+// add adds a line, unless it goes back.
+func (c *linkList) add(l line, depth int) bool {
+	if n := len(c.lines); n > 0 && !c.lines[n-1].place.before(l.place) {
+		last := &c.lines[n-1]
+		if last.place != l.place {
+			return false
+		}
+		if long := last.Label + ": " + l.Label; last.kind != kindTitle && len(long) <= maxHeading {
+			last.Label = long // "1" and "The Harbour" as two links
+		}
+	} else {
+		c.lines, c.depths = append(c.lines, l), append(c.depths, depth)
+	}
+	c.links++
+	return true
 }
 
 var pageNumber = regexp.MustCompile(`[\s.…]+\d+$`)
@@ -398,6 +439,7 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 			if scenes {
 				continue
 			}
+		case l.main:
 		case l.at > maxHeading || o.pages[l.page].size < chapterText ||
 			named >= 3 && usual.level > 0 && l.level > usual.level: // a section
 			continue
@@ -614,9 +656,45 @@ func pair(own, found []line) []int {
 			return o.alone && l.at == 0 && strings.EqualFold(o.Label, l.Label)
 		}
 		return o.alone && l.at == 0 && l.kind == kindTitle && (o.kind == kindChapter ||
-			strings.HasSuffix(strings.ToLower(o.Label), strings.ToLower(l.Label)))
+			strings.HasSuffix(letters(o.Label), letters(l.Label)))
 	})
 	return out
+}
+
+// worthAdding leaves out what is found but no chapter, unless the book's own
+// list has it: the numbers of scenes, the sections of a chapter, and after the
+// last chapter the names of pictures or of other books.
+func (o *outline) worthAdding(own, found []line) []line {
+	paired := pair(own, found)
+	end, numbered := place{-1, 0}, 0
+	for _, l := range slices.Concat(own, found) {
+		if l.numbered() {
+			numbered++
+		}
+		if (l.numbered() || l.kind == kindMatter && l.isStory()) && end.before(l.place) {
+			end = l.place
+		}
+	}
+	sections := slices.ContainsFunc(own, func(l line) bool { return l.numbered() || o.named(l) })
+	var out []line
+	for i, l := range found {
+		if paired[i] < 0 && (l.inside && (l.kind == kindNumber || sections && l.at > maxHeading) ||
+			l.kind == kindTitle && numbered >= 3 && end.before(l.place) && o.pages[l.page].size < chapterText) {
+			continue
+		}
+		out = append(out, l)
+	}
+	return out
+}
+
+// letters leaves only the letters and digits of a label.
+func letters(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !isWordRune(r) {
+			return -1
+		}
+		return unicode.ToLower(r)
+	}, s)
 }
 
 // merge adds the lines the book's own list lacks. Its own lines keep their
