@@ -80,6 +80,11 @@ func words(s string) map[string]bool {
 	return m
 }
 
+// isPreview reports whether a heading announces pages of another book.
+func isPreview(label string) bool { return previewTitle.MatchString(strings.TrimSpace(label)) }
+
+var previewTitle = regexp.MustCompile(`(?i)^((an )?(exclusive |special )?(excerpt|extract|preview|sneak peek)|leseprobe)( (from|of|at|aus|zu)\b.*|:.*)?$`)
+
 func splitWords(s string) []string {
 	return strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
 		return unicode.IsSpace(r) || strings.ContainsRune(`.,:;–—()[]{}*•~|\`, r)

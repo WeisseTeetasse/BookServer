@@ -1,6 +1,8 @@
 package kepub
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,6 +54,11 @@ func TestKepubSurvivesFailedWrite(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(h.paths.Root, before.Files["epub"].Path), []byte(c.breakEPUB), 0o644); err != nil {
 					t.Fatal(err)
 				}
+				d, err := describe(filepath.Join(h.paths.Root, before.Files["epub"].Path)) // as if it had been imported so
+				if err != nil {
+					t.Fatal(err)
+				}
+				h.exec(t, "UPDATE book_files SET sha256='"+d.SHA256+"' WHERE book_id=1 AND format='epub'")
 			}
 			h.exec(t, "UPDATE books SET title='Alpha, renamed' WHERE id=1")
 			h.exec(t, c.trigger)
@@ -84,6 +91,62 @@ func TestKepubSurvivesFailedWrite(t *testing.T) {
 				t.Error("still out of date")
 			}
 		})
+	}
+}
+
+// An EPUB that broke on the disk after its import does not take the KEPUB with
+// it. The other books go on, and once the EPUB is back, so does this one.
+func TestDamagedEPUBKeepsKepub(t *testing.T) {
+	data := boatBook("", shortNCX, "")
+	for name, damaged := range map[string][]byte{"cut short": data[:len(data)/2], "overwritten": bytes.Repeat([]byte("x"), len(data))} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			before := h.addOld(t, 1, "Boats", data, data, beforeContents)
+			h.addOld(t, 2, "More Boats", data, data, beforeContents)
+			source := filepath.Join(h.paths.Root, before.Files["epub"].Path)
+			if err := os.WriteFile(source, damaged, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			h.exec(t, "UPDATE books SET title='Boats, renamed' WHERE id=1")
+			run := func() string {
+				if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+					t.Fatal(err)
+				}
+				return h.runJobs(t, 1)[0].Status
+			}
+			if status := run(); status != "failed" {
+				t.Errorf("job %s", status)
+			}
+			got, file := h.book(t, 1), before.Files["kepub"]
+			if d, err := describe(filepath.Join(h.paths.Root, file.Path)); err != nil || d.SHA256 != file.SHA256 || got.Files["kepub"] != file || !Stale(got) {
+				t.Errorf("KEPUB %+v (%+v, %v), was %+v", got.Files["kepub"], d, err, file)
+			}
+			if Stale(h.book(t, 2)) {
+				t.Error("the other book was not brought up to date")
+			}
+			if err := os.WriteFile(source, data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if status := run(); status != "done" || Stale(h.book(t, 1)) {
+				t.Errorf("with the EPUB back: job %s", status)
+			}
+		})
+	}
+}
+
+// An EPUB that can't be read when it is checked is no reason to stop either.
+func TestCheckSource(t *testing.T) {
+	h := newHarness(t)
+	data := boatBook("", shortNCX, "")
+	source := h.addOld(t, 1, "Boats", data, data, beforeContents).Files["epub"]
+	if err := h.svc.checkSource(source); err != nil {
+		t.Error(err)
+	}
+	if err := os.Remove(filepath.Join(h.paths.Root, source.Path)); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.checkSource(source); !errors.Is(err, errDamaged) || !errors.Is(err, os.ErrNotExist) {
+		t.Error(err)
 	}
 }
 

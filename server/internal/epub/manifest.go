@@ -13,8 +13,9 @@ import (
 
 func (b *Book) readManifest(pkg *node) {
 	b.mediaTypes = map[string]string{}
-	var toc, ncxByID string
+	var ncxByID string
 	if m := pkg.child("manifest"); m != nil {
+		toc := ""
 		if sp := pkg.child("spine"); sp != nil {
 			toc = sp.attr("toc")
 		}
@@ -39,8 +40,15 @@ func (b *Book) readManifest(pkg *node) {
 			}
 		}
 	}
-	if b.ncxPath == "" && ncxByID != b.navPath && !spineHas(pkg, toc) { // some books name a page here
+	// Some books name one of their pages here, which is no NCX.
+	if slices.Contains(b.spine, b.ncxPath) && !strings.EqualFold(path.Ext(b.ncxPath), ".ncx") {
+		b.ncxPath = ""
+	}
+	if b.ncxPath == "" && !slices.Contains(b.spine, ncxByID) {
 		b.ncxPath = ncxByID
+	}
+	if b.ncxPath == b.navPath {
+		b.ncxPath = ""
 	}
 	uid := pkg.attr("unique-identifier")
 	if meta := pkg.child("metadata"); meta != nil {
@@ -52,11 +60,6 @@ func (b *Book) readManifest(pkg *node) {
 			b.identifiers = append(b.identifiers, v)
 		}
 	}
-}
-
-func spineHas(pkg *node, id string) bool {
-	sp := pkg.child("spine")
-	return sp != nil && slices.ContainsFunc(sp.findAll("itemref"), func(n *node) bool { return n.attr("idref") == id })
 }
 
 // MediaType is the type of a file of the book: what the manifest declares

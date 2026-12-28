@@ -240,17 +240,23 @@ func (o *outline) contentsPage() []line {
 		}
 		last = i
 	}
-	var best []line
-	for _, r := range runs {
-		if len(r) > len(best) {
-			best = r
+	if len(runs) == 0 {
+		return nil
+	}
+	best := 0
+	for i, r := range runs {
+		if len(r) > len(runs[best]) {
+			best = i
 		}
 	}
-	out := best
-	for _, r := range runs {
+	out := runs[best]
+	for _, r := range runs[best+1:] {
 		if out[len(out)-1].before(r[0].place) {
 			out = append(slices.Clip(out), r...)
-		} else if r[len(r)-1].before(out[0].place) {
+		}
+	}
+	for _, r := range slices.Backward(runs[:best]) {
+		if r[len(r)-1].before(out[0].place) {
 			out = append(slices.Clip(r), out...)
 		}
 	}
@@ -368,10 +374,11 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 		}
 	}
 
+	preview, inPreview := o.preview(own, found)
 	counted := o.newCount(own, found, paired)
 	scenes := named >= 3 && !o.goesOn(counted)
 	for i, l := range found {
-		if !l.isStory() || paired[i] >= 0 {
+		if !l.isStory() || paired[i] >= 0 || inPreview && !l.before(preview) {
 			continue
 		}
 		afterAll := own != nil && own[len(own)-1].before(l.place)
@@ -406,6 +413,26 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 	return g
 }
 
+// preview finds where a taste of another book begins: at its heading, when no
+// chapter of the list comes after it.
+func (o *outline) preview(own, found []line) (at place, ok bool) {
+	last := -1
+	for i, l := range own {
+		if l.numbered() || o.named(l) {
+			last = i
+		}
+	}
+	if last < 0 {
+		return place{}, false
+	}
+	for _, l := range slices.Concat(own, found) {
+		if isPreview(l.Label) && own[last].before(l.place) && (!ok || l.before(at)) {
+			at, ok = l.place, true
+		}
+	}
+	return at, ok
+}
+
 // opened reports whether a list has a chapter of the part that found begins
 // with.
 func (o *outline) opened(own, found []line) bool {
@@ -435,6 +462,16 @@ func (o *outline) newCount(own, found []line, paired []int) count {
 		}
 		return own[paired[i]].num
 	}
+	// By line: the next number in both lists, and whether a part comes first.
+	next, anew := make([]int, len(found)), make([]bool, len(found))
+	for i, n, part := len(found)-1, -1, false; i >= 0; i-- {
+		next[i], anew[i] = n, part
+		if m := number(i); m >= 0 {
+			n, part = m, false
+		} else if found[i].kind == kindPart {
+			part = true
+		}
+	}
 	last, part := -1, true
 	var before *line // the unlisted number before
 	for i, l := range found {
@@ -457,13 +494,10 @@ func (o *outline) newCount(own, found []line, paired []int) count {
 			c.starts++
 		}
 		before = &found[i]
-		next := -1
-		for j := i + 1; j < len(found) && next < 0; j++ {
-			next = number(j)
-		}
+		next := next[i]
 		switch {
-		case next >= 0 && (next == last+1 || last < 0 && next <= 1): // nothing is missing here
-		case l.num > last && (next < last || l.num < next), l.num <= 1 && part:
+		case next >= 0 && (next == last+1 || last < 0 && next <= 1 && !anew[i]): // nothing is missing here
+		case l.num > last && (next <= last || l.num < next), l.num <= 1 && part:
 			c.gap[i] = true
 			last, part = l.num, false
 		}
@@ -514,7 +548,7 @@ func same(a, b line) bool {
 func sameName(a, b line) bool {
 	chapter := func(l line) bool { return l.kind == kindChapter || l.kind == kindNumber }
 	return strings.EqualFold(a.Label, b.Label) ||
-		a.kind != kindTitle && a.num == b.num && (a.kind == b.kind || chapter(a) && chapter(b))
+		a.form != formNone && b.form != formNone && a.num == b.num && (a.kind == b.kind || chapter(a) && chapter(b))
 }
 
 // pair finds the line of the book's own list for each line that was found;

@@ -309,7 +309,9 @@ when only the contents lists of a new `ConverterVersion` differ (`+bsN`).
 
 A `StorageError` (no space, a folder gone) or an `epub.ReadError` is not the
 book's fault: the job fails, the KEPUB in use stays, and the next check tries
-again. A file that can't be read does not hold up the other books. Read a
+again. The same goes for an EPUB that is no longer the file that was imported
+(its SHA-256): its KEPUB can be the last good copy. A file that can't be read
+does not hold up the other books. Read a
 book's zip with `epub.OpenZip`, which tells such a failure from a broken book.
 
 **Kobo protocol.** `internal/kobo` serves a Kobo at `/kobo-sync/<token>/`

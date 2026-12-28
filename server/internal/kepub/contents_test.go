@@ -698,8 +698,22 @@ func TestUpgradeTellsAtOnce(t *testing.T) {
 // Some books name one of their pages where the NCX belongs. That page stays
 // as it is; the list goes into a file of its own.
 func TestNCXNamesPage(t *testing.T) {
+	for name, item := range map[string]string{
+		"its id":                 "",
+		"another id":             `<item id="toc" href="./start.xhtml" media-type="application/xhtml+xml"/>`,
+		"another id, called NCX": `<item id="toc" href="start.xhtml" media-type="application/x-dtbncx+xml"/>`,
+	} {
+		t.Run(name, func(t *testing.T) { testNCXNamesPage(t, item) })
+	}
+}
+
+func testNCXNamesPage(t *testing.T, item string) {
+	toc := "start"
+	if item != "" {
+		toc = "toc"
+	}
 	files := map[string]string{"OEBPS/start.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Keep this introduction.</p></body></html>`}
-	manifest, spine := `<item id="start" href="start.xhtml" media-type="application/xhtml+xml"/>`, `<itemref idref="start"/>`
+	manifest, spine := `<item id="start" href="start.xhtml" media-type="application/xhtml+xml"/>`+item, `<itemref idref="start"/>`
 	for i := 1; i <= 4; i++ {
 		files[fmt.Sprintf("OEBPS/c%d.xhtml", i)] = fmt.Sprintf(`<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>Chapter %d</h2>%s</body></html>`,
 			i, strings.Repeat("<p>The boat lay still.</p>", 120))
@@ -709,7 +723,7 @@ func TestNCXNamesPage(t *testing.T) {
 	dir := t.TempDir()
 	in, out := filepath.Join(dir, "in"), filepath.Join(dir, "out")
 	plain(t, epubtest.Package(`<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">`+
-		`<dc:title>Boats</dc:title></metadata><manifest>`+manifest+`</manifest><spine toc="start">`+spine+`</spine></package>`, files), in)
+		`<dc:title>Boats</dc:title></metadata><manifest>`+manifest+`</manifest><spine toc="`+toc+`">`+spine+`</spine></package>`, files), in)
 	if change, err := FillContents(in, out, dir); err != nil || change == nil {
 		t.Fatal(change, err)
 	}

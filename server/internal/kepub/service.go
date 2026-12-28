@@ -309,7 +309,7 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 			if ctx.Err() != nil {
 				return res, ctx.Err()
 			}
-			if errors.As(err, &epub.ReadError{}) {
+			if errors.As(err, &epub.ReadError{}) || errors.Is(err, errDamaged) {
 				unread = cmp.Or(unread, err)
 				res.Failed = append(res.Failed, b.Title)
 				continue
@@ -349,10 +349,26 @@ func newKepubPath(epub, inUse string) string {
 	return base + " (2).kepub.epub"
 }
 
+// errDamaged means that an EPUB is no longer the file that was imported.
+var errDamaged = errors.New("the EPUB on disk is damaged")
+
+// checkSource returns errDamaged when a book's EPUB is not the file the
+// library knows, or can't be read to the end.
+func (s *Service) checkSource(source store.MetaFile) error {
+	d, err := describe(filepath.Join(s.Paths.Root, source.Path))
+	if err != nil {
+		return fmt.Errorf("%w: %w", errDamaged, err)
+	}
+	if d.SHA256 != source.SHA256 {
+		return fmt.Errorf("%w: it is not the file that was imported", errDamaged)
+	}
+	return nil
+}
+
 // convert makes one book's KEPUB. ok is false when the book could not be
 // converted (recorded on the book); an error is only for failures that are not
-// the book's: a ReadError of this book's files, or one that should stop the
-// job. rewritten is false when the KEPUB would be the same as the one in use,
+// the book's: a ReadError of this book's files, errDamaged, or one that should
+// stop the job. rewritten is false when the KEPUB would be the same as the one in use,
 // which then stays: another file makes the Kobo download the book again.
 func (s *Service) convert(ctx context.Context, b *store.BookMeta) (ok, rewritten bool, err error) {
 	source, current := b.Files["epub"], b.Files["kepub"]
@@ -369,6 +385,11 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (ok, rewritten
 		}
 		if passing(err) {
 			return false, false, fmt.Errorf("could not make the KEPUB of %q: %w", b.Title, err) // the one in use stays
+		}
+		if current.Path != "" { // it can be the last good copy of the book
+			if err := s.checkSource(source); err != nil {
+				return false, false, fmt.Errorf("could not make the KEPUB of %q: %w", b.Title, err)
+			}
 		}
 		slog.WarnContext(ctx, fmt.Sprintf("Could not convert %q to KEPUB for the Kobo", b.Title), "code", "KEP-210", "book", b.ID, "err", err)
 		st.Error = err.Error()

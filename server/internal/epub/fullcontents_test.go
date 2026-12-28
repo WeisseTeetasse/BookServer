@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -521,6 +522,14 @@ func TestFullContentsWholeListStays(t *testing.T) {
 				numbered(6), `<p><img src="i.png" alt=""/></p>`, chapter(h(1, "INTERLUDE"))),
 			"Chapter 1|0\nInterlude|1\nChapter 2|3\nInterlude|4\nChapter 3|6\nInterlude|7\nChapter 4|9\nInterlude|10\nChapter 5|12\nInterlude|13\nChapter 6|15\nInterlude|16",
 		},
+		"names and an excerpt with numbers": {
+			pages(seq(1, 6, func(i int) string { return chapter(h(1, name(i))) }), h(1, "An excerpt from The Next Boat"), seq(1, 5, numbered)),
+			list(6, name, every(1)) + "\nAn excerpt from The Next Boat|6",
+		},
+		"names and a German one": {
+			pages(seq(1, 6, func(i int) string { return chapter(h(1, name(i))) }), h(1, "Leseprobe"), h(1, "Teil 1"), seq(1, 5, numbered)),
+			list(6, name, every(1)),
+		},
 		"scenes with numbers": {
 			seq(1, 5, func(i int) string { return chapter(h(1, name(i))) + scenes }),
 			list(5, name, every(1)),
@@ -603,6 +612,14 @@ func TestFullContentsKeepsOwnLines(t *testing.T) {
 			"Chapter 1|1\nChapter 2|2\nChapter 3|4\nChapter 4|5",
 			"Prologue|0\nChapter 1|1\nChapter 2|2\nInterlude|3\nChapter 3|4\nChapter 4|5\nEpilogue|6\n",
 		},
+		"the second of two headings on a page": {
+			pages(h(1, "Preface")+"<p>For all who helped.</p>"+`<h1 id="e">Introduction</h1>`+prose(), seq(1, 4, numbered)), "Introduction|0#e",
+			"Preface|0\nIntroduction|0#e\nChapter 1|1\nChapter 2|2\nChapter 3|3\nChapter 4|4\n",
+		},
+		"numbers after an excerpt at the front": {
+			pages(chapter(h(2, "The Harbour")), chapter(h(2, "An excerpt from The Next Boat")), seq(1, 4, numbered)), "An excerpt from The Next Boat|1",
+			"The Harbour|0\nAn excerpt from The Next Boat|1\n" + "Chapter 1|2\nChapter 2|3\nChapter 3|4\nChapter 4|5\n",
+		},
 		// These lines are wrong, and go.
 		"lines back to the printed contents": {
 			pages(seq(1, 8, numbered), "<h1>Contents</h1>"+contents.String()), lines(1, 8, "%d|8#c%[1]d"), lines(1, 8, "%d|%d"),
@@ -610,6 +627,67 @@ func TestFullContentsKeepsOwnLines(t *testing.T) {
 	} {
 		if got, _ := textBook(t, tt.pages, tt.list).FullContents(); written(got) != tt.want {
 			t.Errorf("%s:\n%s", name, written(got))
+		}
+	}
+}
+
+// One part of three has none of its chapters in the list.
+func TestFullContentsMissingPart(t *testing.T) {
+	for name, anew := range map[string]bool{"numbers go on": false, "numbers begin anew": true} {
+		for _, each := range []int{3, 4, 8} {
+			for missing := 0; missing <= 3; missing++ { // 0 = none
+				var book []string
+				var list, whole strings.Builder
+				for part := 1; part <= 3; part++ {
+					for _, w := range []*strings.Builder{&list, &whole} {
+						fmt.Fprintf(w, "Part %d|%d\n", part, len(book))
+					}
+					book = append(book, h(1, fmt.Sprintf("Part %d", part)))
+					for i := 1; i <= each; i++ {
+						n := i
+						if !anew {
+							n += (part - 1) * each
+						}
+						line := fmt.Sprintf("\tChapter %d|%d\n", n, len(book))
+						whole.WriteString(line)
+						if part != missing {
+							list.WriteString(line)
+						}
+						book = append(book, chapter(h(2, fmt.Sprintf("Chapter %d", n))))
+					}
+				}
+				want := whole.String()
+				if missing == 0 {
+					want = ""
+				}
+				if got, _ := textBook(t, book, list.String()).FullContents(); written(got) != want {
+					t.Errorf("%s, %d chapters, part %d missing:\n%s", name, each, missing, written(got))
+				}
+			}
+		}
+	}
+}
+
+// Novels in one book, each with its own contents page. The longest page
+// comes first when they contradict each other, and all count when they don't.
+func TestFullContentsSeveralContentsPages(t *testing.T) {
+	for _, sizes := range [][]int{{4, 4, 5}, {4, 5, 4}, {5, 4, 4}, {4, 5, 6}, {6, 5, 4}} {
+		var book []string
+		var want strings.Builder
+		for _, n := range sizes {
+			var links strings.Builder
+			for i := 1; i <= n; i++ {
+				fmt.Fprintf(&links, `<p><a href="p%d.xhtml">%s %d</a></p>`, len(book)+i, boats[i-1], len(book)+i)
+				fmt.Fprintf(&want, "%s %d|%d\n", boats[i-1], len(book)+i, len(book)+i)
+			}
+			book = append(book, links.String())
+			for range n {
+				book = append(book, prose())
+			}
+		}
+		// dropPageNumbers takes the numbers off the lines.
+		if got, _ := textBook(t, book, "").FullContents(); written(got) != regexp.MustCompile(` \d+\|`).ReplaceAllString(want.String(), "|") {
+			t.Errorf("%v:\n%s", sizes, written(got))
 		}
 	}
 }

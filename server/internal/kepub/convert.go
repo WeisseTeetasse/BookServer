@@ -36,9 +36,9 @@ import (
 // what it writes.
 //
 // bs2 fills in contents lists that lack chapters (contents.go) and is
-// otherwise like bs1; bs3 to bs8 do it better. So an older KEPUB is brought up
+// otherwise like bs1; bs3 to bs9 do it better. So an older KEPUB is brought up
 // to date without converting it again (Service.upgrade).
-var ConverterVersion = sameFamily + "8"
+var ConverterVersion = sameFamily + "9"
 
 // sameFamily is what the versions begin with that differ only in the
 // contents list.
