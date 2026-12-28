@@ -383,7 +383,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 func upgradable(b *store.BookMeta) bool {
 	k := b.Kepub
 	_, has := b.Files["kepub"]
-	return has && k != nil && k.Error == "" && (k.Converter == beforeContents || k.Converter == firstContents) &&
+	return has && k != nil && k.Error == "" && slices.Contains([]string{beforeContents, firstContents, secondContents}, k.Converter) &&
 		k.SourceSHA256 == b.Files["epub"].SHA256 && k.MetaHash == MetaHash(MetadataOf(b))
 }
 
@@ -391,15 +391,15 @@ func upgradable(b *store.BookMeta) bool {
 // another file, and the Kobo would download every book of the library anew;
 // so one with a fine list stays the very same file, and only the others are
 // written with a new list. done is false when the book needs a conversion
-// after all: its KEPUB is gone, or bs2 already wrote another list into it,
-// which only the EPUB can undo.
+// after all: its KEPUB is gone, or its list is not the EPUB's, because bs2
+// or bs3 wrote another one into it or the conversion spoiled it (withNCXType).
 func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritten bool, err error) {
 	file := b.Files["kepub"]
 	src := filepath.Join(s.Paths.Root, file.Path)
 	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
 		return false, false, nil
 	}
-	if b.Kepub.Converter == firstContents && !sameContents(src, filepath.Join(s.Paths.Root, b.Files["epub"].Path)) {
+	if !sameContents(src, filepath.Join(s.Paths.Root, b.Files["epub"].Path)) {
 		return false, false, nil
 	}
 	rel := newKepubPath(b.Files["epub"].Path, file.Path)
@@ -433,13 +433,13 @@ func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritt
 }
 
 // sameContents reports whether a KEPUB still has the contents list of its
-// EPUB.
+// EPUB. If one of them can't be read, nothing speaks against it.
 func sameContents(kepub, epubFile string) bool {
 	var lists [2][]epub.ContentsEntry
 	for i, name := range []string{kepub, epubFile} {
 		b, err := epub.Open(name)
 		if err != nil {
-			return false
+			return true
 		}
 		lists[i] = b.ListedContents()
 		b.Close()

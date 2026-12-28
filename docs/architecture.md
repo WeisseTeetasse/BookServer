@@ -291,6 +291,9 @@ byte, as places and highlights name a spot in them; a nav document that is
 one of the pages gets a copy with the new list. The written list is read back
 before the file is used. A book whose headings say nothing keeps its list,
 and so does a complete one, flat or not.
+A number and its title on two pages are one chapter. An NCX that the book
+declares as a page gets its proper type before kepubify sees it, which would
+wrap it in a page and lose the list.
 
 A KEPUB is never the same file twice, and a new file makes the Kobo download
 the book again. So when a new `ConverterVersion` changes little, do as

@@ -93,6 +93,7 @@ func (o *outline) ownLines(list []ContentsEntry) []line {
 		}
 		l := newLine(e.Label, p)
 		l.File, l.ID = e.File, e.ID
+		l.alone = o.pages[p.page].size <= maxHeading
 		if n := len(out); n > 0 && out[n-1].place == p && out[n-1].Label == e.Label {
 			continue
 		}
@@ -294,7 +295,8 @@ func same(a, b line) bool {
 // pair finds the line of the book's own list for each line that was found;
 // -1 = there is none. "Part One" and "Chapter 1" can stand close together,
 // so lines that name the same go first, then those that lead to the very
-// same place, and only then what is near.
+// same place, then what is near, and last a number and its title on two pages,
+// where the one list leads to the first and the other to the second.
 func pair(own, found []line) []int {
 	out := make([]int, len(found))
 	for i := range out {
@@ -304,7 +306,7 @@ func pair(own, found []line) []int {
 	match := func(fits func(o, l line) bool) {
 		for i, l := range found {
 			for j, o := range own {
-				if out[i] < 0 && !used[j] && same(o, l) && fits(o, l) {
+				if out[i] < 0 && !used[j] && fits(o, l) {
 					out[i], used[j] = j, true
 				}
 			}
@@ -313,11 +315,16 @@ func pair(own, found []line) []int {
 	chapter := func(l line) bool { return l.kind == kindChapter || l.kind == kindNumber }
 	apart := func(a, b line) bool { return a.kind == kindPart && chapter(b) || chapter(a) && b.kind == kindPart }
 	match(func(o, l line) bool {
-		return strings.EqualFold(o.Label, l.Label) || o.kind != kindTitle && o.num == l.num &&
-			(o.kind == l.kind || chapter(o) && chapter(l))
+		return same(o, l) && (strings.EqualFold(o.Label, l.Label) || o.kind != kindTitle && o.num == l.num &&
+			(o.kind == l.kind || chapter(o) && chapter(l)))
 	})
 	match(func(o, l line) bool { return o.place == l.place && !apart(o, l) })
-	match(func(o, l line) bool { return !apart(o, l) })
+	match(func(o, l line) bool { return same(o, l) && !apart(o, l) })
+	twoPages := func(first, second line) bool {
+		return first.alone && first.page == second.page-1 && second.at <= maxHeading && second.kind == kindTitle &&
+			strings.HasSuffix(strings.ToLower(first.Label), strings.ToLower(second.Label))
+	}
+	match(func(o, l line) bool { return twoPages(o, l) || twoPages(l, o) })
 	return out
 }
 
@@ -337,6 +344,9 @@ func merge(own, found []line) []line {
 				if o.kind != kindTitle {
 					l.heading, l.word = o.heading, o.word
 				}
+			}
+			if o.page < l.page {
+				l.File, l.ID, l.place = o.File, o.ID, o.place
 			}
 			l.holds = l.holds || o.holds
 		}

@@ -417,15 +417,38 @@ func navPoints(doc, ns string, list []epub.ContentsEntry) string {
 // ---- The package document ----
 
 var (
+	mediaTypeAttr  = regexp.MustCompile(`(\smedia-type\s*=\s*["'])[^"']*(["'])`)
 	tocAttr        = regexp.MustCompile(`\stoc\s*=\s*("[^"]*"|'[^']*')`)
 	propertiesAttr = regexp.MustCompile(`(\sproperties\s*=\s*["'])([^"']*)(["'])`)
 )
+
+// withNCXType gives an NCX its media type. Some books call it a page, and
+// kepubify would wrap it in one, so that no reader finds the list.
+func withNCXType(opf []byte) []byte {
+	var out bytes.Buffer
+	pos := 0
+	err := eachElement(opf, func(e xml.StartElement, from, to int) {
+		if e.Name.Local != "item" || !strings.HasSuffix(strings.ToLower(attr(e, "href")), ".ncx") || attr(e, "media-type") == ncxType {
+			return
+		}
+		out.Write(opf[pos:from])
+		out.Write(mediaTypeAttr.ReplaceAll(opf[from:to], []byte("${1}"+ncxType+"${2}")))
+		pos = to
+	})
+	if err != nil {
+		return opf
+	}
+	out.Write(opf[pos:])
+	return out.Bytes()
+}
+
+const ncxType = "application/x-dtbncx+xml"
 
 // withNCXItem lists an NCX, next to the package document, as the book's
 // contents list.
 func withNCXItem(opf []byte, file string) ([]byte, error) {
 	id := freeID(opf)
-	opf, err := withItem(opf, fmt.Sprintf(`id="%s" href="%s" media-type="application/x-dtbncx+xml"`, id, file))
+	opf, err := withItem(opf, fmt.Sprintf(`id="%s" href="%s" media-type="%s"`, id, file, ncxType))
 	if err != nil {
 		return nil, err
 	}

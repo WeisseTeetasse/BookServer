@@ -43,7 +43,35 @@ func (o *outline) headings() []line {
 			j += n
 		}
 	}
-	return o.tidy(out, numbers)
+	return o.tidy(o.joinPages(out), numbers)
+}
+
+// joinPages makes one line of a heading that goes over two pages: a page with
+// only the number, and the title at the top of the next one. Converters split
+// a chapter there when both are headings.
+func (o *outline) joinPages(list []line) []line {
+	var out []line
+	for _, l := range list {
+		if n := len(out); n > 0 {
+			last := &out[n-1]
+			if last.at == 0 && last.page == l.page-1 && l.at == 0 && o.pages[last.page].size <= maxHeading &&
+				(last.kind == kindChapter || last.kind == kindNumber) {
+				switch {
+				case l.kind == kindTitle && o.pages[l.page].size >= chapterText && !strings.Contains(last.Label, ": ") &&
+					len(last.Label)+len(l.Label) < maxHeading:
+					last.Label += ": " + l.Label
+					last.alone = true
+					continue
+				case l.kind == kindPart && last.kind == kindNumber && l.num == last.num: // "II" and "Part Two"
+					l.File, l.ID, l.place = last.File, last.ID, last.place
+					*last = l
+					continue
+				}
+			}
+		}
+		out = append(out, l)
+	}
+	return out
 }
 
 // endMark comes before "Book One" where that book ends.

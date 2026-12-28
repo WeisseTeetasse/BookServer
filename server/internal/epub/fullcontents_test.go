@@ -364,3 +364,42 @@ func TestNestDepths(t *testing.T) {
 		}
 	}
 }
+
+// A converter can split a chapter between its number and its title. Both are
+// one line, wherever the book's own list leads to.
+func TestFullContentsHeadingOnTwoPages(t *testing.T) {
+	names := []string{"", "The Harbour", "The Sea", "The Island", "The Storm", "The Way Home", "The Lamp"}
+	two := func(i int) []string { return []string{h(2, fmt.Sprint(i)), chapter(h(1, names[i]))} }
+	book := pages(h(2, "I"), h(1, "Part One"), two(1), two(2), two(3), h(2, "II"), h(1, "Part Two"), two(4), two(5), two(6))
+	list := func(chapter func(i int) string) string {
+		return "I. Part One|0\n" + chapter(1) + chapter(2) + chapter(3) + "II. Part Two|8\n" + chapter(4) + chapter(5) + chapter(6)
+	}
+	number := func(i int) int { return 2*i + (i-1)/3*2 }
+
+	for name, own := range map[string]string{
+		"to the numbers": list(func(i int) string { return fmt.Sprintf("\t%d. %s|%d\n", i, names[i], number(i)) }),
+		"to the titles":  list(func(i int) string { return fmt.Sprintf("\t%s|%d\n", names[i], number(i)+1) }),
+	} {
+		if got, ok := textBook(t, book, own).FullContents(); ok {
+			t.Errorf("%s: a whole list was replaced by\n%s", name, written(got))
+		}
+	}
+
+	want := "Part One|0\n\t1: The Harbour|2\n\t2: The Sea|4\n\t3: The Island|6\n" +
+		"Part Two|8\n\t4: The Storm|10\n\t5: The Way Home|12\n\t6: The Lamp|14\n"
+	got, _ := textBook(t, book, "").FullContents()
+	if written(got) != want {
+		t.Errorf("without a list:\n%s", written(got))
+	}
+
+	// The number is a picture without a name: only the titles are found.
+	for i := range book {
+		if strings.HasPrefix(book[i], "<h2>") {
+			book[i] = `<p><img src="n.png" alt=""/></p>`
+		}
+	}
+	own := list(func(i int) string { return fmt.Sprintf("\t%d. %s|%d\n", i, names[i], number(i)) })
+	if got, ok := textBook(t, book, own).FullContents(); ok {
+		t.Errorf("pictures: a whole list was replaced by\n%s", written(got))
+	}
+}

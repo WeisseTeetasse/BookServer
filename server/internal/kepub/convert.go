@@ -34,12 +34,13 @@ import (
 // what it writes.
 //
 // bs2 fills in contents lists that lack chapters (contents.go) and is
-// otherwise like bs1; bs3 does it better. So an older KEPUB is brought up to
-// date without converting it again (Service.upgrade).
+// otherwise like bs1; bs3 and bs4 do it better. So an older KEPUB is brought
+// up to date without converting it again (Service.upgrade).
 var (
-	ConverterVersion = kepubifyVersion() + "+bs3"
+	ConverterVersion = kepubifyVersion() + "+bs4"
 	beforeContents   = kepubifyVersion() + "+bs1"
 	firstContents    = kepubifyVersion() + "+bs2"
+	secondContents   = kepubifyVersion() + "+bs3"
 )
 
 func kepubifyVersion() string {
@@ -75,11 +76,13 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	root := fs.FS(&zr.Reader)
 	if opfPath, err := findOPF(&zr.Reader); err == nil {
 		if orig, err := fs.ReadFile(&zr.Reader, opfPath); err == nil {
-			if patched, err := PatchOPF(orig, md); err == nil {
-				root = overlayFS{base: &zr.Reader, name: opfPath, data: patched}
-			}
+			data := withNCXType(orig)
 			// A package document we can't edit still converts; the
 			// Kobo gets its metadata from the sync API anyway.
+			if patched, err := PatchOPF(data, md); err == nil {
+				data = patched
+			}
+			root = overlayFS{base: &zr.Reader, name: opfPath, data: data}
 		}
 	}
 

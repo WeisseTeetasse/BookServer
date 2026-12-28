@@ -412,7 +412,7 @@ func (h *harness) addOld(t *testing.T, id int64, title string, data, kepubOf []b
 	return h.book(t, id)
 }
 
-// bs2 made some wrong lists. A KEPUB it left alone is the same file still;
+// bs2 and bs3 made some wrong lists. A KEPUB it left alone is the same file still;
 // one it wrote a list into is made from the EPUB again.
 func TestServiceUpgradesFirstContents(t *testing.T) {
 	h := newHarness(t)
@@ -425,7 +425,7 @@ func TestServiceUpgradesFirstContents(t *testing.T) {
 	}
 	fine := whole("Chapter 1", "Chapter 2")
 	alone := h.addOld(t, 1, "Whole", fine, fine, firstContents)
-	wrong := h.addOld(t, 2, "Wrong", fine, whole("Chapter 1", "Chapter 1", "Chapter 2"), firstContents)
+	wrong := h.addOld(t, 2, "Wrong", fine, whole("Chapter 1", "Chapter 1", "Chapter 2"), secondContents)
 	for _, b := range []*store.BookMeta{alone, wrong} {
 		if !Stale(b) || !upgradable(b) {
 			t.Fatalf("%s is not looked at", b.Title)
@@ -491,5 +491,44 @@ func TestStorageFailureKeepsKepub(t *testing.T) {
 				t.Errorf("not made up for: %v", l)
 			}
 		})
+	}
+}
+
+// Some books call their NCX a page. Kepubify made one of it, and the whole
+// list was lost; such a KEPUB is made again and has the book's own list.
+func TestNCXDeclaredAsPage(t *testing.T) {
+	var points strings.Builder
+	for i, l := range []string{"Part One", "First", "Second", "Part Two", "Third", "Fourth"} {
+		fmt.Fprintf(&points, `<navPoint><navLabel><text>%s</text></navLabel><content src="text/page%%20%d.xhtml"/></navPoint>`, l, i)
+	}
+	ncx := `<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>` + points.String() + `</navMap></ncx>`
+	right := boatBook("", ncx, "")
+	files := map[string]string{}
+	zr, err := zip.NewReader(bytes.NewReader(right), int64(len(right)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range zr.File {
+		data, err := readEntry(zr, f.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[f.Name] = string(data)
+	}
+	files["OEBPS/content.opf"] = strings.NewReplacer("application/x-dtbncx+xml", "application/xhtml+xml", `toc="none"`, `toc="ncx"`).Replace(files["OEBPS/content.opf"])
+	data := epubtest.Zip(files)
+
+	h := newHarness(t)
+	old := h.addOld(t, 1, "Boats", data, data, beforeContents)
+	if got := contentsOf(t, filepath.Join(h.paths.Root, old.Files["kepub"].Path)); len(got) != 0 {
+		t.Fatalf("kepubify keeps such a list now: %v", got)
+	}
+	if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	h.runJobs(t, 1)
+	want := []string{"0 Part One|0", "0 First|1", "0 Second|2", "0 Part Two|3", "0 Third|4", "0 Fourth|5"}
+	if got := contentsOf(t, filepath.Join(h.paths.Root, h.book(t, 1).Files["kepub"].Path)); !reflect.DeepEqual(got, want) {
+		t.Errorf("contents %v", got)
 	}
 }
