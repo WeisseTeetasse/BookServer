@@ -546,7 +546,10 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 	}
 	// A Kobo that has the book as finished or unread since before it was read
 	// in the web reader, and says so again, changes nothing about that.
-	oldNews := webHere && !src.web() && (says == "Finished" && !finishedNow || says == "ReadyToRead" && onDevice == "ReadyToRead")
+	// Nor does one that never had it opened, about what another Kobo said.
+	other := prev != nil && prev.Source != 0 && prev.Source != src.Key
+	oldNews := !src.web() && (webHere && says == "Finished" && !finishedNow ||
+		(webHere || other) && says == "ReadyToRead" && onDevice == "ReadyToRead")
 	if reported && !late && !oldNews {
 		r.Status = says
 		if n := u.StatusInfo.TimesStartedReading; n != nil {

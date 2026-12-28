@@ -699,6 +699,27 @@ func TestUnreadFromAKobo(t *testing.T) {
 	r.library("marked unread", "want", nil)
 }
 
+// Nor does it when the book was read on another Kobo, however often it says so.
+func TestUnreadFromTheOtherKobo(t *testing.T) {
+	r := newSharer(t).reading()
+	other := &fakeKobo{e: r.env, dev: r.device("Clara")}
+	other.wipe()
+	r.status("want", lookDay(1, 8, 0))
+	other.sync()
+	r.kobo(other.dev, lookDay(9, 9, 0), "ReadyToRead", "", 0)
+	r.kobo(r.dev, lookDay(10, 9, 0), "Reading", "a5", 30)
+	r.kobo(r.dev, lookDay(11, 9, 0), "Finished", "b9", 60)
+	r.library("finished", "read", 1.0)
+	for h := 10; h < 12; h++ {
+		r.kobo(other.dev, lookDay(11, h, 0), "ReadyToRead", "", 0)
+		r.library("still unread there", "read", 1.0)
+	}
+
+	other.sync() // it gets the Finished
+	r.kobo(other.dev, lookDay(11, 13, 0), "ReadyToRead", "", 0)
+	r.library("marked unread there", "want", nil)
+}
+
 // Progress taken over from Hardcover is where the web reader opens. The first
 // page turned there ends its guard, even one behind it: it was gone to.
 func TestWebAndTheHardcoverSeed(t *testing.T) {
