@@ -262,6 +262,10 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 	var unread error // the first file that could not be read
 
 	for i, id := range p.BookIDs {
+		if time.Since(last) > time.Second {
+			flush()
+			last = time.Now()
+		}
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
@@ -319,10 +323,6 @@ func (s *Service) run(ctx context.Context, r *jobs.Run) (any, error) {
 		}
 		if rewritten {
 			changed = append(changed, b.ID)
-		}
-		if time.Since(last) > time.Second {
-			flush()
-			last = time.Now()
 		}
 	}
 	msg := fmt.Sprintf("%d converted", res.Converted)
@@ -440,10 +440,11 @@ func sameFiles(a, b []*zip.File) bool {
 	}) {
 		return false
 	}
-	return slices.EqualFunc(a, b, sameContent)
+	bufA, bufB := make([]byte, 32<<10), make([]byte, 32<<10)
+	return slices.EqualFunc(a, b, func(x, y *zip.File) bool { return sameContent(x, y, bufA, bufB) })
 }
 
-func sameContent(x, y *zip.File) bool {
+func sameContent(x, y *zip.File, bufA, bufB []byte) bool {
 	a, err := x.Open()
 	if err != nil {
 		return false
@@ -454,11 +455,10 @@ func sameContent(x, y *zip.File) bool {
 		return false
 	}
 	defer b.Close()
-	as, bs := make([]byte, 32<<10), make([]byte, 32<<10)
 	for {
-		n, errA := io.ReadFull(a, as)
-		m, errB := io.ReadFull(b, bs)
-		if !bytes.Equal(as[:n], bs[:m]) || errA != errB {
+		n, errA := io.ReadFull(a, bufA)
+		m, errB := io.ReadFull(b, bufB)
+		if !bytes.Equal(bufA[:n], bufB[:m]) || errA != errB {
 			return false
 		}
 		if errA != nil {

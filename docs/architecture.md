@@ -284,13 +284,18 @@ the EPUB).
 stops at 50 lines, or lists just the part pages). `epub.FullContents` spots
 such a list and makes a whole, nested one from the book's own contents page
 or its chapter headings: at least three numbered chapters or a tenth of all
-must be missing, or one from a list of exactly 50. `kepub.FillContents`
+must be missing, or one from a list of exactly 50. Headings that the list
+shows to be no chapters do not count: an excerpt from another book (its
+numbers fill no gap), scenes that begin anew in each listed chapter, sections
+a heading level below the listed ones, parts whose chapters are all there. `kepub.FillContents`
 writes it into the KEPUB (nav and NCX; the EPUB stays as it came), so the
 Kobo and the web reader show the same. The pages of the book stay byte for
 byte, as places and highlights name a spot in them; a nav document that is
 one of the pages gets a copy with the new list. The written list is read back
 before the file is used. A book whose headings say nothing keeps its list,
 and so does a complete one, flat or not.
+Added chapters go between the lines the book has; those keep their words,
+links and nesting.
 A number and its title on two pages are one chapter. An NCX that the book
 declares as a page gets its proper type before kepubify sees it, which would
 wrap it in a page and lose the list.

@@ -20,6 +20,7 @@ import (
 
 	"bookserver/internal/epub"
 	"bookserver/internal/epub/epubtest"
+	"bookserver/internal/jobs"
 	"bookserver/internal/store"
 )
 
@@ -666,6 +667,60 @@ func TestSameKepubStays(t *testing.T) {
 	}
 	if ok, rewritten, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || !rewritten || err != nil {
 		t.Error(ok, rewritten, err)
+	}
+}
+
+// The web page hears of a changed book while the job still runs.
+func TestUpgradeTellsAtOnce(t *testing.T) {
+	h := newHarness(t)
+	data := boatBook("", shortNCX, "")
+	for id, title := range []string{"One", "Two", "Three"} {
+		h.addOld(t, int64(id+1), title, data, data, beforeContents)
+	}
+	var told [][]int64
+	h.svc.converting = func(_ context.Context, _ *jobs.Run, b *store.BookMeta) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if b.ID == 3 {
+			told = append(told, h.library...)
+		}
+		time.Sleep(1100 * time.Millisecond)
+	}
+	if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	h.runJobs(t, 1)
+	if want := [][]int64{{1}, {2}}; !reflect.DeepEqual(told, want) {
+		t.Errorf("before the third book: told about %v, want %v", told, want)
+	}
+}
+
+// Some books name one of their pages where the NCX belongs. That page stays
+// as it is; the list goes into a file of its own.
+func TestNCXNamesPage(t *testing.T) {
+	files := map[string]string{"OEBPS/start.xhtml": `<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Keep this introduction.</p></body></html>`}
+	manifest, spine := `<item id="start" href="start.xhtml" media-type="application/xhtml+xml"/>`, `<itemref idref="start"/>`
+	for i := 1; i <= 4; i++ {
+		files[fmt.Sprintf("OEBPS/c%d.xhtml", i)] = fmt.Sprintf(`<html xmlns="http://www.w3.org/1999/xhtml"><body><h2>Chapter %d</h2>%s</body></html>`,
+			i, strings.Repeat("<p>The boat lay still.</p>", 120))
+		manifest += fmt.Sprintf(`<item id="c%d" href="c%[1]d.xhtml" media-type="application/xhtml+xml"/>`, i)
+		spine += fmt.Sprintf(`<itemref idref="c%d"/>`, i)
+	}
+	dir := t.TempDir()
+	in, out := filepath.Join(dir, "in"), filepath.Join(dir, "out")
+	plain(t, epubtest.Package(`<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">`+
+		`<dc:title>Boats</dc:title></metadata><manifest>`+manifest+`</manifest><spine toc="start">`+spine+`</spine></package>`, files), in)
+	if change, err := FillContents(in, out, dir); err != nil || change == nil {
+		t.Fatal(change, err)
+	}
+	before, after := entries(t, in), entries(t, out)
+	for name := range files {
+		if !bytes.Equal(before[name], after[name]) {
+			t.Errorf("%s changed:\n%s", name, after[name])
+		}
+	}
+	if got := contentsOf(t, out); len(got) != 4 {
+		t.Errorf("contents %v", got)
 	}
 }
 

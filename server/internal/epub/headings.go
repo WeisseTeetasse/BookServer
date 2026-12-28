@@ -24,7 +24,7 @@ func (o *outline) headings() []line {
 		}
 		for j := 0; j < len(p.blocks); {
 			n := 0 // blocks of the heading that begins here
-			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n, openers, numbers) {
+			for j+n < len(p.blocks) && isHeading(p.blocks[j+n], j+n, text, openers, numbers) {
 				n++
 			}
 			if n == 0 {
@@ -296,7 +296,7 @@ func countsChapters(numbers map[numberStyle]bool, at, level int, style string, f
 	return slices.ContainsFunc(stylesOf(at, level, style, form), func(s numberStyle) bool { return numbers[s] })
 }
 
-func isHeading(b block, i int, openers map[string]bool, numbers map[numberStyle]bool) bool {
+func isHeading(b block, i int, text string, openers map[string]bool, numbers map[numberStyle]bool) bool {
 	if b.printed || b.size > maxHeading || !strings.ContainsFunc(b.text, isWordRune) {
 		return false
 	}
@@ -305,6 +305,9 @@ func isHeading(b block, i int, openers map[string]bool, numbers map[numberStyle]
 	}
 	switch h := readHeading(b.text); h.kind {
 	case kindPart, kindChapter:
+		if b.style == text && strings.HasSuffix(b.text, ".") && len(strings.Fields(b.text)) >= 4 {
+			return false // a sentence: "Chapter 3 is about boats."
+		}
 		return h.form != formDigits || !startsNumbered(b.text)
 	case kindMatter, kindInside:
 		return b.size <= 40
@@ -367,6 +370,10 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 	levels := map[int]bool{} // h1 to h6 that chapters are in
 	labels := map[string]int{}
 	for i, l := range list {
+		if l.kind == kindNumber && romanName(l.Label) && !countsChapters(numbers, l.at, l.level, l.style, l.form) {
+			l.heading = heading{}
+			list[i] = l
+		}
 		labels[l.Label]++
 		switch l.kind {
 		case kindPart:
@@ -412,12 +419,13 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 			}
 		case kindTitle:
 			if strings.ToLower(l.Label) == title || !strings.ContainsFunc(l.Label, unicode.IsLetter) || // a year
-				labels[l.Label] > 3 { // who speaks
+				labels[l.Label] > 3 && (numbered > 0 || l.at > 0) { // who speaks
 				continue
 			}
 			l.inside = l.at > 0 && numbered > 0 && !levels[l.level]
 		}
-		if n := len(out); n > 0 && out[n-1].Label == l.Label && l.kind != kindNumber { // a half title before it
+		if n := len(out); n > 0 && out[n-1].Label == l.Label && l.kind != kindNumber &&
+			(l.kind != kindTitle || same(out[n-1], l) || o.pages[out[n-1].page].size <= dividerText) { // a half title before it
 			continue
 		}
 		out = append(out, l)
@@ -446,15 +454,14 @@ func (o *outline) partTitles(list []line) []line {
 
 // unnamedParts finds part pages that only have a title.
 func (o *outline) unnamedParts(list []line) []line {
-	isChapter := func(l line) bool { return !l.inside && (l.kind == kindChapter || l.kind == kindNumber) }
-	first := slices.IndexFunc(list, isChapter)
+	first := slices.IndexFunc(list, line.numbered)
 	if first < 0 {
 		return list
 	}
 	// Titles alone on their page, with a chapter after it.
 	var alone []int
 	for i, l := range list {
-		if l.kind == kindTitle && l.at == 0 && o.pages[l.page].size <= dividerText && i+1 < len(list) && isChapter(list[i+1]) {
+		if l.kind == kindTitle && l.at == 0 && o.pages[l.page].size <= dividerText && i+1 < len(list) && list[i+1].numbered() {
 			alone = append(alone, i)
 		}
 	}

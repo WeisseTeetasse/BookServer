@@ -40,7 +40,10 @@ type heading struct {
 	form numberForm
 }
 
-const maxNumber = 199 // more is a year or a page
+const (
+	maxNumber  = 199 // more is a year or a page
+	maxChapter = 999 // where the heading says that it is a chapter
+)
 
 var (
 	partWords    = words("part book volume section act teil buch band abschnitt akt")
@@ -83,7 +86,11 @@ func readHeading(text string) heading {
 	if len(f) == 0 {
 		return heading{}
 	}
-	if n, form, used := leadingNumber(f); used > 0 {
+	if n, form, used := leadingNumber(f, maxChapter); n > maxNumber {
+		if numberedAbove.MatchString(s) {
+			return heading{kindChapter, n, form}
+		}
+	} else if used > 0 {
 		switch {
 		case used == len(f):
 			return heading{kindNumber, n, form}
@@ -100,10 +107,11 @@ func readHeading(text string) heading {
 		rest = rest[1:]
 	}
 	if partWords[f[0]] || chapterWords[f[0]] {
-		if n, form, used := leadingNumber(rest); used > 0 {
+		if n, form, used := leadingNumber(rest, maxChapter); used > 0 {
 			switch {
 			case chapterWords[f[0]]:
 				return heading{kindChapter, n, form}
+			case n > maxNumber:
 			case used == len(rest) || rest[used] != "of" && rest[used] != "in" && rest[used] != "der": // "Book 3 of the Series"
 				return heading{kindPart, n, form}
 			}
@@ -128,11 +136,13 @@ func readHeading(text string) heading {
 
 var numberedTitle = regexp.MustCompile(`^\d{1,3}\s?[.:–—]\s*\p{L}`)
 
+var numberedAbove = regexp.MustCompile(`^\d{3}\.\s*\p{L}`) // "300: The Battle" is a title
+
 func startsNumbered(s string) bool { return numberedTitle.MatchString(s) }
 
 // leadingNumber reads the number the words f begin with, and how many of
-// them it takes: "twenty one" takes two.
-func leadingNumber(f []string) (n int, form numberForm, used int) {
+// them it takes: "twenty one" takes two. Digits go up to limit.
+func leadingNumber(f []string, limit int) (n int, form numberForm, used int) {
 	if len(f) == 0 {
 		return 0, formNone, 0
 	}
@@ -141,7 +151,7 @@ func leadingNumber(f []string) (n int, form numberForm, used int) {
 		return 0, formWord, 1
 	}
 	if n, err := strconv.Atoi(w); err == nil {
-		if n >= 0 && n <= maxNumber {
+		if n >= 0 && n <= limit {
 			return n, formDigits, 1
 		}
 		return 0, formNone, 0
@@ -177,7 +187,7 @@ func hundred(f []string) (n, used int) {
 	if len(rest) > 0 && rest[0] == "and" {
 		and, rest = 1, rest[1:]
 	}
-	if n, form, more := leadingNumber(rest); form == formWord && n < 100 {
+	if n, form, more := leadingNumber(rest, maxNumber); form == formWord && n < 100 {
 		return 100 + n, used + and + more
 	}
 	return 100, used
@@ -199,6 +209,12 @@ func roman(s string) int {
 		n += v
 	}
 	return n
+}
+
+// romanName reports whether a roman number is written like a name: "Liv".
+func romanName(s string) bool {
+	r := []rune(s)
+	return len(r) > 1 && unicode.IsUpper(r[0]) && strings.ToLower(s[1:]) == s[1:] && roman(strings.ToLower(s)) > 0
 }
 
 var numberWords = func() map[string]int {

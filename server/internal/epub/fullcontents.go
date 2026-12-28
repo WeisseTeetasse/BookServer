@@ -31,6 +31,7 @@ type line struct {
 	inside bool   // a heading within a chapter
 	holds  bool   // its source lists others below it
 	alone  bool   // hardly anything else is on its page
+	below  int    // levels under its chapter in the book's own list: a section
 
 	lost  bool   // its link leads to an element that is not there
 	title *place // the title of a heading that goes over two pages, see joinPages
@@ -46,23 +47,24 @@ type line struct {
 func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	o := b.outline()
 	own := o.ownLines(b.ListedContents())
-	if len(own) == 1 && own[0].page == 0 { // calibre's "Start"
+	if len(own) == 1 && strings.EqualFold(own[0].Label, "Start") { // calibre found nothing
 		own = nil
 	}
 	found := o.contentsPage()
 	if h := o.headings(); countChapters(h)*4 > countChapters(found)*5 {
 		found = h
 	}
-	if !o.incomplete(own, found) {
+	g := o.gaps(own, found)
+	if !g.incomplete(len(own), found) {
 		return nil, false
 	}
 	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) {
 		lines := o.ownLines(ncx)
-		g := o.gaps(lines, found)
-		if g.numbered == 0 && g.alike == 0 && !o.incomplete(lines, found) && !slices.ContainsFunc(ncx, o.dead) {
+		other := o.gaps(lines, found)
+		if other.missing == 0 && !slices.ContainsFunc(ncx, o.dead) {
 			return ncx, true
 		}
-		if g.missing < o.gaps(own, found).missing {
+		if other.missing < g.missing {
 			own = lines
 		}
 	}
@@ -92,28 +94,59 @@ func (b *Book) ContentsFiles() (opf, nav, ncx string) {
 // Resolve turns an href of the package document into a zip path.
 func (b *Book) Resolve(href string) string { return b.resolve(b.opfDir, href) }
 
-// ownLines are the lines of one of the book's own tables of contents.
+// ownLines are the lines of one of the book's own tables of contents. A
+// heading without a link ("Part One") leads to the first line below it.
 func (o *outline) ownLines(list []ContentsEntry) []line {
 	var out []line
 	var depths []int
+	var unlinked []ContentsEntry
+	back := o.linesBack(list)
 	for _, e := range list {
+		for n := len(unlinked); n > 0 && unlinked[n-1].Depth >= e.Depth; n-- {
+			unlinked = unlinked[:n-1] // nothing is below it
+		}
+		if e.File == "" {
+			unlinked = append(unlinked, e)
+			continue
+		}
 		p, ok := o.placeOf(e.File, e.ID)
-		if !ok || strings.EqualFold(e.Label, "this page") { // a link in the text that calibre took for a chapter
+		if !ok || back[p.page] || strings.EqualFold(e.Label, "this page") { // a link in the text that calibre took for a chapter
 			continue
 		}
-		l := newLine(e.Label, p)
-		l.File, l.ID = e.File, e.ID
-		if o.dead(e) {
-			l.ID, l.lost = "", true
+		for _, h := range append(unlinked, e) {
+			l := newLine(h.Label, p)
+			l.File, l.ID = e.File, e.ID
+			if o.dead(e) {
+				l.ID, l.lost = "", true
+			}
+			l.alone = o.pages[p.page].size <= maxHeading
+			if n := len(out); n > 0 && out[n-1].place == p && out[n-1].Label == h.Label {
+				continue
+			}
+			out = append(out, l)
+			depths = append(depths, h.Depth)
 		}
-		l.alone = o.pages[p.page].size <= maxHeading
-		if n := len(out); n > 0 && out[n-1].place == p && out[n-1].Label == e.Label {
-			continue
-		}
-		out = append(out, l)
-		depths = append(depths, e.Depth)
+		unlinked = nil
 	}
-	markContainers(out, depths)
+	o.markContainers(out, depths)
+	return out
+}
+
+// linesBack finds the printed contents pages that lines of a list lead back
+// to, instead of to the chapters. One line is about the page itself.
+func (o *outline) linesBack(list []ContentsEntry) map[int]bool {
+	lines := map[int]int{}
+	for _, e := range list {
+		if p, ok := o.placeOf(e.File, e.ID); ok {
+			lines[p.page]++
+		}
+	}
+	out := map[int]bool{}
+	for i, n := range lines {
+		if n >= 3 && o.pages[i].list {
+			_, out[i] = o.linkLines(o.pages[i])
+		}
+	}
 	return out
 }
 
@@ -130,14 +163,34 @@ func newLine(label string, p place) line {
 	return l
 }
 
-// markContainers makes a part of each title that has others below it.
-func markContainers(list []line, depths []int) {
+// markContainers makes a part of each title that has chapters below it. What
+// is below a chapter is a section of it.
+func (o *outline) markContainers(list []line, depths []int) {
+	var up []int // the lines above the next one
 	for i := range list {
-		if i+1 < len(list) && depths[i+1] > depths[i] && (list[i].kind == kindTitle || list[i].kind == kindNumber) {
-			list[i].kind = kindPart
-			list[i].holds = true
+		for len(up) > 0 && depths[up[len(up)-1]] >= depths[i] {
+			up = up[:len(up)-1]
+		}
+		if len(up) > 0 {
+			if above := list[up[len(up)-1]]; above.kind != kindPart {
+				list[i].below, list[i].inside = above.below+1, true
+			}
+		}
+		up = append(up, i)
+		end := i + 1
+		for end < len(list) && depths[end] > depths[i] {
+			end++
+		}
+		if l := &list[i]; end > i+1 && (l.kind == kindTitle || l.kind == kindNumber) && !l.inside &&
+			(slices.ContainsFunc(list[i+1:end], line.numbered) || o.pages[l.page].size <= dividerText || same(*l, list[i+1])) {
+			l.kind, l.holds = kindPart, true
 		}
 	}
+}
+
+// numbered reports whether the line is a chapter with a number.
+func (l line) numbered() bool {
+	return !l.inside && (l.kind == kindChapter || l.kind == kindNumber)
 }
 
 // isChapter reports whether a list without this line lacks something.
@@ -160,26 +213,38 @@ func countChapters(list []line) int {
 }
 
 // contentsPage reads a contents page printed in the book: mostly links, in
-// reading order. It can go over several pages.
+// reading order. It can go over several pages, and each novel of an omnibus
+// can have its own.
 func (o *outline) contentsPage() []line {
-	var best, run []line
+	var runs [][]line
 	last := -2
 	for i, p := range o.pages {
 		lines, ok := o.linkLines(p)
 		if !ok {
 			continue
 		}
-		if last == i-1 && run[len(run)-1].place.before(lines[0].place) {
-			run = append(run, lines...)
+		if n := len(runs) - 1; last == i-1 && runs[n][len(runs[n])-1].before(lines[0].place) {
+			runs[n] = append(runs[n], lines...)
 		} else {
-			run = lines
+			runs = append(runs, lines)
 		}
 		last = i
-		if len(run) > len(best) {
-			best = slices.Clone(run)
+	}
+	var best []line
+	for _, r := range runs {
+		if len(r) > len(best) {
+			best = r
 		}
 	}
-	return best
+	out := best
+	for _, r := range runs {
+		if out[len(out)-1].before(r[0].place) {
+			out = append(slices.Clip(out), r...)
+		} else if r[len(r)-1].before(out[0].place) {
+			out = append(slices.Clip(r), out...)
+		}
+	}
+	return out
 }
 
 // linkLines reads the links of one page. ok is false when it is no contents
@@ -215,7 +280,7 @@ func (o *outline) linkLines(p *page) (out []line, ok bool) {
 			depths = append(depths, k.depth)
 		}
 	}
-	markContainers(out, depths)
+	o.markContainers(out, depths)
 	dropPageNumbers(out)
 	return out, len(out) >= 4 && back*10 <= len(out) && linked*2 >= p.size
 }
@@ -243,31 +308,34 @@ func dropPageNumbers(list []line) {
 	}
 }
 
-// incomplete reports whether the book's own list clearly leaves out chapters
-// that were found: three numbered ones, or a tenth of all. Of a list that is
-// as long as calibre lets it get, one after its end is enough.
-func (o *outline) incomplete(own, found []line) bool {
-	g := o.gaps(own, found)
-	return g.numbered >= 3 || len(own) == calibreLimit && (g.numbered >= 1 || g.after >= 1) ||
-		g.missing >= 3 && g.missing*10 >= countChapters(found)
-}
-
 // gaps counts the chapters that a list leaves out.
 type gaps struct {
 	missing  int
 	numbered int // of these, parts and chapters with a number
-	alike    int // of these, set like most that are in the list
-	after    int // of these, after its end
+	after    int // of these, after the end of the list and set like most in it
 }
 
+// incomplete reports whether a list of so many lines clearly leaves out
+// chapters: three numbered ones, or a tenth of all. Of a list that is as long
+// as calibre lets it get, one after its end is enough.
+func (g gaps) incomplete(lines int, found []line) bool {
+	return g.numbered >= 3 || lines == calibreLimit && (g.numbered >= 1 || g.after >= 1) ||
+		g.missing >= 3 && g.missing*10 >= countChapters(found)
+}
+
+// gaps compares the book's own list with what was found. Headings that are
+// not in it are no chapters where the list itself says so: scenes, sections,
+// who speaks, an excerpt from another book.
 func (o *outline) gaps(own, found []line) (g gaps) {
-	chapters := 0 // numbered ones in its own list
+	paired := pair(own, found)
+	numbered, named := 0, 0 // chapters of its own
 	for _, l := range own {
-		if l.kind == kindChapter || l.kind == kindNumber {
-			chapters++
+		if l.numbered() {
+			numbered++
+		} else if o.named(l) {
+			named++
 		}
 	}
-	paired := pair(own, found)
 	type look struct {
 		level int
 		style string // of what is no h1 to h6: a converter gives these many classes
@@ -279,30 +347,127 @@ func (o *outline) gaps(own, found []line) (g gaps) {
 		return look{style: l.style}
 	}
 	listed := map[look]int{} // what the headings it has are set in
+	usual := look{}
 	for i, l := range found {
-		if paired[i] >= 0 {
+		if paired[i] >= 0 && l.isChapter() {
 			listed[lookOf(l)]++
+			if listed[lookOf(l)] > listed[usual] {
+				usual = lookOf(l)
+			}
 		}
 	}
+
+	counted := o.newCount(own, found, paired)
+	scenes := named >= 3 && !o.goesOn(counted)
 	for i, l := range found {
-		if !l.isChapter() || paired[i] >= 0 || l.kind == kindTitle && (l.at > maxHeading || o.pages[l.page].size < chapterText) {
+		if !l.isChapter() || paired[i] >= 0 {
 			continue
 		}
-		if l.kind == kindPart && chapters >= 3 { // all the chapters without their parts are a whole list
+		switch {
+		case l.kind == kindPart:
+			if o.opened(own, found[i:]) { // all the chapters without their parts are a whole list
+				continue
+			}
+		case numbered >= 3 && numbered >= named:
+			if !l.numbered() || !counted.gap[i] {
+				continue
+			}
+		case l.numbered():
+			if scenes {
+				continue
+			}
+		case l.at > maxHeading || o.pages[l.page].size < chapterText ||
+			named >= 3 && usual.level > 0 && l.level > usual.level: // a section
 			continue
 		}
 		g.missing++
 		if l.kind != kindTitle {
 			g.numbered++
 		}
-		if own != nil && listed[lookOf(l)]*2 >= len(own) {
-			g.alike++
-			if own[len(own)-1].before(l.place) {
-				g.after++
-			}
+		if own != nil && own[len(own)-1].before(l.place) && listed[lookOf(l)]*2 >= len(own) {
+			g.after++
 		}
 	}
 	return g
+}
+
+// opened reports whether a list has a chapter of the part that found begins
+// with.
+func (o *outline) opened(own, found []line) bool {
+	next := slices.IndexFunc(found[1:], func(l line) bool { return l.kind == kindPart })
+	return slices.ContainsFunc(own, func(l line) bool {
+		return !l.before(found[0].place) && (next < 0 || l.before(found[1+next].place)) && (l.numbered() || o.named(l))
+	})
+}
+
+// named reports whether the line is a chapter with a name only.
+func (o *outline) named(l line) bool {
+	return l.kind == kindTitle && !l.inside && o.pages[l.page].size >= chapterText
+}
+
+// count follows the numbers of the chapters through the book.
+type count struct {
+	gap    []bool // by line found: a number the book's own list lacks where it is
+	pages  []int  // of the unlisted numbers
+	starts int    // the times these begin anew in a listed chapter
+}
+
+func (o *outline) newCount(own, found []line, paired []int) count {
+	c := count{gap: make([]bool, len(found))}
+	number := func(i int) int { // of a chapter in both lists; -1 = it is none
+		if paired[i] < 0 || !own[paired[i]].numbered() {
+			return -1
+		}
+		return own[paired[i]].num
+	}
+	last, part := -1, true
+	var before *line // the unlisted number before
+	for i, l := range found {
+		if n := number(i); n >= 0 {
+			last, part = n, false
+			continue
+		}
+		if l.kind == kindPart {
+			part = true
+		}
+		if !l.numbered() || paired[i] >= 0 {
+			continue
+		}
+		if n := len(c.pages); n == 0 || c.pages[n-1] != l.page {
+			c.pages = append(c.pages, l.page)
+		}
+		if before != nil && l.num <= before.num && slices.ContainsFunc(own, func(w line) bool {
+			return o.named(w) && before.before(w.place) && !l.before(w.place)
+		}) {
+			c.starts++
+		}
+		before = &found[i]
+		next := -1
+		for j := i + 1; j < len(found) && next < 0; j++ {
+			next = number(j)
+		}
+		switch {
+		case next >= 0 && (next == last+1 || last < 0 && next <= 1): // nothing is missing here
+		case l.num > last && (next < last || l.num < next), l.num <= 1 && part:
+			c.gap[i] = true
+			last, part = l.num, false
+		}
+	}
+	return c
+}
+
+// goesOn reports whether the unlisted numbers go through the book, as those
+// of chapters do. Scenes begin anew in each chapter, or only one chapter has
+// them.
+func (o *outline) goesOn(c count) bool {
+	if len(c.pages) == 1 {
+		size := 0
+		for _, p := range o.pages {
+			size += p.size
+		}
+		return o.pages[c.pages[0]].size*2 >= size
+	}
+	return c.starts < 2
 }
 
 // orderly reports whether the numbers of the chapters go up, but for a new
@@ -313,7 +478,7 @@ func orderly(list []line) bool {
 		switch {
 		case l.kind == kindPart:
 			parts++
-		case !l.inside && (l.kind == kindChapter || l.kind == kindNumber):
+		case l.numbered():
 			if l.num <= last {
 				anew++
 			}
@@ -330,53 +495,80 @@ func same(a, b line) bool {
 	return a.page == b.page && d < 2*maxHeading && d > -2*maxHeading
 }
 
+// sameName reports whether two lines name the same part or chapter.
+func sameName(a, b line) bool {
+	chapter := func(l line) bool { return l.kind == kindChapter || l.kind == kindNumber }
+	return strings.EqualFold(a.Label, b.Label) ||
+		a.kind != kindTitle && a.num == b.num && (a.kind == b.kind || chapter(a) && chapter(b))
+}
+
 // pair finds the line of the book's own list for each line that was found;
-// -1 = there is none. "Part One" and "Chapter 1" can stand close together,
-// so lines that name the same go first, then those that lead to the very
-// same place, then what is near, and last a number and its title on two pages,
-// where the one list leads to the first and the other to the second. A line
-// whose link is lost can be about any heading of its page: it goes by its name
-// or number, or to the only one there.
+// -1 = there is none. "Part One" and "Chapter 1" can stand close together, so
+// lines that name the same go first, and what is near before what is not.
 func pair(own, found []line) []int {
 	out := make([]int, len(found))
-	for i := range out {
+	first := map[int]int{}  // heading of a page
+	onPage := map[int]int{} // headings
+	for i, l := range found {
 		out[i] = -1
+		if onPage[l.page]++; onPage[l.page] == 1 {
+			first[l.page] = i
+		}
+	}
+	byPage := map[int][]int{}
+	for j, o := range own {
+		byPage[o.page] = append(byPage[o.page], j)
 	}
 	used := make([]bool, len(own))
-	match := func(fits func(o, l line) bool) {
+	match := func(page func(l line) int, fits func(o, l line, i int) bool) {
 		for i, l := range found {
-			for j, o := range own {
-				if out[i] < 0 && !used[j] && fits(o, l) {
+			if out[i] >= 0 {
+				continue
+			}
+			for _, j := range byPage[page(l)] {
+				if !used[j] && fits(own[j], l, i) {
 					out[i], used[j] = j, true
+					break
 				}
 			}
 		}
 	}
-	chapter := func(l line) bool { return l.kind == kindChapter || l.kind == kindNumber }
-	apart := func(a, b line) bool { return a.kind == kindPart && chapter(b) || chapter(a) && b.kind == kindPart }
-	onPage := map[int]int{} // headings
-	for _, l := range found {
-		onPage[l.page]++
+	apart := func(a, b line) bool { // one is a part, a prologue
+		beside := func(l line) bool { return l.kind == kindPart || l.kind == kindMatter }
+		return beside(a) && b.numbered() || a.numbered() && beside(b)
 	}
-	near := func(o, l line) bool { return same(o, l) && (!o.lost || onPage[l.page] == 1) }
-	match(func(o, l line) bool {
-		return (same(o, l) || o.lost && o.page == l.page) && (strings.EqualFold(o.Label, l.Label) || o.kind != kindTitle && o.num == l.num &&
-			(o.kind == l.kind || chapter(o) && chapter(l)))
+	unlike := func(a, b line) bool { // part "I", chapter "One"
+		return a.kind == kindNumber && b.kind == kindNumber && a.form != b.form
+	}
+	near := func(o, l line) bool { return same(o, l) && !apart(o, l) && (!o.lost || onPage[l.page] == 1) }
+	here := func(l line) int { return l.page }
+	match(here, func(o, l line, _ int) bool { return same(o, l) && sameName(o, l) })
+	match(here, func(o, l line, _ int) bool { return sameName(o, l) && !unlike(o, l) })
+	match(here, func(o, l line, _ int) bool { return o.place == l.place && near(o, l) })
+	match(here, func(o, l line, _ int) bool { return near(o, l) })
+	// A line to the top of the page, and a motto above the heading.
+	match(here, func(o, l line, i int) bool {
+		return o.at == 0 && !o.lost && first[l.page] == i && l.at < chapterText && !apart(o, l) && !unlike(o, l)
 	})
-	match(func(o, l line) bool { return o.place == l.place && near(o, l) && !apart(o, l) })
-	match(func(o, l line) bool { return near(o, l) && !apart(o, l) })
-	match(func(o, l line) bool {
+	// A number and its title on two pages: one list leads to the first, the
+	// other to the second.
+	match(func(l line) int {
+		if l.title != nil {
+			return l.title.page
+		}
+		return l.page - 1
+	}, func(o, l line, _ int) bool {
 		if l.title != nil {
 			return same(o, line{place: *l.title}) && !apart(o, l)
 		}
-		return o.alone && o.page == l.page-1 && l.at == 0 && l.kind == kindTitle && (o.kind == kindChapter ||
+		return o.alone && l.at == 0 && l.kind == kindTitle && (o.kind == kindChapter ||
 			strings.HasSuffix(strings.ToLower(o.Label), strings.ToLower(l.Label)))
 	})
 	return out
 }
 
 // merge adds the lines the book's own list lacks. Its own lines keep their
-// words, unless the heading says more ("PART II: The Harbour").
+// words and links, unless the heading says more ("PART II: The Harbour").
 func merge(own, found []line) []line {
 	used := make([]bool, len(own))
 	var out []line
@@ -385,17 +577,20 @@ func merge(own, found []line) []line {
 		if j >= 0 {
 			o := own[j]
 			used[j] = true
-			if label := pageNumber.ReplaceAllString(o.Label, ""); !strings.EqualFold(label, l.Label) &&
-				!strings.HasPrefix(strings.ToLower(l.Label), strings.ToLower(o.Label)) {
+			label := pageNumber.ReplaceAllString(o.Label, "")
+			if strings.EqualFold(l.Label, label) {
+				l.Label = label
+			} else if !strings.HasPrefix(strings.ToLower(l.Label), strings.ToLower(label)) {
 				l.Label = o.Label
 				if o.kind != kindTitle {
 					l.heading, l.word = o.heading, o.word
 				}
 			}
-			if o.page < l.page {
+			if !o.lost && o.place.before(l.place) {
 				l.File, l.ID, l.place = o.File, o.ID, o.place
 			}
 			l.holds = l.holds || o.holds
+			l.below, l.inside = o.below, o.inside
 		}
 		out = append(out, l)
 	}
@@ -409,8 +604,14 @@ func merge(own, found []line) []line {
 		}
 		out = append(out, o)
 	}
+	part := func(l line) int { // it opens before what else is there
+		if l.kind == kindPart {
+			return 0
+		}
+		return 1
+	}
 	slices.SortStableFunc(out, func(a, b line) int {
-		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.at, b.at))
+		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.at, b.at), cmp.Compare(part(a), part(b)))
 	})
 	return slices.CompactFunc(out, func(a, b line) bool { return same(a, b) && strings.EqualFold(a.Label, b.Label) })
 }

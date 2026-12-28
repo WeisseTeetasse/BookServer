@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bookserver/internal/epub/epubtest"
 )
@@ -451,5 +452,208 @@ func TestFullContentsLostLink(t *testing.T) {
 		if got, _ := textBook(t, []string{page}, list).FullContents(); written(got) != want {
 			t.Errorf("%s:\n%s", list, written(got))
 		}
+	}
+}
+
+// motto is more text above a heading than a heading has.
+const motto = `<p class="m">The sea keeps what it is given and gives what it keeps, and no one who lives by it has ever learnt which. ` +
+	`Ask the old men on the wall and they will tell you the same thing, each in another year. ` +
+	`Ask the boats, and they will say nothing at all, as they have always done, winter and summer, in the still water of the harbour.</p>`
+
+var boats = []string{"The Harbour", "The Sea", "The Island", "The Storm", "The Way Home", "The Lamp"}
+
+// These lists have every chapter. What else the book has headings for is none.
+func TestFullContentsWholeListStays(t *testing.T) {
+	numbered := func(i int) string { return chapter(h(1, fmt.Sprintf("Chapter %d", i))) }
+	list := func(n int, label func(i int) string, page func(i int) int) string {
+		return strings.Join(seq(1, n, func(i int) string { return fmt.Sprintf("%s|%d", label(i), page(i)) }), "\n")
+	}
+	number := func(i int) string { return fmt.Sprintf("Chapter %d", i) }
+	name := func(i int) string { return boats[i-1] }
+	every := func(n int) func(i int) int { return func(i int) int { return (i - 1) * n } }
+	scenes := h(2, "1") + prose() + h(2, "2") + prose() + h(2, "3") + prose()
+	three := func(from, each int, f func(i int) string) []string { // chapters in three parts
+		return pages(h(1, "Part One"), seq(from, from+each-1, f), h(1, "Part Two"), seq(from+each, from+2*each-1, f),
+			h(1, "Part Three"), seq(from+2*each, from+3*each-1, f))
+	}
+	inThree := func(each int) func(i int) int { return func(i int) int { return i + (i-1)/each } }
+
+	for name, tt := range map[string]struct {
+		pages []string
+		list  string
+	}{
+		"an excerpt from the next book": {
+			pages(seq(1, 12, numbered), h(1, "An excerpt from The Next Boat"), seq(1, 3, numbered), h(1, "About the Author")+"<p>Lives by the sea.</p>"),
+			list(12, number, every(1)) + "\nAn excerpt from The Next Boat|12\nAbout the Author|16",
+		},
+		"an excerpt from a book with numbers": {
+			pages(seq(1, 6, func(i int) string { return chapter(h(2, name(i))) }), h(2, "Chapter Two: More Boats")+scenes),
+			list(6, name, every(1)),
+		},
+		"sections on pages of their own": {
+			seq(0, 9, func(i int) string {
+				if i%2 == 1 {
+					return chapter(h(2, "Why "+boats[i/2]+" matters"))
+				}
+				return chapter(h(1, boats[i/2]))
+			}),
+			list(5, name, every(2)),
+		},
+		"who speaks, on pages of their own": {
+			pages(numbered(1), chapter(h(2, "Anna")), numbered(2), chapter(h(2, "Ben")), numbered(3), chapter(h(2, "Clara")), numbered(4), chapter(h(2, "Dora"))),
+			list(4, number, every(2)),
+		},
+		"scenes with numbers": {
+			seq(1, 5, func(i int) string { return chapter(h(1, name(i))) + scenes }),
+			list(5, name, every(1)),
+		},
+		"names without the parts":   {three(1, 2, func(i int) string { return chapter(h(2, name(i))) }), list(6, name, inThree(2))},
+		"numbers without the parts": {three(1, 4, numbered), list(12, number, inThree(4))},
+		"names, and in the text numbers below a motto": {
+			seq(1, 6, func(i int) string { return motto + chapter(h(2, fmt.Sprint(i))) }),
+			list(6, name, every(1)),
+		},
+		"a motto above the first heading of each part": {
+			three(1, 4, func(i int) string {
+				if i%4 == 1 {
+					return motto + numbered(i)
+				}
+				return numbered(i)
+			}),
+			"Part One|0\n" + list(12, number, inThree(4)) + "\nPart Two|5\nPart Three|10",
+		},
+		"sentences that begin like a heading": {
+			pages(chapter(h(1, "How to read this book"))+`<p class="t">Chapter 1 is about boats.</p>`+prose()+
+				`<p class="t">Chapter 2 explains the sea.</p>`+prose()+`<p class="t">Chapter 3 ends the journey.</p>`+prose(),
+				seq(1, 3, func(i int) string { return chapter(h(1, name(i))) })),
+			"How to read this book|0\n" + list(3, name, func(i int) int { return i }),
+		},
+	} {
+		if got, ok := textBook(t, tt.pages, tt.list).FullContents(); ok {
+			t.Errorf("%s: replaced by\n%s", name, written(got))
+		}
+	}
+}
+
+// What the book's own list has stays when chapters are added: its words, its
+// nesting, its headings without a link.
+func TestFullContentsKeepsOwnLines(t *testing.T) {
+	numbered := func(i int) string { return chapter(h(2, fmt.Sprintf("Chapter %d", i))) }
+	watch := func(label string) func(i int) string {
+		return func(i int) string {
+			return chapter(h(2, fmt.Sprintf(label, i))) + `<p id="a" class="x">The first watch</p>` + prose()
+		}
+	}
+	var contents strings.Builder
+	for i := 1; i <= 8; i++ {
+		fmt.Fprintf(&contents, `<p><a id="c%d" href="p%d.xhtml">%[1]d</a></p>`, i, i-1)
+	}
+	lines := func(from, to int, format string) string {
+		return strings.Join(seq(from, to, func(i int) string { return fmt.Sprintf(format, i, i-1) + "\n" }), "")
+	}
+	for name, tt := range map[string]struct {
+		pages      []string
+		list, want string
+	}{
+		"parts without a link": {
+			seq(1, 8, numbered),
+			"Part One: The Sea|99\n\tChapter 1|0\n\tChapter 2|1\nPart Two: The Land|99\n\tChapter 3|2\nPart Three: The Sky|99",
+			"Part One: The Sea|0\n\tChapter 1|0\n\tChapter 2|1\nPart Two: The Land|2\n" + lines(3, 8, "\tChapter %d|%d"),
+		},
+		"sections of a chapter": {
+			seq(1, 6, watch("Chapter %d")), "Chapter 1|0\n\tThe first watch|0#a\nChapter 2|1\n\tThe first watch|1#a",
+			"Chapter 1|0\n\tThe first watch|0#a\nChapter 2|1\n\tThe first watch|1#a\n" + lines(3, 6, "Chapter %d|%d"),
+		},
+		"sections of a number": {
+			seq(1, 6, watch("%d")), "1|0\n\tThe first watch|0#a\n2|1\n\tThe first watch|1#a",
+			"1|0\n\tThe first watch|0#a\n2|1\n\tThe first watch|1#a\n" + lines(3, 6, "%d|%d"),
+		},
+		"small letters": {
+			seq(1, 5, func(i int) string { return chapter(h(2, strings.ToUpper(boats[i-1]))) }),
+			"The Harbour|0\nThe Sea|1", "The Harbour|0\nThe Sea|1\nTHE ISLAND|2\nTHE STORM|3\nTHE WAY HOME|4\n",
+		},
+		"a line to a page with a motto": {
+			seq(1, 5, func(i int) string { return motto + `<h2 id="h">` + fmt.Sprintf("Chapter %d</h2>", i) + prose() }),
+			"Chapter 1: The Harbour|0", "Chapter 1: The Harbour|0\n" + lines(2, 5, "Chapter %d|%d#h"),
+		},
+		"a dedication, all there is": {
+			pages("<p>For all who wait</p>", seq(1, 3, numbered)), "Dedication|0",
+			"Dedication|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\n",
+		},
+		// These lines are wrong, and go.
+		"lines back to the printed contents": {
+			pages(seq(1, 8, numbered), "<h1>Contents</h1>"+contents.String()), lines(1, 8, "%d|8#c%[1]d"), lines(1, 8, "%d|%d"),
+		},
+	} {
+		if got, _ := textBook(t, tt.pages, tt.list).FullContents(); written(got) != tt.want {
+			t.Errorf("%s:\n%s", name, written(got))
+		}
+	}
+}
+
+// Books without a list whose headings are easily taken for something else.
+func TestFullContentsUnusualChapters(t *testing.T) {
+	titles := func(names ...string) []string {
+		return seq(0, len(names)-1, func(i int) string { return chapter(h(2, names[i])) })
+	}
+	novel := func(n int) []string { // with a contents page of its own
+		var contents strings.Builder
+		for i, name := range boats {
+			fmt.Fprintf(&contents, `<p><a href="p%d.xhtml">%s</a></p>`, (n-1)*8+2+i, name)
+		}
+		return pages(h(1, fmt.Sprintf("Novel %d", n)), "<p>Contents</p>"+contents.String(),
+			seq(1, 6, func(i int) string { return fmt.Sprintf(`<p class="q%d">%s</p>`, i, boats[i-1]) + prose() }))
+	}
+	many := func(format string) []string {
+		return seq(1, 205, func(i int) string { return chapter(h(2, fmt.Sprintf(format, i))) })
+	}
+	for name, tt := range map[string]struct {
+		pages []string
+		list  string
+		lines int
+		last  string // of the list
+	}{
+		"named after who speaks": {titles("Anna", "Ben", "Anna", "Ben", "Anna", "Ben", "Anna", "Ben", "Clara", "Clara"), "", 10, "Clara|9\n"},
+		"names like numbers":     {titles("Mia", "Liv", "Ben", "Xi", "Vi"), "", 5, "Vi|4\n"},
+		"two hundred and more":   {many("Chapter %d"), "", 205, "Chapter 205|204\n"},
+		"with names":             {many("%d. The Boat"), "", 205, "205. The Boat|204\n"},
+		"three novels in one":    {pages(novel(1), novel(2), novel(3)), "Novel 1|0\nNovel 2|8\nNovel 3|16", 21, "The Lamp|23\n"},
+		"a sentence like a part": {
+			pages(h(1, "Part One"), titles("Chapter 1", "Chapter 2"), h(1, "Part Two"),
+				titles("Chapter 3")[0]+`<p class="t">Section Nine was dark.</p>`+prose(), titles("Chapter 4")),
+			"", 6, "\tChapter 4|5\n",
+		},
+		"plain paragraphs with a period": {seq(1, 4, func(i int) string { return fmt.Sprintf(`<p class="t">Chapter %d.</p>`, i) + prose() }), "", 4, "Chapter 4.|3\n"},
+	} {
+		got, _ := textBook(t, tt.pages, tt.list).FullContents()
+		if len(got) != tt.lines || !strings.HasSuffix(written(got), tt.last) {
+			t.Errorf("%s: %d lines, want %d:\n%s", name, len(got), tt.lines, written(got))
+		}
+	}
+}
+
+// Where an id is on its page counts in characters as the text shows them.
+func TestCounter(t *testing.T) {
+	var c counter
+	text := ""
+	for _, s := range []string{"  ", "Schö", "n\u00a0", " \t", "春", lineBreak, "", "day ", " ", "x"} {
+		text += s
+		if got, want := c.to(text), len([]rune(collapse(text))); got != want {
+			t.Errorf("%q: %d, want %d", text, got, want)
+		}
+	}
+
+	// A whole book as one paragraph, each sentence with an id.
+	var b strings.Builder
+	for i := range 20000 {
+		fmt.Fprintf(&b, `<span id="s%d">A short sentence. </span>`, i)
+	}
+	start := time.Now()
+	o := textBook(t, []string{"<p>" + b.String() + "</p><p id=\"end\">.</p>"}, "").outline()
+	if ids := o.pages[0].ids; ids["s1"] != 17 || ids["s19999"] != 19999*18-1 || ids["end"] != 20000*18-1 {
+		t.Errorf("s1 %d, s19999 %d, end %d", ids["s1"], ids["s19999"], ids["end"])
+	}
+	if d := time.Since(start); d > 20*time.Second { // it was minutes
+		t.Errorf("took %v", d)
 	}
 }

@@ -3,6 +3,7 @@ package epub
 import (
 	"bytes"
 	"strings"
+	"unicode"
 
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
@@ -66,7 +67,8 @@ type outliner struct {
 	page    *page
 	cur     *block // being written; nil between blocks
 	raw     strings.Builder
-	pending string // id seen since the last block: "<a id=…/><h2>"
+	counted counter // of raw
+	pending string  // id seen since the last block: "<a id=…/><h2>"
 	open    []*html.Node
 }
 
@@ -143,9 +145,32 @@ func (w *outliner) mark(n *html.Node) {
 	}
 	for _, id := range ids {
 		if _, seen := w.page.ids[id]; !seen && id != "" {
-			w.page.ids[id] = w.page.size + len([]rune(collapse(w.raw.String())))
+			w.page.ids[id] = w.page.size + w.counted.to(w.raw.String())
 		}
 	}
+}
+
+// counter counts the characters of a growing text as collapse leaves them. A
+// paragraph can have thousands of ids.
+type counter struct {
+	read, chars int
+	gap         bool
+}
+
+func (c *counter) to(text string) int {
+	for _, r := range text[c.read:] {
+		if unicode.IsSpace(r) {
+			c.gap = c.chars > 0
+			continue
+		}
+		if c.gap {
+			c.chars++
+			c.gap = false
+		}
+		c.chars++
+	}
+	c.read = len(text)
+	return c.chars
 }
 
 // picture takes a chapter's picture for its heading when its alt text says
@@ -192,6 +217,7 @@ func (w *outliner) flush() {
 	w.cur.text = strings.Join(w.cur.lines, " ")
 	w.cur.size = len([]rune(w.cur.text))
 	w.raw.Reset()
+	w.counted = counter{}
 	if w.cur.size > 0 {
 		w.page.size += w.cur.size
 		w.page.blocks = append(w.page.blocks, *w.cur)

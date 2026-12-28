@@ -30,17 +30,17 @@ func nest(list []line) []ContentsEntry {
 	}
 	slices.Sort(ranks)
 
-	numbered := func(l line) bool { return !l.inside && (l.kind == kindChapter || l.kind == kindNumber) }
-	first := slices.IndexFunc(list, numbered)
+	first := slices.IndexFunc(list, line.numbered)
 	last := -1
 	for i, l := range list {
-		if numbered(l) {
+		if l.numbered() {
 			last = i
 		}
 	}
 
 	out := make([]ContentsEntry, 0, len(list))
 	below := 0         // depth of a chapter here
+	above := 0         // depth of the last line that is no section
 	interlude := false // in the pages after "Interludes"
 	for i, l := range list {
 		e := l.ContentsEntry
@@ -48,6 +48,8 @@ func nest(list []line) []ContentsEntry {
 			interlude = false
 		}
 		switch {
+		case l.below > 0:
+			e.Depth = above + l.below
 		case l.kind == kindPart:
 			if r := slices.Index(ranks, partRank[l.word]); r >= 0 {
 				e.Depth, below = r, r+1
@@ -73,6 +75,9 @@ func nest(list []line) []ContentsEntry {
 		} else {
 			e.Depth = min(e.Depth, out[i-1].Depth+1)
 		}
+		if l.below == 0 {
+			above = e.Depth
+		}
 		out = append(out, e)
 	}
 	return out
@@ -82,10 +87,10 @@ func nest(list []line) []ContentsEntry {
 // prologue after "Part One" belongs to that part.
 func chapterFollows(list []line) bool {
 	for _, l := range list {
-		switch l.kind {
-		case kindPart:
+		if l.kind == kindPart {
 			return false
-		case kindChapter, kindNumber:
+		}
+		if l.numbered() {
 			return true
 		}
 	}

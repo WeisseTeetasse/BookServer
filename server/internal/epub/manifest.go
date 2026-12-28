@@ -3,6 +3,7 @@ package epub
 import (
 	"mime"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -12,9 +13,8 @@ import (
 
 func (b *Book) readManifest(pkg *node) {
 	b.mediaTypes = map[string]string{}
-	var ncxByID string
+	var toc, ncxByID string
 	if m := pkg.child("manifest"); m != nil {
-		toc := ""
 		if sp := pkg.child("spine"); sp != nil {
 			toc = sp.attr("toc")
 		}
@@ -39,7 +39,7 @@ func (b *Book) readManifest(pkg *node) {
 			}
 		}
 	}
-	if b.ncxPath == "" {
+	if b.ncxPath == "" && ncxByID != b.navPath && !spineHas(pkg, toc) { // some books name a page here
 		b.ncxPath = ncxByID
 	}
 	uid := pkg.attr("unique-identifier")
@@ -52,6 +52,11 @@ func (b *Book) readManifest(pkg *node) {
 			b.identifiers = append(b.identifiers, v)
 		}
 	}
+}
+
+func spineHas(pkg *node, id string) bool {
+	sp := pkg.child("spine")
+	return sp != nil && slices.ContainsFunc(sp.findAll("itemref"), func(n *node) bool { return n.attr("idref") == id })
 }
 
 // MediaType is the type of a file of the book: what the manifest declares

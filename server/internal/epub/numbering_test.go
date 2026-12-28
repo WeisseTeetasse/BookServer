@@ -34,6 +34,11 @@ func TestReadHeading(t *testing.T) {
 		"The Harbour":                        {},
 		"Notes from the Harbour":             {},
 		"Partings":                           {},
+		"Chapter 210":                        {kindChapter, 210, formDigits},
+		"210. The Harbour":                   {kindChapter, 210, formDigits},
+		"300: The Harbour":                   {},
+		"Part 451":                           {},
+		"210":                                {}, // a page
 		"1984":                               {}, // a year
 		"3 men in a boat":                    {},
 		"I am Legend":                        {},
