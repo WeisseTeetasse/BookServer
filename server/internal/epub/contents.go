@@ -34,7 +34,7 @@ func (b *Book) ListedContents() []ContentsEntry {
 	if out := b.navContents(); hasTarget(out) {
 		return out
 	}
-	return b.ncxContents()
+	return b.NCXContents()
 }
 
 // chapterContents is one line per chapter. A page without any words (a
@@ -177,7 +177,8 @@ func itemParts(li *node) (label *node, sub []*node) {
 	return label, sub
 }
 
-func (b *Book) ncxContents() []ContentsEntry {
+// NCXContents is the EPUB 2 NCX's table of contents.
+func (b *Book) NCXContents() []ContentsEntry {
 	if b.ncxPath == "" {
 		return nil
 	}

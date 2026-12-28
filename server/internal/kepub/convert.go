@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -33,11 +34,12 @@ import (
 // what it writes.
 //
 // bs2 fills in contents lists that lack chapters (contents.go) and is
-// otherwise like bs1, so a bs1 KEPUB is brought up to date without
-// converting it again (Service.upgrade).
+// otherwise like bs1; bs3 does it better. So an older KEPUB is brought up to
+// date without converting it again (Service.upgrade).
 var (
-	ConverterVersion = kepubifyVersion() + "+bs2"
+	ConverterVersion = kepubifyVersion() + "+bs3"
 	beforeContents   = kepubifyVersion() + "+bs1"
+	firstContents    = kepubifyVersion() + "+bs2"
 )
 
 func kepubifyVersion() string {
@@ -62,7 +64,7 @@ type Result struct {
 
 // Convert reads the EPUB src, converts it with md as its metadata and
 // writes the KEPUB to dst (atomically: a temporary file in tmpDir, then a
-// rename).
+// rename). An error is a StorageError, or it is about the book.
 func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result, error) {
 	zr, err := zip.OpenReader(src)
 	if err != nil {
@@ -82,36 +84,60 @@ func Convert(ctx context.Context, src, dst, tmpDir string, md Metadata) (Result,
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return Result{}, err
+		return Result{}, StorageError{err}
 	}
 	tmp, err := os.CreateTemp(tmpDir, "kepub-*.epub")
 	if err != nil {
-		return Result{}, err
+		return Result{}, StorageError{err}
 	}
 	defer os.Remove(tmp.Name())
+	defer tmp.Close()
 
 	conv := kepub.NewConverter() // kepubify defaults, like the kepubify command
-	if err := conv.Convert(ctx, tmp, root); err != nil {
-		tmp.Close()
+	w := &storageWriter{w: tmp}
+	if err := conv.Convert(ctx, w, root); w.err != nil {
+		return Result{}, StorageError{w.err}
+	} else if err != nil {
 		return Result{}, fmt.Errorf("kepubify: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return Result{}, err
+		return Result{}, StorageError{err}
 	}
 	if err := tmp.Close(); err != nil {
-		return Result{}, err
+		return Result{}, StorageError{err}
 	}
 	// A book whose list can't be filled in is still a book: it keeps its own.
 	change, contentsErr := FillContents(tmp.Name(), dst, tmpDir)
+	if errors.As(contentsErr, &StorageError{}) {
+		return Result{}, contentsErr
+	}
 	if change == nil {
 		if err := os.Rename(tmp.Name(), dst); err != nil {
-			return Result{}, err
+			return Result{}, StorageError{err}
 		}
 	}
 	res, err := describe(dst)
+	if err != nil {
+		os.Remove(dst)
+		return Result{}, StorageError{err}
+	}
 	res.Contents, res.ContentsErr = change, contentsErr
-	return res, err
+	return res, nil
+}
+
+// storageWriter remembers that a write failed: kepubify's error does not
+// tell that from a bad book.
+type storageWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *storageWriter) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if err != nil && s.err == nil {
+		s.err = err
+	}
+	return n, err
 }
 
 // describe measures a written KEPUB.

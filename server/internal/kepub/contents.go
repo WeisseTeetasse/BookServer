@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -11,10 +12,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/charset"
 
 	"bookserver/internal/epub"
 )
@@ -32,8 +35,12 @@ type ContentsChange struct {
 // FillContents writes the KEPUB src to dst with a whole contents list, if
 // its own one lacks chapters. It returns nil, and writes nothing, when the
 // list is fine as it is. The file appears at once (a temporary file in
-// tmpDir, then a rename).
+// tmpDir, then a rename). An error is a StorageError, or it is about the
+// book and will come again.
 func FillContents(src, dst, tmpDir string) (*ContentsChange, error) {
+	if _, err := os.Stat(src); err != nil {
+		return nil, StorageError{err}
+	}
 	book, err := epub.Open(src)
 	if err != nil {
 		return nil, fmt.Errorf("contents list: %w", err)
@@ -44,63 +51,130 @@ func FillContents(src, dst, tmpDir string) (*ContentsChange, error) {
 		return nil, nil
 	}
 	change := &ContentsChange{Before: len(book.ListedContents()), After: len(list)}
-	opf, nav, ncx := book.ContentsFiles()
 
 	zr, err := zip.OpenReader(src)
 	if err != nil {
 		return nil, err
 	}
 	defer zr.Close()
-	files := map[string][]byte{} // new contents
-	if nav != "" {
-		data, err := readEntry(&zr.Reader, nav)
-		if err != nil {
-			return nil, err
-		}
-		files[nav] = withNavList(data, nav, book.Metadata.Title, list)
-	}
-	if ncx != "" {
-		data, err := readEntry(&zr.Reader, ncx)
-		if err != nil {
-			return nil, err
-		}
-		files[ncx] = withNavMap(data, ncx, book.Metadata.Title, list)
-	}
-	if nav == "" && ncx == "" {
-		data, err := readEntry(&zr.Reader, opf)
-		if err != nil {
-			return nil, err
-		}
-		if files[opf], err = withNCXItem(data); err != nil {
-			return nil, err
-		}
-		ncx = path.Join(path.Dir(opf), newNCX)
-		files[ncx] = ncxDocument(ncx, book.Metadata.Title, list)
+	files, err := newLists(book, &zr.Reader, list)
+	if err != nil {
+		return nil, fmt.Errorf("contents list: %w", err)
 	}
 
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return nil, err
+		return nil, StorageError{err}
 	}
 	tmp, err := os.CreateTemp(tmpDir, "kepub-*.epub")
 	if err != nil {
-		return nil, err
+		return nil, StorageError{err}
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
 	if err := copyWith(tmp, &zr.Reader, files); err != nil {
-		return nil, err
+		return nil, StorageError{err}
 	}
 	if err := tmp.Sync(); err != nil {
-		return nil, err
+		return nil, StorageError{err}
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, err
+		return nil, StorageError{err}
+	}
+	if err := checkList(tmp.Name(), list); err != nil {
+		return nil, fmt.Errorf("contents list: %w", err)
 	}
 	if err := os.Rename(tmp.Name(), dst); err != nil {
-		return nil, err
+		return nil, StorageError{err}
 	}
 	return change, nil
 }
+
+// StorageError is a failure to read or write a file of the library: it says
+// nothing about the book, and the next try can succeed.
+type StorageError struct{ error }
+
+func (e StorageError) Unwrap() error { return e.error }
+
+// newLists makes the files of the KEPUB that carry the list: its nav
+// document and NCX, where it has them and they lack chapters.
+func newLists(book *epub.Book, zr *zip.Reader, list []epub.ContentsEntry) (map[string][]byte, error) {
+	opf, nav, ncx := book.ContentsFiles()
+	title := book.Metadata.Title
+	files := map[string][]byte{}
+	if nav != "" {
+		data, err := readEntry(zr, nav)
+		if err != nil {
+			return nil, err
+		}
+		if inSpine(book, nav) {
+			// A page of the book stays as it is; its copy becomes the nav.
+			pkg, err := readEntry(zr, opf)
+			if err != nil {
+				return nil, err
+			}
+			page := nav
+			nav = freeName(zr, path.Join(path.Dir(nav), "contents-nav.xhtml"))
+			if files[opf], err = withNavItem(pkg, href(opf, epub.ContentsEntry{File: nav}), func(ref string) bool {
+				return book.Resolve(ref) == page
+			}); err != nil {
+				return nil, err
+			}
+		}
+		files[nav] = withNavList(data, nav, title, list)
+	}
+	if ncx != "" && !slices.Equal(book.NCXContents(), list) {
+		data, err := readEntry(zr, ncx)
+		if err != nil {
+			return nil, err
+		}
+		files[ncx] = withNavMap(data, ncx, title, list)
+	}
+	if nav == "" && ncx == "" {
+		pkg, err := readEntry(zr, opf)
+		if err != nil {
+			return nil, err
+		}
+		ncx = freeName(zr, path.Join(path.Dir(opf), "contents.ncx"))
+		if files[opf], err = withNCXItem(pkg, path.Base(ncx)); err != nil {
+			return nil, err
+		}
+		files[ncx] = ncxDocument(ncx, title, list)
+	}
+	return files, nil
+}
+
+func inSpine(book *epub.Book, name string) bool {
+	return slices.ContainsFunc(book.Chapters(), func(c epub.Chapter) bool { return c.File == name })
+}
+
+// freeName is name, or with a number in it when the book has such a file.
+func freeName(zr *zip.Reader, name string) string {
+	taken := func(n string) bool {
+		return slices.ContainsFunc(zr.File, func(f *zip.File) bool { return strings.EqualFold(f.Name, n) })
+	}
+	ext := path.Ext(name)
+	out := name
+	for i := 2; taken(out); i++ {
+		out = strings.TrimSuffix(name, ext) + strconv.Itoa(i) + ext
+	}
+	return out
+}
+
+// checkList opens a written KEPUB and reads its list back. A book put
+// together so oddly that the list is not found there keeps its own.
+func checkList(name string, want []epub.ContentsEntry) error {
+	book, err := epub.Open(name)
+	if err != nil {
+		return err
+	}
+	defer book.Close()
+	if !slices.Equal(book.ListedContents(), want) {
+		return errors.New("the new list does not come back from the book as it was written")
+	}
+	return nil
+}
+
+const maxListFile = 8 << 20 // bytes of a contents list or package document
 
 func readEntry(zr *zip.Reader, name string) ([]byte, error) {
 	f, err := zr.Open(name)
@@ -108,7 +182,11 @@ func readEntry(zr *zip.Reader, name string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	data, err := io.ReadAll(io.LimitReader(f, maxListFile+1))
+	if err == nil && len(data) > maxListFile {
+		err = fmt.Errorf("%s: too large", name)
+	}
+	return data, err
 }
 
 // copyWith copies a zip, still compressed, but for the files that have new
@@ -135,7 +213,7 @@ func copyWith(w io.Writer, zr *zip.Reader, files map[string][]byte) error {
 			}
 		}
 	}
-	for name := range files { // at most one, see FillContents
+	for name := range files { // at most one, see newLists
 		if !written[name] {
 			if err := write(name); err != nil {
 				return err
@@ -163,28 +241,28 @@ func href(doc string, e epub.ContentsEntry) string {
 
 // withNavList replaces the list in a nav document's table of contents. The
 // rest of the document stays: its heading, the page list, the landmarks. A
-// document without such a list is written anew.
+// document without such a list gets one before everything else.
 func withNavList(doc []byte, name, title string, list []epub.ContentsEntry) []byte {
-	from, to := findNavList(doc)
+	from, to, body := findNavList(doc)
+	before, after := "", ""
 	if to == 0 {
+		before, after = `<nav xmlns:epub="http://www.idpf.org/2007/ops" epub:type="toc">`, `</nav>`
+		from, to = body, body
+	}
+	if body == 0 && to == 0 {
 		return []byte(`<?xml version="1.0" encoding="UTF-8"?>
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>` + esc(title) + `</title></head><body><nav epub:type="toc">` +
-			navList(name, list, 0) + `</nav></body></html>
+<html xmlns="http://www.w3.org/1999/xhtml"><head><title>` + esc(title) + `</title></head><body>` + before + navList(name, list, 0) + after + `</body></html>
 `)
 	}
-	// The page may be one of the book's: then its words are in numbered
-	// spans, like all the KEPUB's text, and the new ones need free numbers.
+	// Kepubify numbers the words of this document like all others; the new
+	// ones need free numbers.
 	next := 0
 	for _, m := range koboSpan.FindAllSubmatch(doc, -1) {
 		if n, err := strconv.Atoi(string(m[1])); err == nil {
 			next = max(next, n+1)
 		}
 	}
-	var out bytes.Buffer
-	out.Write(doc[:from])
-	out.WriteString(navList(name, list, next))
-	out.Write(doc[to:])
-	return out.Bytes()
+	return slices.Concat(doc[:from], []byte(before+navList(name, list, next)+after), doc[to:])
 }
 
 var koboSpan = regexp.MustCompile(`id="kobo\.(\d+)\.\d+"`)
@@ -206,7 +284,11 @@ func navList(doc string, list []epub.ContentsEntry, span int) string {
 		if span > 0 {
 			text = fmt.Sprintf(`<span class="koboSpan" id="kobo.%d.1">%s</span>`, span+i, text)
 		}
-		fmt.Fprintf(&b, "\n<li><a href=\"%s\">%s</a>", esc(href(doc, e)), text)
+		if e.File == "" { // a heading that leads nowhere
+			fmt.Fprintf(&b, "\n<li><span>%s</span>", text)
+		} else {
+			fmt.Fprintf(&b, "\n<li><a href=\"%s\">%s</a>", esc(href(doc, e)), text)
+		}
 	}
 	b.WriteString("</li>" + strings.Repeat("</ol></li>", list[len(list)-1].Depth) + "\n</ol>")
 	return b.String()
@@ -214,15 +296,16 @@ func navList(doc string, list []epub.ContentsEntry, span int) string {
 
 // findNavList finds the outermost <ol> of the table of contents: of the nav
 // element that says it is one, else of one that does not say what it is (as
-// epub.Contents reads it). to is 0 when there is none.
-func findNavList(doc []byte) (from, to int) {
+// epub.Contents reads it). to is 0 when there is none. body is where the
+// document's content begins.
+func findNavList(doc []byte) (from, to, body int) {
 	z := html.NewTokenizer(bytes.NewReader(doc))
 	inNav, isTOC, untyped := false, false, true
 	depth, start, pos := 0, 0, 0
 	for {
 		kind := z.Next()
 		if kind == html.ErrorToken {
-			return from, to
+			return from, to, body
 		}
 		before := pos
 		pos += len(z.Raw())
@@ -231,10 +314,12 @@ func findNavList(doc []byte) (from, to int) {
 		}
 		t := z.Token()
 		switch {
+		case t.Data == "body" && kind == html.StartTagToken:
+			body = pos
 		case t.Data == "nav" && kind == html.StartTagToken:
 			inNav, isTOC, untyped, depth, start = true, false, true, 0, -1
 			for _, a := range t.Attr {
-				if a.Key == "epub:type" || a.Key == "type" {
+				if a.Key == "type" || strings.HasSuffix(a.Key, ":type") { // the prefix can be any
 					untyped = strings.TrimSpace(a.Val) == ""
 					for _, w := range strings.Fields(a.Val) {
 						isTOC = isTOC || w == "toc"
@@ -254,7 +339,7 @@ func findNavList(doc []byte) (from, to int) {
 				continue
 			}
 			if isTOC {
-				return start, pos
+				return start, pos, body
 			}
 			if untyped && to == 0 {
 				from, to = start, pos
@@ -266,29 +351,37 @@ func findNavList(doc []byte) (from, to int) {
 
 // ---- EPUB 2: the NCX ----
 
-// newNCX is the file name of the contents list added to a book without one.
-const newNCX = "bookserver-toc.ncx"
-
 var (
-	ncxDepth    = regexp.MustCompile(`(name="dtb:depth"\s+content=")[^"]*(")|(content=")[^"]*("\s+name="dtb:depth")`)
-	xmlEncoding = regexp.MustCompile(`^[^>]*encoding=["']([^"']+)`)
+	ncxDepth    = regexp.MustCompile(`(name=["']dtb:depth["']\s+content=["'])[^"']*(["'])|(content=["'])[^"']*(["']\s+name=["']dtb:depth["'])`)
+	xmlEncoding = regexp.MustCompile(`^([^>]*encoding=["'])([^"']+)`)
 )
 
 // withNavMap replaces the navMap of an NCX; its head and its page list stay.
 // One that can't be edited is written anew.
 func withNavMap(doc []byte, name, title string, list []epub.ContentsEntry) []byte {
-	if m := xmlEncoding.FindSubmatch(doc); m != nil && !strings.EqualFold(string(m[1]), "utf-8") {
-		return ncxDocument(name, title, list)
+	if m := xmlEncoding.FindSubmatch(doc); m != nil && !strings.EqualFold(string(m[2]), "utf-8") {
+		r, err := charset.NewReaderLabel(string(m[2]), bytes.NewReader(doc[len(m[0]):]))
+		if err != nil {
+			return ncxDocument(name, title, list)
+		}
+		rest, err := io.ReadAll(r)
+		if err != nil {
+			return ncxDocument(name, title, list)
+		}
+		doc = slices.Concat(m[1], []byte("UTF-8"), rest)
 	}
 	tag, from, to := findElement(doc, "navMap")
 	if to == 0 {
 		return ncxDocument(name, title, list)
 	}
-	var out bytes.Buffer
-	out.Write(ncxDepth.ReplaceAll(doc[:from], fmt.Appendf(nil, "${1}${3}%d${2}${4}", levels(list))))
-	out.WriteString(navPoints(name, prefix(tag), list))
-	out.Write(doc[to:])
-	return out.Bytes()
+	ns := prefix(tag)
+	points := navPoints(name, ns, list)
+	if bytes.HasSuffix(tag, []byte("/>")) { // empty: from and to are behind it
+		from -= len(tag)
+		points = "<" + ns + "navMap>" + points + "</" + ns + "navMap>"
+	}
+	head := ncxDepth.ReplaceAll(doc[:from], fmt.Appendf(nil, "${1}${3}%d${2}${4}", levels(list)))
+	return slices.Concat(head, []byte(points), doc[to:])
 }
 
 func ncxDocument(name, title string, list []epub.ContentsEntry) []byte {
@@ -323,38 +416,104 @@ func navPoints(doc, ns string, list []epub.ContentsEntry) string {
 
 // ---- The package document ----
 
-var tocAttr = regexp.MustCompile(`\stoc\s*=\s*("[^"]*"|'[^']*')`)
+var (
+	tocAttr        = regexp.MustCompile(`\stoc\s*=\s*("[^"]*"|'[^']*')`)
+	propertiesAttr = regexp.MustCompile(`(\sproperties\s*=\s*["'])([^"']*)(["'])`)
+)
 
-// withNCXItem lists newNCX, next to the package document, as the book's
+// withNCXItem lists an NCX, next to the package document, as the book's
 // contents list.
-func withNCXItem(opf []byte) ([]byte, error) {
-	tag, _, end := findElement(opf, "manifest")
-	if end == 0 {
-		return nil, fmt.Errorf("package document has no <manifest>")
+func withNCXItem(opf []byte, file string) ([]byte, error) {
+	id := freeID(opf)
+	opf, err := withItem(opf, fmt.Sprintf(`id="%s" href="%s" media-type="application/x-dtbncx+xml"`, id, file))
+	if err != nil {
+		return nil, err
 	}
-	var out bytes.Buffer
-	out.Write(opf[:end])
-	fmt.Fprintf(&out, `<%sitem id="bookserver-toc" href="%s" media-type="application/x-dtbncx+xml"/>`, prefix(tag), newNCX)
-	out.Write(opf[end:])
-
-	opf = out.Bytes()
 	tag, start, end := findElement(opf, "spine")
 	if end == 0 {
-		return nil, fmt.Errorf("package document has no <spine>")
+		return nil, errors.New("package document has no <spine>")
 	}
-	open := start - len(tag)
 	name := 1 + len(prefix(tag)) + len("spine")
-	return bytes.Join([][]byte{opf[:open], tag[:name], []byte(` toc="bookserver-toc"`), tocAttr.ReplaceAll(tag[name:], nil), opf[start:]}, nil), nil
+	return slices.Concat(opf[:start-len(tag)], tag[:name], []byte(` toc="`+id+`"`), tocAttr.ReplaceAll(tag[name:], nil), opf[start:]), nil
 }
 
-// findElement finds the first element with a local name in an XML document:
-// its start tag as written, and where its content is. end is 0 when there is
-// none, or when it is an empty tag.
-func findElement(doc []byte, local string) (tag []byte, start, end int) {
+// withNavItem makes the file at href the book's nav document in place of the
+// one that isOld knows by its href.
+func withNavItem(opf []byte, href string, isOld func(href string) bool) ([]byte, error) {
+	var out bytes.Buffer
+	pos := 0
+	err := eachElement(opf, func(e xml.StartElement, from, to int) {
+		if e.Name.Local != "item" || !isOld(attr(e, "href")) {
+			return
+		}
+		out.Write(opf[pos:from])
+		out.Write(propertiesAttr.ReplaceAllFunc(opf[from:to], func(a []byte) []byte {
+			m := propertiesAttr.FindSubmatch(a)
+			words := slices.DeleteFunc(strings.Fields(string(m[2])), func(w string) bool { return w == "nav" })
+			if len(words) == 0 {
+				return nil
+			}
+			return slices.Concat(m[1], []byte(strings.Join(words, " ")), m[3])
+		}))
+		pos = to
+	})
+	if err != nil {
+		return nil, err
+	}
+	out.Write(opf[pos:])
+	return withItem(out.Bytes(), fmt.Sprintf(`id="%s" href="%s" properties="nav" media-type="application/xhtml+xml"`, freeID(opf), esc(href)))
+}
+
+// withItem adds an item to the manifest.
+func withItem(opf []byte, attrs string) ([]byte, error) {
+	tag, _, end := findElement(opf, "manifest")
+	if end == 0 {
+		return nil, errors.New("package document has no <manifest>")
+	}
+	return slices.Concat(opf[:end], []byte("<"+prefix(tag)+"item "+attrs+"/>"), opf[end:]), nil
+}
+
+// freeID is an id the package document does not have.
+func freeID(opf []byte) string {
+	id := "full-contents"
+	for i := 2; bytes.Contains(opf, []byte(id)); i++ {
+		id = fmt.Sprintf("full-contents-%d", i)
+	}
+	return id
+}
+
+func rawDecoder(doc []byte) *xml.Decoder {
 	d := xml.NewDecoder(bytes.NewReader(doc))
 	d.Strict = false
 	d.Entity = xml.HTMLEntity
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil }
+	return d
+}
+
+// eachElement calls fn for each start tag of an XML document, with where it
+// is.
+func eachElement(doc []byte, fn func(e xml.StartElement, from, to int)) error {
+	d := rawDecoder(doc)
+	for {
+		before := int(d.InputOffset())
+		tok, err := d.RawToken()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if e, ok := tok.(xml.StartElement); ok {
+			fn(e, before, int(d.InputOffset()))
+		}
+	}
+}
+
+// findElement finds the first element with a local name in an XML document:
+// its start tag as written, and where its content is (behind the tag, when
+// it is an empty one). end is 0 when there is none.
+func findElement(doc []byte, local string) (tag []byte, start, end int) {
+	d := rawDecoder(doc)
 	for {
 		before := int(d.InputOffset())
 		tok, err := d.RawToken()
@@ -366,9 +525,6 @@ func findElement(doc []byte, local string) (tag []byte, start, end int) {
 			if t.Name.Local == local && tag == nil {
 				start = int(d.InputOffset())
 				tag = doc[before:start]
-				if bytes.HasSuffix(tag, []byte("/>")) {
-					return nil, 0, 0
-				}
 			}
 		case xml.EndElement:
 			if t.Name.Local == local && tag != nil {

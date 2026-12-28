@@ -1,6 +1,7 @@
 package epub
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -36,12 +37,17 @@ func (o *outline) headings() []line {
 					n++
 				}
 			}
-			out = append(out, headingLines(p.blocks[j:j+n], i, p.file)...)
+			if j == 0 || !endMark.MatchString(p.blocks[j-1].text) {
+				out = append(out, headingLines(p.blocks[j:j+n], i, p.file)...)
+			}
 			j += n
 		}
 	}
 	return o.tidy(out, numbers)
 }
+
+// endMark comes before "Book One" where that book ends.
+var endMark = regexp.MustCompile(`(?i)^(the )?end of( the)?$|^(das )?ende( von| des)?$`)
 
 // textStyle is the style most of the book is written in.
 func (o *outline) textStyle() string {
@@ -63,14 +69,59 @@ func (o *outline) textStyle() string {
 func (p *page) isList() bool {
 	n := 0
 	for _, b := range p.blocks {
-		if b.size <= maxHeading {
-			switch readHeading(b.text).kind {
-			case kindPart, kindChapter, kindNumber, kindMatter:
-				n++
-			}
+		if b.names() {
+			n++
 		}
 	}
 	return n >= 4 && p.size/n < 200
+}
+
+// names reports whether the block names a part or chapter.
+func (b block) names() bool {
+	if b.size > maxHeading {
+		return false
+	}
+	switch readHeading(b.text).kind {
+	case kindPart, kindChapter, kindNumber, kindMatter:
+		return true
+	}
+	return false
+}
+
+// markLists marks the printed lists of chapters in a page that also has
+// chapters: four or more names with next to nothing between them. The
+// heading of the first chapter can follow right after the list; its name was
+// in the list before.
+func (p *page) markLists() {
+	var run []int // blocks that name a chapter
+	end := func() {
+		seen := map[heading]int{}
+		for _, i := range run {
+			seen[readHeading(p.blocks[i].text)]++
+		}
+		last := len(run)
+		for last > 0 && last > len(run)-3 && seen[readHeading(p.blocks[run[last-1]].text)] > 1 {
+			last--
+		}
+		if last >= 4 {
+			for i := run[0]; i <= run[last-1]; i++ {
+				p.blocks[i].printed = true
+			}
+		}
+		run = nil
+	}
+	for i, b := range p.blocks {
+		if !b.names() {
+			continue
+		}
+		if len(run) > 0 {
+			if before := p.blocks[run[len(run)-1]]; b.at-before.at-before.size > 2*maxHeading {
+				end()
+			}
+		}
+		run = append(run, i)
+	}
+	end()
 }
 
 // openerStyles are the styles of short paragraphs that most chapters open
@@ -120,15 +171,16 @@ func (o *outline) numberStyles() map[numberStyle]bool {
 	parts, before := 0, 0
 	for _, p := range o.pages {
 		for _, b := range p.blocks {
-			if b.size > maxHeading || p.list {
+			if b.size > maxHeading || p.list || b.printed {
 				continue
 			}
 			switch h := readHeading(b.text); h.kind {
 			case kindPart:
 				parts++
 			case kindNumber:
-				s := styleOf(b.level, b.style, h.form)
-				rows[s] = append(rows[s], spot{h.num, before + b.at})
+				for _, s := range stylesOf(b.at, b.level, b.style, h.form) {
+					rows[s] = append(rows[s], spot{h.num, before + b.at})
+				}
 			}
 		}
 		before += p.size
@@ -169,8 +221,24 @@ func styleOf(level int, style string, form numberForm) numberStyle {
 	return numberStyle{style, form}
 }
 
+// stylesOf are the styles a number counts for: its own, and as a converter can
+// give the numbers several classes that look the same, that of all numbers
+// and that of all at the top of a page.
+func stylesOf(at, level int, style string, form numberForm) []numberStyle {
+	out := []numberStyle{styleOf(level, style, form), {"any", form}}
+	if at <= maxHeading {
+		out = append(out, numberStyle{"top", form})
+	}
+	return out
+}
+
+// countsChapters reports whether a number is one of those in numbers.
+func countsChapters(numbers map[numberStyle]bool, at, level int, style string, form numberForm) bool {
+	return slices.ContainsFunc(stylesOf(at, level, style, form), func(s numberStyle) bool { return numbers[s] })
+}
+
 func isHeading(b block, i int, openers map[string]bool, numbers map[numberStyle]bool) bool {
-	if b.size > maxHeading || !strings.ContainsFunc(b.text, isWordRune) {
+	if b.printed || b.size > maxHeading || !strings.ContainsFunc(b.text, isWordRune) {
 		return false
 	}
 	if b.level > 0 || i < 4 && openers[b.style] && looksLikeTitle(b) {
@@ -182,7 +250,7 @@ func isHeading(b block, i int, openers map[string]bool, numbers map[numberStyle]
 	case kindMatter, kindInside:
 		return b.size <= 40
 	case kindNumber:
-		return numbers[styleOf(b.level, b.style, h.form)]
+		return countsChapters(numbers, b.at, b.level, b.style, h.form)
 	}
 	return false
 }
@@ -245,7 +313,7 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 		case kindPart:
 			parts++
 		case kindNumber:
-			if l.level > 0 && !numbers[styleOf(l.level, l.style, l.form)] {
+			if l.level > 0 && !countsChapters(numbers, l.at, l.level, l.style, l.form) {
 				list[i].inside = true // scenes: 1, 2, 3 anew in each chapter
 				continue
 			}
@@ -262,7 +330,20 @@ func (o *outline) tidy(list []line, numbers map[numberStyle]bool) []line {
 	}
 	title := strings.ToLower(o.book.Metadata.Title)
 	var out []line
-	for _, l := range list {
+	skip := -1 // page that opens with "Also by the author"
+	for i, l := range list {
+		if l.kind == kindSkip && l.at <= maxHeading {
+			skip = l.page
+		}
+		if l.kind == kindTitle && l.page == skip {
+			end := o.pages[l.page].size
+			if i+1 < len(list) && list[i+1].page == l.page {
+				end = list[i+1].at
+			}
+			if end-l.at < chapterText { // a series of other books
+				continue
+			}
+		}
 		switch l.kind {
 		case kindSkip:
 			continue

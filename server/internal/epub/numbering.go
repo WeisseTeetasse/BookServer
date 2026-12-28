@@ -149,6 +149,9 @@ func leadingNumber(f []string) (n int, form numberForm, used int) {
 	if n := roman(w); n > 0 {
 		return n, formRoman, 1
 	}
+	if n, used := hundred(f); used > 0 {
+		return n, formWord, used
+	}
 	if len(f) > 1 {
 		if n := numberWord(w + "-" + f[1]); n > 20 {
 			return n, formWord, 2
@@ -158,6 +161,26 @@ func leadingNumber(f []string) (n int, form numberForm, used int) {
 		return n, formWord, 1
 	}
 	return 0, formNone, 0
+}
+
+// hundred reads "one hundred and twenty-one".
+func hundred(f []string) (n, used int) {
+	if len(f) > 0 && (f[0] == "one" || f[0] == "a") {
+		used = 1
+	}
+	if len(f) <= used || f[used] != "hundred" {
+		return 0, 0
+	}
+	used++
+	rest := f[used:]
+	and := 0
+	if len(rest) > 0 && rest[0] == "and" {
+		and, rest = 1, rest[1:]
+	}
+	if n, form, more := leadingNumber(rest); form == formWord && n < 100 {
+		return 100 + n, used + and + more
+	}
+	return 100, used
 }
 
 var romanShape = regexp.MustCompile(`^(c?)(xc|xl|l?x{0,3})(ix|iv|v?i{0,3})$`)

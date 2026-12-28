@@ -12,14 +12,15 @@ import (
 // the chapter headings in them.
 
 type block struct {
-	level int    // 1 to 6 for h1 to h6, else 0
-	style string // element and class: what looks alike
-	text  string
-	lines []string // text as <br> breaks it
-	id    string   // an id to link to: its own, else its first Kobo sentence
-	at    int      // characters of the page before it
-	size  int      // its characters
-	links []link
+	level   int    // 1 to 6 for h1 to h6, else 0
+	style   string // element and class: what looks alike
+	text    string
+	lines   []string // text as <br> breaks it
+	id      string   // an id to link to: its own, else its first Kobo sentence
+	at      int      // characters of the page before it
+	size    int      // its characters
+	links   []link
+	printed bool // in a list of chapters: a contents page, an advertisement
 }
 
 type link struct {
@@ -52,6 +53,7 @@ func (b *Book) readOutline(file string) *page {
 		w.flush()
 	}
 	p.list = file == b.navPath || p.isList()
+	p.markLists()
 	return p
 }
 

@@ -11,11 +11,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"bookserver/internal/config"
+	"bookserver/internal/epub"
 	"bookserver/internal/events"
 	"bookserver/internal/jobs"
 	"bookserver/internal/store"
@@ -346,6 +348,9 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		if errors.As(err, &StorageError{}) {
+			return false, fmt.Errorf("could not write the KEPUB of %q: %w", b.Title, err) // the one in use stays
+		}
 		slog.WarnContext(ctx, fmt.Sprintf("Could not convert %q to KEPUB for the Kobo", b.Title), "code", "KEP-210", "book", b.ID, "err", err)
 		st.Error = err.Error()
 		old, err := s.Store.SetKepubFailed(ctx, b.ID, st, now)
@@ -374,27 +379,35 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (bool, error) 
 }
 
 // upgradable reports whether the book's KEPUB is current but for its
-// contents list, which nobody has looked at yet.
+// contents list.
 func upgradable(b *store.BookMeta) bool {
 	k := b.Kepub
 	_, has := b.Files["kepub"]
-	return has && k != nil && k.Error == "" && k.Converter == beforeContents &&
+	return has && k != nil && k.Error == "" && (k.Converter == beforeContents || k.Converter == firstContents) &&
 		k.SourceSHA256 == b.Files["epub"].SHA256 && k.MetaHash == MetaHash(MetadataOf(b))
 }
 
 // upgrade brings such a KEPUB up to date. Converting it again would give
 // another file, and the Kobo would download every book of the library anew;
 // so one with a fine list stays the very same file, and only the others are
-// written with a new list. done is false when the KEPUB can't be read and
-// needs a conversion after all.
+// written with a new list. done is false when the book needs a conversion
+// after all: its KEPUB is gone, or bs2 already wrote another list into it,
+// which only the EPUB can undo.
 func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritten bool, err error) {
 	file := b.Files["kepub"]
-	if _, err := os.Stat(filepath.Join(s.Paths.Root, file.Path)); err != nil {
+	src := filepath.Join(s.Paths.Root, file.Path)
+	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+		return false, false, nil
+	}
+	if b.Kepub.Converter == firstContents && !sameContents(src, filepath.Join(s.Paths.Root, b.Files["epub"].Path)) {
 		return false, false, nil
 	}
 	rel := newKepubPath(b.Files["epub"].Path, file.Path)
 	dst := filepath.Join(s.Paths.Root, rel)
-	change, contentsErr := FillContents(filepath.Join(s.Paths.Root, file.Path), dst, s.Paths.Tmp)
+	change, contentsErr := FillContents(src, dst, s.Paths.Tmp)
+	if errors.As(contentsErr, &StorageError{}) {
+		return false, false, fmt.Errorf("could not write the KEPUB of %q: %w", b.Title, contentsErr) // tried again
+	}
 	if change != nil {
 		res, err := describe(dst)
 		if err != nil {
@@ -417,6 +430,21 @@ func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritt
 	}
 	logContents(ctx, b, change, contentsErr)
 	return true, change != nil, nil
+}
+
+// sameContents reports whether a KEPUB still has the contents list of its
+// EPUB.
+func sameContents(kepub, epubFile string) bool {
+	var lists [2][]epub.ContentsEntry
+	for i, name := range []string{kepub, epubFile} {
+		b, err := epub.Open(name)
+		if err != nil {
+			return false
+		}
+		lists[i] = b.ListedContents()
+		b.Close()
+	}
+	return slices.Equal(lists[0], lists[1])
 }
 
 func logContents(ctx context.Context, b *store.BookMeta, change *ContentsChange, err error) {

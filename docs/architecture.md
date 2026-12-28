@@ -286,13 +286,18 @@ such a list and makes a whole, nested one from the book's own contents page
 or its chapter headings: at least three numbered chapters or a tenth of all
 must be missing, or one from a list of exactly 50. `kepub.FillContents`
 writes it into the KEPUB (nav and NCX; the EPUB stays as it came), so the
-Kobo and the web reader show the same. The chapter files stay byte for byte,
-as places and highlights name a spot in them. A book whose headings say
-nothing keeps its list, and so does a complete one, flat or not.
+Kobo and the web reader show the same. The pages of the book stay byte for
+byte, as places and highlights name a spot in them; a nav document that is
+one of the pages gets a copy with the new list. The written list is read back
+before the file is used. A book whose headings say nothing keeps its list,
+and so does a complete one, flat or not.
 
 A KEPUB is never the same file twice, and a new file makes the Kobo download
 the book again. So when a new `ConverterVersion` changes little, do as
 `Service.upgrade` does: keep the file of every book that needs nothing.
+
+A `StorageError` (no space, a folder gone) is not the book's fault: the job
+fails, the KEPUB in use stays, and the next check tries again.
 
 **Kobo protocol.** `internal/kobo` serves a Kobo at `/kobo-sync/<token>/`
 (the device's `api_endpoint`; one token and sync state per device, tables

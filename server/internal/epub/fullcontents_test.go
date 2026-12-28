@@ -211,6 +211,70 @@ EPILOGUE|9
 				chapter(h(2, "About these boats"))),
 			list: strings.Join(seq(1, 12, func(i int) string { return fmt.Sprintf("Chapter %d|%d", i, i-1) }), "\n"),
 		},
+		{
+			// A converter gave the numbers of the chapters three classes; the
+			// parts share one of them.
+			name: "numbers in classes that look the same",
+			pages: pages(`<p class="c13">PART 1</p>`, seq(1, 4, func(i int) string {
+				return fmt.Sprintf(`<p class="%s">%d </p>`, []string{"c13", "c17", "c2", "c17"}[i-1], i) + prose()
+			}), `<p class="c17">PART 2</p>`, seq(5, 8, func(i int) string {
+				return fmt.Sprintf(`<p class="%s">%d </p>`, []string{"c17", "c17", "c13", "c2"}[i-5], i) + prose()
+			})),
+			list: "Start|0",
+			want: "PART 1|0\n\t1|1\n\t2|2\n\t3|3\n\t4|4\nPART 2|5\n\t5|6\n\t6|7\n\t7|8\n\t8|9\n",
+		},
+		{
+			// Many chapters in a file; each chapter's number leads back to
+			// the printed contents page, which stands before chapter 1.
+			name: "a whole list, a contents page and chapters in one file",
+			pages: []string{
+				`<p>Contents</p><p>What there is to read in this book, and where</p>` + strings.Join(seq(1, 30, func(i int) string {
+					return fmt.Sprintf(`<p><a href="#c%d">Chapter %[1]d</a></p>`, i)
+				}), "") + strings.Join(seq(1, 30, func(i int) string {
+					return fmt.Sprintf(`<p id="c%d"><a href="#x">%[1]d</a></p>`, i) + prose()
+				}), ""),
+				chapter(`<p>Epilogue</p>`),
+			},
+			list: strings.Join(seq(1, 30, func(i int) string { return fmt.Sprintf("Chapter %d|0#c%[1]d", i) }), "\n") + "\nEpilogue|1",
+		},
+		{
+			name: "the same without a list",
+			pages: []string{
+				`<p>Contents</p><p>Chapter 1</p><p>Chapter 2</p><p>Chapter 3</p><p>Chapter 4</p>` +
+					`<p id="c1">Chapter 1</p>` + prose() + `<p id="c2">Chapter 2</p>` + prose() + `<p id="c3">Chapter 3</p>` + prose() + `<p id="c4">Chapter 4</p>` + prose(),
+			},
+			list: "Start|0",
+			want: "Chapter 1|0#c1\nChapter 2|0#c2\nChapter 3|0#c3\nChapter 4|0#c4\n",
+		},
+		{
+			// The parts are pictures, "The End of Book One" closes each, and an
+			// advertisement has a heading for every series.
+			name: "a whole list in a book with other headings",
+			pages: pages(`<img src="1.png" alt="Book One: Dusk"/>`, chapter(h(2, "Chapter 1")),
+				chapter(h(2, "Chapter 2"))+`<p>The End of</p><p>Book One</p>`,
+				`<img src="2.png" alt="Book Two: Dawn"/>`, chapter(h(2, "Chapter 3"))+`<p>The End of</p><p>Book Two</p>`,
+				`<img src="3.png" alt="Book Three: Noon"/>`, chapter(h(2, "Chapter 4"))+`<p>The End of</p><p>Book Three</p>`,
+				h(2, "ALSO BY A WRITER")+strings.Repeat(h(5, "The Lakes")+"<p>Low Water</p>"+h(6, "The Rivers")+"<p>High Water</p>", 5)),
+			list: "Part One|0\n\tChapter 1|1\n\tChapter 2|2\nPart Two|3\n\tChapter 3|4\nPart Three|5\n\tChapter 4|6\nAlso by|7",
+		},
+		{
+			name: "an advertisement and end marks add nothing to a new list",
+			pages: pages(seq(1, 3, func(i int) string { return chapter(h(2, fmt.Sprintf("Chapter %d", i))) }),
+				chapter(h(2, "Chapter 4"))+`<p>The End of</p><p>Book One</p>`,
+				h(2, "ALSO BY A WRITER")+"<p>x</p>"+h(5, "The Lakes")+"<p>Low Water</p>"+h(5, "The Rivers")+"<p>High Water</p>"),
+			list: "Start|0",
+			want: "Chapter 1|0\nChapter 2|1\nChapter 3|2\nChapter 4|3\n",
+		},
+		{
+			// The list leads to the chapter right below the part's heading.
+			name: "a part and its chapter close together",
+			pages: pages(chapter(h(1, "Preface")), h(1, "Part One")+"<p>A word.</p>"+`<h2 id="a">Chapter 1</h2>`+prose(),
+				seq(2, 3, func(i int) string { return chapter(h(2, fmt.Sprintf("Chapter %d", i))) }),
+				h(1, "Part Two")+"<p>A word.</p>"+`<h2 id="b">Chapter 4</h2>`+prose(),
+				seq(5, 6, func(i int) string { return chapter(h(2, fmt.Sprintf("Chapter %d", i))) })),
+			list: "Preface|0\nChapter 1|1#a",
+			want: "Preface|0\nPart One|1\n\tChapter 1|1#a\n\tChapter 2|2\n\tChapter 3|3\nPart Two|4\n\tChapter 4|4#b\n\tChapter 5|5\n\tChapter 6|6\n",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,6 +301,43 @@ func TestFullContentsCalibreLimit(t *testing.T) {
 		if got, _ := b.FullContents(); len(got) != want {
 			t.Errorf("%d of %d listed: %d lines, want %d", listed, listed+1, len(got), want)
 		}
+	}
+}
+
+// The same with chapters that have names instead of numbers; what follows
+// them in another style, like an advertisement, is none.
+func TestFullContentsCalibreLimitNames(t *testing.T) {
+	name := func(i int) string { return fmt.Sprintf("Boat %c%c", 'A'+i/26, 'a'+i%26) }
+	list := strings.Join(seq(1, 50, func(i int) string { return fmt.Sprintf("%s|%d", name(i), i-1) }), "\n")
+	named := func(n int) []string { return seq(1, n, func(i int) string { return chapter(h(2, name(i))) }) }
+	for what, tt := range map[string]struct {
+		pages []string
+		want  int
+	}{
+		"one more":        {named(51), 51},
+		"six more":        {named(56), 56},
+		"none":            {named(50), 0},
+		"something else":  {pages(named(50), chapter(`<p class="ad">Boats we like</p>`)), 0},
+		"about the boats": {pages(named(50), chapter(h(2, "About the Author"))), 0},
+	} {
+		if got, _ := textBook(t, tt.pages, list).FullContents(); len(got) != tt.want {
+			t.Errorf("%s: %d lines, want %d", what, len(got), tt.want)
+		}
+	}
+}
+
+func TestOrderly(t *testing.T) {
+	list := func(labels ...string) (out []line) {
+		for _, l := range labels {
+			out = append(out, newLine(l, place{}))
+		}
+		return out
+	}
+	if !orderly(list("Part One", "1", "2", "3", "Part Two", "1", "2", "Part Three", "1", "2")) {
+		t.Error("chapters counted anew in each part")
+	}
+	if orderly(list("4", "5", "1", "2", "28", "3", "1", "2", "3", "1", "2")) {
+		t.Error("numbers going up and down")
 	}
 }
 
