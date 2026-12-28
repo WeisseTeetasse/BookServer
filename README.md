@@ -14,6 +14,7 @@ Pages turn like on the Kobo, with contents, search, highlights and notes, in lig
 - **Two-way Hardcover sync:** matched books get their details and covers from Hardcover. Status, rating and dates sync both ways; matches it is unsure about wait for your decision.
 - **Reads the ISBN inside the book:** the ISBN in an EPUB's file details is often missing or wrong, so BookServer finds the one printed in the book's own pages and uses it to match the right book on Hardcover. Title and author are checked too.
 - **Wireless Kobo sync:** every EPUB is converted to KEPUB and sent to your Kobo over Wi-Fi. Shelves become collections, reading progress and highlights come back, and the Kobo store keeps working.
+- **Complete chapter lists:** many EPUBs list only some of their chapters, or none by name. BookServer finds the missing ones in the book itself and nests them under their parts, on the Kobo and in the browser. Your original file stays untouched.
 - **Book pages with real numbers:** pages left, time left, your pace and a finish forecast, next to the whole series and more by the same author.
 - **Search inside your books:** press ⌘K to find books, authors, shelves and settings, or any passage in the text of your library.
 - **Smart shelves:** save a library filter as a shelf that keeps itself up to date, on the Kobo too.
