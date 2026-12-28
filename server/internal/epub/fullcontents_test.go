@@ -865,6 +865,20 @@ func TestFullContentsOnlyChapters(t *testing.T) {
 			"Begin Reading|0\nChapter 1|1",
 			"One: The Harbour|0\n\tChapter 1|1\n\tChapter 2|2\nTwo: The Sea|3\n\tChapter 3|4\n\tChapter 4|5\n\tChapter 5|6\n",
 		},
+		"nameless lines, one of them to a page without a heading": {
+			pages(prose(), seq(1, 4, numbered), "<p>All rights reserved.</p>", ""), "Untitled|0\nUntitled|1\nUntitled|2\nUntitled|3\nUntitled|4\nUntitled|5\nUntitled|6",
+			"The boat lay still while they talked…|0\n" + "Chapter 1|1\nChapter 2|2\nChapter 3|3\nChapter 4|4\nAll rights reserved.|5\n",
+		},
+		"a year is no page number": {
+			pages(chapter(h(2, "Winter")), seq(1, 5, numbered)), "Winter 1990|0", "Winter 1990|0\nChapter 1|1\nChapter 2|2\nChapter 3|3\nChapter 4|4\nChapter 5|5\n",
+		},
+		"its own number stays": {
+			pages(numbered(10), seq(11, 16, numbered)), "Chapter 1|0",
+			"Chapter 1|0\nChapter 11|1\nChapter 12|2\nChapter 13|3\nChapter 14|4\nChapter 15|5\nChapter 16|6\n",
+		},
+		"a printed page number goes": {
+			pages(seq(1, 5, numbered)), "Chapter 1 . 3|0", lines(1, 5, "Chapter %d|%d"),
+		},
 		"footnotes": {
 			pages(numbered(1), numbered(2)+`<p>[1]</p>`, numbered(3), numbered(4), h(2, "Footnotes")+"<div>[1]</div><p>A kind of boat.</p>"),
 			"Chapter 1|0", lines(1, 4, "Chapter %d|%d") + "Footnotes|4\n",

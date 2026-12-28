@@ -134,6 +134,40 @@ func TestDamagedEPUBKeepsKepub(t *testing.T) {
 	}
 }
 
+// Another good EPUB in the place of the book's own, as after a wrong restore,
+// does not take the place of its KEPUB.
+func TestOtherEPUBKeepsKepub(t *testing.T) {
+	h := newHarness(t)
+	data := boatBook("", shortNCX, "")
+	b := h.addOld(t, 1, "Boats", data, data, beforeContents)
+	source, kepub := filepath.Join(h.paths.Root, b.Files["epub"].Path), filepath.Join(h.paths.Root, b.Files["kepub"].Path)
+	other := epubtest.Make(epubtest.Book{Title: "Other", Chapters: []epubtest.Chapter{{Title: "The Lamp"}}})
+	if err := os.WriteFile(source, other, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	h.runJobs(t, 1)
+	after := h.book(t, 1)
+	if _, err := os.Stat(kepub); err != nil || after.Files["kepub"] != b.Files["kepub"] || !Stale(after) {
+		t.Fatalf("the KEPUB went: %v %+v", err, after.Files["kepub"])
+	}
+	if got := h.kepubs(t); len(got) != 1 {
+		t.Errorf("files left behind: %v", got)
+	}
+	if err := os.WriteFile(source, data, 0o644); err != nil { // the right one is back
+		t.Fatal(err)
+	}
+	if err := h.svc.ConvertAll(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	h.runJobs(t, 1)
+	if after := h.book(t, 1); Stale(after) || after.Kepub.Error != "" {
+		t.Errorf("not brought up to date: %+v", after.Kepub)
+	}
+}
+
 // An EPUB that can't be read when it is checked is no reason to stop either.
 func TestCheckSource(t *testing.T) {
 	h := newHarness(t)

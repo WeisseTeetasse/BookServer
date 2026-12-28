@@ -405,6 +405,12 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (ok, rewritten
 		}
 		return false, true, nil
 	}
+	if current.Path != "" { // a good EPUB of another book must not take its place
+		if err := s.checkSource(source); err != nil {
+			os.Remove(dst)
+			return false, false, fmt.Errorf("could not make the KEPUB of %q: %w", b.Title, err)
+		}
+	}
 	file := store.MetaFile{Path: rel, Size: res.Size, SHA256: res.SHA256}
 	rewritten = !s.isSame(current, dst)
 	if !rewritten {

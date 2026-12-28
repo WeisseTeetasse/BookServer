@@ -59,13 +59,16 @@ func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	if !g.incomplete(len(listed), found) {
 		return nil, false
 	}
-	if ncx := b.NCXContents(); hasTarget(b.navContents()) && hasTarget(ncx) {
+	ncx := b.NCXContents()
+	if hasTarget(b.navContents()) && hasTarget(ncx) {
 		lines := o.ownLines(ncx)
 		other := o.gaps(lines, found)
 		if other.missing == 0 && !slices.ContainsFunc(ncx, o.dead) {
-			return ncx, true
-		}
-		if other.missing < g.missing {
+			if len(o.lost(listed, lines)) == 0 {
+				return ncx, true
+			}
+			found = lines
+		} else if other.missing < g.missing {
 			own = lines
 		}
 	}
@@ -73,6 +76,10 @@ func (b *Book) FullContents() (list []ContentsEntry, ok bool) {
 	if len(all) > maxLines || !orderly(all) {
 		return nil, false
 	}
+	for _, list := range [][]ContentsEntry{listed, ncx} {
+		all = append(all, o.lost(list, all)...)
+	}
+	slices.SortStableFunc(all, byPlace)
 	for i, l := range all {
 		all[i].alone = o.pages[l.page].size <= dividerText
 	}
@@ -698,6 +705,87 @@ func letters(s string) string {
 // beginning is a line for the place where the text begins, whatever is there.
 var beginning = regexp.MustCompile(`(?i)^(start|start reading|begin reading|beginning|text)$`)
 
+// printedPage is a page number after dots: "CHAPTER ONE . 3", but not
+// "Winter 1990".
+var printedPage = regexp.MustCompile(`\s*[.…][\s.…]*\d+$`)
+
+// saysMore reports whether a label goes on where the other one ends: "Chapter
+// 1: The Harbour", but not "Chapter 10", after "Chapter 1".
+func saysMore(label, short string) bool {
+	rest, ok := strings.CutPrefix(strings.ToLower(label), strings.ToLower(short))
+	return ok && (rest == "" || !unicode.IsDigit([]rune(rest)[0]))
+}
+
+// byPlace sorts lines as they are in the book. A part opens before what else
+// is at its place.
+func byPlace(a, b line) int {
+	part := func(l line) int {
+		if l.kind == kindPart {
+			return 0
+		}
+		return 1
+	}
+	return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.at, b.at), cmp.Compare(part(a), part(b)))
+}
+
+// lost returns the lines of one of the book's own lists that lead to a place
+// which no line of the new list is near. A line without a name gets one from
+// the text of its page; it is not lost where the page has other lines, as
+// converters name none of the pieces they cut a long page into.
+func (o *outline) lost(list []ContentsEntry, all []line) []line {
+	onPage := map[int][]line{}
+	for _, l := range all {
+		onPage[l.page] = append(onPage[l.page], l)
+		if l.title != nil {
+			onPage[l.title.page] = append(onPage[l.title.page], line{place: *l.title})
+		}
+	}
+	back := o.linesBack(list)
+	var out []line
+	for _, e := range list {
+		p, ok := o.placeOf(e.File, e.ID)
+		if !ok || back[p.page] || o.dead(e) || strings.EqualFold(e.Label, "this page") {
+			continue
+		}
+		label, here := e.Label, onPage[p.page]
+		start := len(list) == 1 && strings.EqualFold(e.Label, "Start")
+		if noName.MatchString(e.Label) || start {
+			if label = o.pages[p.page].firstWords(); label == "" || len(here) > 0 || start && o.pages[p.page].size < chapterText {
+				continue
+			}
+		} else if slices.ContainsFunc(here, func(l line) bool { return same(l, line{place: p}) || p.at == 0 && l.at < chapterText }) {
+			continue
+		}
+		l := newLine(label, p)
+		if l.kind == kindSkip && label == e.Label { // the cover
+			continue
+		}
+		l.File, l.ID = e.File, e.ID
+		l.inside = p.at > 0
+		out = append(out, l)
+		onPage[p.page] = append(here, l)
+	}
+	return out
+}
+
+// firstWords are the title a page begins with, or the beginning of its text.
+func (p *page) firstWords() string {
+	const most = 40
+	if len(p.blocks) == 0 {
+		return ""
+	}
+	b := p.blocks[0]
+	r := []rune(b.text)
+	if len(r) <= most || looksLikeTitle(b) {
+		return b.text
+	}
+	short := string(r[:most])
+	if i := strings.LastIndexByte(short, ' '); i > 0 {
+		short = short[:i]
+	}
+	return strings.TrimRight(short, " ,.;:-–—") + "…"
+}
+
 // merge adds the lines the book's own list lacks. Its own lines keep their
 // words and links, unless the heading says more ("PART II: The Harbour").
 func merge(own, found []line) []line {
@@ -708,10 +796,11 @@ func merge(own, found []line) []line {
 		if j >= 0 {
 			o := own[j]
 			used[j] = true
-			label := pageNumber.ReplaceAllString(o.Label, "")
-			if strings.EqualFold(l.Label, label) {
-				l.Label = label
-			} else if !strings.HasPrefix(strings.ToLower(l.Label), strings.ToLower(label)) && !beginning.MatchString(label) {
+			if short := printedPage.ReplaceAllString(o.Label, ""); strings.EqualFold(l.Label, short) {
+				l.Label = short
+			} else if strings.EqualFold(l.Label, o.Label) {
+				l.Label = o.Label
+			} else if !saysMore(l.Label, o.Label) && !beginning.MatchString(o.Label) {
 				l.Label = o.Label
 				if o.kind != kindTitle {
 					l.heading, l.word = o.heading, o.word
@@ -735,14 +824,6 @@ func merge(own, found []line) []line {
 		}
 		out = append(out, o)
 	}
-	part := func(l line) int { // it opens before what else is there
-		if l.kind == kindPart {
-			return 0
-		}
-		return 1
-	}
-	slices.SortStableFunc(out, func(a, b line) int {
-		return cmp.Or(cmp.Compare(a.page, b.page), cmp.Compare(a.at, b.at), cmp.Compare(part(a), part(b)))
-	})
+	slices.SortStableFunc(out, byPlace)
 	return slices.CompactFunc(out, func(a, b line) bool { return same(a, b) && strings.EqualFold(a.Label, b.Label) })
 }
