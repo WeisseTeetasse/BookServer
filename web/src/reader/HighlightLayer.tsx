@@ -114,7 +114,12 @@ export function HighlightLayer() {
 
   // ---- sending what waits ----
 
-  const send = useCallback(() => void sendUnsent(qc), [qc]);
+  // Not while a note is written on one that waits: once it is through it has
+  // another key, and the window would close on the typed words. Closing the
+  // window sends.
+  const editingItem = editing && "key" in editing ? items.find((i) => i.key === editing.key) : undefined;
+  const noting = !!editingItem?.waiting;
+  const send = useCallback(() => void (noting || sendUnsent(qc)), [qc, noting]);
   const link = useConnection((s) => s.link);
   useEffect(() => {
     if (link === "live") send();
@@ -180,7 +185,6 @@ export function HighlightLayer() {
     } else del.mutate(i.saved!.id);
   };
 
-  const editingItem = editing && "key" in editing ? items.find((i) => i.key === editing.key) : undefined;
   const closeEditor = () => {
     setEditing(null);
     setNote.reset();

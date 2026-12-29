@@ -506,6 +506,40 @@ describe("without signal", () => {
     await waitFor(() => expect(unsent.list()).toEqual([]));
   });
 
+  it("waits with sending while a note is written, and sends it with the note after", async () => {
+    unsent.add(waiting());
+    server([], offline);
+    const t = show();
+    await waitFor(() => expect(sent("POST", list)).toHaveLength(1));
+    t.emit("mark", { id: `hl:new:${waiting().id}` });
+    await userEvent.click(button("Add note"));
+    await userEvent.type(screen.getByRole("textbox"), "a long thought");
+
+    server(); // the signal is back
+    act(() => useConnection.setState({ link: "live" }));
+    act(() => void window.dispatchEvent(new Event("online")));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.getByRole("textbox")).toHaveValue("a long thought");
+    expect(writes()).toHaveLength(1); // only the one without signal
+
+    await userEvent.click(button("Save"));
+    await waitFor(() => expect(unsent.list()).toEqual([]));
+    expect(writes().slice(1)).toEqual([write("POST", list, { id: waiting().id, range: range(0, 12), text: WORDS, note: "a long thought" })]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("sends one that waits when its note window is cancelled", async () => {
+    unsent.add(waiting());
+    server([], offline);
+    const t = show();
+    await waitFor(() => expect(sent("POST", list)).toHaveLength(1));
+    t.emit("mark", { id: `hl:new:${waiting().id}` });
+    await userEvent.click(button("Add note"));
+    server();
+    await userEvent.click(button("Cancel"));
+    await waitFor(() => expect(unsent.list()).toEqual([]));
+  });
+
   it("changes the note of one that waits", async () => {
     server([], offline);
     const t = show();
