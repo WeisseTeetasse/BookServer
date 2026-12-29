@@ -137,6 +137,54 @@ func TestFirstReportWithATotalFromBefore(t *testing.T) {
 	}
 }
 
+// A new book read past midnight before the Kobo first reports it: the evening
+// counts, on the day of the report, and the book was begun when it was opened.
+// What cannot have been read since the book was sent to the Kobo, or in a day,
+// stays out.
+func TestFirstReportPastMidnight(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		sent, opened time.Time
+		confirmed    bool // a later sync confirmed the book
+		at           time.Time
+		spent        int
+		started      time.Time
+		log          []string
+	}{
+		{"first evening", lookDay(9, 18, 0), lookDay(9, 23, 30), false, lookDay(10, 0, 20), 50,
+			lookDay(9, 23, 30), []string{"10 50 min", "10 0-30 pages"}},
+		{"on the Kobo for days", lookDay(3, 18, 0), lookDay(9, 23, 30), true, lookDay(10, 0, 20), 50,
+			lookDay(9, 23, 30), []string{"10 50 min", "10 0-30 pages"}},
+		{"days without a sync", lookDay(5, 18, 0), lookDay(7, 20, 0), true, lookDay(10, 0, 20), 300,
+			lookDay(7, 20, 0), []string{"10 300 min", "10 0-30 pages"}},
+		{"longer than it was on the Kobo", lookDay(9, 23, 0), lookDay(9, 23, 30), true, lookDay(10, 0, 20), 100,
+			lookDay(9, 23, 30), nil},
+		{"longer than a day", lookDay(3, 18, 0), lookDay(9, 23, 30), true, lookDay(10, 0, 20), 1500,
+			lookDay(9, 23, 30), nil},
+		{"opened days before, read in one day", lookDay(3, 18, 0), lookDay(7, 20, 0), true, lookDay(10, 21, 0), 50,
+			lookDay(10, 20, 10), []string{"10 50 min", "10 0-30 pages"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newLooker(t)
+			if tc.confirmed {
+				r.exec(`INSERT INTO kobo_device_books (device_id, book_uuid, version, synced_at) VALUES (?, ?, '', ?)`,
+					r.dev.ID, r.b.UUID, tc.sent.UTC())
+				r.exec("DELETE FROM kobo_sync_pending")
+			} else {
+				r.exec("UPDATE kobo_sync_pending SET sent_at = ? WHERE kind = 'book'", tc.sent.UTC())
+			}
+			ts := func(at time.Time) string { return at.UTC().Format(time.RFC3339) }
+			putState(t, r.env, r.dev, r.b.UUID, fmt.Sprintf(`{"ReadingStates":[{"EntitlementId":%q,"LastModified":%q,
+				"StatusInfo":{"Status":"Reading","LastModified":%q,"TimesStartedReading":1},
+				"Statistics":{"SpentReadingMinutes":%d,"LastModified":%[2]q},
+				"CurrentBookmark":{"ProgressPercent":10,"LastModified":%[2]q}}]}`, r.b.UUID, ts(tc.at), ts(tc.opened), tc.spent))
+			r.expect("first report", "reading", 0.1, "Reading", 10.0, nil, nil)
+			r.expectStarted(tc.started)
+			r.expectLog("first report", tc.log...)
+		})
+	}
+}
+
 // Leafing through a book moves the position further than anybody reads in the
 // time: what counts is what the minutes allow, from where the day began.
 func TestJumpWhileLooking(t *testing.T) {

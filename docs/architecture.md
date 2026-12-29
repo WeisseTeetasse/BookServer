@@ -455,7 +455,9 @@ marked `reading_log.estimated`.
 
 A Kobo first reports a new book after some minutes in it. That first total
 counts when it fits into the day; a longer one is from before, on unknown days,
-and makes the book Reading without counting anywhere.
+and makes the book Reading without counting anywhere. For a first evening that
+runs past midnight, the time since the book was sent to the Kobo counts as well,
+24 hours at most. All of it belongs to the day of the report.
 
 The Kobo itself still lists the book as being read. `kobo_device_books.opened_at`
 says when it was opened there: if that was after the library's status changed,

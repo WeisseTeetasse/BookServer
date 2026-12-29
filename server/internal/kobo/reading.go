@@ -358,6 +358,24 @@ func libraryReading(ctx context.Context, q rowQuerier, bookID int64) (store.Read
 	return r, err
 }
 
+// sentSince is when the book was sent to the Kobo, but no earlier than from;
+// zero: not on record.
+func sentSince(ctx context.Context, q rowQuerier, deviceID int64, bookUUID string, from time.Time) (time.Time, error) {
+	var sent time.Time
+	err := q.QueryRowContext(ctx, `SELECT synced_at FROM kobo_device_books WHERE device_id = ? AND book_uuid = ?`, deviceID, bookUUID).Scan(&sent)
+	if errors.Is(err, sql.ErrNoRows) { // no sync has confirmed it yet
+		err = q.QueryRowContext(ctx, `SELECT sent_at FROM kobo_sync_pending
+			WHERE device_id = ? AND kind = 'book' AND item = ? AND op = 'put' ORDER BY receipt LIMIT 1`, deviceID, bookUUID).Scan(&sent)
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err == nil && sent.Before(from) {
+		sent = from
+	}
+	return sent, err
+}
+
 // minutesSince is the reading time a Kobo's report adds. total is that Kobo's
 // own running total for the book, so it is compared with the last one from the
 // same Kobo, never another's (BS-30). A lower total (the book was reset on
@@ -365,12 +383,14 @@ func libraryReading(ctx context.Context, q rowQuerier, bookID int64) (store.Read
 //
 // The first total counts when it can have been read that day since the Kobo
 // was added: a Kobo reports a new book only after the first minutes in it (9
-// of them on a Libra 2). A longer one belongs to no one day; it comes back as
-// undated and is not counted. The web reader's total starts here with nothing.
+// of them on a Libra 2). Shortly after midnight the day before is taken in, as
+// far back as the book is known to have been on the Kobo. A longer one belongs
+// to no one day; it comes back as undated and is not counted. The web reader's
+// total starts here with nothing.
 //
 // stale: the source has said something later already. Its totals only grow, so
 // a lower one is then an old one, not a new start.
-func minutesSince(ctx context.Context, tx *sql.Tx, bookID int64, src source, total int64, at time.Time, stale bool) (step, undated int64, err error) {
+func minutesSince(ctx context.Context, tx *sql.Tx, bookID int64, bookUUID string, src source, total int64, at time.Time, stale bool) (step, undated int64, err error) {
 	var last int64
 	err = tx.QueryRowContext(ctx, "SELECT spent_minutes FROM kobo_device_minutes WHERE book_id = ? AND device_key = ?",
 		bookID, src.Key).Scan(&last)
@@ -380,6 +400,13 @@ func minutesSince(ctx context.Context, tx *sql.Tx, bookID int64, src source, tot
 	case errors.Is(err, sql.ErrNoRows):
 		l := at.In(time.Local)
 		since := time.Date(l.Year(), l.Month(), l.Day(), 0, 0, 0, 0, time.Local)
+		sent, serr := sentSince(ctx, tx, src.Key, bookUUID, at.Add(-24*time.Hour))
+		if serr != nil {
+			return 0, 0, serr
+		}
+		if !sent.IsZero() && sent.Before(since) {
+			since = sent
+		}
 		if src.Since.After(since) {
 			since = src.Since
 		}
@@ -629,7 +656,7 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 	// Only a total this report brought: r may carry one kept from another Kobo.
 	var minutes, undated int64
 	if st := u.Statistics; st != nil && st.SpentReadingMinutes != nil {
-		if minutes, undated, err = minutesSince(ctx, tx, b.ID, src, *st.SpentReadingMinutes, lm, stale); err != nil {
+		if minutes, undated, err = minutesSince(ctx, tx, b.ID, b.UUID, src, *st.SpentReadingMinutes, lm, stale); err != nil {
 			return none, err
 		}
 		if src.web() {
@@ -742,8 +769,11 @@ func (s *Service) applyReadingTx(ctx context.Context, q *dbq.Queries, tx *sql.Tx
 		}
 	}
 	if lu.Status != nil {
-		if today.Minutes > 0 && *lu.Status == "reading" {
-			at = today.Start // the day it was really begun, not the first look into it
+		// The day it was really begun, not the first look into it; but a book
+		// opened before midnight and read past it was begun when it was opened.
+		overnight := store.LookDayOf(lm.Add(-time.Duration(minutes)*time.Minute)) != store.LookDayOf(lm)
+		if today.Minutes > 0 && *lu.Status == "reading" && !(overnight && at.Before(today.Start)) {
+			at = today.Start
 		}
 		if at.After(b.AddedAt) { // a clock that was never set says 1970 or 2000
 			switch *lu.Status {
