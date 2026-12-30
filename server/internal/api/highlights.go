@@ -13,6 +13,7 @@ import (
 
 	"bookserver/internal/hardcover"
 	"bookserver/internal/highlights"
+	"bookserver/internal/kobo"
 )
 
 // Highlights, notes and bookmarks from the Kobo (feat/highlights). The Kobo
@@ -237,7 +238,11 @@ func (s *Server) ImportKoboHighlights(ctx context.Context, req ImportKoboHighlig
 	if err != nil {
 		return nil, err
 	}
-	return ImportKoboHighlights200JSONResponse(convert[HighlightImportResult](res)), nil
+	out := convert[HighlightImportResult](res)
+	if out.Sessions, err = kobo.ImportSessions(ctx, s.Store, tmp.Name()); err != nil {
+		return nil, err
+	}
+	return ImportKoboHighlights200JSONResponse(out), nil
 }
 
 // NotifyHighlights publishes a `highlights` event (nil = any book).

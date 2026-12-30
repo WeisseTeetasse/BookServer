@@ -1615,12 +1615,12 @@ export interface paths {
          * Reading figures for a stats view
          * @description Pages per day come from a Kobo's progress steps and the Hardcover
          *     reading journal; a book's reading on one day counts once even when
-         *     both have it. Books marked read and catch-up entries are not pages
-         *     read that day. Books finished are
+         *     both have it. Books marked read, catch-up entries and books listened
+         *     to are not pages read that day. Books finished are
          *     counted by finish date as Hardcover has them (as its reading goal
          *     does), plus library reads of books not on the Hardcover shelves;
          *     read books without a finish date are not counted. The year's pages
-         *     are the page counts of those books.
+         *     are the page counts of those books, without the ones listened to.
          */
         get: operations["getReadingStats"];
         put?: never;
@@ -1641,6 +1641,172 @@ export interface paths {
         /** Days with reading, for a calendar, and the current run */
         get: operations["getReadingStreak"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/month": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One month, day by day, with its recap
+         * @description Every day of the month with the books read, started or finished on it.
+         *     Books listened to appear on their start and finish days only (and on
+         *     days with Kobo time), and their pages never count. `estimatedPages` are
+         *     pages of finished books from before reading was logged day by day,
+         *     spread evenly over the days between start and finish.
+         */
+        get: operations["getStatsMonth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/year": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One year, day by day
+         * @description Pages per day, sums per month and the books finished.
+         */
+        get: operations["getStatsYear"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/years": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every year with its finished books
+         * @description Read books without a finish date belong to no year; `undated` counts them.
+         */
+        get: operations["getStatsYears"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/habits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * When and how fast the owner reads
+         * @description `sittings` needs reading times uploaded with the Kobo's database
+         *     (POST /highlights/import) and is absent without them.
+         */
+        get: operations["getStatsHabits"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/books": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * How long books take, and the records
+         * @description Records of pages leave out books listened to.
+         */
+        get: operations["getStatsBooks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/taste": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ratings, genres, moods, authors and highlights
+         * @description Genres and moods are the tags Hardcover's readers use most for a book.
+         */
+        get: operations["getStatsTaste"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/goal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The yearly goal for a number of books
+         * @description Counted by finish dates, books listened to included.
+         */
+        get: operations["getStatsGoal"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/stats/listened": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Say whether a book was listened to or read
+         * @description Overrides what the server worked out. Name the book by its library id
+         *     or, for a book that is only on Hardcover, by its Hardcover id.
+         */
+        put: operations["setListened"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1936,7 +2102,8 @@ export interface paths {
          *     Kobo: upload `.kobo/KoboReader.sqlite` from the Kobo's USB drive as
          *     `file`. Only books of the library that came to the Kobo through
          *     BookServer's sync can be matched; already known ones are kept
-         *     (newer wins).
+         *     (newer wins). When books were opened and closed is taken over too, for
+         *     the times of day in the stats.
          */
         post: operations["importKoboHighlights"];
         delete?: never;
@@ -2649,6 +2816,8 @@ export interface components {
             finishForecast?: string;
             /** @description Highlights and notes (not bookmarks) */
             highlights: number;
+            /** @description read: listened to instead of read; see PUT /stats/listened */
+            listened?: boolean;
             /** @description The book on hardcover.app, when linked */
             hardcoverUrl?: string;
             review?: components["schemas"]["BookReview"];
@@ -4038,10 +4207,359 @@ export interface components {
             skipped: number;
             /** @description Books on the Kobo that are not from BookServer's sync */
             unmatchedBooks: number;
+            /** @description Reading times not known before */
+            sessions: number;
         };
         /** @description event: highlights. Highlights changed; refetch (bookIds empty = any book). */
         HighlightsEvent: {
             bookIds: number[];
+        };
+        /** @description A book with its latest read */
+        StatsBook: {
+            /** @description Names the book within an answer */
+            key: string;
+            /** Format: int64 */
+            bookId?: number;
+            /** Format: int64 */
+            hardcoverBookId?: number;
+            title: string;
+            authors: string[];
+            /** @description The library's cover (a path) or Hardcover's (a full URL) */
+            coverUrl?: string;
+            coverColor?: string;
+            /** @description Page count */
+            pages?: number;
+            /** Format: double */
+            rating?: number;
+            /** Format: date */
+            startedAt?: string;
+            /** Format: date */
+            finishedAt?: string;
+            /** @description From start to finish, both counted */
+            days?: number;
+            listened: boolean;
+            /** @description owner (said so) | hardcover (an audiobook edition there) | guess (hardly any reading logged). No enum, see OwnReview.state */
+            listenedBy?: string;
+        };
+        StatsSum: {
+            /** @description Logged day by day */
+            pages: number;
+            /** @description More, from books without daily logging */
+            estimatedPages: number;
+            /** @description On the Kobo */
+            minutes: number;
+            readingDays: number;
+            /** @description Finished */
+            books: number;
+            /** @description Of those, listened to */
+            listened: number;
+        };
+        StatsPageDay: {
+            /** Format: date */
+            day: string;
+            pages: number;
+            estimatedPages: number;
+            minutes: number;
+        };
+        StatsDayBook: {
+            key: string;
+            pages: number;
+            minutes: number;
+            started: boolean;
+            finished: boolean;
+        };
+        StatsCalendarDay: {
+            /** Format: date */
+            day: string;
+            pages: number;
+            estimatedPages: number;
+            minutes: number;
+            /** @description Finished ones first, then by pages */
+            books: components["schemas"]["StatsDayBook"][];
+        };
+        StatsMonthBooks: {
+            /** @description YYYY-MM */
+            month: string;
+            /** @description Finished */
+            books: number;
+        };
+        StatsGoalThen: {
+            goal: number;
+            /** @description Finished in the year up to the end of the month */
+            books: number;
+        };
+        StatsMonth: {
+            /** @description YYYY-MM */
+            month: string;
+            /** Format: date */
+            today: string;
+            /** @description First month there is */
+            first: string;
+            /** @description The current month */
+            last: string;
+            /** @description The month's year */
+            months: components["schemas"]["StatsMonthBooks"][];
+            days: components["schemas"]["StatsCalendarDay"][];
+            /** @description Keys, by finish date */
+            finished: string[];
+            sum: components["schemas"]["StatsSum"];
+            daysSoFar: number;
+            bestDay?: components["schemas"]["StatsPageDay"];
+            /** Format: double */
+            ratingAverage?: number;
+            /** @description Key: best rated of the finished, else most read */
+            bookOfMonth?: string;
+            before?: components["schemas"]["StatsSum"];
+            goal?: components["schemas"]["StatsGoalThen"];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        StatsYearMonth: {
+            /** @description YYYY-MM */
+            month: string;
+            /** @description Logged day by day */
+            pages: number;
+            /** @description More, from books without daily logging */
+            estimatedPages: number;
+            /** @description On the Kobo */
+            minutes: number;
+            readingDays: number;
+            /** @description Finished */
+            books: number;
+            /** @description Of those, listened to */
+            listened: number;
+            bestDay?: components["schemas"]["StatsPageDay"];
+        };
+        StatsYear: {
+            year: number;
+            /** Format: date */
+            today: string;
+            /** @description Years with something to show, newest first */
+            years: number[];
+            /**
+             * Format: date
+             * @description First day of steady daily logging
+             */
+            loggedSince?: string;
+            sum: components["schemas"]["StatsSum"];
+            months: components["schemas"]["StatsYearMonth"][];
+            days: components["schemas"]["StatsPageDay"][];
+            /** @description Keys, by finish date */
+            finished: string[];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        StatsAuthor: {
+            name: string;
+            pages: number;
+            /** @description Keys */
+            finished: string[];
+        };
+        StatsYearShelf: {
+            year: number;
+            /** @description Keys, by finish date */
+            finished: string[];
+            /** @description Page counts of the finished books, without those listened to */
+            pages: number;
+            listened: number;
+            /** Format: double */
+            ratingAverage?: number;
+            /** @description Key */
+            longest?: string;
+            topAuthor?: components["schemas"]["StatsAuthor"];
+        };
+        StatsYears: {
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+            pages: number;
+            /** @description Read books without a finish date */
+            undated: number;
+            /** @description Oldest first, none left out in between */
+            years: components["schemas"]["StatsYearShelf"][];
+            /** @description Years with something to show, newest first */
+            scopes: number[];
+        };
+        StatsSittings: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            count: number;
+            /** @description Minutes by hour of the day, 0 to 23 */
+            hours: number[];
+            /** @description First of the three hours in a row with the most reading */
+            bestFrom: number;
+            /**
+             * Format: double
+             * @description Share of the reading time in them, 0 to 1
+             */
+            bestShare: number;
+            longestMinutes: number;
+            /** Format: date */
+            longestDay: string;
+        };
+        StatsSpeed: {
+            key: string;
+            /** Format: double */
+            pagesPerHour: number;
+        };
+        StatsYearReading: {
+            year: number;
+            readingDays: number;
+            pages: number;
+            minutes: number;
+        };
+        StatsHabits: {
+            /** @description 0 is all years */
+            year: number;
+            /** Format: date */
+            today: string;
+            years: number[];
+            /** Format: date */
+            loggedSince?: string;
+            sittings?: components["schemas"]["StatsSittings"];
+            /** @description Average Kobo minutes, Monday first, days without reading included */
+            weekdays: number[];
+            /**
+             * Format: date
+             * @description First day with Kobo minutes
+             */
+            minutesSince?: string;
+            currentStreak: number;
+            /** @description Within the period */
+            longestStreak: number;
+            readingDays: number;
+            /** @description Of the year up to today; empty for all years */
+            days: components["schemas"]["StatsPageDay"][];
+            /** @description All years only */
+            byYear: components["schemas"]["StatsYearReading"][];
+            /**
+             * Format: double
+             * @description 0 when not known
+             */
+            pagesPerHour: number;
+            /** @description Fastest first */
+            speeds: components["schemas"]["StatsSpeed"][];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        StatsRecord: {
+            /** @description longest | shortest (pages), fastest (pages a day), slowest (days), bestRated (stars). No enum, see OwnReview.state */
+            kind: string;
+            key: string;
+            /** Format: double */
+            value: number;
+        };
+        StatsYearPace: {
+            year: number;
+            books: number;
+            /** Format: double */
+            averageDays: number;
+        };
+        StatsBooks: {
+            /** @description 0 is all years */
+            year: number;
+            years: number[];
+            /** @description Keys of the books with a start and a finish date */
+            finished: string[];
+            /** @description Finished, but without a usable start date */
+            noDates: number;
+            /** Format: double */
+            averageDays: number;
+            medianDays: number;
+            records: components["schemas"]["StatsRecord"][];
+            /** @description Oldest first */
+            byYear: components["schemas"]["StatsYearPace"][];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        StatsGenre: {
+            name: string;
+            books: number;
+            /**
+             * Format: double
+             * @description Of the period's books with genres, 0 to 1
+             */
+            share: number;
+            /**
+             * Format: double
+             * @description The same over all years
+             */
+            shareAll: number;
+        };
+        StatsMood: {
+            name: string;
+            books: number;
+        };
+        StatsHighlighted: {
+            key: string;
+            count: number;
+        };
+        StatsTaste: {
+            /** @description 0 is all years */
+            year: number;
+            years: number[];
+            /** @description Keys */
+            rated: string[];
+            /** Format: double */
+            ratingAverage?: number;
+            /** @description Books Hardcover has genres for */
+            withGenres: number;
+            genres: components["schemas"]["StatsGenre"][];
+            moods: components["schemas"]["StatsMood"][];
+            authors: components["schemas"]["StatsAuthor"][];
+            /** @description By when the highlight was made */
+            highlighted: components["schemas"]["StatsHighlighted"][];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        StatsGoalYear: {
+            year: number;
+            goal: number;
+            /** @description Finished in the year */
+            books: number;
+        };
+        /** @description The book being read that will be finished first */
+        StatsNextFinish: {
+            key: string;
+            minutesLeft?: number;
+            pagesLeft?: number;
+        };
+        StatsGoal: {
+            year: number;
+            /** Format: date */
+            today: string;
+            /** @description Absent: no yearly goal for books */
+            goal?: number;
+            /** @description Keys, by finish date */
+            finished: string[];
+            /**
+             * Format: double
+             * @description Books an even pace would have reached by now
+             */
+            expected: number;
+            /**
+             * Format: double
+             * @description Negative: behind
+             */
+            ahead: number;
+            daysLeft: number;
+            /** @description Books at the end of the year */
+            forecast: number;
+            /** @description On the Kobo, last 30 days */
+            minutesPerDay: number;
+            next?: components["schemas"]["StatsNextFinish"];
+            /** @description Newest first */
+            goals: components["schemas"]["StatsGoalYear"][];
+            /** @description Every book named by key in this answer */
+            books: components["schemas"]["StatsBook"][];
+        };
+        ListenedInput: {
+            /** Format: int64 */
+            bookId?: number;
+            /** Format: int64 */
+            hardcoverBookId?: number;
+            listened: boolean;
         };
         /**
          * @description Where something comes from, a Kobo or the web reader
@@ -6494,6 +7012,194 @@ export interface operations {
                     "application/json": components["schemas"]["ReadingStreak"];
                 };
             };
+        };
+    };
+    getStatsMonth: {
+        parameters: {
+            query?: {
+                /** @description YYYY-MM; defaults to the current month */
+                month?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsMonth"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStatsYear: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsYear"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStatsYears: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsYears"];
+                };
+            };
+        };
+    };
+    getStatsHabits: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year; 0 is all years */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsHabits"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStatsBooks: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year; 0 is all years */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsBooks"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStatsTaste: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year; 0 is all years */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsTaste"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStatsGoal: {
+        parameters: {
+            query?: {
+                /** @description Defaults to the current year */
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsGoal"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    setListened: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListenedInput"];
+            };
+        };
+        responses: {
+            /** @description Saved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
         };
     };
     listHomeListSources: {

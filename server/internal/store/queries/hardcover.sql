@@ -27,14 +27,15 @@ ON CONFLICT (id) DO UPDATE SET
 -- name: AddHCPlaceholder :exec
 -- A book Hardcover's answer left out, so it is not asked for again at once.
 -- What is known about it stays.
-INSERT INTO hc_books (id, title, fetched_at) VALUES (?, ?, ?)
-ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at;
+INSERT INTO hc_books (id, title, fetched_at, genres) VALUES (?, ?, ?, '[]')
+ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, genres = COALESCE(hc_books.genres, '[]');
 
 -- name: SetHCBookRemovable :exec
 -- The details that can be removed on Hardcover as a full answer has them,
 -- none included (UpsertHCBook keeps what is there when it gets none: search
 -- results leave details out).
-UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ? WHERE id = ?;
+UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ?,
+  genres = ?, moods = ? WHERE id = ?;
 
 -- name: GetHCBook :one
 SELECT * FROM hc_books WHERE id = ?;
@@ -44,14 +45,14 @@ SELECT * FROM hc_books WHERE id IN (sqlc.slice('ids'));
 
 -- name: HCBookIDsMissingDetails :many
 -- Books on lists or shelves, or linked to a library book, that we know only
--- by id or whose details are old. Those of a merged or deleted one stay as
+-- by id, whose details are old, or whose genres were never asked for. Those of a merged or deleted one stay as
 -- they are (gone.go).
 SELECT DISTINCT x.id FROM (
   SELECT hc_book_id AS id FROM hc_list_books
   UNION SELECT hc_book_id AS id FROM hc_user_books
   UNION SELECT hardcover_id AS id FROM books WHERE hardcover_id IS NOT NULL
 ) x LEFT JOIN hc_books b ON b.id = x.id
-WHERE b.id IS NULL OR b.fetched_at < sqlc.arg('stale_before') AND b.canonical_id IS NULL AND b.gone = 0
+WHERE b.id IS NULL OR (b.fetched_at < sqlc.arg('stale_before') OR b.genres IS NULL) AND b.canonical_id IS NULL AND b.gone = 0
 LIMIT sqlc.arg('lim');
 
 -- name: UpsertHCList :exec
@@ -119,15 +120,16 @@ LIMIT sqlc.arg('lim');
 -- name: UpsertHCUserBook :exec
 INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, progress, progress_pages,
                            started_at, finished_at, date_added, remote_updated_at, fetched_at,
-                           read_id, edition_pages, review, reviewed_at, review_spoilers)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           read_id, edition_pages, review, reviewed_at, review_spoilers, audio)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (hc_book_id) DO UPDATE SET
   user_book_id = excluded.user_book_id, status = excluded.status, rating = excluded.rating,
   progress = excluded.progress, progress_pages = excluded.progress_pages,
   started_at = excluded.started_at, finished_at = excluded.finished_at,
   date_added = excluded.date_added, remote_updated_at = excluded.remote_updated_at,
   fetched_at = excluded.fetched_at, read_id = excluded.read_id, edition_pages = excluded.edition_pages,
-  review = excluded.review, reviewed_at = excluded.reviewed_at, review_spoilers = excluded.review_spoilers;
+  review = excluded.review, reviewed_at = excluded.reviewed_at, review_spoilers = excluded.review_spoilers,
+  audio = excluded.audio;
 
 -- name: DeleteHCUserBooksFetchedBefore :exec
 -- After a full refresh, rows not seen again were removed on Hardcover.

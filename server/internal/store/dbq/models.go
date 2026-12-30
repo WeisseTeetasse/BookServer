@@ -209,6 +209,8 @@ type HcBook struct {
 	CanonicalID    sql.NullInt64
 	MissingSince   sql.NullTime
 	Gone           int64
+	Genres         sql.NullString
+	Moods          sql.NullString
 }
 
 type HcGoal struct {
@@ -340,6 +342,7 @@ type HcUserBook struct {
 	Review          sql.NullString
 	ReviewedAt      sql.NullTime
 	ReviewSpoilers  int64
+	Audio           int64
 }
 
 type Job struct {
@@ -439,6 +442,12 @@ type KoboReading struct {
 	SourceKey        sql.NullInt64
 }
 
+type KoboSession struct {
+	Volume    string
+	StartedAt int64
+	EndedAt   int64
+}
+
 type KoboSyncPending struct {
 	DeviceID   int64
 	Receipt    int64
@@ -451,6 +460,14 @@ type KoboSyncPending struct {
 	OpenedAt   sql.NullTime
 	FileSha256 sql.NullString
 	PlaceAt    sql.NullTime
+}
+
+type ListenedBook struct {
+	ID        int64
+	BookID    sql.NullInt64
+	HcBookID  sql.NullInt64
+	Listened  int64
+	UpdatedAt time.Time
 }
 
 type LogEntry struct {

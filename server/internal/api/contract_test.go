@@ -582,6 +582,27 @@ func TestAPIContract(t *testing.T) {
 	c.call(200, "GET", "/home/on-this-day?yearsAgo=1", nil)
 	c.call(200, "GET", "/home/finished?year=2026", nil)
 	c.call(200, "GET", "/home/stats?days=30", nil)
+
+	// ---- stats pages ----
+	for _, path := range []string{"month", "month?month=2026-01", "year", "year?year=2025", "years", "habits", "habits?year=0",
+		"books", "books?year=0", "taste", "taste?year=0", "goal", "goal?year=2025"} {
+		c.call(200, "GET", "/stats/"+path, nil)
+	}
+	for _, path := range []string{"month?month=2026-13", "month?month=9999-01", "year?year=0", "year?year=9999", "habits?year=9999",
+		"books?year=9999", "taste?year=9999", "goal?year=0"} {
+		c.call(400, "GET", "/stats/"+path, nil)
+	}
+	mark := c.mark()
+	c.call(204, "PUT", "/stats/listened", map[string]any{"bookId": lighthouse, "listened": true})
+	c.sent(mark, "library", `{"action":"updated","bookIds":[%d],"reading":true}`, lighthouse)
+	c.call(400, "PUT", "/stats/listened", map[string]any{"listened": true})
+	c.call(400, "PUT", "/stats/listened", map[string]any{"bookId": lighthouse, "hardcoverBookId": hcID, "listened": true})
+	c.call(404, "PUT", "/stats/listened", map[string]any{"bookId": 999999, "listened": true})
+	c.call(404, "PUT", "/stats/listened", map[string]any{"hardcoverBookId": 999999, "listened": true})
+	mark = c.mark()
+	c.call(204, "PUT", "/stats/listened", map[string]any{"hardcoverBookId": hcID, "listened": false})
+	c.sent(mark, "hardcover", `{"what":"userBooks"}`)
+
 	c.call(200, "GET", "/home/streak?weeks=4", nil)
 	sources := decode[ListHomeListSources200JSONResponse](t, c.call(200, "GET", "/home/hardcover-lists", nil))
 	if len(sources.Items) == 0 {

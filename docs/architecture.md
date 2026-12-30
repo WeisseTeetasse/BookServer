@@ -200,6 +200,28 @@ tab at `/library/shelves`, shelf page `/shelves/:id`, selection bar, the
 book page's shelves), `ShelfParts.tsx` (cover spread, picker, editor),
 `selection.ts` (multi-select in `CoverGrid`).
 
+**Stats pages.** `/stats` has seven pages (month, recap, year, habits, books,
+taste, goal), each answered by one `GET /api/stats/...` in
+`internal/home/sections.go`. All of them, the Stats widget and the streak work
+from the same picture of everything read, `library` in `home/library.go`:
+every book of the library and of the Hardcover shelves with its latest read,
+and the logged pages and Kobo minutes per book and day.
+- Pages of a day come from the reading log only. Daily logging counts as
+  steady from the first day that starts 60 days with reading on at least 30
+  (`steadySince`). Before that, the pages of a finished book are spread over
+  its days and always reported apart (`estimatedPages`); the calendar shows
+  such books on their first and last day.
+- Listened books count as books, never as pages. Who decides, in this order:
+  the owner (`PUT /api/stats/listened`, table `listened_books`, kept by
+  library and Hardcover id), an audiobook edition on Hardcover
+  (`hc_user_books.audio`), then a guess: begun since the logging is steady,
+  finished, and under a tenth of the pages and under 15 Kobo minutes logged.
+- Genres and moods are Hardcover's `cached_tags`, asked for with the other
+  details of a book (`hc_books.genres` NULL: not asked yet).
+- Times of day are not in the Kobo's sync. The import of KoboReader.sqlite
+  reads the opened and closed events into `kobo_sessions`
+  (`kobo/sessions.go`); importing again adds only new ones.
+
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).
 

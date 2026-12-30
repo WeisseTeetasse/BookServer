@@ -21,6 +21,7 @@ type Opts = {
   patch?: (r: Req) => Response | Promise<Response>;
   url?: string;
   upNext?: object;
+  putListened?: (r: Req) => Response | Promise<Response>;
   putUpNext?: (r: Req) => Response | Promise<Response>;
 };
 
@@ -47,6 +48,8 @@ function setup(b: Partial<Book> | null, opts: Opts = {}) {
       case "PUT /api/books/7/up-next":
       case "DELETE /api/books/7/up-next":
         return opts.putUpNext ? opts.putUpNext(r) : json({ on: r.method === "PUT", available: true });
+      case "PUT /api/stats/listened":
+        return opts.putListened ? opts.putListened(r) : noAnswer(r);
       case "GET /api/books/7/shelves":
         return json({ items: [] });
       case "GET /api/shelves":
@@ -594,5 +597,39 @@ describe("Open book", () => {
     expect(screen.queryByRole("link", { name: "Open book" })).toBeNull();
     // The progress line stays as it was.
     expect(within(banner()).getByRole("progressbar", { name: "Progress" })).toBeInTheDocument();
+  });
+});
+
+describe("book page: Listened", () => {
+  const pill = async () => {
+    await screen.findByRole("heading", { level: 1 });
+    return within(banner()).findByRole("button", { name: "Listened" });
+  };
+
+  it("corrects the server's guess at once", async () => {
+    const stats: Partial<BookStats> = { listened: true };
+    const answer = deferred<Response>();
+    const { user } = setup({ status: "read" }, { stats, putListened: () => answer.promise });
+    expect(await pill()).toHaveAttribute("aria-pressed", "true");
+    await user.click(await pill());
+    await waitFor(async () => expect(await pill()).toHaveAttribute("aria-pressed", "false")); // before the answer
+    expect(writes()).toEqual([write("PUT", "/api/stats/listened", { bookId: 7, listened: false })]);
+    stats.listened = false;
+    answer.resolve(new Response(null, { status: 204 }));
+    await waitFor(async () => expect(await pill()).toBeEnabled());
+  });
+
+  it("goes back and says why when it is not saved", async () => {
+    const { user } = setup({ status: "read" }, { stats: { listened: false }, putListened: () => apiError(500, "disk full") });
+    await user.click(await pill());
+    expect(await within(banner()).findByText("Could not save: disk full")).toBeInTheDocument();
+    expect(await pill()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("is only there for books that are read", async () => {
+    setup({ status: "reading" });
+    await screen.findByRole("heading", { level: 1 });
+    await waitFor(() => expect(sent("GET", "/api/books/7/stats")).toHaveLength(1));
+    expect(within(banner()).queryByRole("button", { name: "Listened" })).toBeNull();
   });
 });

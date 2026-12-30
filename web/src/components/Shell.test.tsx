@@ -70,3 +70,13 @@ describe("Shell logo", () => {
     expect(Object.keys(icons)).toContain("../../public/icons/tab.svg");
   });
 });
+
+describe("Shell navigation", () => {
+  it("has the Stats section, marked on all of its pages", () => {
+    serve(() => apiError(503));
+    renderAt(<Shell />, { url: "/stats/goal" });
+    const link = screen.getByRole("link", { name: "Stats" });
+    expect(link).toHaveAttribute("href", "/stats");
+    expect(link).toHaveAttribute("aria-current", "page");
+  });
+});

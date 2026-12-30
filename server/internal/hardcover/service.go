@@ -969,6 +969,7 @@ func userBookParams(u UserBook, t time.Time) dbq.UpsertHCUserBookParams {
 		Review:         sql.NullString{String: u.Review, Valid: u.Review != ""},
 		ReviewedAt:     nullTime(u.ReviewedAt),
 		ReviewSpoilers: boolInt(u.ReviewSpoiler),
+		Audio:          boolInt(u.Audio),
 	}
 	if u.ProgressPages != nil {
 		p.ProgressPages = sql.NullInt64{Int64: int64(*u.ProgressPages), Valid: true}
@@ -1005,12 +1006,13 @@ func (s *Service) fetchMissingBooks(ctx context.Context, progress func(int)) (in
 		}
 		found := map[int64]bool{}
 		for _, b := range books {
-			found[b.ID] = true
+			found[b.ID] = b.Complete
 		}
 		if err := s.saveBooks(ctx, books); err != nil {
 			return done, err
 		}
-		// Ids Hardcover does not know get a placeholder so we stop asking.
+		// Ids Hardcover does not know get a placeholder so we stop asking; a
+		// merged record keeps what it has, and counts as asked too.
 		for _, id := range ids {
 			if !found[id] {
 				if err := s.Store.WQ.AddHCPlaceholder(ctx, dbq.AddHCPlaceholderParams{ID: id, Title: placeholderTitle(id), FetchedAt: now()}); err != nil {
@@ -1041,7 +1043,8 @@ func (s *Service) saveBooks(ctx context.Context, books []Book) error {
 			if b.Complete {
 				if err := q.SetHCBookRemovable(ctx, dbq.SetHCBookRemovableParams{
 					Subtitle: p.Subtitle, Description: p.Description, Pages: p.Pages,
-					SeriesName: p.SeriesName, SeriesPosition: p.SeriesPosition, ID: b.ID,
+					SeriesName: p.SeriesName, SeriesPosition: p.SeriesPosition,
+					Genres: jsonList(b.Genres), Moods: jsonList(b.Moods), ID: b.ID,
 				}); err != nil {
 					return err
 				}
@@ -1049,6 +1052,12 @@ func (s *Service) saveBooks(ctx context.Context, books []Book) error {
 		}
 		return nil
 	})
+}
+
+// jsonList stores a list that was asked for: an empty one is "[]", not NULL.
+func jsonList(in []string) sql.NullString {
+	b, _ := json.Marshal(nonNil(in))
+	return sql.NullString{String: string(b), Valid: true}
 }
 
 func hcBookParams(b Book, t time.Time) dbq.UpsertHCBookParams {

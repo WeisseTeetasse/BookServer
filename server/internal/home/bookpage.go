@@ -90,6 +90,7 @@ type BookStats struct {
 	FinishForecast *time.Time
 	Highlights     int
 	HardcoverSlug  string
+	Listened       *bool       // read books: listened to, so no reading pace
 	Review         *BookReview // read books with a review only
 }
 
@@ -203,6 +204,13 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 			if st.PageCount > 0 {
 				st.PagesPerDay = float64(st.PageCount) / float64(st.Days)
 			}
+		}
+		heard, err := s.listened(ctx, bookID)
+		if err != nil {
+			return st, err
+		}
+		if st.Listened = &heard; heard {
+			st.PagesPerDay = 0
 		}
 		if review.Valid && review.String != "" {
 			r := &BookReview{Text: review.String, Spoilers: spoilers.Int64 != 0}

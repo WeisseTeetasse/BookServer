@@ -19,6 +19,7 @@ const P = {
     </>
   ),
   bookmark: <path d="M7 3.5h10v17l-5-3.5-5 3.5z" />,
+  headphones: <path d="M4 15v-2a8 8 0 0 1 16 0v2M4 15h3v5H4zM20 15h-3v5h3z" />,
   circle: <circle cx="12" cy="12" r="8" />,
   pause: <path d="M9 6v12M15 6v12" />,
   user: (

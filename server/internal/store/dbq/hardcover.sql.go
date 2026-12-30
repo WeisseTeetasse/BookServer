@@ -13,8 +13,8 @@ import (
 )
 
 const addHCPlaceholder = `-- name: AddHCPlaceholder :exec
-INSERT INTO hc_books (id, title, fetched_at) VALUES (?, ?, ?)
-ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at
+INSERT INTO hc_books (id, title, fetched_at, genres) VALUES (?, ?, ?, '[]')
+ON CONFLICT (id) DO UPDATE SET fetched_at = excluded.fetched_at, genres = COALESCE(hc_books.genres, '[]')
 `
 
 type AddHCPlaceholderParams struct {
@@ -203,7 +203,7 @@ func (q *Queries) DeleteSetting(ctx context.Context, key string) error {
 }
 
 const getHCBook = `-- name: GetHCBook :one
-SELECT id, title, subtitle, slug, authors, series_name, series_position, release_year, pages, image_url, description, rating, users_count, isbns, fetched_at, canonical_id, missing_since, gone FROM hc_books WHERE id = ?
+SELECT id, title, subtitle, slug, authors, series_name, series_position, release_year, pages, image_url, description, rating, users_count, isbns, fetched_at, canonical_id, missing_since, gone, genres, moods FROM hc_books WHERE id = ?
 `
 
 func (q *Queries) GetHCBook(ctx context.Context, id int64) (HcBook, error) {
@@ -228,6 +228,8 @@ func (q *Queries) GetHCBook(ctx context.Context, id int64) (HcBook, error) {
 		&i.CanonicalID,
 		&i.MissingSince,
 		&i.Gone,
+		&i.Genres,
+		&i.Moods,
 	)
 	return i, err
 }
@@ -291,7 +293,7 @@ SELECT DISTINCT x.id FROM (
   UNION SELECT hc_book_id AS id FROM hc_user_books
   UNION SELECT hardcover_id AS id FROM books WHERE hardcover_id IS NOT NULL
 ) x LEFT JOIN hc_books b ON b.id = x.id
-WHERE b.id IS NULL OR b.fetched_at < ?1 AND b.canonical_id IS NULL AND b.gone = 0
+WHERE b.id IS NULL OR (b.fetched_at < ?1 OR b.genres IS NULL) AND b.canonical_id IS NULL AND b.gone = 0
 LIMIT ?2
 `
 
@@ -301,7 +303,7 @@ type HCBookIDsMissingDetailsParams struct {
 }
 
 // Books on lists or shelves, or linked to a library book, that we know only
-// by id or whose details are old. Those of a merged or deleted one stay as
+// by id, whose details are old, or whose genres were never asked for. Those of a merged or deleted one stay as
 // they are (gone.go).
 func (q *Queries) HCBookIDsMissingDetails(ctx context.Context, arg HCBookIDsMissingDetailsParams) ([]int64, error) {
 	rows, err := q.db.QueryContext(ctx, hCBookIDsMissingDetails, arg.StaleBefore, arg.Lim)
@@ -327,7 +329,7 @@ func (q *Queries) HCBookIDsMissingDetails(ctx context.Context, arg HCBookIDsMiss
 }
 
 const hCBooksByIDs = `-- name: HCBooksByIDs :many
-SELECT id, title, subtitle, slug, authors, series_name, series_position, release_year, pages, image_url, description, rating, users_count, isbns, fetched_at, canonical_id, missing_since, gone FROM hc_books WHERE id IN (/*SLICE:ids*/?)
+SELECT id, title, subtitle, slug, authors, series_name, series_position, release_year, pages, image_url, description, rating, users_count, isbns, fetched_at, canonical_id, missing_since, gone, genres, moods FROM hc_books WHERE id IN (/*SLICE:ids*/?)
 `
 
 func (q *Queries) HCBooksByIDs(ctx context.Context, ids []int64) ([]HcBook, error) {
@@ -368,6 +370,8 @@ func (q *Queries) HCBooksByIDs(ctx context.Context, ids []int64) ([]HcBook, erro
 			&i.CanonicalID,
 			&i.MissingSince,
 			&i.Gone,
+			&i.Genres,
+			&i.Moods,
 		); err != nil {
 			return nil, err
 		}
@@ -420,7 +424,7 @@ func (q *Queries) HCListBookIDs(ctx context.Context, arg HCListBookIDsParams) ([
 }
 
 const hCListBooks = `-- name: HCListBooks :many
-SELECT lb.position, b.id, b.title, b.subtitle, b.slug, b.authors, b.series_name, b.series_position, b.release_year, b.pages, b.image_url, b.description, b.rating, b.users_count, b.isbns, b.fetched_at, b.canonical_id, b.missing_since, b.gone
+SELECT lb.position, b.id, b.title, b.subtitle, b.slug, b.authors, b.series_name, b.series_position, b.release_year, b.pages, b.image_url, b.description, b.rating, b.users_count, b.isbns, b.fetched_at, b.canonical_id, b.missing_since, b.gone, b.genres, b.moods
 FROM hc_list_books lb JOIN hc_books b ON b.id = lb.hc_book_id
 WHERE lb.list_id = ?
 ORDER BY lb.position, b.title
@@ -446,6 +450,8 @@ type HCListBooksRow struct {
 	CanonicalID    sql.NullInt64
 	MissingSince   sql.NullTime
 	Gone           int64
+	Genres         sql.NullString
+	Moods          sql.NullString
 }
 
 func (q *Queries) HCListBooks(ctx context.Context, listID int64) ([]HCListBooksRow, error) {
@@ -477,6 +483,8 @@ func (q *Queries) HCListBooks(ctx context.Context, listID int64) ([]HCListBooksR
 			&i.CanonicalID,
 			&i.MissingSince,
 			&i.Gone,
+			&i.Genres,
+			&i.Moods,
 		); err != nil {
 			return nil, err
 		}
@@ -718,7 +726,7 @@ func (q *Queries) ListHCMatchesByState(ctx context.Context, arg ListHCMatchesByS
 }
 
 const listHCUserBooks = `-- name: ListHCUserBooks :many
-SELECT ub.hc_book_id, ub.user_book_id, ub.status, ub.rating, ub.progress, ub.progress_pages, ub.started_at, ub.finished_at, ub.date_added, ub.remote_updated_at, ub.fetched_at, ub.read_id, ub.edition_pages, ub.review, ub.reviewed_at, ub.review_spoilers, b.title, b.authors, b.image_url, b.slug
+SELECT ub.hc_book_id, ub.user_book_id, ub.status, ub.rating, ub.progress, ub.progress_pages, ub.started_at, ub.finished_at, ub.date_added, ub.remote_updated_at, ub.fetched_at, ub.read_id, ub.edition_pages, ub.review, ub.reviewed_at, ub.review_spoilers, ub.audio, b.title, b.authors, b.image_url, b.slug
 FROM hc_user_books ub LEFT JOIN hc_books b ON b.id = ub.hc_book_id
 ORDER BY ub.remote_updated_at DESC, ub.hc_book_id
 `
@@ -740,6 +748,7 @@ type ListHCUserBooksRow struct {
 	Review          sql.NullString
 	ReviewedAt      sql.NullTime
 	ReviewSpoilers  int64
+	Audio           int64
 	Title           sql.NullString
 	Authors         sql.NullString
 	ImageUrl        sql.NullString
@@ -772,6 +781,7 @@ func (q *Queries) ListHCUserBooks(ctx context.Context) ([]ListHCUserBooksRow, er
 			&i.Review,
 			&i.ReviewedAt,
 			&i.ReviewSpoilers,
+			&i.Audio,
 			&i.Title,
 			&i.Authors,
 			&i.ImageUrl,
@@ -845,7 +855,8 @@ func (q *Queries) SetBookISBNIfEmpty(ctx context.Context, arg SetBookISBNIfEmpty
 }
 
 const setHCBookRemovable = `-- name: SetHCBookRemovable :exec
-UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ? WHERE id = ?
+UPDATE hc_books SET subtitle = ?, description = ?, pages = ?, series_name = ?, series_position = ?,
+  genres = ?, moods = ? WHERE id = ?
 `
 
 type SetHCBookRemovableParams struct {
@@ -854,6 +865,8 @@ type SetHCBookRemovableParams struct {
 	Pages          sql.NullInt64
 	SeriesName     sql.NullString
 	SeriesPosition sql.NullFloat64
+	Genres         sql.NullString
+	Moods          sql.NullString
 	ID             int64
 }
 
@@ -867,6 +880,8 @@ func (q *Queries) SetHCBookRemovable(ctx context.Context, arg SetHCBookRemovable
 		arg.Pages,
 		arg.SeriesName,
 		arg.SeriesPosition,
+		arg.Genres,
+		arg.Moods,
 		arg.ID,
 	)
 	return err
@@ -1011,15 +1026,16 @@ func (q *Queries) UpsertHCMatch(ctx context.Context, arg UpsertHCMatchParams) er
 const upsertHCUserBook = `-- name: UpsertHCUserBook :exec
 INSERT INTO hc_user_books (hc_book_id, user_book_id, status, rating, progress, progress_pages,
                            started_at, finished_at, date_added, remote_updated_at, fetched_at,
-                           read_id, edition_pages, review, reviewed_at, review_spoilers)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                           read_id, edition_pages, review, reviewed_at, review_spoilers, audio)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (hc_book_id) DO UPDATE SET
   user_book_id = excluded.user_book_id, status = excluded.status, rating = excluded.rating,
   progress = excluded.progress, progress_pages = excluded.progress_pages,
   started_at = excluded.started_at, finished_at = excluded.finished_at,
   date_added = excluded.date_added, remote_updated_at = excluded.remote_updated_at,
   fetched_at = excluded.fetched_at, read_id = excluded.read_id, edition_pages = excluded.edition_pages,
-  review = excluded.review, reviewed_at = excluded.reviewed_at, review_spoilers = excluded.review_spoilers
+  review = excluded.review, reviewed_at = excluded.reviewed_at, review_spoilers = excluded.review_spoilers,
+  audio = excluded.audio
 `
 
 type UpsertHCUserBookParams struct {
@@ -1039,6 +1055,7 @@ type UpsertHCUserBookParams struct {
 	Review          sql.NullString
 	ReviewedAt      sql.NullTime
 	ReviewSpoilers  int64
+	Audio           int64
 }
 
 func (q *Queries) UpsertHCUserBook(ctx context.Context, arg UpsertHCUserBookParams) error {
@@ -1059,6 +1076,7 @@ func (q *Queries) UpsertHCUserBook(ctx context.Context, arg UpsertHCUserBookPara
 		arg.Review,
 		arg.ReviewedAt,
 		arg.ReviewSpoilers,
+		arg.Audio,
 	)
 	return err
 }

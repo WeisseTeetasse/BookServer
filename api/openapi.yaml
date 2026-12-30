@@ -27,6 +27,7 @@ tags:
   - name: kobo
   - name: shelves
   - name: home
+  - name: stats
   - name: logs
   - name: search
   - name: highlights
@@ -2160,12 +2161,12 @@ paths:
       description: |
         Pages per day come from a Kobo's progress steps and the Hardcover
         reading journal; a book's reading on one day counts once even when
-        both have it. Books marked read and catch-up entries are not pages
-        read that day. Books finished are
+        both have it. Books marked read, catch-up entries and books listened
+        to are not pages read that day. Books finished are
         counted by finish date as Hardcover has them (as its reading goal
         does), plus library reads of books not on the Hardcover shelves;
         read books without a finish date are not counted. The year's pages
-        are the page counts of those books.
+        are the page counts of those books, without the ones listened to.
       parameters:
         - name: days
           in: query
@@ -2195,6 +2196,169 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ReadingStreak" }
+
+  /stats/month:
+    get:
+      tags: [stats]
+      operationId: getStatsMonth
+      summary: One month, day by day, with its recap
+      description: |
+        Every day of the month with the books read, started or finished on it.
+        Books listened to appear on their start and finish days only (and on
+        days with Kobo time), and their pages never count. `estimatedPages` are
+        pages of finished books from before reading was logged day by day,
+        spread evenly over the days between start and finish.
+      parameters:
+        - name: month
+          in: query
+          required: false
+          description: YYYY-MM; defaults to the current month
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsMonth" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/year:
+    get:
+      tags: [stats]
+      operationId: getStatsYear
+      summary: One year, day by day
+      description: |
+        Pages per day, sums per month and the books finished.
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Defaults to the current year
+          schema: { type: integer, minimum: 0, maximum: 9999 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsYear" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/years:
+    get:
+      tags: [stats]
+      operationId: getStatsYears
+      summary: Every year with its finished books
+      description: |
+        Read books without a finish date belong to no year; `undated` counts them.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsYears" }
+
+  /stats/habits:
+    get:
+      tags: [stats]
+      operationId: getStatsHabits
+      summary: When and how fast the owner reads
+      description: |
+        `sittings` needs reading times uploaded with the Kobo's database
+        (POST /highlights/import) and is absent without them.
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Defaults to the current year; 0 is all years
+          schema: { type: integer, minimum: 0, maximum: 9999 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsHabits" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/books:
+    get:
+      tags: [stats]
+      operationId: getStatsBooks
+      summary: How long books take, and the records
+      description: |
+        Records of pages leave out books listened to.
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Defaults to the current year; 0 is all years
+          schema: { type: integer, minimum: 0, maximum: 9999 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsBooks" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/taste:
+    get:
+      tags: [stats]
+      operationId: getStatsTaste
+      summary: Ratings, genres, moods, authors and highlights
+      description: |
+        Genres and moods are the tags Hardcover's readers use most for a book.
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Defaults to the current year; 0 is all years
+          schema: { type: integer, minimum: 0, maximum: 9999 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsTaste" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/goal:
+    get:
+      tags: [stats]
+      operationId: getStatsGoal
+      summary: The yearly goal for a number of books
+      description: |
+        Counted by finish dates, books listened to included.
+      parameters:
+        - name: year
+          in: query
+          required: false
+          description: Defaults to the current year
+          schema: { type: integer, minimum: 0, maximum: 9999 }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatsGoal" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+
+  /stats/listened:
+    put:
+      tags: [stats]
+      operationId: setListened
+      summary: Say whether a book was listened to or read
+      description: |
+        Overrides what the server worked out. Name the book by its library id
+        or, for a book that is only on Hardcover, by its Hardcover id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ListenedInput" }
+      responses:
+        "204": { description: Saved }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
 
   /home/hardcover-lists:
     get:
@@ -2590,7 +2754,8 @@ paths:
         Kobo: upload `.kobo/KoboReader.sqlite` from the Kobo's USB drive as
         `file`. Only books of the library that came to the Kobo through
         BookServer's sync can be matched; already known ones are kept
-        (newer wins).
+        (newer wins). When books were opened and closed is taken over too, for
+        the times of day in the stats.
       requestBody:
         required: true
         content:
@@ -3379,6 +3544,7 @@ components:
             pace while this read has none yet). want: when it would be done
             if started today.
         highlights: { type: integer, description: Highlights and notes (not bookmarks) }
+        listened: { type: boolean, description: "read: listened to instead of read; see PUT /stats/listened" }
         hardcoverUrl: { type: string, description: "The book on hardcover.app, when linked" }
         review: { $ref: "#/components/schemas/BookReview" }
 
@@ -4841,18 +5007,303 @@ components:
         count: { type: integer }
     HighlightImportResult:
       type: object
-      required: [imported, books, skipped, unmatchedBooks]
+      required: [imported, books, skipped, unmatchedBooks, sessions]
       properties:
         imported: { type: integer, description: "New or changed highlights, notes and bookmarks" }
         books: { type: integer, description: Books they belong to }
         skipped: { type: integer, description: Already known or hidden on the Kobo }
         unmatchedBooks: { type: integer, description: Books on the Kobo that are not from BookServer's sync }
+        sessions: { type: integer, description: Reading times not known before }
     HighlightsEvent:
       description: "event: highlights. Highlights changed; refetch (bookIds empty = any book)."
       type: object
       required: [bookIds]
       properties:
         bookIds: { type: array, items: { type: integer, format: int64 } }
+
+    # ---- stats pages (feat/stats) ----
+    StatsBook:
+      description: A book with its latest read
+      type: object
+      required: [key, title, authors, listened]
+      properties:
+        key: { type: string, description: "Names the book within an answer" }
+        bookId: { type: integer, format: int64 }
+        hardcoverBookId: { type: integer, format: int64 }
+        title: { type: string }
+        authors: { type: array, items: { type: string } }
+        coverUrl: { type: string, description: "The library's cover (a path) or Hardcover's (a full URL)" }
+        coverColor: { type: string }
+        pages: { type: integer, description: "Page count" }
+        rating: { type: number, format: double }
+        startedAt: { type: string, format: date }
+        finishedAt: { type: string, format: date }
+        days: { type: integer, description: "From start to finish, both counted" }
+        listened: { type: boolean }
+        listenedBy: { type: string, description: "owner (said so) | hardcover (an audiobook edition there) | guess (hardly any reading logged). No enum, see OwnReview.state" }
+    StatsSum:
+      type: object
+      required: [pages, estimatedPages, minutes, readingDays, books, listened]
+      properties:
+        pages: { type: integer, description: "Logged day by day" }
+        estimatedPages: { type: integer, description: "More, from books without daily logging" }
+        minutes: { type: integer, description: "On the Kobo" }
+        readingDays: { type: integer }
+        books: { type: integer, description: "Finished" }
+        listened: { type: integer, description: "Of those, listened to" }
+    StatsPageDay:
+      type: object
+      required: [day, pages, estimatedPages, minutes]
+      properties:
+        day: { type: string, format: date }
+        pages: { type: integer }
+        estimatedPages: { type: integer }
+        minutes: { type: integer }
+    StatsDayBook:
+      type: object
+      required: [key, pages, minutes, started, finished]
+      properties:
+        key: { type: string }
+        pages: { type: integer }
+        minutes: { type: integer }
+        started: { type: boolean }
+        finished: { type: boolean }
+    StatsCalendarDay:
+      type: object
+      required: [day, pages, estimatedPages, minutes, books]
+      properties:
+        day: { type: string, format: date }
+        pages: { type: integer }
+        estimatedPages: { type: integer }
+        minutes: { type: integer }
+        books: { type: array, description: "Finished ones first, then by pages", items: { $ref: "#/components/schemas/StatsDayBook" } }
+    StatsMonthBooks:
+      type: object
+      required: [month, books]
+      properties:
+        month: { type: string, description: "YYYY-MM" }
+        books: { type: integer, description: "Finished" }
+    StatsGoalThen:
+      type: object
+      required: [goal, books]
+      properties:
+        goal: { type: integer }
+        books: { type: integer, description: "Finished in the year up to the end of the month" }
+    StatsMonth:
+      type: object
+      required: [month, today, first, last, months, days, finished, sum, daysSoFar, books]
+      properties:
+        month: { type: string, description: "YYYY-MM" }
+        today: { type: string, format: date }
+        first: { type: string, description: "First month there is" }
+        last: { type: string, description: "The current month" }
+        months: { type: array, description: "The month's year", items: { $ref: "#/components/schemas/StatsMonthBooks" } }
+        days: { type: array, items: { $ref: "#/components/schemas/StatsCalendarDay" } }
+        finished: { type: array, description: "Keys, by finish date", items: { type: string } }
+        sum: { $ref: "#/components/schemas/StatsSum" }
+        daysSoFar: { type: integer }
+        bestDay: { $ref: "#/components/schemas/StatsPageDay" }
+        ratingAverage: { type: number, format: double }
+        bookOfMonth: { type: string, description: "Key: best rated of the finished, else most read" }
+        before: { $ref: "#/components/schemas/StatsSum" }
+        goal: { $ref: "#/components/schemas/StatsGoalThen" }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    StatsYearMonth:
+      type: object
+      required: [month, pages, estimatedPages, minutes, readingDays, books, listened]
+      properties:
+        month: { type: string, description: "YYYY-MM" }
+        pages: { type: integer, description: "Logged day by day" }
+        estimatedPages: { type: integer, description: "More, from books without daily logging" }
+        minutes: { type: integer, description: "On the Kobo" }
+        readingDays: { type: integer }
+        books: { type: integer, description: "Finished" }
+        listened: { type: integer, description: "Of those, listened to" }
+        bestDay: { $ref: "#/components/schemas/StatsPageDay" }
+    StatsYear:
+      type: object
+      required: [year, today, years, sum, months, days, finished, books]
+      properties:
+        year: { type: integer }
+        today: { type: string, format: date }
+        years: { type: array, description: "Years with something to show, newest first", items: { type: integer } }
+        loggedSince: { type: string, format: date, description: "First day of steady daily logging" }
+        sum: { $ref: "#/components/schemas/StatsSum" }
+        months: { type: array, items: { $ref: "#/components/schemas/StatsYearMonth" } }
+        days: { type: array, items: { $ref: "#/components/schemas/StatsPageDay" } }
+        finished: { type: array, description: "Keys, by finish date", items: { type: string } }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    StatsAuthor:
+      type: object
+      required: [name, pages, finished]
+      properties:
+        name: { type: string }
+        pages: { type: integer }
+        finished: { type: array, description: "Keys", items: { type: string } }
+    StatsYearShelf:
+      type: object
+      required: [year, finished, pages, listened]
+      properties:
+        year: { type: integer }
+        finished: { type: array, description: "Keys, by finish date", items: { type: string } }
+        pages: { type: integer, description: "Page counts of the finished books, without those listened to" }
+        listened: { type: integer }
+        ratingAverage: { type: number, format: double }
+        longest: { type: string, description: "Key" }
+        topAuthor: { $ref: "#/components/schemas/StatsAuthor" }
+    StatsYears:
+      type: object
+      required: [books, pages, undated, years, scopes]
+      properties:
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+        pages: { type: integer }
+        undated: { type: integer, description: "Read books without a finish date" }
+        years: { type: array, description: "Oldest first, none left out in between", items: { $ref: "#/components/schemas/StatsYearShelf" } }
+        scopes: { type: array, description: "Years with something to show, newest first", items: { type: integer } }
+    StatsSittings:
+      type: object
+      required: [from, to, count, hours, bestFrom, bestShare, longestMinutes, longestDay]
+      properties:
+        from: { type: string, format: date }
+        to: { type: string, format: date }
+        count: { type: integer }
+        hours: { type: array, description: "Minutes by hour of the day, 0 to 23", items: { type: integer } }
+        bestFrom: { type: integer, description: "First of the three hours in a row with the most reading" }
+        bestShare: { type: number, format: double, description: "Share of the reading time in them, 0 to 1" }
+        longestMinutes: { type: integer }
+        longestDay: { type: string, format: date }
+    StatsSpeed:
+      type: object
+      required: [key, pagesPerHour]
+      properties:
+        key: { type: string }
+        pagesPerHour: { type: number, format: double }
+    StatsYearReading:
+      type: object
+      required: [year, readingDays, pages, minutes]
+      properties:
+        year: { type: integer }
+        readingDays: { type: integer }
+        pages: { type: integer }
+        minutes: { type: integer }
+    StatsHabits:
+      type: object
+      required: [year, today, years, weekdays, currentStreak, longestStreak, readingDays, days, byYear, pagesPerHour, speeds, books]
+      properties:
+        year: { type: integer, description: "0 is all years" }
+        today: { type: string, format: date }
+        years: { type: array, items: { type: integer } }
+        loggedSince: { type: string, format: date }
+        sittings: { $ref: "#/components/schemas/StatsSittings" }
+        weekdays: { type: array, description: "Average Kobo minutes, Monday first, days without reading included", items: { type: number, format: double } }
+        minutesSince: { type: string, format: date, description: "First day with Kobo minutes" }
+        currentStreak: { type: integer }
+        longestStreak: { type: integer, description: "Within the period" }
+        readingDays: { type: integer }
+        days: { type: array, description: "Of the year up to today; empty for all years", items: { $ref: "#/components/schemas/StatsPageDay" } }
+        byYear: { type: array, description: "All years only", items: { $ref: "#/components/schemas/StatsYearReading" } }
+        pagesPerHour: { type: number, format: double, description: "0 when not known" }
+        speeds: { type: array, description: "Fastest first", items: { $ref: "#/components/schemas/StatsSpeed" } }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    StatsRecord:
+      type: object
+      required: [kind, key, value]
+      properties:
+        kind: { type: string, description: "longest | shortest (pages), fastest (pages a day), slowest (days), bestRated (stars). No enum, see OwnReview.state" }
+        key: { type: string }
+        value: { type: number, format: double }
+    StatsYearPace:
+      type: object
+      required: [year, books, averageDays]
+      properties:
+        year: { type: integer }
+        books: { type: integer }
+        averageDays: { type: number, format: double }
+    StatsBooks:
+      type: object
+      required: [year, years, finished, noDates, averageDays, medianDays, records, byYear, books]
+      properties:
+        year: { type: integer, description: "0 is all years" }
+        years: { type: array, items: { type: integer } }
+        finished: { type: array, description: "Keys of the books with a start and a finish date", items: { type: string } }
+        noDates: { type: integer, description: "Finished, but without a usable start date" }
+        averageDays: { type: number, format: double }
+        medianDays: { type: integer }
+        records: { type: array, items: { $ref: "#/components/schemas/StatsRecord" } }
+        byYear: { type: array, description: "Oldest first", items: { $ref: "#/components/schemas/StatsYearPace" } }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    StatsGenre:
+      type: object
+      required: [name, books, share, shareAll]
+      properties:
+        name: { type: string }
+        books: { type: integer }
+        share: { type: number, format: double, description: "Of the period's books with genres, 0 to 1" }
+        shareAll: { type: number, format: double, description: "The same over all years" }
+    StatsMood:
+      type: object
+      required: [name, books]
+      properties:
+        name: { type: string }
+        books: { type: integer }
+    StatsHighlighted:
+      type: object
+      required: [key, count]
+      properties:
+        key: { type: string }
+        count: { type: integer }
+    StatsTaste:
+      type: object
+      required: [year, years, rated, withGenres, genres, moods, authors, highlighted, books]
+      properties:
+        year: { type: integer, description: "0 is all years" }
+        years: { type: array, items: { type: integer } }
+        rated: { type: array, description: "Keys", items: { type: string } }
+        ratingAverage: { type: number, format: double }
+        withGenres: { type: integer, description: "Books Hardcover has genres for" }
+        genres: { type: array, items: { $ref: "#/components/schemas/StatsGenre" } }
+        moods: { type: array, items: { $ref: "#/components/schemas/StatsMood" } }
+        authors: { type: array, items: { $ref: "#/components/schemas/StatsAuthor" } }
+        highlighted: { type: array, description: "By when the highlight was made", items: { $ref: "#/components/schemas/StatsHighlighted" } }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    StatsGoalYear:
+      type: object
+      required: [year, goal, books]
+      properties:
+        year: { type: integer }
+        goal: { type: integer }
+        books: { type: integer, description: "Finished in the year" }
+    StatsNextFinish:
+      description: The book being read that will be finished first
+      type: object
+      required: [key]
+      properties:
+        key: { type: string }
+        minutesLeft: { type: integer }
+        pagesLeft: { type: integer }
+    StatsGoal:
+      type: object
+      required: [year, today, finished, expected, ahead, daysLeft, forecast, minutesPerDay, goals, books]
+      properties:
+        year: { type: integer }
+        today: { type: string, format: date }
+        goal: { type: integer, description: "Absent: no yearly goal for books" }
+        finished: { type: array, description: "Keys, by finish date", items: { type: string } }
+        expected: { type: number, format: double, description: "Books an even pace would have reached by now" }
+        ahead: { type: number, format: double, description: "Negative: behind" }
+        daysLeft: { type: integer }
+        forecast: { type: integer, description: "Books at the end of the year" }
+        minutesPerDay: { type: integer, description: "On the Kobo, last 30 days" }
+        next: { $ref: "#/components/schemas/StatsNextFinish" }
+        goals: { type: array, description: "Newest first", items: { $ref: "#/components/schemas/StatsGoalYear" } }
+        books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
+    ListenedInput:
+      type: object
+      required: [listened]
+      properties:
+        bookId: { type: integer, format: int64 }
+        hardcoverBookId: { type: integer, format: int64 }
+        listened: { type: boolean }
 
     # ---- web reader (feat/reader) ----
     ReadingSource:

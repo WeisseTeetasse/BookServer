@@ -11,6 +11,7 @@ import { Link, useParams, useSearchParams } from "react-router";
 import { absoluteUrl, type Book } from "../api/client";
 import { fmtDay, fmtMinutes, fmtPace, useBookRelated, useBookStats, type BookRelated, type BookStats, type RelatedGroup } from "../api/bookpage";
 import { useBookHighlights, whereLabel } from "../api/highlights";
+import { useSetListened } from "../api/stats";
 import { useBook, useUpdateReading, type ReadingStatus } from "../api/library";
 import { missing, reason, useShownHere } from "../api/queryClient";
 import { useBookShelves } from "../api/shelves";
@@ -167,6 +168,7 @@ function Actions({ b, stats }: { b: Book; stats?: BookStats }) {
     <div className="bp-acts">
       <StatusPill b={b} />
       <UpNextPill b={b} />
+      <ListenedPill b={b} stats={stats} />
       {stats?.hardcoverUrl && (
         <a className="bp-pill line" href={stats.hardcoverUrl} target="_blank" rel="noreferrer" title="Open on hardcover.app">
           <Icon name="external" size={15} stroke={2.2} />
@@ -239,6 +241,29 @@ function UpNextPill({ b }: { b: Book }) {
       ) : (
         note && <p className="small bp-err bp-note">{note}</p>
       )}
+    </>
+  );
+}
+
+/** Listened to instead of read (Read books only): counts as a book, not as pages. The server guesses; this corrects it. */
+function ListenedPill({ b, stats }: { b: Book; stats?: BookStats }) {
+  const set = useSetListened(useShownHere());
+  if (b.status !== "read" || stats?.listened === undefined) return null;
+  const on = set.isPending ? set.variables.listened : stats.listened;
+  return (
+    <>
+      <button
+        type="button"
+        className="bp-pill line"
+        aria-pressed={on}
+        disabled={set.isPending}
+        title={on ? "Counts as an audiobook. Click if you read it" : "Click if you listened to it: its pages then don’t count in the stats"}
+        onClick={() => set.mutate({ bookId: b.id, listened: !on })}
+      >
+        <Icon name={on ? "check" : "headphones"} size={14} stroke={2.4} />
+        Listened
+      </button>
+      {set.isError && <p className="error small bp-err">Could not save: {reason(set.error)}</p>}
     </>
   );
 }

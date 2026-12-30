@@ -48,22 +48,22 @@ const qListBooks = `query BookServerListBooks($listId: Int!, $limit: Int!, $afte
 // make it look removed on Hardcover (BS-34).
 const qUserBooks = `query BookServerUserBooks($uid: Int!, $limit: Int!, $after: Int!) {
   user_books(where: {user_id: {_eq: $uid}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds reading_format_id }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds reading_format_id } }
   }
 }`
 
 // Only statuses changed since a time (the quick 30-minute sync).
 const qUserBooksSince = `query BookServerUserBooksSince($uid: Int!, $since: timestamptz!, $limit: Int!, $after: Int!) {
   user_books(where: {user_id: {_eq: $uid}, updated_at: {_gt: $since}, id: {_gt: $after}}, order_by: {id: asc}, limit: $limit) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds reading_format_id }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds reading_format_id } }
   }
 }`
 
 const qBooks = `query BookServerBooks($ids: [Int!]!) {
   books(where: {id: {_in: $ids}}) {
-    id canonical_id title subtitle slug release_year pages description rating users_count
+    id canonical_id title subtitle slug release_year pages description rating users_count cached_tags
     image { url }
     contributions { contribution author { name } }
     book_series { position series { name } }
@@ -118,9 +118,10 @@ type Book struct {
 	Rating         *float64
 	UsersCount     int
 	ISBNs          []string
-	Compilation    bool  // an omnibus / collection of several books
-	CanonicalID    int64 // merged into this book (0: not merged)
-	Complete       bool  // from the book itself: no subtitle, description, pages or series here means none on Hardcover
+	Genres, Moods  []string // as readers tag it, most used first
+	Compilation    bool     // an omnibus / collection of several books
+	CanonicalID    int64    // merged into this book (0: not merged)
+	Complete       bool     // from the book itself: no subtitle, description, pages or series here means none on Hardcover
 }
 
 // URL is the book's page on hardcover.app.
@@ -164,6 +165,7 @@ type UserBook struct {
 	EditionID     int64      // that read's edition (else the user book's)
 	EditionPages  *int       // its pages
 	EditionSecs   *int       // its length, an audiobook
+	Audio         bool       // that edition is an audiobook
 	Review        string     // the owner's review, plain text ("" = none)
 	ReviewedAt    *time.Time // when it was written
 	ReviewSpoiler bool
@@ -352,6 +354,7 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 			Description string   `json:"description"`
 			Rating      *flexNum `json:"rating"`
 			UsersCount  flexInt  `json:"users_count"`
+			Tags        rawTags  `json:"cached_tags"`
 			Image       *struct {
 				URL string `json:"url"`
 			} `json:"image"`
@@ -378,6 +381,7 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 			ID: int64(r.ID), Title: r.Title, Subtitle: r.Subtitle, Slug: r.Slug,
 			ReleaseYear: int(r.ReleaseYear), Pages: int(r.Pages), Description: r.Description,
 			Rating: r.Rating.ptr(), UsersCount: int(r.UsersCount), CanonicalID: int64(r.CanonicalID),
+			Genres: r.Tags.top("Genre"), Moods: r.Tags.top("Mood"),
 			Complete: r.CanonicalID == 0, // a merged one may have lost details with its editions
 		}
 		if r.Image != nil {
@@ -411,6 +415,57 @@ func (c *Client) Books(ctx context.Context, prio Priority, ids []int64) ([]Book,
 		books = append(books, b)
 	}
 	return books, nil
+}
+
+// rawTags is Hardcover's cached_tags: the tags of a book by kind.
+type rawTags map[string][]struct {
+	Tag   string  `json:"tag"`
+	Count flexInt `json:"count"`
+}
+
+// UnmarshalJSON takes whatever is not an object of tags as no tags: they are
+// an extra, and must not cost the rest of the book.
+func (t *rawTags) UnmarshalJSON(b []byte) error {
+	type plain rawTags
+	var p plain
+	if json.Unmarshal(b, &p) == nil {
+		*t = rawTags(p)
+	}
+	return nil
+}
+
+// tagsKept is how many tags of a kind are kept per book: the later ones were
+// given by one or two readers and say little.
+const tagsKept = 6
+
+// top returns the most used tags of a kind. Readers write the same tag in
+// several ways ("sci-fi", "Science fiction"); those count together.
+func (t rawTags) top(kind string) []string {
+	counts := map[string]int{}
+	names := []string{}
+	for _, x := range t[kind] {
+		name := strings.Join(strings.Fields(x.Tag), " ")
+		if name == "" {
+			continue
+		}
+		words := strings.Split(strings.ToLower(name), " ")
+		for i, w := range words {
+			if i == 0 || w != "and" && w != "of" && w != "the" {
+				r := []rune(w)
+				words[i] = strings.ToUpper(string(r[:1])) + string(r[1:])
+			}
+		}
+		name = strings.Join(words, " ")
+		if name == "Sci-fi" || name == "Scifi" {
+			name = "Science Fiction"
+		}
+		if _, ok := counts[name]; !ok {
+			names = append(names, name)
+		}
+		counts[name] += max(int(x.Count), 1)
+	}
+	sort.SliceStable(names, func(i, j int) bool { return counts[names[i]] > counts[names[j]] })
+	return names[:min(len(names), tagsKept)]
 }
 
 // Links looks up to 100 books up by id: which exist, each with the book it
@@ -823,6 +878,8 @@ type rawEdition struct {
 	ID    flexInt  `json:"id"`
 	Pages *flexNum `json:"pages"`
 	Secs  *flexNum `json:"audio_seconds"`
+	// 1 read, 2 listened, 3 both, 4 ebook (reading_formats, checked live 2026-12-30)
+	Format flexInt `json:"reading_format_id"`
 }
 
 func (r rawUserBook) userBook() (UserBook, bool) {
@@ -876,6 +933,7 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 	}
 	if edition != nil {
 		ub.EditionID, ub.EditionPages, ub.EditionSecs = int64(edition.ID), pages(edition.Pages), pages(edition.Secs)
+		ub.Audio = edition.Format == 2 || edition.Format == 0 && ub.EditionSecs != nil && ub.EditionPages == nil
 	}
 	return ub, true
 }
@@ -901,15 +959,15 @@ func (r rawUserBook) userBook() (UserBook, bool) {
 
 const qUserBookByID = `query BookServerUserBook($id: Int!) {
   user_books(where: {id: {_eq: $id}}) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds reading_format_id }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds reading_format_id } }
   }
 }`
 
 const qUserBookByBook = `query BookServerUserBookByBook($uid: Int!, $bookId: Int!) {
   user_books(where: {user_id: {_eq: $uid}, book_id: {_eq: $bookId}}) {
-    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds }
-    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds } }
+    id book_id status_id rating date_added updated_at review_raw reviewed_at review_has_spoilers edition { id pages audio_seconds reading_format_id }
+    user_book_reads(order_by: {id: desc}, limit: 3) { id started_at finished_at progress progress_pages progress_seconds edition { id pages audio_seconds reading_format_id } }
   }
 }`
 

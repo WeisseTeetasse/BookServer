@@ -48,6 +48,10 @@ export function Shell() {
             <Icon name="highlighter" size={16} stroke={2.1} />
             <span>Highlights</span>
           </NavLink>
+          <NavLink to="/stats" aria-label="Stats">
+            <Icon name="chart" size={16} stroke={2.1} />
+            <span>Stats</span>
+          </NavLink>
           <ReviewNavLink />
           <NavLink to="/settings" aria-label="Settings" title="Settings: Kobo, Hardcover sync, Activity">
             <Icon name="gear" size={16} stroke={2.1} />

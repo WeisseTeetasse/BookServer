@@ -338,7 +338,7 @@ function KoboImport() {
   return (
     <div className="kobo-import">
       <p className="muted small">
-        Highlights you made before: connect the Kobo by USB and upload <code>.kobo/KoboReader.sqlite</code> from its drive.
+        Highlights you made before, and the times of day you read (for Stats, Habits): connect the Kobo by USB and upload <code>.kobo/KoboReader.sqlite</code> from its drive.
       </p>
       <label className="btn kobo-import-btn">
         {imp.isPending ? "Importing…" : "Import from KoboReader.sqlite"}
@@ -360,6 +360,7 @@ function KoboImport() {
           Imported {imp.data.imported} from {imp.data.books} {imp.data.books === 1 ? "book" : "books"}
           {imp.data.skipped > 0 && `, ${imp.data.skipped} skipped (already here or hidden)`}
           {imp.data.unmatchedBooks > 0 && `; ${imp.data.unmatchedBooks} book(s) on the Kobo are not in the library`}.
+          {imp.data.sessions > 0 && ` ${imp.data.sessions.toLocaleString()} new reading times.`}
         </p>
       )}
     </div>

@@ -34,6 +34,7 @@ func bookStatsOut(st home.BookStats) BookStats {
 		Status: ReadingStatus(st.Status), Progress: st.Progress, Highlights: st.Highlights,
 		PageCount: pos(st.PageCount), Page: pos(st.Page), Days: pos(st.Days),
 		MinutesSpent: pos(st.MinutesSpent), MinutesLeft: pos(st.MinutesLeft), DaysAtPace: pos(st.DaysAtPace),
+		Listened: st.Listened,
 	}
 	if st.Status == "reading" && st.PageCount > 0 {
 		out.PagesLeft = &st.PagesLeft // 0 left is worth showing

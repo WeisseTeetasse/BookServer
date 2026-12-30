@@ -5,6 +5,7 @@ import { api, ApiError, unwrap } from "./client";
 import { keys } from "./keys";
 import type { components } from "./schema";
 import { useShownHere } from "./queryClient";
+import { statsKey } from "./stats";
 
 export type Highlight = components["schemas"]["Highlight"];
 export type HighlightKind = components["schemas"]["HighlightKind"];
@@ -193,7 +194,10 @@ export function useImportKoboDB() {
       if (!res.ok) throw new ApiError(data?.error ?? `HTTP ${res.status}`, res.status);
       return data as HighlightImportResult;
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: keys.highlights }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: keys.highlights });
+      qc.invalidateQueries({ queryKey: statsKey }); // the reading times
+    },
   });
 }
 

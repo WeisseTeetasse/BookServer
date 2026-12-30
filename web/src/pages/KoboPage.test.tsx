@@ -177,7 +177,7 @@ function withDevices(...first: KoboDevice[]) {
       devices = devices.filter((d) => d.id !== 7);
       return new Response(null, { status: 204 });
     }
-    if (r.method === "POST" && r.path === "/api/highlights/import") return json({ imported: 3, skipped: 1, books: 2, unmatchedBooks: 0 });
+    if (r.method === "POST" && r.path === "/api/highlights/import") return json({ imported: 3, skipped: 1, books: 2, unmatchedBooks: 0, sessions: 1376 });
     return noAnswer(r);
   });
   renderAt(<KoboPage />, { url: "/settings/kobo", path: "/settings/kobo" });
@@ -239,6 +239,7 @@ describe("importing a Kobo's highlights", () => {
     const file = new File(["sqlite"], "KoboReader.sqlite");
     await user.upload(screen.getByLabelText("Import from KoboReader.sqlite"), file);
     expect(await screen.findByText(/Imported 3 from 2 books, 1 skipped/)).toBeInTheDocument();
+    expect(screen.getByText(/1,376 new reading times\./)).toBeInTheDocument();
     expect(writes().map((w) => w.path)).toEqual(["/api/highlights/import"]);
     expect((writes()[0].body as { file: File }).file).toBe(file);
   });

@@ -1,6 +1,7 @@
 // Package home works out the values the home widgets show: what is being
 // read, random unread picks, what was read a year ago, books finished in a
-// year. Everything is read from the library; nothing here writes.
+// year, and the Stats pages. Everything is read from the library; the only
+// thing written here is which books were listened to.
 //
 // The functions return book ids plus their own details; the API turns the
 // ids into book summaries. The reading table has one row per book, so the

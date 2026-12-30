@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -23,14 +22,22 @@ type Day struct {
 	Books   int // books read in that day
 }
 
-// days adds up reading_log per day from `from` (a local midnight) to today.
-// The same reading can be logged by the library (a Kobo step) and by
-// Hardcover (the step pushed there and journaled), so for each book and day
-// the larger of the two sides counts, not their sum. Books marked read are
-// on neither side: the library logs only Kobo steps, and the journal copy
-// leaves such jumps out. A library step counts pages only when the book's
-// page count is known; it still marks the day as read.
-func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, error) {
+// dayKey is one book on one local day.
+type dayKey struct {
+	book string // see Read.Key; "gone<id>": a book deleted from the library
+	day  string
+}
+
+type daySum struct{ pages, minutes int }
+
+// bookDays adds up reading_log per book and day from `from` (a local
+// midnight) to today. The same reading can be logged by the library (a Kobo
+// step) and by Hardcover (the step pushed there and journaled), so for each
+// book and day the larger of the two sides counts, not their sum. Books
+// marked read are on neither side: the library logs only Kobo steps, and the
+// journal copy leaves such jumps out. A library step counts pages only when
+// the book's page count is known; it still marks the day as read.
+func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]daySum, error) {
 	loc := from.Location()
 	// Page counts and Hardcover links of library books.
 	pagesOf := map[int64]int{}
@@ -38,7 +45,7 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT b.id, b.hardcover_id, COALESCE(b.page_count,
 			(SELECT hu.edition_pages FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id),
 			(SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0)
-		FROM books b WHERE b.id IN (SELECT book_id FROM reading_log WHERE book_id IS NOT NULL) OR b.hardcover_id IS NOT NULL`)
+		FROM books b WHERE b.id IN (SELECT book_id FROM reading_log WHERE book_id IS NOT NULL) OR b.hardcover_id IS NOT NULL ORDER BY b.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -62,10 +69,7 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 		return nil, err
 	}
 
-	type key struct {
-		book string
-		day  string
-	}
+	type key = dayKey
 	type side struct {
 		lib, hc   float64
 		minutes   int
@@ -157,21 +161,41 @@ func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, er
 	if err := archived.Err(); err != nil {
 		return nil, err
 	}
-	out := map[string]*Day{}
+	out := make(map[dayKey]daySum, len(acc))
 	for k, sd := range acc {
-		dd := out[k.day]
-		if dd == nil {
-			dd = &Day{Day: k.day}
-			out[k.day] = dd
-		}
 		if sd.estimated {
 			sd.hc = 0
 		}
-		dd.Pages += int(math.Round(math.Max(sd.lib, sd.hc)))
-		dd.Minutes += sd.minutes
-		dd.Books++
+		out[k] = daySum{pages: int(math.Round(math.Max(sd.lib, sd.hc))), minutes: sd.minutes}
 	}
 	return out, nil
+}
+
+// days adds the reading up per day from `from` (a local midnight) to today,
+// without the pages of books listened to.
+func (s *Service) days(ctx context.Context, from time.Time) (map[string]*Day, error) {
+	l, err := s.library(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return l.perDay(from), nil
+}
+
+func (l *library) perDay(from time.Time) map[string]*Day {
+	out := map[string]*Day{}
+	start := from.Format(time.DateOnly)
+	for day, books := range l.days {
+		if day < start {
+			continue
+		}
+		d := &Day{Day: day, Books: len(books)}
+		for _, b := range books {
+			d.Pages += b.Pages
+			d.Minutes += b.Minutes
+		}
+		out[day] = d
+	}
+	return out
 }
 
 func midnight(t time.Time) time.Time {
@@ -305,10 +329,11 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	if yearStart.Before(earliest) {
 		earliest = yearStart
 	}
-	m, err := s.days(ctx, earliest)
+	l, err := s.library(ctx)
 	if err != nil {
 		return st, err
 	}
+	m := l.perDay(earliest)
 	total := 0
 	for d := from; !d.After(today); d = d.AddDate(0, 0, 1) {
 		k := d.Format(time.DateOnly)
@@ -325,69 +350,30 @@ func (s *Service) Stats(ctx context.Context, days int) (Stats, error) {
 	// Books finished per month, by finish date, as Hardcover counts them
 	// (its reading goal counts the same way), plus the library's read books
 	// that are not on the Hardcover shelves. Read books without a finish
-	// date belong to no month and are not counted (owner, 2026-12-18).
+	// date belong to no month and are not counted (owner, 2026-12-18). Books
+	// listened to count, their pages do not (owner, 2026-12-30).
 	monthStart := time.Date(today.Year(), today.Month()-11, 1, 0, 0, 0, 0, loc)
 	counts := map[string]int{}
 	var ratingSum float64
 	var took []int
 	authors := authorTally{}
-	// Authors as the library names them, else as Hardcover does.
-	const libAuthors = `(SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba
-		JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = %s ORDER BY ba.position))`
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT hu.started_at, hu.finished_at, hu.rating,
-			COALESCE(hu.edition_pages, (SELECT hb.pages FROM hc_books hb WHERE hb.id = hu.hc_book_id),
-				(SELECT b.page_count FROM books b WHERE b.hardcover_id = hu.hc_book_id), 0),
-			COALESCE(NULLIF(`+fmt.Sprintf(libAuthors, "(SELECT min(b.id) FROM books b WHERE b.hardcover_id = hu.hc_book_id)")+`, '[]'),
-				(SELECT hb.authors FROM hc_books hb WHERE hb.id = hu.hc_book_id), '[]')
-		FROM hc_user_books hu
-		WHERE hu.status = 'read' AND hu.finished_at IS NOT NULL
-		UNION ALL
-		SELECT rs.started_at, rs.finished_at, rs.rating,
-			COALESCE(b.page_count, (SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0),
-			`+fmt.Sprintf(libAuthors, "b.id")+`
-		FROM reading_states rs JOIN books b ON b.id = rs.book_id
-		WHERE rs.status = 'read' AND rs.finished_at IS NOT NULL
-		  AND NOT EXISTS (SELECT 1 FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id)`)
-	if err != nil {
-		return st, err
-	}
-	for rows.Next() {
-		var started sql.NullTime
-		var at time.Time
-		var rating sql.NullFloat64
-		var pages int
-		var names string
-		if err := rows.Scan(&started, &at, &rating, &pages, &names); err != nil {
-			rows.Close()
-			return st, err
+	year := today.Format("2006")
+	for _, b := range l.finished("", "") {
+		if b.Finished >= monthStart.Format(time.DateOnly) {
+			counts[b.Finished[:7]]++
 		}
-		at = at.In(loc)
-		if !at.Before(monthStart) {
-			counts[at.Format("2006-01")]++
-		}
-		if at.Year() == st.Year {
+		if b.Finished[:4] == year {
 			st.YearBooks++
-			st.YearPages += pages
-			if started.Valid {
-				if d := daysInclusive(midnight(started.Time.In(loc)), midnight(at)); d > 0 {
-					took = append(took, d)
-				}
+			st.YearPages += b.pagesRead()
+			if b.Days > 0 {
+				took = append(took, b.Days)
 			}
-			var list []string
-			if err := json.Unmarshal([]byte(names), &list); err != nil {
-				rows.Close()
-				return st, fmt.Errorf("authors of a finished book: %w", err)
-			}
-			authors.add(list, pages)
-			if rating.Valid && rating.Float64 > 0 {
-				ratingSum += rating.Float64
+			authors.add(b.Authors, b.pagesRead())
+			if b.Rating > 0 {
+				ratingSum += b.Rating
 				st.RatingCount++
 			}
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return st, err
 	}
 	st.FinishTime = finishTimeOf(took)
 	st.TopAuthors = authors.top(topAuthors)
@@ -470,15 +456,20 @@ func finishTimeOf(took []int) FinishTime {
 // letters and digits tell authors apart.
 type authorTally map[string]*AuthorCount
 
+// authorKey is what two spellings of one name share.
+func authorKey(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, name)
+}
+
 func (t authorTally) add(names []string, pages int) {
 	seen := map[string]bool{}
 	for _, name := range names {
-		key := strings.Map(func(r rune) rune {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				return unicode.ToLower(r)
-			}
-			return -1
-		}, name)
+		key := authorKey(name)
 		if key == "" || seen[key] {
 			continue
 		}
