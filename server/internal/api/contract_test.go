@@ -699,6 +699,7 @@ func TestAPIContract(t *testing.T) {
 	c.call(404, "POST", "/kobo/devices/999999/reset", nil)
 	c.call(200, "GET", "/kobo/activity?books=5&log=5", nil)
 	c.call(200, "GET", "/system/info", nil)
+	c.call(200, "GET", "/system/processor", nil)
 	c.call(202, "POST", "/kobo/kepub/convert", map[string]any{"force": false})
 
 	// ---- highlights ----

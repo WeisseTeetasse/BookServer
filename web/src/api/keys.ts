@@ -2,6 +2,7 @@
 export const keys = {
   health: ["health"] as const,
   systemInfo: ["systemInfo"] as const,
+  systemProcessor: ["systemProcessor"] as const,
   jobs: ["jobs"] as const,
   // One row per task (GET /jobs/tasks), patched and refetched on `job` events.
   jobTasks: ["jobTasks"] as const,

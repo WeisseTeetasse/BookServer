@@ -71,9 +71,9 @@ func TestCollectReadsTheComputer(t *testing.T) {
 	if m.Uptime == nil || *m.Uptime != 90061500*time.Millisecond {
 		t.Errorf("uptime: %v", m.Uptime)
 	}
-	// The counters did not move, so there is no share to tell.
-	if m.CPUPercent != nil {
-		t.Errorf("cpu with standing counters: %v", *m.CPUPercent)
+	// The counters do not move, so there is no share of the computer to tell.
+	if p, err := c.Processor(context.Background()); err != nil || p.MachinePercent != nil || p.AppPercent == nil {
+		t.Errorf("processor with standing counters: %+v, %v", p, err)
 	}
 }
 
@@ -83,11 +83,11 @@ func TestCollectLeavesUnreadableNumbersOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := got.Machine
-	if got.App.Container || got.App.MemoryBytes != nil || m.Model != "" || m.CPUPercent != nil || m.Load != nil ||
+	if got.App.Container || got.App.MemoryBytes != nil || m.Model != "" || m.Load != nil ||
 		m.MemoryTotalBytes != nil || m.TemperatureC != nil || m.Uptime != nil {
 		t.Errorf("made up numbers: app %+v, machine %+v", got.App, m)
 	}
-	if m.Cores < 1 || got.App.CPUPercent == nil {
+	if m.Cores < 1 {
 		t.Errorf("own numbers missing: %+v %+v", got.App, m)
 	}
 }
@@ -221,5 +221,21 @@ func TestModelInAContainer(t *testing.T) {
 	}
 	if got := model(fstest.MapFS{}); got != "" {
 		t.Errorf("model of nothing = %q", got)
+	}
+}
+
+// The page's numbers come at once; only the processor is watched for a while.
+func TestCollectDoesNotWaitForTheProcessor(t *testing.T) {
+	c := collector(t, fstest.MapFS{})
+	c.Sample = time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := c.Collect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancel()
+	if _, err := c.Processor(ctx); err == nil {
+		t.Error("leaving did not stop the watching")
 	}
 }

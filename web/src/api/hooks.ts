@@ -18,6 +18,19 @@ export function useSystemInfo() {
   });
 }
 
+/** Processor use, which the server watches for half a second. Asked once the
+ * rest is there, so it holds nothing up and the measuring of the rest does
+ * not count. */
+export function useSystemProcessor(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.systemProcessor,
+    queryFn: async ({ signal }) => unwrap(await api.GET("/system/processor", { signal })),
+    enabled,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+  });
+}
+
 /** Recent jobs, kept live by the event stream (no polling). */
 export function useJobs() {
   return useQuery({

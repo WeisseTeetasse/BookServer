@@ -1,19 +1,19 @@
 // Settings > Server: one measurement per visit, unreadable numbers left out.
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { ServerPage, bytes, shortVersion, span } from "./ServerPage";
-import { apiError, json, noAnswer, sent, serve } from "../test/http";
+import { apiError, deferred, json, noAnswer, sent, serve } from "../test/http";
 import { renderAt, testQueryClient } from "../test/render";
 
 const info = {
   app: {
     version: "1.0", build: "abc1234", goVersion: "1.27.5", platform: "linux/arm64", container: true,
     startedAt: "2026-12-30T10:00:00Z", uptimeSeconds: 90000, memoryBytes: 52428800, peakMemoryBytes: 104857600,
-    cpuPercent: 0.4, cpuSeconds: 75,
+    cpuSeconds: 75,
   },
   machine: {
-    model: "Raspberry Pi 4 Model B", cores: 4, cpuPercent: 12, load: [0.5, 0.25, 0.1],
+    model: "Raspberry Pi 4 Model B", cores: 4, load: [0.5, 0.25, 0.1],
     memoryTotalBytes: 4294967296, memoryAvailableBytes: 3221225472, temperatureC: 48.3, uptimeSeconds: 7200,
   },
   storage: {
@@ -30,8 +30,14 @@ const info = {
 const fact = (panel: string, label: string) =>
   within(screen.getByRole("region", { name: panel })).getByText(label).parentElement!;
 
-function setup(answer: () => Response, qc = testQueryClient()) {
-  serve((r) => (`${r.method} ${r.path}` === "GET /api/system/info" ? answer() : noAnswer(r)));
+const processor = { appPercent: 0.4, machinePercent: 12 };
+
+function setup(answer: () => Response, qc = testQueryClient(), cpu: () => Response | Promise<Response> = () => json(processor)) {
+  serve((r) => {
+    if (`${r.method} ${r.path}` === "GET /api/system/info") return answer();
+    if (`${r.method} ${r.path}` === "GET /api/system/processor") return cpu();
+    return noAnswer(r);
+  });
   return renderAt(<ServerPage />, { qc });
 }
 
@@ -55,18 +61,31 @@ describe("Server page", () => {
     expect(screen.getByText("react")).toBeInTheDocument(); // the UI's own libraries, from the build
   });
 
+  it("shows everything else while the processor is still being watched", async () => {
+    const cpu = deferred<Response>();
+    setup(() => json(info), testQueryClient(), () => cpu.promise);
+    expect(await screen.findByText("build abc1234")).toBeInTheDocument();
+    expect(fact("Computer", "Processor now")).toHaveTextContent("…");
+    cpu.resolve(json(processor));
+    await waitFor(() => expect(fact("Computer", "Processor now")).toHaveTextContent("12 %"));
+    expect(fact("BookServer", "Processor now")).toHaveTextContent("0.4 %");
+  });
+
   it("leaves out what the server could not read", async () => {
     const { app, storage, library } = info;
     setup(() =>
       json({
-        app: { ...app, container: false, memoryBytes: undefined, peakMemoryBytes: undefined, cpuPercent: undefined },
+        app: { ...app, container: false, memoryBytes: undefined, peakMemoryBytes: undefined },
         machine: { cores: 8 },
         storage: { ...storage, diskTotalBytes: undefined, diskFreeBytes: undefined },
         library,
         libraries: [],
       }),
+      testQueryClient(),
+      () => json({}),
     );
     expect(await screen.findByText("build abc1234")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("Processor now")).toBeNull());
     for (const gone of ["Memory", "Processor now", "Model", "Memory in use", "Processor temperature", "Switched on for", "Disk free"]) {
       expect(screen.queryByText(gone)).toBeNull();
     }

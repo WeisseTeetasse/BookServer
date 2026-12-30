@@ -46,14 +46,12 @@ type App struct {
 
 	MemoryBytes     *int64        // memory the process holds now
 	PeakMemoryBytes *int64        // the most it has held since start
-	CPUPercent      *float64      // share of all cores during the sample
 	CPUTime         time.Duration // processor time used since start
 }
 
 type Machine struct {
 	Model                string    // e.g. "Raspberry Pi 4 Model B Rev 1.4", "" if unknown
 	Cores                int       // of the computer, also those this process may not use
-	CPUPercent           *float64  // share of all cores during the sample
 	Load                 []float64 // 1, 5 and 15 minutes
 	MemoryTotalBytes     *int64
 	MemoryAvailableBytes *int64
@@ -103,44 +101,24 @@ type Collector struct {
 	Sample time.Duration // optional: how long processor use is watched
 }
 
-const sample = 500 * time.Millisecond
+func (c *Collector) root() fs.FS {
+	if c.Root != nil {
+		return c.Root
+	}
+	return os.DirFS("/")
+}
 
-// Collect takes one measurement. It takes about half a second, the time
-// processor use is watched.
+// Collect takes one measurement, without waiting for anything: processor use
+// has to be watched for a while and is Processor's.
 func (c *Collector) Collect(ctx context.Context) (Info, error) {
-	root := c.Root
-	if root == nil {
-		root = os.DirFS("/")
-	}
-	wait := c.Sample
-	if wait == 0 {
-		wait = sample
-	}
-
+	root := c.root()
 	info := Info{
 		App: App{
 			Version: buildinfo.Release, Build: c.Build, GoVersion: strings.TrimPrefix(runtime.Version(), "go"),
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Container: exists(root, ".dockerenv"),
-			StartedAt: c.StartedAt, Uptime: time.Since(c.StartedAt),
+			StartedAt: c.StartedAt, Uptime: time.Since(c.StartedAt), CPUTime: cpuTime(),
 		},
 		Machine: Machine{Cores: cores(root), Model: model(root)},
-	}
-
-	// Processor use first, so reading the data folder below does not count.
-	busy0, all0, ok0 := cpuTicks(root)
-	self0, start := cpuTime(), time.Now()
-	select {
-	case <-ctx.Done():
-		return Info{}, ctx.Err()
-	case <-time.After(wait):
-	}
-	self1, elapsed := cpuTime(), time.Since(start)
-	busy1, all1, ok1 := cpuTicks(root)
-
-	info.App.CPUTime = self1
-	info.App.CPUPercent = percent(float64(self1-self0), float64(elapsed)*float64(info.Machine.Cores))
-	if ok0 && ok1 {
-		info.Machine.CPUPercent = percent(float64(busy1-busy0), float64(all1-all0))
 	}
 
 	status := fields(root, "proc/self/status")
@@ -165,6 +143,40 @@ func (c *Collector) Collect(ctx context.Context) (Info, error) {
 		info.Libraries = modules(bi.Deps, buildinfo.GoMod)
 	}
 	return info, nil
+}
+
+// Processor is how busy the processors were while they were watched, as
+// shares of all of them.
+type Processor struct {
+	AppPercent     *float64 // the server process alone
+	MachinePercent *float64 // the whole computer
+}
+
+const sample = 500 * time.Millisecond
+
+// Processor watches for half a second.
+func (c *Collector) Processor(ctx context.Context) (Processor, error) {
+	root := c.root()
+	wait := c.Sample
+	if wait == 0 {
+		wait = sample
+	}
+	busy0, all0, ok0 := cpuTicks(root)
+	self0, start := cpuTime(), time.Now()
+	select {
+	case <-ctx.Done():
+		return Processor{}, ctx.Err()
+	case <-time.After(wait):
+	}
+	self1, elapsed := cpuTime(), time.Since(start)
+	busy1, all1, ok1 := cpuTicks(root)
+
+	var p Processor
+	p.AppPercent = percent(float64(self1-self0), float64(elapsed)*float64(cores(root)))
+	if ok0 && ok1 {
+		p.MachinePercent = percent(float64(busy1-busy0), float64(all1-all0))
+	}
+	return p, nil
 }
 
 func (c *Collector) library(ctx context.Context) (Library, error) {

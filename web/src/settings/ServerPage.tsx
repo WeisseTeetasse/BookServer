@@ -2,7 +2,7 @@
 // GET /system/info measures once, each time the page is opened. A number the
 // server could not read is left out.
 import type { ReactNode } from "react";
-import { useSystemInfo } from "../api/hooks";
+import { useSystemInfo, useSystemProcessor } from "../api/hooks";
 import { failed, reason, sentence } from "../api/queryClient";
 import type { components } from "../api/schema";
 import "./server.css";
@@ -30,6 +30,11 @@ export function ServerPage() {
 }
 
 function Panels({ info }: { info: Info }) {
+  const processor = useSystemProcessor(true);
+  // A row that is there from the start, so nothing jumps when it arrives.
+  const measuring = processor.isPending;
+  const appCpu = processor.data?.appPercent;
+  const machineCpu = processor.data?.machinePercent;
   const { app, machine, storage, library } = info;
   const used =
     machine.memoryTotalBytes !== undefined && machine.memoryAvailableBytes !== undefined
@@ -53,7 +58,9 @@ function Panels({ info }: { info: Info }) {
             {app.peakMemoryBytes !== undefined && <small>at most {bytes(app.peakMemoryBytes)}</small>}
           </Row>
         )}
-        {app.cpuPercent !== undefined && <Row label="Processor now">{percent(app.cpuPercent)}</Row>}
+        {(measuring || appCpu !== undefined) && (
+          <Row label="Processor now">{appCpu === undefined ? "…" : percent(appCpu)}</Row>
+        )}
         <Row label="Processor time since start">{span(app.cpuSeconds)}</Row>
         <Row label="Runs">{app.container ? "In a Docker container" : "Directly on the computer"}</Row>
       </Panel>
@@ -64,8 +71,10 @@ function Panels({ info }: { info: Info }) {
       >
         {machine.model && <Row label="Model">{machine.model}</Row>}
         <Row label="Processor cores">{machine.cores}</Row>
-        {machine.cpuPercent !== undefined && (
-          <Row label="Processor now" meter={machine.cpuPercent / 100}>{percent(machine.cpuPercent)}</Row>
+        {(measuring || machineCpu !== undefined) && (
+          <Row label="Processor now" meter={(machineCpu ?? 0) / 100}>
+            {machineCpu === undefined ? "…" : percent(machineCpu)}
+          </Row>
         )}
         {used !== undefined && machine.memoryTotalBytes !== undefined && (
           <Row label="Memory in use" meter={used / machine.memoryTotalBytes}>

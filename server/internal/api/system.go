@@ -7,10 +7,22 @@ import (
 	"bookserver/internal/sysinfo"
 )
 
+func (s *Server) collector() *sysinfo.Collector {
+	return &sysinfo.Collector{Store: s.Store, Paths: s.Paths, Build: s.Version, StartedAt: s.StartedAt}
+}
+
+// GetSystemProcessor watches processor use for a moment.
+func (s *Server) GetSystemProcessor(ctx context.Context, _ GetSystemProcessorRequestObject) (GetSystemProcessorResponseObject, error) {
+	p, err := s.collector().Processor(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return GetSystemProcessor200JSONResponse{AppPercent: p.AppPercent, MachinePercent: p.MachinePercent}, nil
+}
+
 // GetSystemInfo measures once; the numbers are sysinfo's.
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {
-	c := sysinfo.Collector{Store: s.Store, Paths: s.Paths, Build: s.Version, StartedAt: s.StartedAt}
-	info, err := c.Collect(ctx)
+	info, err := s.collector().Collect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -22,11 +34,11 @@ func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject
 	out.App.Version, out.App.GoVersion, out.App.Platform, out.App.Container = a.Version, a.GoVersion, a.Platform, a.Container
 	out.App.StartedAt, out.App.UptimeSeconds = a.StartedAt, seconds(a.Uptime)
 	out.App.MemoryBytes, out.App.PeakMemoryBytes = a.MemoryBytes, a.PeakMemoryBytes
-	out.App.CpuPercent, out.App.CpuSeconds = a.CPUPercent, a.CPUTime.Seconds()
+	out.App.CpuSeconds = a.CPUTime.Seconds()
 	if m.Model != "" {
 		out.Machine.Model = &m.Model
 	}
-	out.Machine.Cores, out.Machine.CpuPercent, out.Machine.TemperatureC = m.Cores, m.CPUPercent, m.TemperatureC
+	out.Machine.Cores, out.Machine.TemperatureC = m.Cores, m.TemperatureC
 	if m.Load != nil {
 		out.Machine.Load = &m.Load
 	}

@@ -52,8 +52,8 @@ paths:
       operationId: getSystemInfo
       summary: Measure the server and the computer it runs on
       description: |
-        One measurement, taken while the request waits (about half a second,
-        the time processor use is watched). There is no event for it: ask
+        One measurement, answered at once (processor use takes watching and is
+        `/system/processor`). There is no event for it: ask
         again for new numbers. `machine` is the whole computer, also when the
         server runs in a container; `app` is the server process alone. A
         number the server cannot read is left out.
@@ -63,6 +63,25 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SystemInfo" }
+
+  /system/processor:
+    get:
+      tags: [system]
+      operationId: getSystemProcessor
+      summary: How busy the processors are
+      description: |
+        Watches for half a second and answers then, so ask for it after
+        `/system/info` and show that without waiting.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  appPercent: { type: number, format: double, description: "The server process's share of all cores" }
+                  machinePercent: { type: number, format: double, description: "The whole computer's" }
 
   /events:
     get:
@@ -3163,7 +3182,6 @@ components:
             uptimeSeconds: { type: integer, format: int64 }
             memoryBytes: { type: integer, format: int64, description: Memory the process holds now }
             peakMemoryBytes: { type: integer, format: int64, description: The most it has held since start }
-            cpuPercent: { type: number, format: double, description: Share of all cores while measuring }
             cpuSeconds: { type: number, format: double, description: Processor time used since start }
         machine:
           type: object
@@ -3171,7 +3189,6 @@ components:
           properties:
             model: { type: string }
             cores: { type: integer }
-            cpuPercent: { type: number, format: double, description: Share of all cores while measuring }
             load:
               type: array
               description: Load average over 1, 5 and 15 minutes
