@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	buildinfo "bookserver"
 	"bookserver/internal/api"
 	"bookserver/internal/config"
 	"bookserver/internal/content"
@@ -37,7 +38,9 @@ import (
 	"bookserver/internal/webui"
 )
 
-var version = "dev" // set with -ldflags "-X main.version=..."
+// version is the commit this binary was built from, set with -ldflags
+// "-X main.version=..."; the release people see is buildinfo.Release.
+var version = "dev"
 
 func main() {
 	cfg := config.Config{}
@@ -51,7 +54,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
 	if *showVersion {
-		println(version)
+		println(buildinfo.Release + "-" + version)
 		return
 	}
 	if *cors != "" {
@@ -191,8 +194,8 @@ func run(cfg config.Config, logger *logs.Logger) error {
 
 	errc := make(chan error, 1)
 	go func() {
-		slog.Info(fmt.Sprintf("BookServer %s started: listening on %s, data in %s, %d job workers, log level %s.",
-			version, cfg.Addr, dataDir, cfg.Workers, logs.LevelName(logger.Level.Level())), "code", "SYS-001")
+		slog.Info(fmt.Sprintf("BookServer %s (%s) started: listening on %s, data in %s, %d job workers, log level %s.",
+			buildinfo.Release, version, cfg.Addr, dataDir, cfg.Workers, logs.LevelName(logger.Level.Level())), "code", "SYS-001")
 		errc <- hs.ListenAndServe()
 	}()
 

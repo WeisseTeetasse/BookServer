@@ -2204,7 +2204,10 @@ export interface components {
         };
         SystemInfo: {
             app: {
+                /** @description BookServer's release, e.g. 1.0 */
                 version: string;
+                /** @description The commit it was built from */
+                build?: string;
                 goVersion: string;
                 /** @description e.g. linux/arm64 */
                 platform: string;

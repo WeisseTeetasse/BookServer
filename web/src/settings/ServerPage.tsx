@@ -41,7 +41,10 @@ function Panels({ info }: { info: Info }) {
   return (
     <div className="server-grid">
       <Panel title="BookServer" note="The server program on its own">
-        <Row label="Version">{app.version}</Row>
+        <Row label="Version">
+          {app.version}
+          {app.build && <small>build {app.build}</small>}
+        </Row>
         <Row label="Running for">{span(app.uptimeSeconds)}</Row>
         <Row label="Started">{new Date(app.startedAt).toLocaleString()}</Row>
         {app.memoryBytes !== undefined && (

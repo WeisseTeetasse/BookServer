@@ -8,7 +8,7 @@ import { renderAt, testQueryClient } from "../test/render";
 
 const info = {
   app: {
-    version: "abc1234", goVersion: "1.27.5", platform: "linux/arm64", container: true,
+    version: "1.0", build: "abc1234", goVersion: "1.27.5", platform: "linux/arm64", container: true,
     startedAt: "2026-12-30T10:00:00Z", uptimeSeconds: 90000, memoryBytes: 52428800, peakMemoryBytes: 104857600,
     cpuPercent: 0.4, cpuSeconds: 75,
   },
@@ -38,7 +38,8 @@ function setup(answer: () => Response, qc = testQueryClient()) {
 describe("Server page", () => {
   it("shows the app, the computer, storage, the library and what it is built from", async () => {
     setup(() => json(info));
-    expect(await screen.findByText("abc1234")).toBeInTheDocument();
+    expect(await screen.findByText("build abc1234")).toBeInTheDocument();
+    expect(fact("BookServer", "Version")).toHaveTextContent("1.0build abc1234");
     expect(fact("BookServer", "Memory")).toHaveTextContent("50.0 MBat most 100 MB");
     expect(fact("BookServer", "Running for")).toHaveTextContent("1 day 1 h");
     expect(fact("BookServer", "Runs")).toHaveTextContent("In a Docker container");
@@ -65,7 +66,7 @@ describe("Server page", () => {
         libraries: [],
       }),
     );
-    expect(await screen.findByText("abc1234")).toBeInTheDocument();
+    expect(await screen.findByText("build abc1234")).toBeInTheDocument();
     for (const gone of ["Memory", "Processor now", "Model", "Memory in use", "Processor temperature", "Switched on for", "Disk free"]) {
       expect(screen.queryByText(gone)).toBeNull();
     }
@@ -75,11 +76,11 @@ describe("Server page", () => {
   it("measures again on the next visit", async () => {
     const qc = testQueryClient();
     const first = setup(() => json(info), qc);
-    await screen.findByText("abc1234");
+    await screen.findByText("build abc1234");
     first.unmount();
     await new Promise((r) => setTimeout(r, 10));
     renderAt(<ServerPage />, { qc });
-    await screen.findByText("abc1234");
+    await screen.findByText("build abc1234");
     expect(sent("GET", "/api/system/info")).toHaveLength(2);
   });
 
@@ -89,7 +90,7 @@ describe("Server page", () => {
     expect(await screen.findByText(/Could not measure the server\. Disk gone\./)).toBeInTheDocument();
     ok = true;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("abc1234")).toBeInTheDocument();
+    expect(await screen.findByText("build abc1234")).toBeInTheDocument();
   });
 });
 

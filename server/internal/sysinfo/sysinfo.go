@@ -20,7 +20,7 @@ import (
 	"syscall"
 	"time"
 
-	gomod "bookserver"
+	buildinfo "bookserver"
 	"bookserver/internal/config"
 	"bookserver/internal/store"
 )
@@ -35,7 +35,8 @@ type Info struct {
 }
 
 type App struct {
-	Version   string
+	Version   string // the release, e.g. "1.0"
+	Build     string // the commit it was built from, "" if not known
 	GoVersion string
 	Platform  string // e.g. "linux/arm64"
 	Container bool   // running inside a Docker container
@@ -93,7 +94,7 @@ type Module struct {
 type Collector struct {
 	Store     *store.Store
 	Paths     config.Paths
-	Version   string
+	Build     string // the commit, "" if not known
 	StartedAt time.Time
 
 	Root   fs.FS         // optional: the file system /proc and /sys are read from
@@ -116,7 +117,7 @@ func (c *Collector) Collect(ctx context.Context) (Info, error) {
 
 	info := Info{
 		App: App{
-			Version: c.Version, GoVersion: strings.TrimPrefix(runtime.Version(), "go"),
+			Version: buildinfo.Release, Build: c.Build, GoVersion: strings.TrimPrefix(runtime.Version(), "go"),
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Container: exists(root, ".dockerenv"),
 			StartedAt: c.StartedAt, Uptime: time.Since(c.StartedAt),
 		},
@@ -159,7 +160,7 @@ func (c *Collector) Collect(ctx context.Context) (Info, error) {
 		return Info{}, err
 	}
 	if bi, ok := debug.ReadBuildInfo(); ok {
-		info.Libraries = modules(bi.Deps, gomod.File)
+		info.Libraries = modules(bi.Deps, buildinfo.GoMod)
 	}
 	return info, nil
 }

@@ -7,7 +7,8 @@ source "$(dirname "$0")/lib.sh"
 
 GOOS="${GOOS:-linux}"
 GOARCH="${GOARCH:-arm64}"
-VERSION="$(git -C "$REPO" describe --always --dirty --tags 2>/dev/null || echo dev)"
+# The commit, also once releases are tagged; the release is server/VERSION.
+VERSION="$(git -C "$REPO" describe --always --dirty --exclude='*' 2>/dev/null || echo dev)"
 
 echo "==> web"
 cd "$REPO/web"

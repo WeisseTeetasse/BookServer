@@ -2987,7 +2987,8 @@ components:
           type: object
           required: [version, goVersion, platform, container, startedAt, uptimeSeconds, cpuSeconds]
           properties:
-            version: { type: string }
+            version: { type: string, description: "BookServer's release, e.g. 1.0" }
+            build: { type: string, description: The commit it was built from }
             goVersion: { type: string }
             platform: { type: string, description: "e.g. linux/arm64" }
             container: { type: boolean, description: Runs inside a Docker container }

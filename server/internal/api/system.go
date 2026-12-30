@@ -9,13 +9,16 @@ import (
 
 // GetSystemInfo measures once; the numbers are sysinfo's.
 func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject) (GetSystemInfoResponseObject, error) {
-	c := sysinfo.Collector{Store: s.Store, Paths: s.Paths, Version: s.Version, StartedAt: s.StartedAt}
+	c := sysinfo.Collector{Store: s.Store, Paths: s.Paths, Build: s.Version, StartedAt: s.StartedAt}
 	info, err := c.Collect(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out GetSystemInfo200JSONResponse
 	a, m, st, l := info.App, info.Machine, info.Storage, info.Library
+	if a.Build != "" && a.Build != "dev" {
+		out.App.Build = &a.Build
+	}
 	out.App.Version, out.App.GoVersion, out.App.Platform, out.App.Container = a.Version, a.GoVersion, a.Platform, a.Container
 	out.App.StartedAt, out.App.UptimeSeconds = a.StartedAt, seconds(a.Uptime)
 	out.App.MemoryBytes, out.App.PeakMemoryBytes = a.MemoryBytes, a.PeakMemoryBytes

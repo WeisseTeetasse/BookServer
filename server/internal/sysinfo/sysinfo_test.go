@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	buildinfo "bookserver"
 	"bookserver/internal/config"
 	"bookserver/internal/store"
 )
@@ -24,7 +25,7 @@ func collector(t *testing.T, root fstest.MapFS) *Collector {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return &Collector{Store: st, Paths: paths, Version: "abc1234", StartedAt: time.Now().Add(-time.Hour), Root: root, Sample: time.Millisecond}
+	return &Collector{Store: st, Paths: paths, Build: "abc1234", StartedAt: time.Now().Add(-time.Hour), Root: root, Sample: time.Millisecond}
 }
 
 func file(s string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(s)} }
@@ -45,7 +46,7 @@ func TestCollectReadsTheComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, m := got.App, got.Machine
-	if a.Version != "abc1234" || !a.Container || a.Uptime < time.Hour {
+	if a.Version != buildinfo.Release || a.Build != "abc1234" || !a.Container || a.Uptime < time.Hour {
 		t.Errorf("app: %+v", a)
 	}
 	if a.MemoryBytes == nil || *a.MemoryBytes != 1024*1024 || a.PeakMemoryBytes == nil || *a.PeakMemoryBytes != 2048*1024 {

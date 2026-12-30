@@ -44,6 +44,11 @@ Everything the server writes is under one folder (`-data`, default `./data`;
 
 ## Contracts every feature follows
 
+**Versions.** The release people see ("1.0") is the one line in
+`server/VERSION`; raise it there for a new release. Every build also knows
+its commit (`main.version`, set by `scripts/build.sh` and the Docker
+workflow). Both are on Settings > Server.
+
 **API first.** A new feature starts by adding its endpoints and schemas to
 `api/openapi.yaml`, then `scripts/gen.sh`, then implementing the generated
 interface methods in `internal/api`. Handlers only translate HTTP to feature
