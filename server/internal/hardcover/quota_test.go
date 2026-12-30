@@ -2,6 +2,9 @@ package hardcover
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -66,5 +69,39 @@ func TestQuotaIsReportedAndForgotten(t *testing.T) {
 	s.Client.SetToken("other")
 	if q := s.Client.Quota(); q.Known {
 		t.Errorf("kept for another token: %+v", q)
+	}
+}
+
+// An answer to a request sent with the old token, arriving after the change,
+// says nothing about the new account.
+func TestLateAnswerOfTheOldAccount(t *testing.T) {
+	var c *Client
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer old" {
+			c.SetToken("new")
+		}
+		w.Header().Set("X-Ratelimit-Daily-Limit", "5000")
+		w.Header().Set("X-Ratelimit-Daily-Remaining", "0")
+		w.Header().Set("X-Ratelimit-Daily-Reset", "4102444800") // 2100
+		io.WriteString(w, `{"data":{}}`)
+	}))
+	defer srv.Close()
+	c = NewClient(srv.URL)
+	c.SetToken("old")
+	told := 0
+	c.OnQuota = func() { told++ }
+	var out struct{}
+	if err := c.Do(context.Background(), Interactive, "Q", "query Q { me { id } }", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if q := c.Quota(); q.Known || told != 0 {
+		t.Errorf("the new account got the old one's allowance: %+v, told %d", q, told)
+	}
+	// The new token's own answers count.
+	if err := c.Do(context.Background(), Interactive, "Q", "query Q { me { id } }", nil, &out); err != nil {
+		t.Fatal(err)
+	}
+	if q := c.Quota(); !q.Known || told != 1 {
+		t.Errorf("%+v, told %d", q, told)
 	}
 }

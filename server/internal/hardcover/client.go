@@ -100,7 +100,18 @@ func (c *Client) Quota() Quota {
 	return c.quota
 }
 
-func (c *Client) noteQuota(h http.Header) {
+// quotaAndToken is the allowance with the fingerprint of the token it belongs
+// to, taken together.
+func (c *Client) quotaAndToken() (Quota, string) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.quota, tokenFingerprint(c.token)
+}
+
+// noteQuota takes the allowance from the response to a request sent with
+// token. An answer that arrives after the token changed tells about another
+// account and is left out.
+func (c *Client) noteQuota(token string, h http.Header) {
 	limit, err1 := strconv.Atoi(h.Get("X-Ratelimit-Daily-Limit"))
 	rem, err2 := strconv.Atoi(h.Get("X-Ratelimit-Daily-Remaining"))
 	if err1 != nil || err2 != nil {
@@ -111,6 +122,10 @@ func (c *Client) noteQuota(h http.Header) {
 		q.DailyReset = time.Unix(reset, 0).UTC()
 	}
 	c.mu.Lock()
+	if token != c.token {
+		c.mu.Unlock()
+		return
+	}
 	c.quota = q
 	c.mu.Unlock()
 	if c.OnQuota != nil {
@@ -304,7 +319,7 @@ func (c *Client) send(ctx context.Context, token string, body []byte, out any) (
 		return 0, fmt.Errorf("hardcover: %w", err)
 	}
 	defer resp.Body.Close()
-	c.noteQuota(resp.Header)
+	c.noteQuota(token, resp.Header)
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 	if err != nil {
 		return 0, fmt.Errorf("hardcover: reading response: %w", err)

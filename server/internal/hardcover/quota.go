@@ -32,11 +32,11 @@ func (s *Service) saveQuotaLoop(ctx context.Context) {
 }
 
 func (s *Service) saveQuota(ctx context.Context) {
-	q := s.Client.Quota()
+	q, token := s.Client.quotaAndToken()
 	if !q.Known {
 		return
 	}
-	b, _ := json.Marshal(savedQuota{Token: s.Client.TokenFingerprint(), Quota: q})
+	b, _ := json.Marshal(savedQuota{Token: token, Quota: q})
 	if err := s.putSetting(ctx, keyQuota, string(b)); err != nil && ctx.Err() == nil {
 		slog.Warn("Could not save how many Hardcover requests are left", "code", "HC-911", "err", err)
 	}
