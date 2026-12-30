@@ -338,7 +338,7 @@ function KoboImport() {
   return (
     <div className="kobo-import">
       <p className="muted small">
-        Highlights you made before, and the times of day you read (for Stats, Habits): connect the Kobo by USB and upload <code>.kobo/KoboReader.sqlite</code> from its drive.
+        Highlights you made before, and older times of day you read (for Stats, Habits; new ones come with each sync): connect the Kobo by USB and upload <code>.kobo/KoboReader.sqlite</code> from its drive.
       </p>
       <label className="btn kobo-import-btn">
         {imp.isPending ? "Importing…" : "Import from KoboReader.sqlite"}

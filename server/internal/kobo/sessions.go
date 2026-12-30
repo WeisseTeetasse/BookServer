@@ -95,23 +95,29 @@ func ImportSessions(ctx context.Context, st *store.Store, file string) (int, err
 
 // sittings pairs every opening with the closing that follows it before the
 // next opening. Openings without one, and times from before the Kobo's clock
-// was set (it starts in 2000), are left out.
+// was set (it starts in 2000), are left out. A closing belongs to one opening:
+// a book opened again in the second it was closed goes on to the next one.
 func sittings(opened, closed []int64, latest time.Time) []sitting {
-	opened, closed = slices.Clone(opened), slices.Clone(closed)
-	slices.Sort(opened)
-	slices.Sort(closed)
+	opened, closed = slices.Compact(slices.Sorted(slices.Values(opened))), slices.Compact(slices.Sorted(slices.Values(closed)))
 	clockSet := time.Date(2010, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	var out []sitting
+	next := 0 // the first closing not used yet
 	for i, from := range opened {
 		if from < clockSet || from > latest.Unix() {
 			continue
 		}
-		j, _ := slices.BinarySearch(closed, from)
-		if j == len(closed) {
+		for next < len(closed) && closed[next] < from {
+			next++
+		}
+		if next == len(closed) {
 			break
 		}
-		to := closed[j]
-		if i+1 < len(opened) && to > opened[i+1] || to == from || time.Duration(to-from)*time.Second > maxSitting {
+		to := closed[next]
+		if i+1 < len(opened) && to > opened[i+1] {
+			continue
+		}
+		next++
+		if to == from || time.Duration(to-from)*time.Second > maxSitting {
 			continue
 		}
 		out = append(out, sitting{from, to})

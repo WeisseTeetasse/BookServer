@@ -24,7 +24,7 @@ function OneYear({ y }: { y: StatsYear }) {
   const [month, setMonth] = useState(yearOf(y.today) === y.year ? monthOf(y.today) - 1 : best);
   const m = y.months[month];
   const days = y.days.filter((d) => d.day.startsWith(m.month));
-  const est = m.estimatedPages > m.pages;
+  const est = m.pages === 0 && m.estimatedPages > 0; // nothing was logged
   return (
     <>
       <div className="sx-scene">
@@ -42,8 +42,13 @@ function OneYear({ y }: { y: StatsYear }) {
           </h2>
           <div className="fg">
             <span>
-              <b>{est ? `about ${num(m.pages + m.estimatedPages)}` : num(m.pages)}</b> pages read
+              <b>{est ? `about ${num(m.estimatedPages)}` : num(m.pages)}</b> pages read
             </span>
+            {!est && m.estimatedPages > 0 && (
+              <span>
+                <b>about {num(m.estimatedPages)}</b> more estimated
+              </span>
+            )}
             {m.minutes > 0 && (
               <span>
                 <b>{hours(m.minutes)}</b> on the Kobo

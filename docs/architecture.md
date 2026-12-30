@@ -218,9 +218,15 @@ and the logged pages and Kobo minutes per book and day.
   finished, and under a tenth of the pages and under 15 Kobo minutes logged.
 - Genres and moods are Hardcover's `cached_tags`, asked for with the other
   details of a book (`hc_books.genres` NULL: not asked yet).
-- Times of day are not in the Kobo's sync. The import of KoboReader.sqlite
-  reads the opened and closed events into `kobo_sessions`
-  (`kobo/sessions.go`); importing again adds only new ones.
+- Times of day (`spans` in `sections.go`) come from the syncs: a report has
+  the minutes since the last one and the second the book was last read, so
+  the reading ended there. Compared with a Kobo's own list over five days,
+  the ends agree to a second and 96% of the time read matches. Several
+  sittings without Wi-Fi arrive as one that ends with the last. For the time
+  before the syncs, the import of KoboReader.sqlite reads the opened and
+  closed events into `kobo_sessions` (`kobo/sessions.go`; importing again
+  adds only new ones); they replace the reports they overlap. Hardcover's
+  journal is not used: it has the time of a post and no duration.
 
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).

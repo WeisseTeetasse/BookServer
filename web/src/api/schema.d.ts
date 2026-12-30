@@ -1721,8 +1721,10 @@ export interface paths {
         };
         /**
          * When and how fast the owner reads
-         * @description `sittings` needs reading times uploaded with the Kobo's database
-         *     (POST /highlights/import) and is absent without them.
+         * @description `sittings` comes from the Kobo's syncs, which tell when a book was
+         *     last read and for how many minutes, and from the Kobo's own list
+         *     where its database was uploaded (POST /highlights/import). Absent
+         *     when neither has any times.
          */
         get: operations["getStatsHabits"];
         put?: never;

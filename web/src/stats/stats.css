@@ -120,6 +120,7 @@ a.sx-bk:hover { transform: translateY(-3px); z-index: 60 !important; }
 .sx-days i { width: 100%; border-radius: 4px 4px 0 0; background: #d99a78; }
 .sx-days i.on { background: var(--acc); }
 .sx-days i.est { background: #dcd5c2; }
+.sx-days i.under { border-radius: 0; }
 .sx-days span:last-child { font-size: 12px; line-height: 18px; color: var(--ink-3); margin-top: 4px; }
 .sx-days .sx-bk { width: min(40px, 100%); margin-bottom: 5px; }
 .sx-days .sx-bk + .sx-bk { margin-top: calc(-1 * min(40px, 100%)); }

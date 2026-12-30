@@ -1,5 +1,4 @@
 // When and how fast the owner reads.
-import { Link } from "react-router";
 import { useStatsHabits, type StatsHabits } from "../api/stats";
 import { addDays, count, dayText, hours, minutes, MONTHS, num, percent, short, WEEKDAYS, weekday, yearOf } from "./format";
 import { byKey, Bk, Card, Figure, Head, Loaded, Nothing, useYear, Years } from "./parts";
@@ -40,7 +39,7 @@ function Habits({ h }: { h: StatsHabits }) {
         ) : (
           <Card title="When you read" sub="Reading time by hour of the day.">
             <Nothing>
-              The Kobo does not send the times of day with its sync. Upload its <code>KoboReader.sqlite</code> under <Link to="/settings/kobo">Settings, Kobo</Link>, and they appear here.
+              {past ? "No times of day are known for this year." : "This fills in by itself as you read: each sync of the Kobo tells when you last read, and for how long."}
             </Nothing>
           </Card>
         )}

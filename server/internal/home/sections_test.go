@@ -239,6 +239,17 @@ func TestListenedPagesDoNotCount(t *testing.T) {
 	if err := s.SetListened(ctx, 0, 1, true); err != nil {
 		t.Fatal(err)
 	}
+	// It still counts as a book: in the goal, in the month and in the Stats widget.
+	mustExec(t, st, `INSERT INTO hc_goals (id, metric, goal, progress, start_date, end_date, state, archived, fetched_at) VALUES (1, 'book', 40, 2, '2026-01-01', '2026-12-31', 'active', 0, ?)`, parseDay("2026-01-01"))
+	if g, err := s.StatsGoal(ctx, nil); err != nil || g.Goal != 40 || len(g.Finished) != 2 {
+		t.Errorf("goal: %v, %d of %d books; want 2 of 40", err, len(g.Finished), g.Goal)
+	}
+	if g, err := s.StatsMonth(ctx, ""); err != nil || g.Months[4].Books != 2 || g.Goal == nil || g.Goal.Books != 2 {
+		t.Errorf("month: %v, %+v, goal %+v; want 2 books", err, g.Months[4], g.Goal)
+	}
+	if v, err := s.Stats(ctx, 7); err != nil || v.YearBooks != 2 || v.Months[11].Books != 2 {
+		t.Errorf("widget: %v, %d books in the year, %+v this month; want 2", err, v.YearBooks, v.Months[11])
+	}
 	m, w, y = pages()
 	if m != 100 || w != 100 || y != 100 {
 		t.Errorf("listened: month %d, widget %d, year %d; want 100 each", m, w, y)
@@ -493,8 +504,8 @@ func TestStatsHabits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if all.Sittings == nil || all.Sittings.Count != 2 {
-		// The first day known is a book's, 11 May: sessions before it are out.
+	if all.Sittings == nil || all.Sittings.Count != 3 || all.Sittings.From != "2025-10-26" {
+		// Also the times from before the first day a book is known of.
 		t.Errorf("all years: %+v", all.Sittings)
 	}
 	equal(t, "by year", fmt.Sprint(all.ByYear), "[{2026 5 350 240}]")
@@ -676,5 +687,230 @@ func TestBookStatsListened(t *testing.T) {
 	mustExec(t, st, `UPDATE reading_states SET status = 'reading', finished_at = NULL WHERE book_id = 1`)
 	if b, err := s.BookStats(ctx, 1); err != nil || b.Listened != nil {
 		t.Errorf("a book being read: %v %v, want no answer", err, b.Listened)
+	}
+}
+
+// Times of day from the syncs: each report ends when the book was last read.
+func TestSpans(t *testing.T) {
+	s, st := statsService(t, "2026-05-20")
+	loc := vienna(t)
+	addBooks(t, st, 1, parseDay("2026-01-01"))
+	at := func(day, h, m, sec int) time.Time { return time.Date(2026, 5, day, h, m, sec, 0, loc) }
+	report := func(end time.Time, minutes int) {
+		mustExec(t, st, `INSERT INTO reading_log (source, at, book_id, minutes) VALUES ('library', ?, 1, ?)`, end.UTC(), minutes)
+	}
+	list := func(from, to time.Time) string {
+		t.Helper()
+		got, err := s.spans(context.Background(), from, to)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, x := range got {
+			out = append(out, time.Unix(x.from, 0).In(loc).Format("2 15:04:05")+"-"+time.Unix(x.to, 0).In(loc).Format("15:04:05"))
+		}
+		return strings.Join(out, ", ")
+	}
+	report(at(2, 21, 30, 10), 30)
+	report(at(2, 21, 40, 0), 10) // whole minutes reach into the one before
+	report(at(3, 0, 20, 0), 40)  // over midnight
+	report(at(4, 12, 0, 0), 90)  // imported by day: no time
+	report(at(5, 12, 0, 1), 5)
+	report(at(6, 23, 0, 0), 361) // days without Wi-Fi in one
+	report(at(7, 9, 0, 0), 0)
+	mustExec(t, st, `INSERT INTO reading_log (source, at, book_id, pages) VALUES ('hardcover', ?, 1, 20)`, at(8, 9, 0, 0).UTC())
+	equal(t, "syncs", list(at(1, 0, 0, 0), at(20, 0, 0, 0)),
+		"2 21:00:10-21:30:10, 2 21:30:10-21:40:00, 2 23:40:00-00:20:00, 5 11:55:01-12:00:01")
+	equal(t, "cut at midnight, before", list(at(2, 0, 0, 0), at(3, 0, 0, 0)), "2 21:00:10-21:30:10, 2 21:30:10-21:40:00, 2 23:40:00-00:00:00")
+	equal(t, "cut at midnight, after", list(at(3, 0, 0, 0), at(4, 0, 0, 0)), "3 00:00:00-00:20:00")
+
+	// The Kobo's own list replaces what it overlaps, and only that. The report
+	// at 21:30 was two sittings without Wi-Fi.
+	own := func(volume string, from, to time.Time) {
+		mustExec(t, st, `INSERT INTO kobo_sessions (volume, started_at, ended_at) VALUES (?, ?, ?)`, volume, from.Unix(), to.Unix())
+	}
+	own("a", at(2, 10, 0, 0), at(2, 10, 20, 0))
+	own("a", at(2, 21, 20, 0), at(2, 21, 30, 10))
+	own("b", at(2, 10, 10, 0), at(2, 10, 15, 0)) // inside another one
+	equal(t, "with the Kobo's own list", list(at(1, 0, 0, 0), at(3, 0, 0, 0)),
+		"2 10:00:00-10:20:00, 2 21:20:00-21:30:10, 2 21:30:10-21:40:00, 2 23:40:00-00:00:00")
+}
+
+// A guess looks a while around the dates, and says nothing about other times.
+func TestGuessLooksAroundTheDates(t *testing.T) {
+	s, st := statsService(t, "2026-06-30")
+	ctx := context.Background()
+	shelve(t, st, shelfBook{id: 9, status: "reading", pages: 9000},
+		shelfBook{id: 1, started: "2026-05-04", finish: "2026-05-05", pages: 300},
+		shelfBook{id: 2, started: "2026-05-04", finish: "2026-05-05", pages: 300},
+		shelfBook{id: 3, started: "2026-05-04", finish: "2026-05-05", pages: 300})
+	logEveryDay(t, st, 9, "2026-01-01", "2026-06-30", 10)
+	addBooks(t, st, 1, parseDay("2026-01-01"))
+	mustExec(t, st, `UPDATE books SET hardcover_id = 1, page_count = 300 WHERE id = 1`)
+	logKobo(t, st, 1, "2026-05-03", 0, 0.85, 120) // the start date is a day late
+	logPages(t, st, 2, "2026-05-08", 250)         // synced after the finish
+	logPages(t, st, 3, "2026-03-01", 200)         // another read, long before
+	logPages(t, st, 3, "2026-05-04", 5)
+	if got := listenedOf(t, s); fmt.Sprint(got) != "map[hc3:true guess]" {
+		t.Errorf("listened = %v, want only hc3", got)
+	}
+	day := func(month, day string) CalendarDay {
+		t.Helper()
+		m, err := s.StatsMonth(ctx, month)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Days[parseDay(day).Day()-1]
+	}
+	equal(t, "the day before the start", day("2026-05", "2026-05-03").Pages, 265)
+	equal(t, "the read long before", day("2026-03", "2026-03-01").Pages, 210)
+	equal(t, "the guessed read's own pages", day("2026-05", "2026-05-04").Pages, 10)
+	// The owner's word is about the book.
+	if err := s.SetListened(ctx, 0, 3, true); err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "said by the owner", day("2026-03", "2026-03-01").Pages, 10)
+}
+
+// Where the logging stopped, a book without a log is no audiobook.
+func TestGuessNeedsLoggingAround(t *testing.T) {
+	s, st := statsService(t, "2026-06-30")
+	shelve(t, st, shelfBook{id: 9, status: "reading", pages: 9000},
+		shelfBook{id: 1, started: "2026-02-01", finish: "2026-02-02", pages: 300}, // 30 days with those around
+		shelfBook{id: 2, started: "2026-05-01", finish: "2026-05-02", pages: 300})
+	logEveryDay(t, st, 9, "2026-01-01", "2026-02-16", 10)
+	logEveryDay(t, st, 9, "2026-05-01", "2026-05-09", 10) // 9 of 30
+	if got := listenedOf(t, s); fmt.Sprint(got) != "map[hc1:true guess]" {
+		t.Errorf("listened = %v, want only hc1", got)
+	}
+	logPages(t, st, 9, "2026-05-10", 10)
+	if got := listenedOf(t, s); len(got) != 2 {
+		t.Errorf("a third of the days logged: listened = %v, want both", got)
+	}
+}
+
+// Further library copies of a shelved book count as that book.
+func TestCopiesAreOneBook(t *testing.T) {
+	s, st := statsService(t, "2026-05-31")
+	ctx := context.Background()
+	shelve(t, st, shelfBook{id: 10, started: "2026-05-01", finish: "2026-05-08", pages: 300, audio: true},
+		shelfBook{id: 11, status: "ignored", pages: 200})
+	addBooks(t, st, 4, parseDay("2026-01-01"))
+	mustExec(t, st, `UPDATE books SET hardcover_id = 10, page_count = 300 WHERE id IN (1, 2)`)
+	mustExec(t, st, `UPDATE books SET hardcover_id = 11, page_count = 200 WHERE id IN (3, 4)`)
+	logKobo(t, st, 2, "2026-05-05", 0, 0.5, 20)
+	logPages(t, st, 10, "2026-05-05", 150) // the same step in the journal
+	pages := func() CalendarDay {
+		t.Helper()
+		m, err := s.StatsMonth(ctx, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Days[4]
+	}
+	d := pages()
+	if d.Pages != 0 || d.Minutes != 20 || len(d.Books) != 1 || d.Books[0].Key != "1" {
+		t.Errorf("listened to, read a little in the second copy: %+v", d)
+	}
+	// Said of the second copy, it is said of the book.
+	if err := s.SetListened(ctx, 2, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if d = pages(); d.Pages != 150 || len(d.Books) != 1 || d.Books[0].Key != "1" {
+		t.Errorf("read: %+v, want 150 pages once", d)
+	}
+	if got, err := s.listened(ctx, 2); err != nil || got {
+		t.Errorf("listened(2) = %v, %v", got, err)
+	}
+	// Off the shelf each copy is its own book; the journal follows the one read.
+	logKobo(t, st, 4, "2026-05-05", 0, 0.5, 20)
+	logPages(t, st, 11, "2026-05-05", 100)
+	if d = pages(); d.Pages != 250 || len(d.Books) != 2 || d.Books[1].Key != "4" {
+		t.Errorf("a book off the shelf: %+v, want 100 pages more, for book 4", d)
+	}
+}
+
+// The goal does not finish a book twice, and does not forecast one listened to.
+func TestGoalNextIsNotCountedYet(t *testing.T) {
+	s, st := statsService(t, "2026-12-30")
+	ctx := context.Background()
+	shelve(t, st, shelfBook{id: 10, finish: "2026-12-29", pages: 300}, shelfBook{id: 11, status: "reading", pages: 300},
+		shelfBook{id: 12, status: "reading", pages: 300, audio: true}, shelfBook{id: 13, finish: "2025-06-01", pages: 300})
+	addBooks(t, st, 5, parseDay("2026-01-01"))
+	for id, hc := range map[int]int{1: 10, 2: 11, 3: 11, 4: 12, 5: 13} {
+		mustExec(t, st, `UPDATE books SET hardcover_id = ?, page_count = 300 WHERE id = ?`, hc, id)
+	}
+	next := func(want string) {
+		t.Helper()
+		g, err := s.StatsGoal(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if g.Next != nil {
+			got = fmt.Sprint(g.Next.Key, " ", g.Next.PagesLeft)
+		}
+		equal(t, "next", got, want)
+	}
+	reading := func(id int64, progress float64) {
+		setState(t, st, id, "reading", tp(parseDay("2026-12-01")), nil, nil)
+		mustExec(t, st, `UPDATE reading_states SET progress = ? WHERE book_id = ?`, progress, id)
+	}
+	reading(1, 0.9)
+	reading(4, 0.9)
+	next("")
+	reading(5, 0.5) // read last year, again now
+	next("5 150")
+	reading(2, 0.8)
+	reading(3, 0.8)
+	next("2 60")
+	for d := "2026-12-01"; d <= "2026-12-30"; d = addDays(d, 1) {
+		mustExec(t, st, `INSERT INTO reading_log (source, at, book_id, minutes) VALUES ('library', ?, 2, 600)`, parseDay(d).Add(10*time.Hour))
+	}
+	g, err := s.StatsGoal(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "forecast: the counted one, the two copies once, the reread", g.Forecast, 3)
+}
+
+// Everything the calendar shows can be reached.
+func TestPeriodsReachBackToStarts(t *testing.T) {
+	s, st := statsService(t, "2026-06-30")
+	ctx := context.Background()
+	shelve(t, st, shelfBook{id: 1, started: "2025-12-20", finish: "2026-01-08", pages: 200},
+		shelfBook{id: 2, status: "want", started: "2024-05-01", pages: 200})
+	m, err := s.StatsMonth(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "first month", m.First, "2025-12")
+	y, err := s.StatsYear(ctx, ptr(2025))
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "years", fmt.Sprint(y.Years), "[2026 2025]")
+	equal(t, "estimated in 2025", y.Sum.EstimatedPages, 120)
+	all, err := s.StatsYears(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "scopes", fmt.Sprint(all.Scopes), "[2026 2025]")
+	equal(t, "shelves", len(all.Years), 1) // nothing finished in 2025
+	b, err := s.StatsBooks(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "years of the Books page", fmt.Sprint(b.Years), "[2026]")
+
+	at := time.Date(2025, 10, 3, 20, 0, 0, 0, vienna(t))
+	mustExec(t, st, `INSERT INTO kobo_sessions (volume, started_at, ended_at) VALUES ('a', ?, ?)`, at.Unix(), at.Unix()+600)
+	h, err := s.StatsHabits(ctx, ptr(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "years of Habits", fmt.Sprint(h.Years), "[2026 2025]")
+	if h.Sittings == nil || h.Sittings.From != "2025-10-03" {
+		t.Errorf("sittings of all years = %+v, want the one of October", h.Sittings)
 	}
 }

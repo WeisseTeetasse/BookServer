@@ -63,6 +63,7 @@ type library struct {
 	loc       *time.Location
 	today     string
 	books     map[string]*Read
+	copyOf    map[int64]int64      // further library copies of a shelved book: the copy that stands for it
 	days      map[string][]BookDay // by day; without the pages of books listened to
 	estimated map[string]float64   // pages by day, see estimate
 	since     string               // first day of steady daily logging ("": not yet)
@@ -79,16 +80,31 @@ const (
 	// Read books without a start date are taken to have lasted this long
 	// where one is needed.
 	assumedDays = 14
+	// Reading this many days before the start or after the finish still
+	// belongs to that read: dates are typed in later, and syncs come late.
+	nearDays = 14
+	// Nothing is guessed while less than this share of the days around a
+	// read have any reading logged: the logging itself may have stopped.
+	guessCoverage = 1.0 / 3
 )
+
+// key names a library book the way the picture does.
+func (l *library) key(bookID int64) string {
+	if first, ok := l.copyOf[bookID]; ok {
+		bookID = first
+	}
+	return fmt.Sprint(bookID)
+}
 
 // library loads the picture. The tables have a few thousand rows at most.
 func (s *Service) library(ctx context.Context) (*library, error) {
 	now := s.now()
-	l := &library{loc: now.Location(), today: now.Format(time.DateOnly), books: map[string]*Read{}, days: map[string][]BookDay{}}
+	l := &library{loc: now.Location(), today: now.Format(time.DateOnly), books: map[string]*Read{},
+		days: map[string][]BookDay{}, copyOf: map[int64]int64{}}
 	if err := s.loadReads(ctx, l); err != nil {
 		return nil, err
 	}
-	logged, err := s.bookDays(ctx, time.Date(1900, 1, 1, 0, 0, 0, 0, l.loc))
+	logged, err := s.bookDays(ctx, l, time.Date(1900, 1, 1, 0, 0, 0, 0, l.loc))
 	if err != nil {
 		return nil, err
 	}
@@ -107,15 +123,18 @@ func (s *Service) library(ctx context.Context) (*library, error) {
 		b := l.books[key]
 		if b != nil && b.Listened {
 			minutes := 0
-			for _, d := range days {
-				minutes += d.minutes
+			for day, d := range days {
+				if b.heard(day) {
+					minutes += d.minutes
+				}
 			}
-			if minutes < listenedMinutes {
-				continue // looked into, no more
+			if minutes < listenedMinutes { // looked into, no more
+				days = maps.Clone(days) // estimate needs them all
+				maps.DeleteFunc(days, func(day string, _ daySum) bool { return b.heard(day) })
 			}
 		}
 		for day, d := range days {
-			if b != nil && b.Listened {
+			if b != nil && b.heard(day) {
 				if d.pages = 0; d.minutes == 0 {
 					continue
 				}
@@ -133,6 +152,26 @@ func (s *Service) library(ctx context.Context) (*library, error) {
 }
 
 func (s *Service) loadReads(ctx context.Context, l *library) error {
+	// Hardcover's shelf has a book once, however many copies the library has.
+	copies, err := s.Store.R.QueryContext(ctx, `SELECT b.id, f.first FROM books b
+		JOIN (SELECT hardcover_id, min(id) AS first FROM books WHERE hardcover_id IS NOT NULL GROUP BY hardcover_id HAVING count(*) > 1) f
+			ON f.hardcover_id = b.hardcover_id
+		WHERE b.id != f.first AND EXISTS (SELECT 1 FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id AND hu.status != 'ignored')`)
+	if err != nil {
+		return err
+	}
+	defer copies.Close()
+	for copies.Next() {
+		var id, first int64
+		if err := copies.Scan(&id, &first); err != nil {
+			return err
+		}
+		l.copyOf[id] = first
+	}
+	if err := copies.Err(); err != nil {
+		return err
+	}
+
 	// Authors as the library names them, else as Hardcover does.
 	const libAuthors = `(SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba
 		JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id ORDER BY ba.position))`
@@ -218,7 +257,8 @@ func steadySince(logged map[dayKey]daySum) string {
 // markListened decides which books were listened to. The owner's word counts
 // first, then an audiobook edition on Hardcover. Hardcover's edition is seldom
 // set for audiobooks, so a book finished since the daily logging is steady of
-// which hardly anything was logged is taken for one too.
+// which hardly anything was logged, from a while before its start to a while
+// after its finish, is taken for one too, if other reading was logged then.
 func (s *Service) markListened(ctx context.Context, l *library, logged map[dayKey]daySum) error {
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT COALESCE(book_id, 0), COALESCE(hc_book_id, 0), listened FROM listened_books`)
 	if err != nil {
@@ -243,8 +283,10 @@ func (s *Service) markListened(ctx context.Context, l *library, logged map[dayKe
 		return err
 	}
 	read := map[string]daySum{}
+	active := map[string]bool{}
 	for k, d := range logged {
-		if b := l.books[k.book]; b != nil && k.day >= b.begin() {
+		active[k.day] = true
+		if b := l.books[k.book]; b != nil && b.near(k.day) {
 			sum := read[k.book]
 			read[k.book] = daySum{sum.pages + d.pages, sum.minutes + d.minutes}
 		}
@@ -262,7 +304,7 @@ func (s *Service) markListened(ctx context.Context, l *library, logged map[dayKe
 		case b.audio:
 			b.Listened, b.ListenedBy = true, "hardcover"
 		case b.Finished != "" && l.since != "" && b.begin() >= l.since && got.minutes < listenedMinutes &&
-			(got.pages == 0 || float64(got.pages) < listenedPages*float64(b.Pages)):
+			(got.pages == 0 || float64(got.pages) < listenedPages*float64(b.Pages)) && l.covered(b, active):
 			b.Listened, b.ListenedBy = true, "guess"
 		}
 	}
@@ -275,6 +317,30 @@ func (r *Read) begin() string {
 		return r.Started
 	}
 	return addDays(r.Finished, 1-assumedDays)
+}
+
+// near tells whether reading on that day belongs to the latest read.
+func (r *Read) near(day string) bool {
+	return day >= addDays(r.begin(), -nearDays) && day <= addDays(r.Finished, nearDays)
+}
+
+// heard tells whether that day's pages of the book are left out. A guess says
+// nothing about reading long before or after; the owner's word and an
+// audiobook edition are about the book.
+func (r *Read) heard(day string) bool {
+	return r.Listened && (r.ListenedBy != "guess" || r.near(day))
+}
+
+// covered tells whether enough was logged around a read, of any book, for a
+// missing log to mean something.
+func (l *library) covered(b *Read, active map[string]bool) bool {
+	days, with := 0, 0
+	for d := addDays(b.begin(), -nearDays); d <= min(addDays(b.Finished, nearDays), l.today); d = addDays(d, 1) {
+		if days++; active[d] {
+			with++
+		}
+	}
+	return float64(with) >= guessCoverage*float64(days)
 }
 
 // estimate spreads the pages of finished books over the days they were read

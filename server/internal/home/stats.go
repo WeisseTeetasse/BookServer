@@ -36,12 +36,13 @@ type daySum struct{ pages, minutes int }
 // book and day the larger of the two sides counts, not their sum. Books
 // marked read are on neither side: the library logs only Kobo steps, and the
 // journal copy leaves such jumps out. A library step counts pages only when
-// the book's page count is known; it still marks the day as read.
-func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]daySum, error) {
+// the book's page count is known; it still marks the day as read. Copies of a
+// shelved book add up as that one book.
+func (s *Service) bookDays(ctx context.Context, l *library, from time.Time) (map[dayKey]daySum, error) {
 	loc := from.Location()
 	// Page counts and Hardcover links of library books.
 	pagesOf := map[int64]int{}
-	libOf := map[int64]int64{} // Hardcover book id -> library book id
+	libOf := map[int64][]int64{} // Hardcover book id -> its library copies
 	rows, err := s.Store.R.QueryContext(ctx, `SELECT b.id, b.hardcover_id, COALESCE(b.page_count,
 			(SELECT hu.edition_pages FROM hc_user_books hu WHERE hu.hc_book_id = b.hardcover_id),
 			(SELECT hb.pages FROM hc_books hb WHERE hb.id = b.hardcover_id), 0)
@@ -59,9 +60,7 @@ func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]dayS
 		}
 		pagesOf[id] = pages
 		if hc.Valid {
-			if _, seen := libOf[hc.Int64]; !seen {
-				libOf[hc.Int64] = id
-			}
+			libOf[hc.Int64] = append(libOf[hc.Int64], id)
 		}
 	}
 	rows.Close()
@@ -76,6 +75,11 @@ func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]dayS
 		estimated bool // the position jumped: Hardcover's journal has the jump, not the reading
 	}
 	acc := map[key]*side{}
+	type journalDay struct {
+		hc  int64
+		day string
+	}
+	journal := map[journalDay]float64{}
 	get := func(k key) *side {
 		if acc[k] == nil {
 			acc[k] = &side{}
@@ -110,26 +114,15 @@ func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]dayS
 		if d < start {
 			continue
 		}
-		var book string
-		switch {
-		case bookID.Valid:
-			book = fmt.Sprint(bookID.Int64)
-		case hcBookID.Valid:
-			if id, ok := libOf[hcBookID.Int64]; ok {
-				book = fmt.Sprint(id)
-			} else {
-				book = fmt.Sprintf("hc%d", hcBookID.Int64)
+		if !bookID.Valid {
+			if hcBookID.Valid {
+				journal[journalDay{hcBookID.Int64, d}] += float64(pages.Int64)
 			}
-		default:
 			continue
 		}
-		sd := get(key{book, d})
-		if source == "hardcover" {
-			sd.hc += float64(pages.Int64)
-			continue
-		}
+		sd := get(key{l.key(bookID.Int64), d})
 		sd.minutes += int(minutes.Int64)
-		if progress.Valid && bookID.Valid {
+		if progress.Valid {
 			n := pagesOf[bookID.Int64]
 			sd.lib += math.Max(progress.Float64-was.Float64, 0) * float64(n)
 			sd.estimated = sd.estimated || estimated && n > 0
@@ -137,6 +130,22 @@ func (s *Service) bookDays(ctx context.Context, from time.Time) (map[dayKey]dayS
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+
+	// The journal names the work: its step belongs to the copy read that day.
+	for j, pages := range journal {
+		k := key{fmt.Sprintf("hc%d", j.hc), j.day}
+		for i, id := range libOf[j.hc] {
+			copy := key{l.key(id), j.day}
+			if i == 0 {
+				k = copy
+			}
+			if sd := acc[copy]; sd != nil && (sd.lib > 0 || sd.minutes > 0) {
+				k = copy
+				break
+			}
+		}
+		get(k).hc += pages
 	}
 
 	archived, err := s.Store.R.QueryContext(ctx, `SELECT book_id,at,pages,minutes FROM removed_reading WHERE at>=?`, from.Add(-36*time.Hour).UTC())

@@ -1,6 +1,6 @@
 // The Stats pages: the figures come from the server and are only put into
 // words here; the period lives in the address.
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { describe, expect, it } from "vitest";
@@ -12,6 +12,7 @@ import { addDays } from "./format";
 import { GoalPage, headline } from "./GoalPage";
 import { HabitsPage, partOfDay } from "./HabitsPage";
 import { MonthPage } from "./MonthPage";
+import { DayBars, pagesOf } from "./parts";
 import { RecapPage, tell } from "./RecapPage";
 import { TastePage } from "./TastePage";
 import { YearPage } from "./YearPage";
@@ -168,6 +169,15 @@ describe("year", () => {
     expect(screen.getAllByTitle(/^Quiet Harbour/)).toHaveLength(2);
   });
 
+  it.each([[20, 10], [10, 20]])("tells %i logged and %i estimated pages apart", async (pages, estimatedPages) => {
+    const y = year();
+    serve({ "GET /api/stats/year": year({ months: y.months.map((m) => (m.month === "2026-06" ? { ...m, pages, estimatedPages } : m)) }) });
+    at(<YearPage />, "/stats/year");
+    const panel = (await screen.findByRole("link", { name: "June" })).closest("section")!;
+    expect(panel).toHaveTextContent(`${pages} pages read`);
+    expect(panel).toHaveTextContent(`about ${estimatedPages} more estimated`);
+  });
+
   it("offers the latest years as buttons and the earlier ones in a list", async () => {
     serve({ "GET /api/stats/year": year() });
     const { user, router } = at(<YearPage />, "/stats/year");
@@ -218,10 +228,16 @@ describe("habits", () => {
     expect(screen.getByRole("heading", { name: "44 pages an hour" })).toBeInTheDocument();
   });
 
-  it("says how to get the times of day, and speaks of a past year as past", async () => {
+  it("says that the times of day fill in by themselves", async () => {
+    serve({ "GET /api/stats/habits": habits() });
+    at(<HabitsPage />, "/stats/habits");
+    expect(await screen.findByText(/^This fills in by itself as you read/)).toBeInTheDocument();
+  });
+
+  it("speaks of a past year as past", async () => {
     serve({ "GET /api/stats/habits": habits({ year: 2025, today: "2026-06-10" }) });
     at(<HabitsPage />, "/stats/habits?year=2025");
-    expect(await screen.findByRole("link", { name: "Settings, Kobo" })).toHaveAttribute("href", "/settings/kobo");
+    expect(await screen.findByText("No times of day are known for this year.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "At most 40 days in a row" })).toBeInTheDocument();
   });
 });
@@ -300,5 +316,22 @@ describe("goal", () => {
     expect(screen.getByText(/There is no goal for a number of books this year/)).toBeInTheDocument();
     expect(sent("GET", "/api/stats/goal")[0].query.has("year")).toBe(false);
     expect(screen.queryByRole("link", { name: "All years" })).toBeNull();
+  });
+});
+
+describe("logged and estimated pages", () => {
+  it("are never told as one exact number", () => {
+    expect(pagesOf({ pages: 20, estimatedPages: 10 })).toBe("20 pages, plus about 10 estimated");
+    expect(pagesOf({ pages: 10, estimatedPages: 20 })).toBe("10 pages, plus about 20 estimated");
+    expect(pagesOf({ pages: 10, estimatedPages: 10 })).toBe("10 pages, plus about 10 estimated");
+    expect(pagesOf({ pages: 1, estimatedPages: 0 })).toBe("1 page");
+    expect(pagesOf({ pages: 0, estimatedPages: 1200 })).toBe("about 1,200 pages");
+  });
+
+  it("share a day's bar, the estimate pale on top", () => {
+    const { container } = render(<DayBars days={[{ day: "2026-05-01", pages: 20, estimatedPages: 10 }, { day: "2026-05-02", pages: 0, estimatedPages: 15 }, { day: "2026-05-03", pages: 0, estimatedPages: 0 }]} />);
+    const bars = [...container.querySelectorAll(".sx-days > div")].map((d) => [...d.querySelectorAll("i")].map((i) => i.className.trim()));
+    expect(bars).toEqual([["est top", "on under"], ["est"], [""]]);
+    expect(screen.getByTitle("1: 20 pages, plus about 10 estimated")).toBeInTheDocument();
   });
 });

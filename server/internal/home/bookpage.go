@@ -34,12 +34,15 @@ const habitWindow = 30
 // a week old is not averaged over a month), and minutes per page from days
 // that have both Kobo minutes and pages.
 func (s *Service) Habits(ctx context.Context) (Habits, error) {
-	today := midnight(s.now())
-	from := today.AddDate(0, 0, -(habitWindow - 1))
-	m, err := s.days(ctx, from)
+	l, err := s.library(ctx)
 	if err != nil {
 		return Habits{}, err
 	}
+	return l.habits(midnight(s.now())), nil
+}
+
+func (l *library) habits(today time.Time) Habits {
+	m := l.perDay(today.AddDate(0, 0, -(habitWindow - 1)))
 	h := Habits{MinutesPerPage: DefaultMinutesPerPage}
 	pages, first := 0, ""
 	minPages, minutes := 0, 0
@@ -62,7 +65,7 @@ func (s *Service) Habits(ctx context.Context) (Habits, error) {
 		h.MinutesPerPage = float64(minutes) / float64(minPages)
 		h.Measured = true
 	}
-	return h, nil
+	return h
 }
 
 // BookReview is the owner's own Hardcover review.

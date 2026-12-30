@@ -6,7 +6,7 @@ import { failed } from "../api/queryClient";
 import { useSetListened, type StatsBook } from "../api/stats";
 import { Icon } from "../library/icons";
 import { Cover, LoadFailed } from "../library/parts";
-import { title, yearOf } from "./format";
+import { count, num, title, yearOf } from "./format";
 
 /** The width an element has, for charts drawn to fit it. */
 export function useWidth<T extends HTMLElement>(fallback = 1000) {
@@ -245,22 +245,28 @@ export function Nothing({ children }: { children: ReactNode }) {
   return <p className="sx-none">{children}</p>;
 }
 
+/** Logged and estimated pages in words, never as one exact number. */
+export const pagesOf = (d: { pages: number; estimatedPages: number }) =>
+  d.estimatedPages === 0 ? count(d.pages, "page") : d.pages === 0 ? `about ${count(d.estimatedPages, "page")}` : `${count(d.pages, "page")}, plus about ${num(d.estimatedPages)} estimated`;
+
 /** Pages per day of one month as bars, with the books finished standing on them. */
 export function DayBars({ days, finished, tall }: { days: { day: string; pages: number; estimatedPages: number }[]; finished?: (day: string) => StatsBook[]; tall?: boolean }) {
   const top = Math.max(1, ...days.map((d) => d.pages + d.estimatedPages));
   const best = days.reduce((a, b) => (b.pages > a.pages ? b : a), days[0]);
+  const height = (n: number) => `calc(var(--bar) * ${(n / top).toFixed(3)})`;
   return (
     <div className={`sx-days ${tall ? "tall" : ""}`} style={{ ["--n" as string]: days.length }}>
       {days.map((d) => {
         const all = d.pages + d.estimatedPages;
-        const est = d.estimatedPages > d.pages;
         const done = finished?.(d.day).slice(0, 3) ?? [];
         return (
-          <div key={d.day} title={`${Number(d.day.slice(8))}: ${est ? "about " : ""}${all.toLocaleString("en-US")} pages`}>
+          <div key={d.day} title={`${Number(d.day.slice(8))}: ${pagesOf(d)}`}>
             {done.map((b) => (
               <Bk key={b.key} b={b} />
             ))}
-            <i className={est ? "est" : d === best && d.pages > 0 ? "on" : ""} style={{ height: `calc(var(--bar) * ${(all / top).toFixed(3)})` }} />
+            {/* The estimated part stands pale on the logged one. */}
+            {d.estimatedPages > 0 && <i className={d.pages > 0 ? "est top" : "est"} style={{ height: height(d.estimatedPages) }} />}
+            {(d.pages > 0 || all === 0) && <i className={`${d === best && d.pages > 0 ? "on" : ""} ${d.estimatedPages > 0 ? "under" : ""}`} style={{ height: height(d.pages) }} />}
             <span>{Number(d.day.slice(8))}</span>
           </div>
         );
