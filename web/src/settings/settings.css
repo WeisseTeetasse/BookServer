@@ -109,10 +109,10 @@ input.num { font: inherit; width: 76px; padding: 6px 10px; border-radius: 10px; 
 }
 @media (max-width: 600px) {
   .panel { padding: 16px; }
-  .settings-nav { grid-auto-flow: initial; display: flex; justify-content: stretch; gap: 2px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
-  .settings-nav a { flex: 1 1 auto; justify-content: center; padding: 6px 8px; border-radius: 10px; }
+  .settings-nav { grid-auto-flow: initial; display: flex; flex-wrap: wrap; justify-content: stretch; gap: 2px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--ink) 6%, transparent); }
+  .settings-nav a { flex: 1 1 auto; justify-content: center; padding: 6px 4px; border-radius: 10px; }
   .settings-nav a svg { display: none; }
-  .settings-nav a b { font-size: 14px; }
+  .settings-nav a b { font-size: 13px; }
   /* each change: the book on its own line, what changed below it */
   .changes-rows tbody { display: block; }
   .changes-rows tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 10px 0; border-top: 1px solid var(--line); }
