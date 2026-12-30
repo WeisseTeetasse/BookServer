@@ -81,6 +81,7 @@ type Service struct {
 	applyTimer   *time.Timer
 	syncMu       sync.Mutex    // one comparison run at a time
 	wakeCh       chan struct{} // nudges the sync loop
+	quotaSeen    chan struct{} // the allowance to be saved (quota.go)
 	upNextRetry  time.Time     // leaveUpNext waits until then after a failure (under syncMu)
 	upNextFails  int
 	listWritten  sync.Map // list id -> when a book was added or taken off here (saveLists)
@@ -94,7 +95,13 @@ type Service struct {
 
 // New wires the service and registers its job kinds.
 func New(st *store.Store, client *Client, jm *jobs.Manager, broker *events.Broker) *Service {
-	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker, wakeCh: make(chan struct{}, 1)}
+	s := &Service{Store: st, Client: client, Jobs: jm, Events: broker, wakeCh: make(chan struct{}, 1), quotaSeen: make(chan struct{}, 1)}
+	client.OnQuota = func() {
+		select {
+		case s.quotaSeen <- struct{}{}:
+		default: // already asked
+		}
+	}
 	// Hardcover work shares one request allowance: one job at a time.
 	// Applying details makes one request per 100 books (covers come from the
 	// image host), so it runs beside the others, but not beside itself.
@@ -264,6 +271,7 @@ func (s *Service) LoadToken(ctx context.Context) error {
 		return err
 	}
 	s.Client.SetToken(t)
+	s.loadQuota(ctx)
 	return nil
 }
 
@@ -486,6 +494,7 @@ func (s *Service) Start(ctx context.Context) {
 	every := s.refreshEvery()
 	go s.watchLibrary(ctx)
 	go s.syncLoop(ctx)
+	go s.saveQuotaLoop(ctx)
 
 	check := func() {
 		due := func(full bool) bool {

@@ -84,6 +84,10 @@ type Client struct {
 	UserAgent string
 	Limiter   *Limiter
 
+	// OnQuota, if set, is called whenever a response reported the allowance.
+	// It must not block.
+	OnQuota func()
+
 	mu    sync.RWMutex
 	token string
 	quota Quota
@@ -106,6 +110,16 @@ func (c *Client) noteQuota(h http.Header) {
 	if reset, err := strconv.ParseInt(h.Get("X-Ratelimit-Daily-Reset"), 10, 64); err == nil {
 		q.DailyReset = time.Unix(reset, 0).UTC()
 	}
+	c.mu.Lock()
+	c.quota = q
+	c.mu.Unlock()
+	if c.OnQuota != nil {
+		c.OnQuota()
+	}
+}
+
+// restoreQuota sets the allowance saved before a restart.
+func (c *Client) restoreQuota(q Quota) {
 	c.mu.Lock()
 	c.quota = q
 	c.mu.Unlock()
@@ -141,7 +155,10 @@ func NewClient(endpoint string) *Client {
 // without a "Bearer " prefix depending on where it is copied from; both work.
 func (c *Client) SetToken(token string) {
 	c.mu.Lock()
-	c.token = NormalizeToken(token)
+	if token = NormalizeToken(token); token != c.token {
+		c.quota = Quota{} // another account's
+	}
+	c.token = token
 	c.mu.Unlock()
 }
 
