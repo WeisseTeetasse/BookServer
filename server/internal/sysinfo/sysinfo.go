@@ -9,6 +9,7 @@ package sysinfo
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,8 +51,8 @@ type App struct {
 }
 
 type Machine struct {
-	Model                string // e.g. "Raspberry Pi 4 Model B Rev 1.4", "" if unknown
-	Cores                int
+	Model                string    // e.g. "Raspberry Pi 4 Model B Rev 1.4", "" if unknown
+	Cores                int       // of the computer, also those this process may not use
 	CPUPercent           *float64  // share of all cores during the sample
 	Load                 []float64 // 1, 5 and 15 minutes
 	MemoryTotalBytes     *int64
@@ -68,6 +69,7 @@ type Storage struct {
 	OtherBytes       int64 // everything else in the data folder
 	DiskTotalBytes   *int64
 	DiskFreeBytes    *int64
+	Incomplete       bool // some files could not be read, so the sizes are too small
 }
 
 type Library struct {
@@ -121,7 +123,7 @@ func (c *Collector) Collect(ctx context.Context) (Info, error) {
 			Platform: runtime.GOOS + "/" + runtime.GOARCH, Container: exists(root, ".dockerenv"),
 			StartedAt: c.StartedAt, Uptime: time.Since(c.StartedAt),
 		},
-		Machine: Machine{Cores: runtime.NumCPU(), Model: model(root)},
+		Machine: Machine{Cores: cores(root), Model: model(root)},
 	}
 
 	// Processor use first, so reading the data folder below does not count.
@@ -174,7 +176,8 @@ func (c *Collector) library(ctx context.Context) (Library, error) {
 		(SELECT count(*) FROM series),
 		(SELECT count(*) FROM annotations WHERE deleted_at IS NULL AND kind <> 'bookmark'),
 		sqlite_version(),
-		(SELECT count(*) FROM kepub_status WHERE contents_filled = 1),
+		(SELECT count(*) FROM kepub_status k JOIN book_files f ON f.book_id = k.book_id AND f.format = 'kepub'
+			WHERE k.contents_filled = 1 AND k.error IS NULL),
 		(SELECT count(*) FROM kepub_status k JOIN book_files f ON f.book_id = k.book_id AND f.format = 'kepub'
 			WHERE k.contents_filled IS NULL AND k.error IS NULL)`).Scan(&l.Books, &l.Files, &l.Authors, &l.Series, &l.Highlights,
 		&l.SQLiteVersion, &l.ContentsFilled, &l.ContentsUnchecked)
@@ -183,26 +186,43 @@ func (c *Collector) library(ctx context.Context) (Library, error) {
 
 func (c *Collector) storage(ctx context.Context) (Storage, error) {
 	var s Storage
-	err := filepath.WalkDir(c.Paths.Root, func(path string, d fs.DirEntry, err error) error {
+	// The data folder may be a link; a walk does not follow one it starts on.
+	dir, err := filepath.EvalSymlinks(c.Paths.Root)
+	if err != nil {
+		return Storage{}, err
+	}
+	paths := config.NewPaths(dir)
+	// A scratch file that is gone meanwhile is no gap in the sizes.
+	missed := func(err error) {
+		if !errors.Is(err, fs.ErrNotExist) {
+			s.Incomplete = true
+		}
+	}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if err != nil || !d.Type().IsRegular() {
-			return nil // gone meanwhile (scratch files) or not a file
+		if err != nil {
+			missed(err)
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
 		}
 		fi, err := d.Info()
 		if err != nil {
+			missed(err)
 			return nil
 		}
 		size := fi.Size()
 		switch {
-		case isDatabase(path, c.Paths.DB):
+		case isDatabase(path, paths.DB):
 			s.DatabaseBytes += size
-		case isDatabase(path, c.Paths.ContentDB):
+		case isDatabase(path, paths.ContentDB):
 			s.SearchIndexBytes += size
-		case within(path, c.Paths.Books):
+		case within(path, paths.Books):
 			s.BooksBytes += size
-		case within(path, c.Paths.Covers):
+		case within(path, paths.Covers):
 			s.CoversBytes += size
 		default:
 			s.OtherBytes += size
@@ -288,6 +308,21 @@ func text(root fs.FS, name string) string {
 
 func model(root fs.FS) string { return text(root, "proc/device-tree/model") }
 
+// cores counts the computer's processors in /proc/stat, which the whole
+// computer's share is of. runtime.NumCPU is only what this process may use.
+func cores(root fs.FS) int {
+	n := 0
+	for _, line := range strings.Split(text(root, "proc/stat"), "\n") {
+		if rest, ok := strings.CutPrefix(line, "cpu"); ok && rest != "" && rest[0] >= '0' && rest[0] <= '9' {
+			n++
+		}
+	}
+	if n == 0 {
+		return runtime.NumCPU()
+	}
+	return n
+}
+
 // cpuTicks reads the first line of /proc/stat: the time all cores spent
 // working and the time there was in total, in clock ticks.
 func cpuTicks(root fs.FS) (busy, all uint64, ok bool) {
@@ -351,14 +386,21 @@ func load(root fs.FS) []float64 {
 	return out
 }
 
-// temperature is the processor's: the first thermal zone, in degrees.
+// temperature is the processor's, in degrees: of the thermal zone that says
+// it is one. A computer's first zone can be anything.
 func temperature(root fs.FS) *float64 {
-	n, err := strconv.ParseFloat(text(root, "sys/class/thermal/thermal_zone0/temp"), 64)
-	if err != nil {
-		return nil
+	zones, _ := fs.Glob(root, "sys/class/thermal/thermal_zone*")
+	for _, zone := range zones {
+		kind := strings.ToLower(text(root, zone+"/type"))
+		if !strings.Contains(kind, "cpu") && kind != "x86_pkg_temp" {
+			continue
+		}
+		if n, err := strconv.ParseFloat(text(root, zone+"/temp"), 64); err == nil {
+			n /= 1000
+			return &n
+		}
 	}
-	n /= 1000
-	return &n
+	return nil
 }
 
 func uptime(root fs.FS) *time.Duration {

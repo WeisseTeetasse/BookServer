@@ -3015,13 +3015,14 @@ components:
             uptimeSeconds: { type: integer, format: int64 }
         storage:
           type: object
-          required: [databaseBytes, searchIndexBytes, booksBytes, coversBytes, otherBytes]
+          required: [databaseBytes, searchIndexBytes, booksBytes, coversBytes, otherBytes, incomplete]
           properties:
             databaseBytes: { type: integer, format: int64 }
             searchIndexBytes: { type: integer, format: int64 }
             booksBytes: { type: integer, format: int64 }
             coversBytes: { type: integer, format: int64 }
             otherBytes: { type: integer, format: int64, description: Everything else in the data folder }
+            incomplete: { type: boolean, description: "Some files could not be read, so the sizes are too small" }
             diskTotalBytes: { type: integer, format: int64, description: The disk the data folder is on }
             diskFreeBytes: { type: integer, format: int64 }
         library:

@@ -1,8 +1,11 @@
 package kepub
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"bookserver/internal/epub/epubtest"
 )
@@ -64,6 +67,64 @@ func TestUpgradeRecordsFilledContents(t *testing.T) {
 		}
 	}
 	if got := h.filled(t); !reflect.DeepEqual(got, map[int64]string{1: "no", 2: "yes"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+// A file that is no book says nothing about its list: it stays unknown.
+func TestBrokenFilesStayUnknown(t *testing.T) {
+	h := newHarness(t)
+	for id, title := range map[int64]string{1: "BadKepub", 2: "BadEpub"} {
+		h.addBook(t, id, title, boatBook("", shortNCX, ""))
+		if ok, _, err := h.svc.convert(t.Context(), h.book(t, id)); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+	}
+	for _, f := range []string{h.book(t, 1).Files["kepub"].Path, h.book(t, 2).Files["epub"].Path} {
+		if err := os.WriteFile(filepath.Join(h.paths.Root, f), []byte("not a zip"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.exec(t, "UPDATE kepub_status SET contents_filled = NULL")
+	h.svc.recordContents(t.Context())
+	if got := h.filled(t); !reflect.DeepEqual(got, map[int64]string{1: "unknown", 2: "unknown"}) {
+		t.Errorf("%v", got)
+	}
+}
+
+// A conversion that fails while the files are read removes the KEPUB; what was
+// read from it must not be written afterwards.
+func TestRecordDoesNotOverwriteAFailedConversion(t *testing.T) {
+	h := newHarness(t)
+	h.addBook(t, 1, "Boats", boatBook("", shortNCX, ""))
+	if ok, _, err := h.svc.convert(t.Context(), h.book(t, 1)); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	h.exec(t, "UPDATE kepub_status SET contents_filled = NULL")
+
+	// Hold the one writer, so the scan reads and then waits to write.
+	tx, err := h.st.W.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	waits := h.st.W.Stats().WaitCount
+	done := make(chan struct{})
+	go func() { h.svc.recordContents(t.Context()); close(done) }()
+	for deadline := time.Now().Add(10 * time.Second); h.st.W.Stats().WaitCount == waits; {
+		if time.Now().After(deadline) {
+			t.Fatal("the scan never wrote")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := tx.Exec("DELETE FROM book_files WHERE format = 'kepub'; UPDATE kepub_status SET error = 'broken'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if got := h.filled(t); got[1] != "unknown" {
 		t.Errorf("%v", got)
 	}
 }

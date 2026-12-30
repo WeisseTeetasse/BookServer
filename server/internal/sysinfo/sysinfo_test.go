@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"testing"
 	"testing/fstest"
@@ -38,7 +39,10 @@ func TestCollectReadsTheComputer(t *testing.T) {
 		"proc/meminfo":                         file("MemTotal:        3884 kB\nMemFree: 1 kB\nMemAvailable:    2000 kB\n"),
 		"proc/loadavg":                         file("0.50 0.25 0.10 1/200 999\n"),
 		"proc/uptime":                          file("90061.5 1000.0\n"),
-		"sys/class/thermal/thermal_zone0/temp": file("48312\n"),
+		"sys/class/thermal/thermal_zone0/type": file("acpitz\n"),
+		"sys/class/thermal/thermal_zone0/temp": file("32000\n"),
+		"sys/class/thermal/thermal_zone1/type": file("cpu-thermal\n"),
+		"sys/class/thermal/thermal_zone1/temp": file("48312\n"),
 		"proc/stat":                            file("cpu  10 0 10 80 0 0 0 0 0 0\ncpu0 1 2 3\n"),
 	})
 	got, err := c.Collect(context.Background())
@@ -118,7 +122,7 @@ func TestCollectCountsTheDataFolderAndTheLibrary(t *testing.T) {
 		INSERT INTO books (id, uuid, title, sort_title, added_at, updated_at) VALUES (1, 'a', 'One', 'One', ?1, ?1);
 		INSERT INTO authors (name, sort_name) VALUES ('A', 'A');
 		INSERT INTO series (name, sort_name) VALUES ('S', 'S');
-		INSERT INTO book_files (book_id, format, path, size, sha256, created_at) VALUES (1, 'epub', 'books/a/one.epub', 1000, 'x', ?1);
+		INSERT INTO book_files (book_id, format, path, size, sha256, created_at) VALUES (1, 'epub', 'books/a/one.epub', 1000, 'x', ?1), (1, 'kepub', 'books/a/one.kepub.epub', 500, 'y', ?1);
 		INSERT INTO kepub_status (book_id, source_sha256, meta_hash, converter, updated_at, contents_filled) VALUES (1, 'x', 'm', 'c', ?1, 1);
 		INSERT INTO annotations (kobo_id, book_id, kind, kobo_json, kobo_modified_at, created_at, updated_at) VALUES ('h', 1, 'highlight', '{}', ?1, ?1, ?1), ('b', 1, 'bookmark', '{}', ?1, ?1, ?1);
 		INSERT INTO annotations (kobo_id, book_id, kind, kobo_json, kobo_modified_at, created_at, updated_at, deleted_at) VALUES ('t', 1, 'note', '{}', ?1, ?1, ?1, ?1);`, now); err != nil {
@@ -136,7 +140,7 @@ func TestCollectCountsTheDataFolderAndTheLibrary(t *testing.T) {
 		t.Errorf("disk: %+v", s)
 	}
 	l := got.Library
-	if l.Books != 1 || l.Files != 1 || l.Authors != 1 || l.Series != 1 || l.Highlights != 1 || l.ContentsFilled != 1 || l.ContentsUnchecked != 0 || l.SQLiteVersion == "" {
+	if l.Books != 1 || l.Files != 2 || l.Authors != 1 || l.Series != 1 || l.Highlights != 1 || l.ContentsFilled != 1 || l.ContentsUnchecked != 0 || l.SQLiteVersion == "" {
 		t.Errorf("library: %+v", l)
 	}
 }
@@ -156,5 +160,55 @@ func TestModulesMarksTheDirectOnes(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("%d: %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// The computer's processors are those of /proc/stat, not only the ones this
+// process may run on.
+func TestCoresAreTheComputers(t *testing.T) {
+	root := fstest.MapFS{"proc/stat": file("cpu  1 2 3 4 5\ncpu0 1\ncpu1 1\ncpu2 1\ncpufreq 1\n")}
+	if n := cores(root); n != 3 {
+		t.Errorf("%d", n)
+	}
+	if n := cores(fstest.MapFS{}); n != runtime.NumCPU() {
+		t.Errorf("without /proc/stat: %d", n)
+	}
+}
+
+func TestNoTemperatureFromAnUnknownSensor(t *testing.T) {
+	if v := temperature(fstest.MapFS{"sys/class/thermal/thermal_zone0/type": file("acpitz"), "sys/class/thermal/thermal_zone0/temp": file("32000")}); v != nil {
+		t.Errorf("%v", *v)
+	}
+}
+
+func TestStorageOfALinkedDataFolder(t *testing.T) {
+	c := collector(t, fstest.MapFS{})
+	if err := os.WriteFile(filepath.Join(c.Paths.Books, "a.epub"), make([]byte, 1200), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(c.Paths.Root, link); err != nil {
+		t.Fatal(err)
+	}
+	c.Paths = config.NewPaths(link)
+	got, err := c.storage(context.Background())
+	if err != nil || got.BooksBytes != 1200 || got.DatabaseBytes == 0 || got.Incomplete {
+		t.Errorf("%+v, %v", got, err)
+	}
+}
+
+func TestStorageSaysWhenItCouldNotReadEverything(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads everything")
+	}
+	c := collector(t, fstest.MapFS{})
+	closed := filepath.Join(c.Paths.Books, "closed")
+	if err := os.Mkdir(closed, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(closed, 0o755) })
+	got, err := c.storage(context.Background())
+	if err != nil || !got.Incomplete {
+		t.Errorf("%+v, %v", got, err)
 	}
 }

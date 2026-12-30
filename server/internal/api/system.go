@@ -37,6 +37,7 @@ func (s *Server) GetSystemInfo(ctx context.Context, _ GetSystemInfoRequestObject
 	}
 	out.Storage.DatabaseBytes, out.Storage.SearchIndexBytes = st.DatabaseBytes, st.SearchIndexBytes
 	out.Storage.BooksBytes, out.Storage.CoversBytes, out.Storage.OtherBytes = st.BooksBytes, st.CoversBytes, st.OtherBytes
+	out.Storage.Incomplete = st.Incomplete
 	out.Storage.DiskTotalBytes, out.Storage.DiskFreeBytes = st.DiskTotalBytes, st.DiskFreeBytes
 	out.Library.Books, out.Library.Files, out.Library.Authors = l.Books, l.Files, l.Authors
 	out.Library.Series, out.Library.Highlights, out.Library.SqliteVersion = l.Series, l.Highlights, l.SQLiteVersion

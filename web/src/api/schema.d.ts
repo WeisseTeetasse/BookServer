@@ -2274,6 +2274,8 @@ export interface components {
                  * @description Everything else in the data folder
                  */
                 otherBytes: number;
+                /** @description Some files could not be read, so the sizes are too small */
+                incomplete: boolean;
                 /**
                  * Format: int64
                  * @description The disk the data folder is on

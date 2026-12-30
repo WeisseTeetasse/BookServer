@@ -12,7 +12,7 @@ export function useHealth() {
 export function useSystemInfo() {
   return useQuery({
     queryKey: keys.systemInfo,
-    queryFn: async () => unwrap(await api.GET("/system/info")),
+    queryFn: async ({ signal }) => unwrap(await api.GET("/system/info", { signal })), // leaving stops the measuring
     gcTime: 0, // old numbers are not worth showing
     refetchOnWindowFocus: false,
   });

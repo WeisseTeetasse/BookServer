@@ -81,6 +81,7 @@ function Panels({ info }: { info: Info }) {
       </Panel>
 
       <Panel title="Storage" note="What the data folder holds">
+        {storage.incomplete && <p className="error small">Some files could not be read, so these sizes are too small.</p>}
         <Row label="Database">{bytes(storage.databaseBytes)}</Row>
         <Row label="Search index">{bytes(storage.searchIndexBytes)}</Row>
         <Row label="Book files">{bytes(storage.booksBytes)}</Row>

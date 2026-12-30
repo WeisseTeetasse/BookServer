@@ -17,7 +17,7 @@ const info = {
     memoryTotalBytes: 4294967296, memoryAvailableBytes: 3221225472, temperatureC: 48.3, uptimeSeconds: 7200,
   },
   storage: {
-    databaseBytes: 3145728, searchIndexBytes: 1048576, booksBytes: 2147483648, coversBytes: 0, otherBytes: 0,
+    databaseBytes: 3145728, searchIndexBytes: 1048576, booksBytes: 2147483648, coversBytes: 0, otherBytes: 0, incomplete: false,
     diskTotalBytes: 32000000000, diskFreeBytes: 16000000000,
   },
   library: { books: 433, files: 866, authors: 120, series: 40, highlights: 9, sqliteVersion: "3.50.0", contentsFilled: 83, contentsUnchecked: 0 },
@@ -91,6 +91,13 @@ describe("Server page", () => {
     ok = true;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("build abc1234")).toBeInTheDocument();
+  });
+});
+
+describe("Server page, sizes", () => {
+  it("says when some files could not be read", async () => {
+    setup(() => json({ ...info, storage: { ...info.storage, incomplete: true } }));
+    expect(await screen.findByText(/Some files could not be read/)).toBeInTheDocument();
   });
 });
 
