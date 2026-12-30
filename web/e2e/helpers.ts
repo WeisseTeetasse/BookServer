@@ -170,6 +170,8 @@ export const test = base.extend<{ freshLibrary: void }>({
   freshLibrary: [
     async ({ request }, use) => {
       await emptyLibrary(request);
+      // Preferences outlive a test's books: forget which one an earlier test put first on Home.
+      expect((await request.put("/api/prefs/web.home.featured", { data: { value: 0 } })).ok()).toBeTruthy();
       const jobs = async () => (await getJSON<{ items: Job[] }>(request, "/api/jobs?limit=500")).items;
       const before = Math.max(0, ...(await jobs()).map((j) => j.id));
       await use();

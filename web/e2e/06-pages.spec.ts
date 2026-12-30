@@ -22,7 +22,7 @@ const PAGES: [path: string, ready: (page: Page) => Locator][] = [
   ["/stats/recap", text("No reading was logged and no book was finished.")],
   ["/stats/year", (page) => page.locator(".sx-days")],
   ["/stats/year?year=0", (page) => page.locator(".sx")],
-  ["/stats/habits", heading("When you read", 2)],
+  ["/stats/habits", (page) => page.locator(".sx-card").first()], // its headings depend on what earlier tests read
   ["/stats/books", (page) => page.locator(".sx-card").first()],
   ["/stats/taste", (page) => page.locator(".sx-card").first()],
   ["/stats/goal", heading("No books finished", 2)],

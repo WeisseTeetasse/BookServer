@@ -53,7 +53,7 @@ test("the library page shows one search field, and ⌘K still opens the global o
 
 // Size and place as in the Vista design: at most 320 px wide, as tall as the
 // nav pill, on the right of the bar after the empty space (not next to the nav).
-for (const width of [1440, 1100]) {
+for (const width of [1440, 1100, 1021]) {
   test(`the search field sits on the right at Vista's size in a ${width} px window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/");
@@ -69,6 +69,18 @@ for (const width of [1440, 1100]) {
     expect(field.x).toBeGreaterThan(width / 2);
   });
 }
+
+// Review joins the nav while something waits, and Home adds its Arrange button.
+test("the search field keeps a usable width next to a full nav", async ({ page }) => {
+  await page.route("**/api/review/counts", (r) => r.fulfill({ json: { total: 12, byKind: {} } }));
+  for (const width of [1440, 1341, 1340, 1121, 1120, 901]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    await expect(page.getByRole("link", { name: "Review 12" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Arrange" })).toBeVisible();
+    expect((await page.locator(".sbox-field").boundingBox())!.width, `${width} px`).toBeGreaterThanOrEqual(180);
+  }
+});
 
 test("search inside the books finds words from the text", async ({ page, request }) => {
   const [id] = await addBooks(request, "harbour.epub", "orchard.epub");

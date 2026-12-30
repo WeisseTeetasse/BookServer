@@ -57,8 +57,6 @@ for (const others of [0, 1, 5]) {
       for (const id of ids) {
         expect((await request.patch(`/api/books/${id}/reading`, { data: { status: "reading" } })).ok()).toBeTruthy();
       }
-      // Preferences outlive a test's books: forget which one an earlier test put first.
-      expect((await request.put("/api/prefs/web.home.featured", { data: { value: 0 } })).ok()).toBeTruthy();
       await bigCoversAndLongTitle(page, ids[0]);
       const errors = watchErrors(page);
       await page.goto("/");

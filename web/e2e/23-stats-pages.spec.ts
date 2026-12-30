@@ -39,3 +39,18 @@ test("a book marked as listened to stays so, on its page as well", async ({ page
   await page.goto(`/books/${id}`);
   await expect(page.getByRole("button", { name: "Listened", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
+
+test("a window left open over an update opens Stats with the new app", async ({ page }) => {
+  await page.goto("/library");
+  await expect(page.getByRole("heading", { level: 1, name: "Library" })).toBeVisible();
+  // What the update did: the part this window knows by name is gone.
+  let asked = 0;
+  await page.route("**/assets/StatsRoutes-*.js", async (route) => {
+    if (asked++ === 0) await route.fulfill({ status: 404, body: "not found" });
+    else await route.continue();
+  });
+  await page.getByRole("link", { name: "Stats" }).click();
+  await expect(page.getByRole("heading", { name: "0 books finished", level: 2 })).toBeVisible();
+  await expect(page).toHaveURL(/\/stats$/);
+  expect(asked).toBeGreaterThan(1);
+});
