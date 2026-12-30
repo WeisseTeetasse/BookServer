@@ -45,6 +45,24 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
 
+  /system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: Measure the server and the computer it runs on
+      description: |
+        One measurement, taken while the request waits (about half a second,
+        the time processor use is watched). There is no event for it: ask
+        again for new numbers. `machine` is the whole computer, also when the
+        server runs in a container; `app` is the server process alone. A
+        number the server cannot read is left out.
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemInfo" }
+
   /events:
     get:
       tags: [events]
@@ -2960,6 +2978,73 @@ components:
         version: { type: string }
         startedAt: { type: string, format: date-time }
         time: { type: string, format: date-time }
+
+    SystemInfo:
+      type: object
+      required: [app, machine, storage, library, libraries]
+      properties:
+        app:
+          type: object
+          required: [version, goVersion, platform, container, startedAt, uptimeSeconds, cpuSeconds]
+          properties:
+            version: { type: string }
+            goVersion: { type: string }
+            platform: { type: string, description: "e.g. linux/arm64" }
+            container: { type: boolean, description: Runs inside a Docker container }
+            startedAt: { type: string, format: date-time }
+            uptimeSeconds: { type: integer, format: int64 }
+            memoryBytes: { type: integer, format: int64, description: Memory the process holds now }
+            peakMemoryBytes: { type: integer, format: int64, description: The most it has held since start }
+            cpuPercent: { type: number, format: double, description: Share of all cores while measuring }
+            cpuSeconds: { type: number, format: double, description: Processor time used since start }
+        machine:
+          type: object
+          required: [cores]
+          properties:
+            model: { type: string }
+            cores: { type: integer }
+            cpuPercent: { type: number, format: double, description: Share of all cores while measuring }
+            load:
+              type: array
+              description: Load average over 1, 5 and 15 minutes
+              items: { type: number, format: double }
+            memoryTotalBytes: { type: integer, format: int64 }
+            memoryAvailableBytes: { type: integer, format: int64 }
+            temperatureC: { type: number, format: double, description: Processor temperature }
+            uptimeSeconds: { type: integer, format: int64 }
+        storage:
+          type: object
+          required: [databaseBytes, searchIndexBytes, booksBytes, coversBytes, otherBytes]
+          properties:
+            databaseBytes: { type: integer, format: int64 }
+            searchIndexBytes: { type: integer, format: int64 }
+            booksBytes: { type: integer, format: int64 }
+            coversBytes: { type: integer, format: int64 }
+            otherBytes: { type: integer, format: int64, description: Everything else in the data folder }
+            diskTotalBytes: { type: integer, format: int64, description: The disk the data folder is on }
+            diskFreeBytes: { type: integer, format: int64 }
+        library:
+          type: object
+          required: [books, files, authors, series, highlights, sqliteVersion, contentsFilled, contentsUnchecked]
+          properties:
+            books: { type: integer, format: int64 }
+            files: { type: integer, format: int64 }
+            authors: { type: integer, format: int64 }
+            series: { type: integer, format: int64 }
+            highlights: { type: integer, format: int64, description: "Highlights and notes, without bookmarks and the trash" }
+            sqliteVersion: { type: string }
+            contentsFilled: { type: integer, format: int64, description: "Books whose chapter list was completed in their KEPUB" }
+            contentsUnchecked: { type: integer, format: int64, description: "KEPUBs not yet looked at for that (after an update)" }
+        libraries:
+          type: array
+          description: Go modules the server is built from, direct ones first
+          items:
+            type: object
+            required: [name, version, direct]
+            properties:
+              name: { type: string }
+              version: { type: string }
+              direct: { type: boolean }
 
     JobTask:
       type: object

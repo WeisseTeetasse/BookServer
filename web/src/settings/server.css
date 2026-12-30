@@ -1,0 +1,21 @@
+/* Settings > Server: panels of facts, as many side by side as fit. */
+.server-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 18px; }
+.server-head h1 { font-size: clamp(24px, 2vw, 32px); margin: 0; }
+.server-head p { margin: 0; }
+.server-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 22px; align-items: stretch; }
+.server-grid .panel > p { margin: 2px 0 10px; }
+.facts { margin: 0; }
+.fact { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 16px; padding: 9px 0; border-top: 1px solid var(--line); }
+.fact dt { color: var(--ink-2); }
+.fact dd { margin: 0 0 0 auto; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.fact dd small { display: block; font-weight: 400; color: var(--ink-3); }
+.fact .bar { flex-basis: 100%; margin-top: 4px; }
+.server-libs { grid-column: 1 / -1; }
+.server-lib-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 0 40px; align-items: start; }
+.modules { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+.modules li { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-top: 1px solid var(--line); }
+.modules span:first-child { overflow-wrap: anywhere; }
+.modules span:last-child { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.server-libs details { margin-top: 8px; }
+.server-libs summary { cursor: pointer; color: var(--ink-3); font-size: 13px; padding: 4px 0; }
+@media (max-width: 600px) { .modules span:last-child { white-space: normal; text-align: right; } }

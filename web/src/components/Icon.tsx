@@ -69,6 +69,7 @@ const P = {
   // home widgets (feat/widget-home)
   upload: <path d="M12 16V4M7 9l5-5 5 5M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" />,
   list: <path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" />,
+  server: <path d="M4 4.5h16v6H4zM4 13.5h16v6H4zM8 7.5h.01M8 16.5h.01" />,
   shuffle: <path d="M16 4h4v4M4 20L20 4M20 16v4h-4M15 15l5 5M4 4l5 5" />,
   calendar: (
     <>

@@ -58,10 +58,11 @@ export const PAGES: Page[] = [
   { id: "series", label: "Series", to: "/library/series", icon: "books", hint: "Library by series" },
   { id: "shelves", label: "Shelves", to: "/library/shelves", icon: "shelf", hint: "Your shelves and collections", keywords: ["collections", "lists"] },
   { id: "review", label: "Review", to: "/review", icon: "check", hint: "Duplicates and Hardcover matches waiting for you", keywords: ["duplicates", "matches", "queue"] },
-  { id: "settings", label: "Settings", to: "/settings", icon: "gear", hint: "Kobo, Hardcover sync, Jobs, Activity", keywords: ["preferences", "options", "setup"] },
+  { id: "settings", label: "Settings", to: "/settings", icon: "gear", hint: "Kobo, Hardcover sync, Jobs, Activity, Server", keywords: ["preferences", "options", "setup"] },
   { id: "kobo", label: "Kobo", to: "/settings/kobo", icon: "ereader", hint: "Devices, sync link, KEPUB conversion, recent activity", keywords: ["ereader", "device", "kepub", "sync", "settings"] },
   { id: "jobs", label: "Jobs", to: "/settings/jobs", icon: "bolt", hint: "Background tasks, last and next runs", keywords: ["tasks", "progress", "schedule", "workers"] },
   { id: "activity", label: "Activity", to: "/settings/activity", icon: "list", hint: "What the server did: the log", keywords: ["log", "logs", "logging", "errors", "journal"] },
+  { id: "server", label: "Server", to: "/settings/server", icon: "server", hint: "Memory, processor, storage, versions", keywords: ["memory", "ram", "cpu", "disk", "database", "version", "temperature", "uptime", "libraries"] },
   { id: "sync", label: "Hardcover sync", to: "/settings/hardcover", icon: "gear", hint: "Sync rules, preview, conflicts", keywords: ["settings", "hardcover", "sync", "rules", "preferences"] },
 ];
 

@@ -13,6 +13,7 @@ import { ShelfPage } from "./library/ShelvesPage";
 import { Navigate } from "react-router";
 import { HighlightsPage } from "./highlights/HighlightsPage";
 import { LogPage } from "./activity/LogPage";
+import { ServerPage } from "./settings/ServerPage";
 import { MoveTo, SettingsLayout } from "./settings/SettingsLayout";
 
 export const router = createBrowserRouter([
@@ -47,6 +48,7 @@ export const router = createBrowserRouter([
           { path: "sync", element: <Navigate to="/settings/hardcover" replace /> },
           { path: "jobs", element: <JobsPage /> },
           { path: "activity", element: <LogPage /> },
+          { path: "server", element: <ServerPage /> },
           // Activity used to hold both, with the log at /settings/log.
           { path: "log", element: <MoveTo path="/settings/activity" /> },
         ],

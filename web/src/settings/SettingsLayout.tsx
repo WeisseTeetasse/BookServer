@@ -10,6 +10,7 @@ const SECTIONS: { to: string; label: string; hint: string; icon: IconName; also?
   { to: "/settings/hardcover", label: "Hardcover sync", hint: "Rules, preview, conflicts", icon: "shuffle" },
   { to: "/settings/jobs", label: "Jobs", hint: "Background tasks, last and next runs", icon: "bolt" },
   { to: "/settings/activity", label: "Activity", hint: "What the server did", icon: "list" },
+  { to: "/settings/server", label: "Server", hint: "Memory, storage, versions", icon: "server" },
 ];
 
 export function SettingsLayout() {

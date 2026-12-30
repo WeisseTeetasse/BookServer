@@ -358,12 +358,13 @@ type Job struct {
 }
 
 type KepubStatus struct {
-	BookID       int64
-	SourceSha256 string
-	MetaHash     string
-	Converter    string
-	Error        sql.NullString
-	UpdatedAt    time.Time
+	BookID         int64
+	SourceSha256   string
+	MetaHash       string
+	Converter      string
+	Error          sql.NullString
+	UpdatedAt      time.Time
+	ContentsFilled sql.NullInt64
 }
 
 type KoboDevice struct {

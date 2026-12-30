@@ -109,6 +109,7 @@ func (s *Service) Start(ctx context.Context) {
 	s.mu.Unlock()
 
 	go s.watch(ctx)
+	go s.recordContents(ctx)
 	if ids, err := s.Store.BookIDs(ctx); err == nil {
 		s.Check(ids...)
 	} else if ctx.Err() == nil {
@@ -417,6 +418,7 @@ func (s *Service) convert(ctx context.Context, b *store.BookMeta) (ok, rewritten
 		os.Remove(dst)
 		file = current
 	}
+	st.ContentsFilled = sql.NullBool{Bool: res.Contents != nil, Valid: true}
 	old, err := s.Store.SetKepub(ctx, b.ID, file, st, now)
 	if err != nil {
 		if rewritten {
@@ -539,6 +541,7 @@ func (s *Service) upgrade(ctx context.Context, b *store.BookMeta) (done, rewritt
 	}
 	st := *b.Kepub
 	st.Converter = ConverterVersion
+	st.ContentsFilled = sql.NullBool{Bool: change != nil, Valid: true}
 	old, err := s.Store.SetKepub(ctx, b.ID, file, st, time.Now().UTC())
 	if err != nil {
 		if change != nil {

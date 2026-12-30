@@ -47,6 +47,9 @@ type KepubStatus struct {
 	MetaHash     string
 	Converter    string
 	Error        string
+	// ContentsFilled says that the KEPUB has a contents list BookServer
+	// filled in. It is written with the KEPUB, not read back.
+	ContentsFilled sql.NullBool
 }
 
 // Reading is the book's row in reading_states ("want" when it has none).
@@ -242,10 +245,10 @@ func (s *Store) SetKepubFailed(ctx context.Context, bookID int64, st KepubStatus
 }
 
 func upsertKepubStatus(ctx context.Context, tx *sql.Tx, bookID int64, st KepubStatus, now time.Time) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO kepub_status (book_id, source_sha256, meta_hash, converter, error, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO kepub_status (book_id, source_sha256, meta_hash, converter, error, updated_at, contents_filled)
+		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (book_id) DO UPDATE SET source_sha256 = excluded.source_sha256, meta_hash = excluded.meta_hash,
-			converter = excluded.converter, error = excluded.error, updated_at = excluded.updated_at`,
-		bookID, st.SourceSHA256, st.MetaHash, st.Converter, sql.NullString{String: st.Error, Valid: st.Error != ""}, now)
+			converter = excluded.converter, error = excluded.error, updated_at = excluded.updated_at, contents_filled = excluded.contents_filled`,
+		bookID, st.SourceSHA256, st.MetaHash, st.Converter, sql.NullString{String: st.Error, Valid: st.Error != ""}, now, st.ContentsFilled)
 	return err
 }

@@ -8,6 +8,16 @@ export function useHealth() {
   return useQuery({ queryKey: keys.health, queryFn: async () => unwrap(await api.GET("/health")) });
 }
 
+/** One measurement of the server, taken anew on every visit (no events, no polling). */
+export function useSystemInfo() {
+  return useQuery({
+    queryKey: keys.systemInfo,
+    queryFn: async () => unwrap(await api.GET("/system/info")),
+    gcTime: 0, // old numbers are not worth showing
+    refetchOnWindowFocus: false,
+  });
+}
+
 /** Recent jobs, kept live by the event stream (no polling). */
 export function useJobs() {
   return useQuery({

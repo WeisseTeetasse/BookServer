@@ -93,6 +93,7 @@ describe("routes", () => {
       [expect.stringMatching(/^Hardcover sync/), "/settings/hardcover"],
       [expect.stringMatching(/^Jobs/), "/settings/jobs"],
       [expect.stringMatching(/^Activity/), "/settings/activity"],
+      [expect.stringMatching(/^Server/), "/settings/server"],
     ]);
     expect(await screen.findByRole("heading", { level: 1, name: "Jobs" })).toBeInTheDocument();
     expect(within(nav).getByRole("link", { name: /^Jobs/ })).toHaveClass("active");

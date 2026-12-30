@@ -21,6 +21,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Measure the server and the computer it runs on
+         * @description One measurement, taken while the request waits (about half a second,
+         *     the time processor use is watched). There is no event for it: ask
+         *     again for new numbers. `machine` is the whole computer, also when the
+         *     server runs in a container; `app` is the server process alone. A
+         *     number the server cannot read is left out.
+         */
+        get: operations["getSystemInfo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events": {
         parameters: {
             query?: never;
@@ -2178,6 +2202,116 @@ export interface components {
             /** Format: date-time */
             time: string;
         };
+        SystemInfo: {
+            app: {
+                version: string;
+                goVersion: string;
+                /** @description e.g. linux/arm64 */
+                platform: string;
+                /** @description Runs inside a Docker container */
+                container: boolean;
+                /** Format: date-time */
+                startedAt: string;
+                /** Format: int64 */
+                uptimeSeconds: number;
+                /**
+                 * Format: int64
+                 * @description Memory the process holds now
+                 */
+                memoryBytes?: number;
+                /**
+                 * Format: int64
+                 * @description The most it has held since start
+                 */
+                peakMemoryBytes?: number;
+                /**
+                 * Format: double
+                 * @description Share of all cores while measuring
+                 */
+                cpuPercent?: number;
+                /**
+                 * Format: double
+                 * @description Processor time used since start
+                 */
+                cpuSeconds: number;
+            };
+            machine: {
+                model?: string;
+                cores: number;
+                /**
+                 * Format: double
+                 * @description Share of all cores while measuring
+                 */
+                cpuPercent?: number;
+                /** @description Load average over 1, 5 and 15 minutes */
+                load?: number[];
+                /** Format: int64 */
+                memoryTotalBytes?: number;
+                /** Format: int64 */
+                memoryAvailableBytes?: number;
+                /**
+                 * Format: double
+                 * @description Processor temperature
+                 */
+                temperatureC?: number;
+                /** Format: int64 */
+                uptimeSeconds?: number;
+            };
+            storage: {
+                /** Format: int64 */
+                databaseBytes: number;
+                /** Format: int64 */
+                searchIndexBytes: number;
+                /** Format: int64 */
+                booksBytes: number;
+                /** Format: int64 */
+                coversBytes: number;
+                /**
+                 * Format: int64
+                 * @description Everything else in the data folder
+                 */
+                otherBytes: number;
+                /**
+                 * Format: int64
+                 * @description The disk the data folder is on
+                 */
+                diskTotalBytes?: number;
+                /** Format: int64 */
+                diskFreeBytes?: number;
+            };
+            library: {
+                /** Format: int64 */
+                books: number;
+                /** Format: int64 */
+                files: number;
+                /** Format: int64 */
+                authors: number;
+                /** Format: int64 */
+                series: number;
+                /**
+                 * Format: int64
+                 * @description Highlights and notes, without bookmarks and the trash
+                 */
+                highlights: number;
+                sqliteVersion: string;
+                /**
+                 * Format: int64
+                 * @description Books whose chapter list was completed in their KEPUB
+                 */
+                contentsFilled: number;
+                /**
+                 * Format: int64
+                 * @description KEPUBs not yet looked at for that (after an update)
+                 */
+                contentsUnchecked: number;
+            };
+            /** @description Go modules the server is built from, direct ones first */
+            libraries: {
+                name: string;
+                version: string;
+                direct: boolean;
+            }[];
+        };
         /** @description One kind of background work and how its runs went. */
         JobTask: {
             /** @description Stable id, e.g. hardcover.refresh.quick */
@@ -4093,6 +4227,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Health"];
+                };
+            };
+        };
+    };
+    getSystemInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemInfo"];
                 };
             };
         };
