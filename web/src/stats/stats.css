@@ -113,9 +113,9 @@ a.sx-bk:hover { transform: translateY(-3px); z-index: 60 !important; }
 .sx-also > div:not(.sx-days) { display: flex; flex-wrap: wrap; gap: 20px 26px; align-items: flex-end; margin-top: 14px; }
 .sx-also > div > div { text-align: center; }
 .sx-also .sx-k { display: block; margin-top: 8px; }
-.sx-days { --bar: 84px; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: clamp(1px, .3vw, 4px); height: 112px; }
+.sx-days { --bar: 84px; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: clamp(1px, .3vw, 4px); min-height: 112px; }
 .sx-also .sx-days { margin-top: 10px; }
-.sx-days.tall { --bar: 106px; height: 194px; }
+.sx-days.tall { --bar: 106px; min-height: 194px; }
 .sx-days > div { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; min-width: 0; }
 .sx-days i { width: 100%; border-radius: 4px 4px 0 0; background: #d99a78; }
 .sx-days i.on { background: var(--acc); }
@@ -310,7 +310,7 @@ a.sx-bk:hover { transform: translateY(-3px); z-index: 60 !important; }
   .sx-side .sx-fg { grid-template-columns: 1fr 1fr; }
   .sx-days > div:not(:nth-child(5n + 1)) > span:last-child { visibility: hidden; }
   .sx-days .sx-bk { display: none; }
-  .sx-days.tall { height: 134px; }
+  .sx-days.tall { min-height: 134px; }
   .sx-stacks { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px 8px; }
   .sx-towers { grid-template-columns: repeat(var(--n), 94px); }
   .sx-hours > div:not(:nth-child(3n + 1)) > span { visibility: hidden; }
