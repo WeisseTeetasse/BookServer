@@ -11,6 +11,7 @@ import { TopbarSlot } from "./TopbarActions";
 import { ReviewNavLink } from "../review/ReviewNavLink";
 import { SearchBox } from "../search/SearchBox";
 import { useSettingFocus } from "../search/focus";
+import { useAhead } from "../stats/ahead";
 
 // The top bar floats over the landscape (the Vista look): no bar of its own,
 // just the brand and glass pills. On the home page the landscape is the big
@@ -22,6 +23,7 @@ export function Shell() {
   // A book page has its own banner tinted by the cover; the landscape would clash with it.
   const band = !home && !/^\/books\/\d+/.test(loc.pathname);
   useSettingFocus();
+  const stats = useAhead(() => void import("../stats/StatsRoutes").catch(() => {}))("", "/stats");
   return (
     <div className={`shell ${home ? "shell-home" : ""}`}>
       {band && (
@@ -48,7 +50,7 @@ export function Shell() {
             <Icon name="highlighter" size={16} stroke={2.1} />
             <span>Highlights</span>
           </NavLink>
-          <NavLink to="/stats" aria-label="Stats">
+          <NavLink to="/stats" aria-label="Stats" {...stats}>
             <Icon name="chart" size={16} stroke={2.1} />
             <span>Stats</span>
           </NavLink>

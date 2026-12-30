@@ -227,6 +227,7 @@ func TestAPIContract(t *testing.T) {
 	c.call(404, "GET", "/books/999999", nil)
 	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=thumb", lighthouse), "", nil)
 	c.send(200, "GET", fmt.Sprintf("/books/%d/cover?size=full", lighthouse), "", nil)
+	smallCover(t, c, lighthouse)
 	c.send(404, "GET", "/books/999999/cover", "", nil)
 	// Downloads: the uploaded EPUB, named after the book, as an attachment.
 	if data := c.send(200, "GET", fmt.Sprintf("/books/%d/files/epub", lighthouse), "", nil); !bytes.HasPrefix(data, []byte("PK")) {
@@ -1012,6 +1013,46 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// smallCover: size=small is a smaller picture; while it is not made yet the
+// thumbnail stands in, and no browser keeps that one.
+func smallCover(t *testing.T, c *contract, book int64) {
+	t.Helper()
+	info, err := c.env.st.RQ.GetBookCoverInfo(context.Background(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func() (string, string) {
+		res, err := http.Get(fmt.Sprintf("%s/api/books/%d/cover?v=%d&size=small", c.env.ts.URL, book, info.CoverVersion))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b), res.Header.Get("Cache-Control")
+	}
+	small, thumb := c.env.paths.CoverPath(info.Uuid, "small"), c.env.paths.CoverPath(info.Uuid, "thumb")
+	want, err := os.ReadFile(small)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, cache := get(); got != string(want) || !strings.Contains(cache, "immutable") {
+		t.Errorf("small cover: %d bytes, want %d; Cache-Control %q", len(got), len(want), cache)
+	}
+	if err := os.Remove(small); err != nil {
+		t.Fatal(err)
+	}
+	standIn, err := os.ReadFile(thumb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, cache := get(); got != string(standIn) || cache != "no-cache" {
+		t.Errorf("small cover not made yet: %d bytes, want the thumbnail's %d; Cache-Control %q", len(got), len(standIn), cache)
+	}
+	if err := os.WriteFile(small, want, 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // fileCoverWhileAnotherIsShown: size=file is the picture kept from the book

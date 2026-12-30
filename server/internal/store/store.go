@@ -31,6 +31,8 @@ type Store struct {
 	WQ *dbq.Queries // queries on the writer
 	RQ *dbq.Queries // queries on the readers
 
+	watch watcher
+
 	groupRows func(what string, n int) // tests: rows read by author/series follow-up queries
 }
 
@@ -73,7 +75,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		w.Close()
 		return nil, err
 	}
-	n := max(2, runtime.NumCPU())
+	n := max(2, runtime.NumCPU()) + 1 // one of them is the watcher's
 	r.SetMaxOpenConns(n)
 	r.SetMaxIdleConns(n)
 	r.SetConnMaxLifetime(0)
@@ -82,6 +84,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 }
 
 func (s *Store) Close() error {
+	s.watch.close()
 	s.R.Close()
 	_, _ = s.W.Exec("PRAGMA optimize")
 	return s.W.Close()

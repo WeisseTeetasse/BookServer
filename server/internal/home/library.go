@@ -29,12 +29,14 @@ type Read struct {
 	Authors     []string `json:"authors"`
 	CoverURL    string   `json:"coverUrl,omitempty"` // Hardcover's; the API puts the library's own in its place
 	CoverColor  string   `json:"coverColor,omitempty"`
-	Pages       int      `json:"pages,omitempty"`
-	Rating      float64  `json:"rating,omitempty"`
-	Started     string   `json:"startedAt,omitempty"`  // local day
-	Finished    string   `json:"finishedAt,omitempty"` // read books only
-	Days        int      `json:"days,omitempty"`       // from start to finish, both counted
-	Listened    bool     `json:"listened"`
+	// CoverVersion is that of the library's own cover, 0 without one.
+	CoverVersion int64   `json:"-"`
+	Pages        int     `json:"pages,omitempty"`
+	Rating       float64 `json:"rating,omitempty"`
+	Started      string  `json:"startedAt,omitempty"`  // local day
+	Finished     string  `json:"finishedAt,omitempty"` // read books only
+	Days         int     `json:"days,omitempty"`       // from start to finish, both counted
+	Listened     bool    `json:"listened"`
 	// Why: "owner" (said so), "hardcover" (an audiobook edition there) or
 	// "guess". Set for books not listened to only when the owner said so.
 	ListenedBy string `json:"listenedBy,omitempty"`
@@ -97,8 +99,34 @@ func (l *library) key(bookID int64) string {
 }
 
 // library loads the picture. The tables have a few thousand rows at most.
+//
+// Working it out takes the Pi about 70 ms, most of the time of every Stats
+// page, so the last picture is kept. It serves as long as nothing at all was
+// written to the database and the day is the same; there is no other way to
+// make it outdated, and nothing to tell it. Callers share it and must not
+// change it.
 func (s *Service) library(ctx context.Context) (*library, error) {
+	// Asked first: a write that comes while the picture is made leaves it
+	// with the older version, and the next caller makes a new one.
+	version, err := s.Store.Version(ctx)
+	if err != nil {
+		return nil, err
+	}
 	now := s.now()
+	s.mu.Lock()
+	defer s.mu.Unlock() // two pages asking at once make it once
+	if l := s.kept; l != nil && s.keptAt == version && l.today == now.Format(time.DateOnly) && l.loc == now.Location() {
+		return l, nil
+	}
+	l, err := s.makeLibrary(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	s.kept, s.keptAt = l, version
+	return l, nil
+}
+
+func (s *Service) makeLibrary(ctx context.Context, now time.Time) (*library, error) {
 	l := &library{loc: now.Location(), today: now.Format(time.DateOnly), books: map[string]*Read{},
 		days: map[string][]BookDay{}, copyOf: map[int64]int64{}}
 	if err := s.loadReads(ctx, l); err != nil {
@@ -176,14 +204,14 @@ func (s *Service) loadReads(ctx context.Context, l *library) error {
 	const libAuthors = `(SELECT json_group_array(name) FROM (SELECT a.name FROM book_authors ba
 		JOIN authors a ON a.id = ba.author_id WHERE ba.book_id = b.id ORDER BY ba.position))`
 	const shelves = `SELECT COALESCE(b.id, 0), hu.hc_book_id, COALESCE(b.title, hb.title, ''), COALESCE(hb.image_url, ''), hu.status,
-			hu.started_at, hu.finished_at, hu.rating, COALESCE(hu.edition_pages, hb.pages, b.page_count, 0), hu.audio,
+			hu.started_at, hu.finished_at, hu.rating, COALESCE(hu.edition_pages, hb.pages, b.page_count, 0), hu.audio, COALESCE(b.cover_version, 0), COALESCE(b.cover_color, ''),
 			COALESCE(NULLIF(` + libAuthors + `, '[]'), hb.authors, '[]'), COALESCE(hb.genres, '[]'), COALESCE(hb.moods, '[]')
 		FROM hc_user_books hu
 		LEFT JOIN hc_books hb ON hb.id = hu.hc_book_id
 		LEFT JOIN books b ON b.id = (SELECT min(x.id) FROM books x WHERE x.hardcover_id = hu.hc_book_id)
 		WHERE hu.status != 'ignored'`
 	const own = `SELECT b.id, COALESCE(b.hardcover_id, 0), b.title, '', COALESCE(rs.status, 'want'),
-			rs.started_at, rs.finished_at, rs.rating, COALESCE(b.page_count, hb.pages, 0), 0,
+			rs.started_at, rs.finished_at, rs.rating, COALESCE(b.page_count, hb.pages, 0), 0, b.cover_version, COALESCE(b.cover_color, ''),
 			` + libAuthors + `, COALESCE(hb.genres, '[]'), COALESCE(hb.moods, '[]')
 		FROM books b LEFT JOIN reading_states rs ON rs.book_id = b.id
 		LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
@@ -205,7 +233,7 @@ func (s *Service) loadReads(ctx context.Context, l *library) error {
 			var rating sql.NullFloat64
 			var authors, genres, moods string
 			if err := rows.Scan(&b.BookID, &b.HardcoverID, &b.Title, &b.CoverURL, &b.status, &started, &finished, &rating,
-				&b.Pages, &b.audio, &authors, &genres, &moods); err != nil {
+				&b.Pages, &b.audio, &b.CoverVersion, &b.CoverColor, &authors, &genres, &moods); err != nil {
 				rows.Close()
 				return err
 			}

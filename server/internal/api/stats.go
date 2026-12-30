@@ -12,28 +12,14 @@ import (
 
 // statsCovers gives library books the library's own cover; the others keep
 // Hardcover's.
-func (s *Server) statsCovers(ctx context.Context, books []*home.Read) error {
-	var ids []int64
+func statsCovers(books []*home.Read) {
 	for _, b := range books {
-		if b.BookID != 0 {
-			ids = append(ids, b.BookID)
+		if u := coverURL(b.BookID, b.CoverVersion); u != nil {
+			b.CoverURL = *u
+		} else {
+			b.CoverColor = "" // of a cover that is gone
 		}
 	}
-	lib, err := s.summaries(ctx, ids)
-	if err != nil {
-		return err
-	}
-	for _, b := range books {
-		l, ok := lib[b.BookID]
-		if !ok || l.CoverUrl == nil {
-			continue
-		}
-		b.CoverURL = *l.CoverUrl
-		if l.CoverColor != nil {
-			b.CoverColor = *l.CoverColor
-		}
-	}
-	return nil
 }
 
 func badPeriod(err error) (BadRequestJSONResponse, bool) {
@@ -55,9 +41,7 @@ func (s *Server) GetStatsMonth(ctx context.Context, req GetStatsMonthRequestObje
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsMonth200JSONResponse(convert[StatsMonth](st)), nil
 }
 
@@ -69,9 +53,7 @@ func (s *Server) GetStatsYear(ctx context.Context, req GetStatsYearRequestObject
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsYear200JSONResponse(convert[StatsYear](st)), nil
 }
 
@@ -80,9 +62,7 @@ func (s *Server) GetStatsYears(ctx context.Context, _ GetStatsYearsRequestObject
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsYears200JSONResponse(convert[StatsYears](st)), nil
 }
 
@@ -94,9 +74,7 @@ func (s *Server) GetStatsHabits(ctx context.Context, req GetStatsHabitsRequestOb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsHabits200JSONResponse(convert[StatsHabits](st)), nil
 }
 
@@ -108,9 +86,7 @@ func (s *Server) GetStatsBooks(ctx context.Context, req GetStatsBooksRequestObje
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsBooks200JSONResponse(convert[StatsBooks](st)), nil
 }
 
@@ -122,9 +98,7 @@ func (s *Server) GetStatsTaste(ctx context.Context, req GetStatsTasteRequestObje
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsTaste200JSONResponse(convert[StatsTaste](st)), nil
 }
 
@@ -136,9 +110,7 @@ func (s *Server) GetStatsGoal(ctx context.Context, req GetStatsGoalRequestObject
 	if err != nil {
 		return nil, err
 	}
-	if err := s.statsCovers(ctx, st.Books); err != nil {
-		return nil, err
-	}
+	statsCovers(st.Books)
 	return GetStatsGoal200JSONResponse(convert[StatsGoal](st)), nil
 }
 

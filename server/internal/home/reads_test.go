@@ -178,7 +178,7 @@ func TestRediscoverPool(t *testing.T) {
 	// Early morning and late evening in Vienna are the same day (00:30 is still
 	// the day before in UTC).
 	for _, hm := range [][2]int{{0, 30}, {23, 59}} {
-		other := *s
+		other := Service{Store: s.Store, Loc: s.Loc}
 		at := time.Date(2026, 6, 15, hm[0], hm[1], 0, 0, loc)
 		other.Now = func() time.Time { return at }
 		got, _, d, err := other.Rediscover(ctx, 10, 0)

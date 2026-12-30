@@ -16,6 +16,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"time"
 
 	"bookserver/internal/store"
@@ -26,6 +27,10 @@ type Service struct {
 	// Now and Loc default to time.Now and time.Local; tests set them.
 	Now func() time.Time
 	Loc *time.Location
+
+	mu     sync.Mutex
+	kept   *library // the last picture, see library
+	keptAt store.Version
 }
 
 func (s *Service) now() time.Time {

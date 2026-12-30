@@ -523,7 +523,8 @@ paths:
       operationId: getBookCover
       summary: Cover image
       description: |
-        `size=thumb` is a pre-made small JPEG for grids, `size=full` the
+        `size=thumb` is a pre-made JPEG for grids, `size=small` a smaller one
+        for charts of hundreds of covers (up to 48 points wide), `size=full` the
         original, `size=file` the book file's own cover, also while another
         one is shown. Responses carry long-lived cache headers; the
         `coverUrl` in `Book` changes when the cover changes.
@@ -531,7 +532,7 @@ paths:
         - name: size
           in: query
           required: false
-          schema: { type: string, enum: [thumb, full, file], default: thumb }
+          schema: { type: string, enum: [small, thumb, full, file], default: thumb }
       responses:
         "200":
           description: Image

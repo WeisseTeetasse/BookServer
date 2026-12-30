@@ -1,4 +1,5 @@
 // Ratings, genres, moods, authors and highlights.
+import { memo, useMemo } from "react";
 import { useStatsTaste, type StatsBook, type StatsTaste } from "../api/stats";
 import { authorNames, count, num, percent } from "./format";
 import { byKey, Bk, Card, Head, Loaded, Nothing, Title, useWidth, useYear, Years } from "./parts";
@@ -9,7 +10,8 @@ export function TastePage() {
 }
 
 function Taste({ t }: { t: StatsTaste }) {
-  const books = byKey(t.books);
+  const books = useMemo(() => byKey(t.books), [t]);
+  const rated = useMemo(() => t.rated.map((k) => books[k]), [t, books]);
   const period = t.year ? `in ${t.year}` : "in all years";
   const g = t.genres;
   return (
@@ -17,7 +19,7 @@ function Taste({ t }: { t: StatsTaste }) {
       <Head scope={<Years years={t.years} at={t.year} all />}>Taste</Head>
       <div className="sx-taste">
         <Card title={t.ratingAverage !== undefined ? `You gave ${t.ratingAverage.toFixed(1)} stars on average` : "Your ratings"} sub={`Every book you finished and rated ${period}, stacked at its stars.`}>
-          {t.rated.length > 0 ? <Ratings books={t.rated.map((k) => books[k])} /> : <Nothing>No rated books {period}.</Nothing>}
+          {rated.length > 0 ? <Ratings books={rated} /> : <Nothing>No rated books {period}.</Nothing>}
         </Card>
         <Card title={g.length > 1 ? `Mostly ${g[0].name.toLowerCase()} and ${g[1].name.toLowerCase()}` : "Genres"} sub="Share of your books per genre. A book can have several.">
           {g.length > 0 ? (
@@ -106,18 +108,25 @@ const STARS = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5];
 
 function Ratings({ books }: { books: StatsBook[] }) {
   const [ref, W] = useWidth<HTMLDivElement>(700);
-  const w = Math.min(46, Math.floor(W / 10) - 4);
+  return (
+    <div className="sx-swarm" ref={ref}>
+      {W > 0 && <Stacks books={books} w={Math.min(46, Math.floor(W / 10) - 4)} />}
+    </div>
+  );
+}
+
+const Stacks = memo(function Stacks({ books, w }: { books: StatsBook[]; w: number }) {
   const h = w * 1.5;
   const piles = STARS.map((r) => books.filter((b) => b.rating === r));
   const deepest = Math.max(...piles.map((p) => p.length));
   const step = Math.min(h * 0.48, deepest > 1 ? (420 - h) / (deepest - 1) : h);
   return (
-    <div className="sx-swarm" ref={ref}>
+    <>
       <div className="piles ten" style={{ height: Math.ceil(h + (deepest - 1) * step + 4) }}>
         {piles.map((p, i) => (
           <div key={i}>
             {p.map((b, j) => (
-              <Bk key={b.key} b={b} w={w} style={{ bottom: 2 + (p.length - 1 - j) * step, zIndex: j }} note={`${b.rating} stars`} />
+              <Bk key={b.key} b={b} w={w} many style={{ bottom: 2 + (p.length - 1 - j) * step, zIndex: j }} note={`${b.rating} stars`} />
             ))}
           </div>
         ))}
@@ -129,6 +138,6 @@ function Ratings({ books }: { books: StatsBook[] }) {
           </span>
         ))}
       </div>
-    </div>
+    </>
   );
-}
+});

@@ -1,10 +1,11 @@
 // Package covers stores book covers: the original as full.jpg, a small
-// pre-made thumb.jpg for grids, and the cover's dominant colour for
+// pre-made thumb.jpg for grids, a smaller small.jpg for charts, and the cover's dominant colour for
 // placeholders. Files live where config.Paths.CoverPath says.
 package covers
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -13,6 +14,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -27,6 +29,11 @@ const (
 	// the size a cover takes in a grid, so it stays sharp on HiDPI screens.
 	ThumbWidth  = 360
 	ThumbHeight = 540
+
+	// SmallWidth x SmallHeight is the box of the picture for charts that show
+	// hundreds of covers at once, none wider than 48 points.
+	SmallWidth  = 144
+	SmallHeight = 216
 
 	thumbQuality = 82
 	fullQuality  = 90
@@ -109,6 +116,10 @@ func Remove(p config.Paths, bookUUID string) error {
 
 func writeThumb(p config.Paths, bookUUID string, img image.Image) (string, error) {
 	thumb := Thumbnail(img)
+	small := p.CoverPath(bookUUID, "small")
+	if err := os.Remove(small); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err // it would go on showing the old picture
+	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, thumb, &jpeg.Options{Quality: thumbQuality}); err != nil {
 		return "", err
@@ -116,14 +127,68 @@ func writeThumb(p config.Paths, bookUUID string, img image.Image) (string, error
 	if err := writeAtomic(p.CoverPath(bookUUID, "thumb"), buf.Bytes()); err != nil {
 		return "", err
 	}
+	if err := writeJPEG(small, fit(thumb, SmallWidth, SmallHeight)); err != nil {
+		return "", err
+	}
 	return DominantColor(thumb), nil
 }
 
+func writeJPEG(path string, img image.Image) error {
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: thumbQuality}); err != nil {
+		return err
+	}
+	return writeAtomic(path, buf.Bytes())
+}
+
+// FillSmall makes the small picture of every cover that has none yet: covers
+// saved before there were small ones. It returns how many it made.
+func FillSmall(ctx context.Context, p config.Paths) (int, error) {
+	dirs, err := os.ReadDir(p.Covers)
+	if err != nil {
+		return 0, err
+	}
+	made := 0
+	var failed []error
+	for _, d := range dirs {
+		if ctx.Err() != nil {
+			return made, ctx.Err()
+		}
+		small := p.CoverPath(d.Name(), "small")
+		if _, err := os.Stat(small); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		f, err := os.Open(p.CoverPath(d.Name(), "thumb"))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			var img image.Image
+			img, _, err = image.Decode(f)
+			f.Close()
+			if err == nil {
+				// A cover saved meanwhile has made its own.
+				if _, gone := os.Stat(small); errors.Is(gone, fs.ErrNotExist) {
+					err = writeJPEG(small, fit(img, SmallWidth, SmallHeight))
+				}
+			}
+		}
+		if err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", d.Name(), err))
+			continue
+		}
+		made++
+	}
+	return made, errors.Join(failed...)
+}
+
 // Thumbnail scales img down to fit ThumbWidth x ThumbHeight (never up).
-func Thumbnail(img image.Image) image.Image {
+func Thumbnail(img image.Image) image.Image { return fit(img, ThumbWidth, ThumbHeight) }
+
+func fit(img image.Image, maxW, maxH int) image.Image {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
-	scale := min(float64(ThumbWidth)/float64(w), float64(ThumbHeight)/float64(h), 1)
+	scale := min(float64(maxW)/float64(w), float64(maxH)/float64(h), 1)
 	tw, th := max(1, int(float64(w)*scale+0.5)), max(1, int(float64(h)*scale+0.5))
 	dst := image.NewRGBA(image.Rect(0, 0, tw, th))
 	draw.Draw(dst, dst.Bounds(), image.White, image.Point{}, draw.Src) // transparent PNGs on white

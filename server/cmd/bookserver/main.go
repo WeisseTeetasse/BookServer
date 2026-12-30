@@ -22,6 +22,7 @@ import (
 	"bookserver/internal/api"
 	"bookserver/internal/config"
 	"bookserver/internal/content"
+	"bookserver/internal/covers"
 	"bookserver/internal/events"
 	"bookserver/internal/hardcover"
 	"bookserver/internal/highlights"
@@ -191,6 +192,15 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	go srv.Reader.Start(jobsCtx)                                            // closes books no longer read
 	go srv.Kepub.Start(jobsCtx)                                             // KEPUBs for every book, kept current
 	go palette.Worker{Store: st, Events: broker, Paths: paths}.Run(jobsCtx) // cover colours for UIs
+	go func() {                                                             // small covers of books that came before there were any
+		n, err := covers.FillSmall(jobsCtx, paths)
+		if err != nil && jobsCtx.Err() == nil {
+			slog.Warn("Could not make every small cover picture", "code", "THM-211", "err", err)
+		}
+		if n > 0 {
+			slog.Info(fmt.Sprintf("Made the small cover pictures of %d book(s).", n), "code", "THM-100")
+		}
+	}()
 
 	errc := make(chan error, 1)
 	go func() {

@@ -206,6 +206,15 @@ taste, goal), each answered by one `GET /api/stats/...` in
 from the same picture of everything read, `library` in `home/library.go`:
 every book of the library and of the Hardcover shelves with its latest read,
 and the logged pages and Kobo minutes per book and day.
+- The picture takes a Raspberry Pi about 70 ms to make, so `library` keeps the
+  last one for as long as nothing was written to the database
+  (`store.Version`, SQLite's `data_version`) and the day is the same. It needs
+  no telling when something changes. It is shared: never change what it holds.
+- Links to a Stats page fetch its answer when the mouse rests on them or a
+  finger touches them (`stats/ahead.ts`), so the page opens with its figures.
+- Charts of many covers use `size=small` (`Bk`'s `many`), made with every
+  thumbnail and once at start for older covers (`covers.FillSmall`). Covers
+  do not fade in there: hundreds of fades at once keep Safari busy.
 - Pages of a day come from the reading log only. Daily logging counts as
   steady from the first day that starts 60 days with reading on at least 30
   (`steadySince`). Before that, the pages of a finished book are spread over

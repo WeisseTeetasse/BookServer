@@ -6,21 +6,26 @@ import { failed } from "../api/queryClient";
 import { useSetListened, type StatsBook } from "../api/stats";
 import { Icon } from "../library/icons";
 import { Cover, LoadFailed } from "../library/parts";
+import { useAhead, yearIn } from "./ahead";
 import { count, num, title, yearOf } from "./format";
 
-/** The width an element has, for charts drawn to fit it. */
+/**
+ * The width an element has, for charts drawn to fit it. 0 until it is
+ * measured, which is before anything is painted: the chart waits for it, or
+ * it would draw all its covers twice.
+ */
 export function useWidth<T extends HTMLElement>(fallback = 1000) {
   const ref = useRef<T>(null);
-  const [width, setWidth] = useState(fallback);
+  const [width, setWidth] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const read = () => el.clientWidth && setWidth(el.clientWidth);
+    const read = () => setWidth((was) => el.clientWidth || was || fallback);
     read();
     const ro = new ResizeObserver(read);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [fallback]);
   return [ref, width] as const;
 }
 
@@ -38,11 +43,15 @@ export function Headphones({ size = 13 }: { size?: number }) {
 /** What a book adds in pages, in words. */
 export const pagesText = (b: StatsBook) => (b.listened ? "listened" : b.pages ? `${b.pages.toLocaleString("en-US")} pages` : "pages unknown");
 
-/** A cover that leads to the book; one only on Hardcover has no page here. */
-export function Bk({ b, w, style, full, plain, note }: { b: StatsBook; w?: number; style?: CSSProperties; full?: boolean; plain?: boolean; note?: string }) {
+/**
+ * A cover that leads to the book; one only on Hardcover has no page here.
+ * `many`: one of up to hundreds, none wider than 48 points, with the small picture.
+ */
+export function Bk({ b, w, style, full, plain, many, note }: { b: StatsBook; w?: number; style?: CSSProperties; full?: boolean; plain?: boolean; many?: boolean; note?: string }) {
+  const url = many && b.bookId && b.coverUrl ? `${b.coverUrl}&size=small` : b.coverUrl;
   const inner = (
     <>
-      <Cover url={b.coverUrl} color={b.coverColor} title={title(b.title)} full={full && !!b.bookId} />
+      <Cover url={url} color={b.coverColor} title={title(b.title)} full={full && !!b.bookId} />
       {b.listened && (w === undefined || w >= 28) && (
         <span className="sx-ear">
           <Headphones size={w && w > 90 ? 16 : w && w < 50 ? 9 : 12} />
@@ -134,6 +143,7 @@ const TABS = [
 function Tabs() {
   const [params] = useSearchParams();
   const { pathname } = useLocation();
+  const ahead = useAhead();
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const nav = ref.current;
@@ -144,19 +154,23 @@ function Tabs() {
   const year = params.get("year") ?? (month ? String(yearOf(month)) : null);
   return (
     <nav className="sx-seg glass sx-tabs" aria-label="Stats pages" ref={ref}>
-      {TABS.map((t) => (
-        <NavLink key={t.to} to={{ pathname: t.to, search: t.by === "month" ? (month ? `?month=${month}` : "") : year ? `?year=${year}` : "" }} end>
-          {t.label}
-        </NavLink>
-      ))}
+      {TABS.map((t) => {
+        const search = t.by === "month" ? (month ? `?month=${month}` : "") : year ? `?year=${year}` : "";
+        return (
+          <NavLink key={t.to} to={{ pathname: t.to, search }} end {...ahead(search, t.to)}>
+            {t.label}
+          </NavLink>
+        );
+      })}
     </nav>
   );
 }
 
 export function Head({ children, small, scope, prev, next }: { children: ReactNode; small?: ReactNode; scope?: ReactNode; prev?: string | null; next?: string | null }) {
+  const ahead = useAhead();
   const arrow = (month: string | null | undefined, icon: "left" | "right", label: string) =>
     month === undefined ? null : month ? (
-      <Link className="sx-arrow glass" to={{ search: `?month=${month}` }} aria-label={label} replace>
+      <Link className="sx-arrow glass" to={{ search: `?month=${month}` }} aria-label={label} replace {...ahead(`?month=${month}`)}>
         <Icon name={icon} size={18} stroke={2.2} />
       </Link>
     ) : (
@@ -187,13 +201,14 @@ const YEARS_SHOWN = 3;
 /** Picks a year (`?year=`); 0 is all years. */
 export function Years({ years, at, all }: { years: number[]; at: number; all?: boolean }) {
   const go = useNavigate();
+  const ahead = useAhead();
   const near = years.slice(0, YEARS_SHOWN);
   const far = years.slice(YEARS_SHOWN);
   const old = far.includes(at);
   return (
     <div className="sx-seg glass sx-years" role="group" aria-label="Year">
       {near.map((y) => (
-        <Link key={y} className={y === at ? "active" : ""} aria-current={y === at || undefined} to={{ search: `?year=${y}` }} replace>
+        <Link key={y} className={y === at ? "active" : ""} aria-current={y === at || undefined} to={{ search: `?year=${y}` }} replace {...ahead(`?year=${y}`)}>
           {y}
         </Link>
       ))}
@@ -208,7 +223,7 @@ export function Years({ years, at, all }: { years: number[]; at: number; all?: b
         </select>
       )}
       {all && (
-        <Link className={at === 0 ? "active" : ""} aria-current={at === 0 || undefined} to={{ search: "?year=0" }} replace>
+        <Link className={at === 0 ? "active" : ""} aria-current={at === 0 || undefined} to={{ search: "?year=0" }} replace {...ahead("?year=0")}>
           All years
         </Link>
       )}
@@ -218,9 +233,7 @@ export function Years({ years, at, all }: { years: number[]; at: number; all?: b
 
 /** The year asked for in the address; undefined: this year. */
 export function useYear(): number | undefined {
-  const [params] = useSearchParams();
-  const y = params.get("year");
-  return y && /^\d{1,4}$/.test(y) ? Number(y) : undefined;
+  return yearIn(useSearchParams()[0]);
 }
 
 /** The answer of a page's query, or what stands in for it. */

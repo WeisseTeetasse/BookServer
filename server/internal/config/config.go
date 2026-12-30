@@ -62,7 +62,7 @@ func (p Paths) Ensure() error {
 	return nil
 }
 
-// CoverPath returns the file for a book's cover; size is "thumb" or "full".
+// CoverPath returns the file for a book's cover; size is "small", "thumb", "full" or "file".
 func (p Paths) CoverPath(bookUUID, size string) string {
 	return filepath.Join(p.Covers, bookUUID, size+".jpg")
 }

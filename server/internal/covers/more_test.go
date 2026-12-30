@@ -251,3 +251,64 @@ func TestDominantColor(t *testing.T) {
 		t.Errorf("got %s, want the yellow #f0c800", got)
 	}
 }
+
+// Every way to a new thumbnail makes the small picture too, and FillSmall
+// makes the ones that are missing, no others.
+func TestSmall(t *testing.T) {
+	p := config.NewPaths(t.TempDir())
+	if err := os.MkdirAll(p.Covers, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	red, green := color.RGBA{200, 20, 20, 255}, color.RGBA{10, 160, 90, 255}
+	isGreen := func(id string) bool {
+		img := decodeJPEG(t, p.CoverPath(id, "small"))
+		if b := img.Bounds(); b.Dx() != SmallWidth || b.Dy() != SmallHeight {
+			t.Errorf("small picture of %s is %v", id, b)
+		}
+		r, g, _, _ := img.At(5, 5).RGBA()
+		return g > r
+	}
+	for _, id := range []string{"a", "b"} {
+		if _, err := Save(p, id, epubtest.JPEG(800, 1200, red)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if isGreen("a") {
+		t.Error("small picture is not the cover")
+	}
+	if _, err := Save(p, "a", epubtest.JPEG(800, 1200, green)); err != nil {
+		t.Fatal(err)
+	}
+	if !isGreen("a") {
+		t.Error("a new cover kept the old small picture")
+	}
+
+	if err := os.Remove(p.CoverPath("b", "small")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(p.CoverPath("none", "thumb")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := FillSmall(t.Context(), p); n != 1 || err != nil {
+		t.Errorf("FillSmall made %d (%v), want the one that was missing", n, err)
+	}
+	if isGreen("b") {
+		t.Error("the filled picture is not the cover")
+	}
+	if n, err := FillSmall(t.Context(), p); n != 0 || err != nil {
+		t.Errorf("FillSmall again made %d (%v)", n, err)
+	}
+
+	// One broken thumbnail does not keep the others from theirs.
+	for _, id := range []string{"a", "b"} {
+		if err := os.Remove(p.CoverPath(id, "small")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(p.CoverPath("a", "thumb"), []byte("garbage"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := FillSmall(t.Context(), p); n != 1 || err == nil {
+		t.Errorf("FillSmall beside a broken one made %d (%v)", n, err)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -138,7 +139,7 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// bookCover serves GET /api/books/{bookId}/cover?size=thumb|full|file.
+// bookCover serves GET /api/books/{bookId}/cover?size=small|thumb|full|file.
 func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.ParseInt(r.PathValue("bookId"), 10, 64)
 	if err != nil {
@@ -149,8 +150,8 @@ func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
 	if size == "" {
 		size = "thumb"
 	}
-	if !slices.Contains([]string{"thumb", "full", "file"}, size) {
-		writeJSON(w, http.StatusBadRequest, errBody("size must be thumb, full or file"))
+	if !slices.Contains([]string{"small", "thumb", "full", "file"}, size) {
+		writeJSON(w, http.StatusBadRequest, errBody("size must be small, thumb, full or file"))
 		return
 	}
 	info, err := s.Store.RQ.GetBookCoverInfo(r.Context(), id)
@@ -165,13 +166,17 @@ func (s *Server) bookCover(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	f, err := os.Open(s.Paths.CoverPath(info.Uuid, size))
+	standIn := size == "small" && errors.Is(err, fs.ErrNotExist)
+	if standIn { // not made yet (covers.FillSmall): the thumbnail for now
+		f, err = os.Open(s.Paths.CoverPath(info.Uuid, "thumb"))
+	}
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, errBody("no cover"))
 		return
 	}
 	defer f.Close()
 	st, _ := f.Stat()
-	if r.URL.Query().Get("v") == strconv.FormatInt(info.CoverVersion, 10) {
+	if !standIn && r.URL.Query().Get("v") == strconv.FormatInt(info.CoverVersion, 10) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "no-cache")

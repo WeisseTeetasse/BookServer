@@ -42,6 +42,8 @@ a.sx-title:hover, .sx h2 a:hover { text-decoration: underline; text-underline-of
 .sx-loading i + i { height: 52vh; }
 
 .sx-bk { position: relative; display: block; flex: none; text-decoration: none; }
+/* No fading in: with hundreds of covers at once that alone kept Safari busy for most of a second. */
+.sx .cv img { opacity: 1; transition: none; }
 .sx-bk .cv { width: 100%; border-radius: 2px 5px 5px 2px; box-shadow: 0 0 0 .5px #0003, 0 1px 2px #0003, 0 9px 16px -8px #3c2d1a90; }
 .sx-bk .cv-title { font-size: 9px; line-height: 1.15; padding: 3px; overflow: hidden; }
 .sx-bk[style*="width: 330px"] .cv-title { font-size: 26px; }

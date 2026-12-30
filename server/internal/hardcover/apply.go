@@ -938,6 +938,7 @@ func showFileCover(p *config.Paths, uuid string, meta *dbq.BookMetadatum) (strin
 	} else {
 		os.Remove(p.CoverPath(uuid, "full"))
 		os.Remove(p.CoverPath(uuid, "thumb"))
+		os.Remove(p.CoverPath(uuid, "small"))
 	}
 	meta.HcCover, meta.CoverUrl = 0, sql.NullString{}
 	return color, nil

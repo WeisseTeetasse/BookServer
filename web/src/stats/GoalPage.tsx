@@ -92,8 +92,12 @@ function Goal({ g }: { g: StatsGoal }) {
   );
 }
 
-function Steps({ g, done }: { g: StatsGoal; done: StatsBook[] }) {
+function Steps(props: { g: StatsGoal; done: StatsBook[] }) {
   const [ref, W] = useWidth<HTMLDivElement>(1000);
+  return <div ref={ref}>{W > 0 && <Climb {...props} W={W} />}</div>;
+}
+
+function Climb({ g, done, W }: { g: StatsGoal; done: StatsBook[]; W: number }) {
   const H = Math.round(Math.min(690, Math.max(340, W * 0.68)));
   const w = Math.min(30, Math.max(14, Math.round(W / 30)));
   const start = `${g.year}-01-01`;
@@ -105,7 +109,7 @@ function Steps({ g, done }: { g: StatsGoal; done: StatsBook[] }) {
   const grid = Array.from({ length: Math.floor(top / every) }, (_, i) => (i + 1) * every).filter((k) => !g.goal || Math.abs(k - g.goal) >= every / 2 || k === g.goal);
   const until = g.today < end ? g.today : end;
   return (
-    <div className="sx-steps" ref={ref} style={{ height: H }}>
+    <div className="sx-steps" style={{ height: H }}>
       <svg width={W} height={H} role="img" aria-label={`${done.length} books finished in ${g.year}${g.goal ? `, goal ${g.goal}` : ""}`}>
         {grid.map((k) => (
           <g key={k}>
@@ -133,7 +137,7 @@ function Steps({ g, done }: { g: StatsGoal; done: StatsBook[] }) {
         <path d={`M30 ${y(0)}${done.map((b, i) => `H${x(b.finishedAt!).toFixed(1)}V${y(i + 1).toFixed(1)}`).join("")}H${x(until).toFixed(1)}`} fill="none" stroke="#2f4a3a" strokeWidth={3} strokeLinejoin="round" />
       </svg>
       {done.map((b, i) => (
-        <Bk key={b.key} b={b} w={w} style={{ left: x(b.finishedAt!) - w / 2, top: y(i + 1) - w * 0.75, zIndex: i + 1 }} note={`book ${i + 1}, ${dayText(b.finishedAt!)}`} />
+        <Bk key={b.key} b={b} w={w} many style={{ left: x(b.finishedAt!) - w / 2, top: y(i + 1) - w * 0.75, zIndex: i + 1 }} note={`book ${i + 1}, ${dayText(b.finishedAt!)}`} />
       ))}
     </div>
   );

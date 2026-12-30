@@ -4,13 +4,12 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useStatsMonth, type StatsMonth } from "../api/stats";
 import { Icon } from "../library/icons";
+import { monthIn, useAhead } from "./ahead";
 import { addDays, addMonths, count, dayOf, dayText, hours, minutes, monthName, num, short, WEEKDAYS, weekday, yearOf } from "./format";
 import { Bk, byKey, Figure, Head, ListenedToggle, Loaded, Nothing, pagesText, Stars, Title } from "./parts";
 
 export function useMonthParam(): string | undefined {
-  const [params] = useSearchParams();
-  const m = params.get("month");
-  return m && /^\d{4}-(0[1-9]|1[0-2])$/.test(m) ? m : undefined;
+  return monthIn(useSearchParams()[0]);
 }
 
 export function MonthPage() {
@@ -28,6 +27,7 @@ const SHOWN = 4;
 
 function Month({ m }: { m: StatsMonth }) {
   const books = byKey(m.books);
+  const ahead = useAhead();
   const start = `${m.month}-01`;
   // The day shown at the side: picked, else today, else the best day.
   const [picked, setPicked] = useState<string>();
@@ -63,7 +63,7 @@ function Month({ m }: { m: StatsMonth }) {
               {inner}
             </span>
           ) : (
-            <Link key={x.month} to={{ search: `?month=${x.month}` }} replace className={x.month === m.month ? "on" : ""} aria-current={x.month === m.month || undefined}>
+            <Link key={x.month} to={{ search: `?month=${x.month}` }} replace className={x.month === m.month ? "on" : ""} aria-current={x.month === m.month || undefined} {...ahead(`?month=${x.month}`)}>
               {inner}
             </Link>
           );

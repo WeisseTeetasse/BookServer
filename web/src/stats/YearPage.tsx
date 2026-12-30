@@ -1,10 +1,10 @@
 // A year as a landscape: the hills are the pages of each week, and every
 // finished book stands on them as a sign. All years: a tower of covers each.
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import { useStatsYear, useStatsYears, type StatsBook, type StatsYear, type StatsYears } from "../api/stats";
 import { addDays, authorNames, count, daysBetween, hours, monthOf, MONTHS, num, short, title, weekday, yearOf } from "./format";
-import { byKey, Bk, DayBars, Head, Loaded, useWidth, useYear, Years } from "./parts";
+import { byKey, Bk, type Books, DayBars, Head, Loaded, useWidth, useYear, Years } from "./parts";
 import { hillPath, placeSigns, type Point } from "./hills";
 
 export function YearPage() {
@@ -18,8 +18,10 @@ function OneYearPage({ year }: { year?: number }) {
 }
 
 function OneYear({ y }: { y: StatsYear }) {
-  const books = byKey(y.books);
-  const done = y.finished.map((k) => books[k]);
+  const done = useMemo(() => {
+    const books = byKey(y.books);
+    return y.finished.map((k) => books[k]);
+  }, [y]);
   const best = y.months.reduce((a, m, i) => (m.pages + m.estimatedPages > y.months[a].pages + y.months[a].estimatedPages ? i : a), 0);
   const [month, setMonth] = useState(yearOf(y.today) === y.year ? monthOf(y.today) - 1 : best);
   const m = y.months[month];
@@ -71,8 +73,14 @@ function OneYear({ y }: { y: StatsYear }) {
   );
 }
 
-function Hills({ y, done, month, onMonth }: { y: StatsYear; done: StatsBook[]; month: number; onMonth: (m: number) => void }) {
+type HillsProps = { y: StatsYear; done: StatsBook[]; month: number; onMonth: (m: number) => void };
+
+function Hills(props: HillsProps) {
   const [ref, W] = useWidth<HTMLDivElement>(1400);
+  return <div ref={ref}>{W > 0 && <Scene {...props} W={W} />}</div>;
+}
+
+function Scene({ y, done, month, onMonth, W }: HillsProps & { W: number }) {
   const H = Math.round(Math.min(560, Math.max(330, W * 0.36)));
   const GY = H - 22; // the ground
   const w = Math.min(40, Math.max(17, Math.round(W / 38)));
@@ -107,7 +115,7 @@ function Hills({ y, done, month, onMonth }: { y: StatsYear; done: StatsBook[]; m
   const sel = scene.months[month];
   return (
     // Signs may stand higher than the picture (many books in one week).
-    <div className="sx-hills" ref={ref} style={{ height: H, marginTop: Math.max(0, Math.ceil(scene.over) + 12) }}>
+    <div className="sx-hills" style={{ height: H, marginTop: Math.max(0, Math.ceil(scene.over) + 12) }}>
       <svg width={W} height={H} aria-hidden="true">
         <defs>
           <linearGradient id="sx-hill" x2="0" y2="1">
@@ -132,7 +140,7 @@ function Hills({ y, done, month, onMonth }: { y: StatsYear; done: StatsBook[]; m
       </svg>
       {scene.signs.map((s, i) => (
         <span key={done[i].key} className="sx-sign" style={{ left: s.x, top: s.y - s.up - w * 1.5, zIndex: 3 }}>
-          <Bk b={done[i]} w={w} note={`finished ${Number(done[i].finishedAt!.slice(8))} ${MONTHS[monthOf(done[i].finishedAt!) - 1]}`} />
+          <Bk b={done[i]} w={w} many note={`finished ${Number(done[i].finishedAt!.slice(8))} ${MONTHS[monthOf(done[i].finishedAt!) - 1]}`} />
         </span>
       ))}
       {scene.signs.map((s, i) => (
@@ -157,6 +165,17 @@ function AllYearsPage() {
   return <Loaded q={q} name="All years">{(a) => <AllYears a={a} />}</Loaded>;
 }
 
+/** A year's covers. Picking another year leaves all of them as they are. */
+const Tower = memo(function Tower({ finished, books }: { finished: string[]; books: Books }) {
+  return (
+    <span className="tw">
+      {finished.map((k) => (
+        <Bk key={k} b={books[k]} plain many w={21} />
+      ))}
+    </span>
+  );
+});
+
 function AllYears({ a }: { a: StatsYears }) {
   const books = useMemo(() => byKey(a.books), [a]);
   const [sel, setSel] = useState(() => a.years.reduce((x, y) => (y.finished.length > x.finished.length ? y : x), a.years[0]).year);
@@ -176,11 +195,7 @@ function AllYears({ a }: { a: StatsYears }) {
         {a.years.map((x) => (
           <button key={x.year} type="button" aria-pressed={x.year === y.year} aria-label={`${x.year}, ${count(x.finished.length, "book")}`} onClick={() => setSel(x.year)}>
             <span className="n">{x.finished.length || ""}</span>
-            <span className="tw">
-              {x.finished.map((k) => (
-                <Bk key={k} b={books[k]} plain w={21} />
-              ))}
-            </span>
+            <Tower finished={x.finished} books={books} />
             <span className="f">
               <b>{x.year}</b>
               <span className="sx-k">{num(x.pages)} p</span>

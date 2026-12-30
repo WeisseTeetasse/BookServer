@@ -1,4 +1,5 @@
 // How long books take, and the records.
+import { memo, useMemo } from "react";
 import { useStatsBooks, type StatsBook, type StatsBooks } from "../api/stats";
 import { count, num, title } from "./format";
 import { byKey, Bk, Card, Head, Loaded, Nothing, useWidth, useYear, Years } from "./parts";
@@ -17,8 +18,8 @@ const RECORDS: Record<string, [label: string, value: (v: number) => string]> = {
 };
 
 function Figures({ s }: { s: StatsBooks }) {
-  const books = byKey(s.books);
-  const timed = s.finished.map((k) => books[k]);
+  const books = useMemo(() => byKey(s.books), [s]);
+  const timed = useMemo(() => s.finished.map((k) => books[k]), [s, books]);
   const most = Math.max(1, ...s.byYear.map((y) => y.averageDays));
   const period = s.year ? `in ${s.year}` : "in all years";
   return (
@@ -77,6 +78,14 @@ function Figures({ s }: { s: StatsBooks }) {
 /** Covers stacked over the number of days each book took. */
 function Swarm({ books }: { books: StatsBook[] }) {
   const [ref, W] = useWidth<HTMLDivElement>(1300);
+  return (
+    <div className="sx-swarm" ref={ref}>
+      {W > 0 && <Piles books={books} W={W} />}
+    </div>
+  );
+}
+
+const Piles = memo(function Piles({ books, W }: { books: StatsBook[]; W: number }) {
   const max = Math.max(...books.map((b) => b.days!));
   const cols = Math.min(Math.max(max, 2), Math.max(6, Math.floor(W / 34)));
   const bin = Math.ceil(max / cols);
@@ -90,12 +99,12 @@ function Swarm({ books }: { books: StatsBook[] }) {
   const step = Math.min(h + 3, deepest > 1 ? (440 - h) / (deepest - 1) : h);
   const label = Math.max(1, Math.round(64 / (W / n)));
   return (
-    <div className="sx-swarm" ref={ref}>
+    <>
       <div className="piles" style={{ gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))`, height: Math.ceil(h + (deepest - 1) * step + 6) }}>
         {piles.map((p, i) => (
           <div key={i}>
             {p.sort((a, b) => (b.pages ?? 0) - (a.pages ?? 0)).map((b, j) => (
-              <Bk key={b.key} b={b} w={w} style={{ bottom: 3 + j * step, zIndex: p.length - j }} note={count(b.days!, "day")} />
+              <Bk key={b.key} b={b} w={w} many style={{ bottom: 3 + j * step, zIndex: p.length - j }} note={count(b.days!, "day")} />
             ))}
           </div>
         ))}
@@ -105,6 +114,6 @@ function Swarm({ books }: { books: StatsBook[] }) {
           <span key={i}>{i % label === 0 && n - i >= label / 2 ? (bin === 1 ? (i === 0 ? "1 day" : i + 1) : `${i * bin + 1}–${(i + 1) * bin}${i === 0 ? " days" : ""}`) : ""}</span>
         ))}
       </div>
-    </div>
+    </>
   );
-}
+});

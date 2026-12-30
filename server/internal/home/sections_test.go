@@ -1054,3 +1054,58 @@ func TestPeriodsReachBackToStarts(t *testing.T) {
 		t.Errorf("sittings of all years = %+v, want the one of October", h.Sittings)
 	}
 }
+
+// The picture is kept between two questions, and never outlives a write, the
+// day, or what a caller does with its answer.
+func TestKeptPicture(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 6, 15, 12, 0, 0, 0, vienna(t))
+	s, st := newService(t, now)
+	shelve(t, st, shelfBook{id: 1, started: "2026-06-01", finish: "2026-06-05", pages: 300})
+	picture := func() *library {
+		t.Helper()
+		l, err := s.library(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return l
+	}
+	finished := func() int {
+		t.Helper()
+		m, err := s.StatsMonth(ctx, "2026-06")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m.Sum.Books
+	}
+	first := picture()
+	if finished() != 1 || picture() != first {
+		t.Fatal("made again although nothing changed")
+	}
+
+	m, err := s.StatsMonth(ctx, "2026-06")
+	if err != nil || len(m.Books) != 1 {
+		t.Fatalf("%d books (%v)", len(m.Books), err)
+	}
+	m.Books[0].CoverURL = "changed by the API"
+	if again, _ := s.StatsMonth(ctx, "2026-06"); again.Books[0].CoverURL != "" {
+		t.Error("an answer is part of the kept picture")
+	}
+
+	shelve(t, st, shelfBook{id: 2, started: "2026-06-06", finish: "2026-06-10", pages: 200})
+	if n := finished(); n != 2 {
+		t.Errorf("%d books finished after another one, want 2", n)
+	}
+	if err := s.SetListened(ctx, 0, 2, true); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := s.StatsMonth(ctx, "2026-06"); err != nil || m.Sum.Listened != 1 {
+		t.Errorf("listened %d (%v), want 1", m.Sum.Listened, err)
+	}
+
+	before := picture()
+	s.Now = func() time.Time { return now.AddDate(0, 0, 1) }
+	if l := picture(); l == before || l.today != "2026-06-16" {
+		t.Errorf("the next day still shows %s", l.today)
+	}
+}

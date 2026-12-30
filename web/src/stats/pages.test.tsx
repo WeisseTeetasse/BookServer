@@ -335,3 +335,18 @@ describe("logged and estimated pages", () => {
     expect(screen.getByTitle("1: 20 pages, plus about 10 estimated")).toBeInTheDocument();
   });
 });
+
+describe("charts of many covers", () => {
+  it("take the small picture; the detail beside them the usual one", async () => {
+    const own = { ...harbour, coverUrl: "/api/books/7/cover?v=3" };
+    const away = { ...tide, coverUrl: "https://covers.example/9.jpg" };
+    const year = { year: 2026, pages: 700, estimatedPages: 0, finished: ["7", "hc9"], listened: 1 };
+    serve({ "GET /api/stats/years": { years: [year], scopes: [2026], pages: 700, undated: 0, books: [own, away] } });
+    const { container } = at(<YearPage />, "/stats/year?year=0");
+    await screen.findByRole("button", { name: "2026, 2 books" });
+    const pictures = (where: string) => [...container.querySelectorAll(`${where} img`)].map((i) => i.getAttribute("src"));
+    // Hardcover's pictures have one size only.
+    expect(pictures(".sx-towers")).toEqual(["/api/books/7/cover?v=3&size=small", "https://covers.example/9.jpg"]);
+    expect(pictures(".sx-stacks")).toEqual(["/api/books/7/cover?v=3", "https://covers.example/9.jpg"]);
+  });
+});

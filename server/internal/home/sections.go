@@ -32,7 +32,8 @@ func (l *library) set() *bookSet { return &bookSet{l: l, seen: map[string]bool{}
 func (s *bookSet) add(b *Read) string {
 	if !s.seen[b.Key] {
 		s.seen[b.Key] = true
-		s.list = append(s.list, b)
+		own := *b // the API puts the library's covers in; the picture is shared
+		s.list = append(s.list, &own)
 	}
 	return b.Key
 }

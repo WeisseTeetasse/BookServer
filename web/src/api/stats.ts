@@ -1,6 +1,6 @@
 // Data for the Stats pages. Keys sit under ["books", "home", …], so library
 // and Hardcover events refresh them; nothing here polls.
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, unwrap } from "./client";
 import type { components } from "./schema";
 
@@ -16,60 +16,61 @@ export type StatsGoal = S["StatsGoal"];
 
 export const statsKey = ["books", "home", "stats-pages"] as const;
 
-const common = { placeholderData: keepPreviousData, staleTime: 60_000 } as const;
+const common = { staleTime: 60_000 } as const;
 
-export function useStatsMonth(month?: string) {
-  return useQuery({
-    queryKey: [...statsKey, "month", month ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/month", { params: { query: { month } } })),
-    ...common,
-  });
-}
+/** What each page asks for. For the pages below a year a year of 0 is all years. */
+export const statsQueries = {
+  month: (month?: string) =>
+    queryOptions({
+      queryKey: [...statsKey, "month", month ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/month", { params: { query: { month } } })),
+      ...common,
+    }),
+  year: (year?: number) =>
+    queryOptions({
+      queryKey: [...statsKey, "year", year ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/year", { params: { query: { year } } })),
+      ...common,
+    }),
+  years: () =>
+    queryOptions({
+      queryKey: [...statsKey, "years"],
+      queryFn: async () => unwrap(await api.GET("/stats/years")),
+      ...common,
+    }),
+  habits: (year?: number) =>
+    queryOptions({
+      queryKey: [...statsKey, "habits", year ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/habits", { params: { query: { year } } })),
+      ...common,
+    }),
+  books: (year?: number) =>
+    queryOptions({
+      queryKey: [...statsKey, "books", year ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/books", { params: { query: { year } } })),
+      ...common,
+    }),
+  taste: (year?: number) =>
+    queryOptions({
+      queryKey: [...statsKey, "taste", year ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/taste", { params: { query: { year } } })),
+      ...common,
+    }),
+  goal: (year?: number) =>
+    queryOptions({
+      queryKey: [...statsKey, "goal", year ?? ""],
+      queryFn: async () => unwrap(await api.GET("/stats/goal", { params: { query: { year } } })),
+      ...common,
+    }),
+};
 
-export function useStatsYear(year?: number) {
-  return useQuery({
-    queryKey: [...statsKey, "year", year ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/year", { params: { query: { year } } })),
-    ...common,
-  });
-}
-
-export function useStatsYears() {
-  return useQuery({ queryKey: [...statsKey, "years"], queryFn: async () => unwrap(await api.GET("/stats/years")), ...common });
-}
-
-/** For the pages below a year of 0 is all years. */
-export function useStatsHabits(year?: number) {
-  return useQuery({
-    queryKey: [...statsKey, "habits", year ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/habits", { params: { query: { year } } })),
-    ...common,
-  });
-}
-
-export function useStatsBooks(year?: number) {
-  return useQuery({
-    queryKey: [...statsKey, "books", year ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/books", { params: { query: { year } } })),
-    ...common,
-  });
-}
-
-export function useStatsTaste(year?: number) {
-  return useQuery({
-    queryKey: [...statsKey, "taste", year ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/taste", { params: { query: { year } } })),
-    ...common,
-  });
-}
-
-export function useStatsGoal(year?: number) {
-  return useQuery({
-    queryKey: [...statsKey, "goal", year ?? ""],
-    queryFn: async () => unwrap(await api.GET("/stats/goal", { params: { query: { year } } })),
-    ...common,
-  });
-}
+export const useStatsMonth = (month?: string) => useQuery({ ...statsQueries.month(month), placeholderData: keepPreviousData });
+export const useStatsYear = (year?: number) => useQuery({ ...statsQueries.year(year), placeholderData: keepPreviousData });
+export const useStatsYears = () => useQuery({ ...statsQueries.years(), placeholderData: keepPreviousData });
+export const useStatsHabits = (year?: number) => useQuery({ ...statsQueries.habits(year), placeholderData: keepPreviousData });
+export const useStatsBooks = (year?: number) => useQuery({ ...statsQueries.books(year), placeholderData: keepPreviousData });
+export const useStatsTaste = (year?: number) => useQuery({ ...statsQueries.taste(year), placeholderData: keepPreviousData });
+export const useStatsGoal = (year?: number) => useQuery({ ...statsQueries.goal(year), placeholderData: keepPreviousData });
 
 /** Says a book was listened to, or read. A book only on Hardcover goes by its Hardcover id. */
 export function useSetListened(inline?: boolean | (() => boolean)) {
