@@ -32,7 +32,7 @@ function Habits({ h }: { h: StatsHabits }) {
         {s ? (
           <Card
             title={`You are ${article(partOfDay(s.bestFrom))} ${partOfDay(s.bestFrom)} reader`}
-            sub={`${percent(s.bestShare)} of your ${hours(s.hours.reduce((a, b) => a + b, 0))} on the Kobo fall between ${clock(s.bestFrom)} and ${clock(s.bestFrom + 3)}. Share of reading time by hour of the day, ${dayText(s.from)} to ${dayText(s.to)}${yearOf(s.from) === yearOf(s.to) ? "" : ` ${yearOf(s.to)}`}.`}
+            sub={`${percent(s.bestShare)} of your ${hours(s.hours.reduce((a, b) => a + b, 0))} of reading fall between ${clock(s.bestFrom)} and ${clock(s.bestFrom + 3)}. Share of reading time by hour of the day, ${dayText(s.from)} to ${dayText(s.to)}${yearOf(s.from) === yearOf(s.to) ? "" : ` ${yearOf(s.to)}`}.`}
           >
             <Hours s={s} />
           </Card>

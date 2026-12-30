@@ -701,12 +701,13 @@ func TestSpans(t *testing.T) {
 	}
 	list := func(from, to time.Time) string {
 		t.Helper()
-		got, err := s.spans(context.Background(), from, to)
+		got, err := s.spans(context.Background(), loc)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out []string
-		for _, x := range got {
+		for _, x := range overlapping(got, span{from: from.Unix(), to: to.Unix()}) {
+			x.from, x.to = max(x.from, from.Unix()), min(x.to, to.Unix())
 			out = append(out, time.Unix(x.from, 0).In(loc).Format("2 15:04:05")+"-"+time.Unix(x.to, 0).In(loc).Format("15:04:05"))
 		}
 		return strings.Join(out, ", ")
@@ -734,6 +735,145 @@ func TestSpans(t *testing.T) {
 	own("b", at(2, 10, 10, 0), at(2, 10, 15, 0)) // inside another one
 	equal(t, "with the Kobo's own list", list(at(1, 0, 0, 0), at(3, 0, 0, 0)),
 		"2 10:00:00-10:20:00, 2 21:20:00-21:30:10, 2 21:30:10-21:40:00, 2 23:40:00-00:00:00")
+
+	// Of another book's sitting a report only loses the time both have.
+	report(at(9, 17, 0, 0), 60)
+	own("c", at(9, 15, 59, 0), at(9, 16, 1, 0))
+	own("d", at(9, 16, 20, 0), at(9, 16, 30, 0))
+	equal(t, "other books listed", list(at(9, 0, 0, 0), at(10, 0, 0, 0)),
+		"9 15:59:00-16:01:00, 9 16:01:00-16:20:00, 9 16:20:00-16:30:00, 9 16:30:00-17:00:00")
+	// Known by its id, the book's own list wins without the same end.
+	var uuid string
+	if err := st.R.QueryRow(`SELECT uuid FROM books WHERE id = 1`).Scan(&uuid); err != nil {
+		t.Fatal(err)
+	}
+	report(at(10, 17, 0, 0), 60)
+	own(uuid, at(10, 16, 10, 0), at(10, 16, 40, 0))
+	equal(t, "its own list", list(at(10, 0, 0, 0), at(11, 0, 0, 0)), "10 16:10:00-16:40:00")
+	// Times stay when the book is deleted.
+	mustExec(t, st, `INSERT INTO removed_reading (book_id, at, pages, minutes) VALUES (77, ?, 25, 30), (77, ?, 25, 30)`,
+		at(11, 17, 0, 0).UTC(), at(12, 12, 0, 0).UTC())
+	equal(t, "a deleted book", list(at(11, 0, 0, 0), at(13, 0, 0, 0)), "11 16:30:00-17:00:00")
+}
+
+// A break of up to a minute does not end a sitting; another book does.
+func TestSittings(t *testing.T) {
+	loc := vienna(t)
+	at := func(h, m, sec int) int64 { return time.Date(2026, 5, 2, h, m, sec, 0, loc).Unix() }
+	got := sittings([]span{
+		{at(9, 0, 0), at(9, 20, 0), "1"}, {at(9, 21, 0), at(9, 31, 0), "1"}, // 30 minutes
+		{at(9, 32, 1), at(9, 52, 1), "1"}, {at(9, 52, 1), at(10, 7, 1), "2"},
+	}, loc, "2026-05-02", "2026-05-02")
+	equal(t, "count", got.Count, 3)
+	equal(t, "longest", got.LongestMinutes, 30)
+	equal(t, "at nine", got.Hours[9], 58)
+	if sittings(nil, loc, "2026-05-02", "2026-05-02") != nil {
+		t.Error("sittings without any time")
+	}
+	// The three hours lie around a lone one.
+	got = sittings([]span{{at(18, 0, 0), at(18, 30, 0), "1"}}, loc, "2026-05-02", "2026-05-02")
+	equal(t, "best hours from", got.BestFrom, 17)
+}
+
+// A sitting over New Year is split between the years, however it is known.
+func TestSittingOverNewYear(t *testing.T) {
+	s, st := statsService(t, "2026-01-10")
+	addBooks(t, st, 1, parseDay("2025-01-01"))
+	end := time.Date(2026, 1, 1, 0, 20, 0, 0, vienna(t))
+	mustExec(t, st, `INSERT INTO reading_log (source, at, book_id, minutes) VALUES ('library', ?, 1, 40)`, end.UTC())
+	minutes := func(year int) int {
+		t.Helper()
+		h, err := s.StatsHabits(context.Background(), &year)
+		if err != nil {
+			t.Fatal(err)
+		}
+		equal(t, "years", fmt.Sprint(h.Years), "[2026 2025]")
+		n := 0
+		if h.Sittings != nil {
+			for _, m := range h.Sittings.Hours {
+				n += m
+			}
+		}
+		return n
+	}
+	equal(t, "2025", minutes(2025), 20)
+	equal(t, "2026", minutes(2026), 20)
+	// The Kobo's own list has only the part after midnight.
+	mustExec(t, st, `INSERT INTO kobo_sessions (volume, started_at, ended_at) SELECT uuid, ?, ? FROM books`, end.Unix()-900, end.Unix())
+	minutes2 := func(year int) int {
+		h, err := s.StatsHabits(context.Background(), &year)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Sittings == nil {
+			return 0
+		}
+		return h.Sittings.LongestMinutes
+	}
+	equal(t, "listed, 2025", minutes2(2025), 0)
+	equal(t, "listed, 2026", minutes2(2026), 15)
+	equal(t, "listed, all years", minutes2(0), 15)
+}
+
+// In January the forecast goes by the last months, not by the first days.
+func TestForecastInJanuary(t *testing.T) {
+	s, st := statsService(t, "2026-01-01")
+	books := []shelfBook{{id: 1, finish: "2026-01-01", pages: 300}, {id: 90, finish: "2026-02-01", pages: 300}}
+	for i := range 8 {
+		books = append(books, shelfBook{id: int64(i + 2), finish: addDays("2025-10-10", i*7), pages: 300})
+	}
+	shelve(t, st, books...)
+	g, err := s.StatsGoal(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 9 books in 90 days, for 364 more, and the two dated in the year.
+	equal(t, "forecast", g.Forecast, 38)
+	// A finish date still to come does not open a year.
+	mustExec(t, st, `UPDATE hc_user_books SET finished_at = ? WHERE hc_book_id = 90`, parseDay("2027-02-01"))
+	b, err := s.StatsBooks(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	equal(t, "years", fmt.Sprint(b.Years), "[2026 2025]")
+}
+
+// The journal has the steps of all copies of a book in one: they count once,
+// for the copy that gained pages, whatever else was opened.
+func TestJournalOfCopiesOffTheShelf(t *testing.T) {
+	for _, read := range []int64{1, 2} {
+		s, st := statsService(t, "2026-05-31")
+		addBooks(t, st, 2, parseDay("2026-01-01"))
+		mustExec(t, st, `INSERT INTO hc_books (id, title, fetched_at) VALUES (11, 'Book 11', ?)`, parseDay("2026-01-01"))
+		mustExec(t, st, `UPDATE books SET hardcover_id = 11, page_count = 200`)
+		day := func(d int) string {
+			t.Helper()
+			m, err := s.StatsMonth(context.Background(), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := ""
+			for _, b := range m.Days[d-1].Books {
+				out += fmt.Sprint(b.Key, ":", b.Pages, " ")
+			}
+			return out
+		}
+		logKobo(t, st, 3-read, "2026-05-05", 0, 0, 10)
+		logKobo(t, st, read, "2026-05-05", 0, 0.5, 20)
+		logPages(t, st, 11, "2026-05-05", 100)
+		equal(t, "one copy read, the other opened", day(5), fmt.Sprint(read, ":100 ", 3-read, ":0 "))
+		// Both read: 100 and 40 pages here, 160 in the journal.
+		logKobo(t, st, read, "2026-05-06", 0, 0.5, 20)
+		logKobo(t, st, 3-read, "2026-05-06", 0, 0.2, 20)
+		logPages(t, st, 11, "2026-05-06", 160)
+		if m, err := s.StatsMonth(context.Background(), ""); err != nil || m.Days[5].Pages != 160 {
+			t.Errorf("both read: %d pages (%v), want 160", m.Days[5].Pages, err)
+		}
+		// Only opened: the journal's pages go to the copy with time.
+		logKobo(t, st, read, "2026-05-07", 0.5, 0.5, 9)
+		logPages(t, st, 11, "2026-05-07", 30)
+		equal(t, "time only", day(7), fmt.Sprint(read, ":30 "))
+	}
 }
 
 // A guess looks a while around the dates, and says nothing about other times.
@@ -819,8 +959,8 @@ func TestCopiesAreOneBook(t *testing.T) {
 	if d = pages(); d.Pages != 150 || len(d.Books) != 1 || d.Books[0].Key != "1" {
 		t.Errorf("read: %+v, want 150 pages once", d)
 	}
-	if got, err := s.listened(ctx, 2); err != nil || got {
-		t.Errorf("listened(2) = %v, %v", got, err)
+	if l, err := s.library(ctx); err != nil || l.heardBook(2) {
+		t.Errorf("the second copy's page still says listened (%v)", err)
 	}
 	// Off the shelf each copy is its own book; the journal follows the one read.
 	logKobo(t, st, 4, "2026-05-05", 0, 0.5, 20)

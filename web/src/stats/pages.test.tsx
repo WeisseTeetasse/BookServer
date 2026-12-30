@@ -222,7 +222,7 @@ describe("habits", () => {
     serve({ "GET /api/stats/habits": habits({ sittings }) });
     at(<HabitsPage />, "/stats/habits");
     expect(await screen.findByRole("heading", { name: "You are a late evening reader" })).toBeInTheDocument();
-    expect(screen.getByText(/^50% of your 2 h on the Kobo fall between 21:00 and midnight/)).toBeInTheDocument();
+    expect(screen.getByText(/^50% of your 2 h of reading fall between 21:00 and midnight/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Sunday is your best day" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "12 days in a row" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "44 pages an hour" })).toBeInTheDocument();

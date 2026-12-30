@@ -13,6 +13,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -157,7 +158,7 @@ func (l *library) years(others ...string) []int {
 		}
 	}
 	for _, b := range l.books {
-		if b.Finished != "" {
+		if b.Finished != "" && b.Finished <= l.today {
 			seen[parseDay(b.Finished).Year()] = true
 		}
 	}
@@ -489,7 +490,7 @@ func authorsOf(books []*Read, n int) []Author {
 type Sittings struct {
 	From           string  `json:"from"` // first and last day known
 	To             string  `json:"to"`
-	Count          int     `json:"count"`
+	Count          int     `json:"count"` // see sittingBreak
 	Hours          []int   `json:"hours"` // minutes by hour of the day, 0 to 23
 	BestFrom       int     `json:"bestFrom"`
 	BestShare      float64 `json:"bestShare"` // of the reading time in the bestHours from bestFrom
@@ -546,11 +547,11 @@ func (s *Service) StatsHabits(ctx context.Context, year *int) (HabitStats, error
 	if err != nil {
 		return HabitStats{}, err
 	}
-	timed, err := s.sessionYears(ctx, l.loc)
+	spans, err := s.spans(ctx, l.loc)
 	if err != nil {
 		return HabitStats{}, err
 	}
-	out := HabitStats{Year: y, Today: l.today, Years: l.years(timed...), Since: l.since, Weekdays: make([]float64, 7),
+	out := HabitStats{Year: y, Today: l.today, Years: l.years(spanDays(spans, l.loc)...), Since: l.since, Weekdays: make([]float64, 7),
 		Days: []PageDay{}, ByYear: []YearReading{}, Speeds: []Speed{}}
 	set := l.set()
 	upTo := min(to, l.today)
@@ -637,102 +638,137 @@ func (s *Service) StatsHabits(ctx context.Context, year *int) (HabitStats, error
 	if y == 0 {
 		from = "1900-01-01" // times can go back further than the finishes and the log
 	}
-	out.Sittings, err = s.sittings(ctx, l.loc, from, upTo)
-	return out, err
-}
-
-// sessionYears are the years the Kobo's own list has times of, as days.
-func (s *Service) sessionYears(ctx context.Context, loc *time.Location) ([]string, error) {
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT started_at FROM kobo_sessions`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	seen := map[string]bool{}
-	for rows.Next() {
-		var t int64
-		if err := rows.Scan(&t); err != nil {
-			return nil, err
-		}
-		seen[time.Unix(t, 0).In(loc).Format("2006")+"-01-01"] = true
-	}
-	return slices.Collect(maps.Keys(seen)), rows.Err()
+	out.Sittings = sittings(spans, l.loc, from, upTo)
+	return out, nil
 }
 
 // span is a time read, in Unix seconds.
-type span struct{ from, to int64 }
+type span struct {
+	from, to int64
+	book     string // library id; "gone<id>" and "kobo<volume>" are not in the library
+}
 
-// maxSpan is the longest report taken for one sitting. A longer one is the
-// total of several days without Wi-Fi, and its times are not known.
-const maxSpan = 6 * 3600
+const (
+	// maxSpan is the longest report taken for one sitting. A longer one is the
+	// total of several days without Wi-Fi, and its times are not known.
+	maxSpan = 6 * 3600
+	// Reading the same book on within this many seconds is still one sitting.
+	// A report has whole minutes, so up to one is missing before it: the web
+	// reader reports every few pages, and a Kobo goes to sleep and is woken.
+	sittingBreak = 60
+	// A sitting of the Kobo's list and a report that end this close together
+	// are the same one.
+	sameEnd = 2
+)
 
-// spans lists when was read, oldest first, without overlaps.
+// spans lists all times read, oldest first, without overlaps.
 //
 // A Kobo reports a book when it is closed or the Kobo goes to sleep: with the
 // minutes since the last report and the second the book was last read, so the
 // time read ends there (checked against a Kobo's own list, 19 to 24 December
 // 2026: the ends agree to a second). Without Wi-Fi several sittings arrive as
 // one that ends with the last. The Kobo's own list, where it was uploaded
-// (kobo_sessions), has them all: it replaces the reports it overlaps.
-func (s *Service) spans(ctx context.Context, from, to time.Time) ([]span, error) {
-	read := func(q string, args ...any) ([]span, error) {
-		rows, err := s.Store.R.QueryContext(ctx, q, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		var out []span
-		for rows.Next() {
-			var x span
-			if err := rows.Scan(&x.from, &x.to); err != nil {
-				return nil, err
-			}
-			out = append(out, x)
-		}
-		return out, rows.Err()
-	}
-	// The spans that touch the period; cut to it at the end.
-	own, err := read(`SELECT started_at, ended_at FROM kobo_sessions WHERE ended_at > ? AND started_at < ? ORDER BY started_at`, from.Unix(), to.Unix())
-	if err != nil {
-		return nil, err
-	}
-	rows, err := s.Store.R.QueryContext(ctx, `SELECT at, minutes FROM reading_log
-		WHERE source = 'library' AND minutes > 0 AND minutes <= ? AND at > ? AND at < ? ORDER BY at`,
-		maxSpan/60, from.UTC(), to.Add(maxSpan*time.Second).UTC())
+// (kobo_sessions), has them all: it replaces the reports of the same book it
+// overlaps. Of reports of other books it only takes the time both have. The
+// web reader reports the same way.
+func (s *Service) spans(ctx context.Context, loc *time.Location) ([]span, error) {
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT COALESCE(CAST(b.id AS TEXT), 'kobo' || k.volume), k.started_at, k.ended_at
+		FROM kobo_sessions k LEFT JOIN books b ON b.uuid = k.volume ORDER BY k.started_at, k.ended_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	own = joined(own)
-	all := slices.Clone(own)
+	var own []span
 	for rows.Next() {
-		var at time.Time
-		var minutes int64
-		if err := rows.Scan(&at, &minutes); err != nil {
+		var x span
+		if err := rows.Scan(&x.book, &x.from, &x.to); err != nil {
 			return nil, err
 		}
-		if h, m, sec := at.In(from.Location()).Clock(); h == 12 && m == 0 && sec == 0 {
-			continue // imported by day, which has no time and stands at noon
-		}
-		x := span{at.Unix() - minutes*60, at.Unix()}
-		// How much of it the Kobo's own list has. Under a minute can be the
-		// rounding of a sitting that began right after a listed one.
-		i, _ := slices.BinarySearchFunc(own, x.from+1, func(o span, t int64) int { return cmp.Compare(o.to, t) })
-		listed := int64(0)
-		for ; i < len(own) && own[i].from < x.to; i++ {
-			listed += min(own[i].to, x.to) - max(own[i].from, x.from)
-		}
-		if listed < 60 && 2*listed < x.to-x.from {
-			all = append(all, x)
-		}
+		own = append(own, x)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for i := range all {
-		all[i] = span{max(all[i].from, from.Unix()), min(all[i].to, to.Unix())}
+	listed := map[string][]span{} // the Kobo's own list by book
+	for _, x := range own {
+		listed[x.book] = append(listed[x.book], x)
 	}
-	return joined(all), nil
+	for book := range listed {
+		listed[book] = joined(listed[book])
+	}
+	own = joined(own)
+
+	reports, err := s.Store.R.QueryContext(ctx, `SELECT CAST(book_id AS TEXT), at, minutes FROM reading_log
+			WHERE source = 'library' AND book_id IS NOT NULL AND minutes > 0 AND minutes <= ?1
+		UNION ALL SELECT 'gone' || book_id, at, minutes FROM removed_reading WHERE minutes > 0 AND minutes <= ?1`, maxSpan/60)
+	if err != nil {
+		return nil, err
+	}
+	defer reports.Close()
+	all := slices.Clone(own)
+	for reports.Next() {
+		var x span
+		var at time.Time
+		var minutes int64
+		if err := reports.Scan(&x.book, &at, &minutes); err != nil {
+			return nil, err
+		}
+		if h, m, sec := at.In(loc).Clock(); h == 12 && m == 0 && sec == 0 {
+			continue // imported by day, which has no time and stands at noon
+		}
+		x.from, x.to = at.Unix()-minutes*60, at.Unix()
+		// How much of it the Kobo's own list has. Under a minute can be the
+		// rounding of a sitting that began right after a listed one.
+		has := shared(listed[x.book], x)
+		if len(listed[x.book]) == 0 {
+			// The Kobo may know the book by an id the library does not have
+			// (any more). The same end tells that it is this one.
+			for _, o := range overlapping(own, x) {
+				if d := o.to - x.to; strings.HasPrefix(o.book, "kobo") && d >= -sameEnd && d <= sameEnd {
+					has = shared(listed[o.book], x)
+				}
+			}
+		}
+		if has < 60 && 2*has < x.to-x.from {
+			all = append(all, without(x, own)...)
+		}
+	}
+	return joined(all), reports.Err()
+}
+
+// overlapping are those of the spans (in order, without overlaps) that share
+// time with x.
+func overlapping(spans []span, x span) []span {
+	i, _ := slices.BinarySearchFunc(spans, x.from+1, func(o span, t int64) int { return cmp.Compare(o.to, t) })
+	j := i
+	for j < len(spans) && spans[j].from < x.to {
+		j++
+	}
+	return spans[i:j]
+}
+
+// shared is how many seconds of x the spans have.
+func shared(spans []span, x span) int64 {
+	n := int64(0)
+	for _, o := range overlapping(spans, x) {
+		n += min(o.to, x.to) - max(o.from, x.from)
+	}
+	return n
+}
+
+// without is what is left of x outside the spans.
+func without(x span, spans []span) []span {
+	var out []span
+	for _, o := range overlapping(spans, x) {
+		if o.from > x.from {
+			out = append(out, span{x.from, o.from, x.book})
+		}
+		x.from = o.to
+	}
+	if x.from < x.to {
+		out = append(out, x)
+	}
+	return out
 }
 
 // joined puts spans in order and cuts off what one shares with those before
@@ -751,23 +787,44 @@ func joined(all []span) []span {
 	return out
 }
 
-// sittings sums up the times read; nil when none are known.
-func (s *Service) sittings(ctx context.Context, loc *time.Location, from, to string) (*Sittings, error) {
-	local := func(d string) time.Time {
-		t, _ := time.ParseInLocation(time.DateOnly, d, loc)
-		return t
-	}
-	spans, err := s.spans(ctx, local(from), local(addDays(to, 1)))
-	if err != nil || len(spans) == 0 {
-		return nil, err
-	}
-	day := func(t int64) string { return time.Unix(t, 0).In(loc).Format(time.DateOnly) }
-	out := &Sittings{From: day(spans[0].from), To: day(spans[len(spans)-1].from), Count: len(spans)}
-	var hours [24]float64
-	total, longest := 0.0, int64(0)
+// spanDays are the first and last day of every span.
+func spanDays(spans []span, loc *time.Location) []string {
+	seen := map[string]bool{}
 	for _, x := range spans {
-		if n := x.to - x.from; n > longest {
-			longest, out.LongestDay = n, day(x.from)
+		for _, t := range []int64{x.from, x.to - 1} {
+			seen[time.Unix(t, 0).In(loc).Format(time.DateOnly)] = true
+		}
+	}
+	return slices.Collect(maps.Keys(seen))
+}
+
+// sittings sums up the times read from one day to another, both included; nil
+// when none are known.
+func sittings(spans []span, loc *time.Location, from, to string) *Sittings {
+	local := func(d string) int64 {
+		t, _ := time.ParseInLocation(time.DateOnly, d, loc)
+		return t.Unix()
+	}
+	period := span{from: local(from), to: local(addDays(to, 1))}
+	day := func(t int64) string { return time.Unix(t, 0).In(loc).Format(time.DateOnly) }
+	out := &Sittings{}
+	var hours [24]float64
+	var last span
+	total, longest, sitting := 0.0, int64(0), int64(0)
+	begun := ""
+	for _, x := range overlapping(spans, period) {
+		x.from, x.to = max(x.from, period.from), min(x.to, period.to)
+		if out.Count == 0 {
+			out.From = day(x.from)
+		}
+		out.To = day(x.from)
+		if out.Count == 0 || x.book != last.book || x.from-last.to > sittingBreak {
+			out.Count++
+			sitting, begun = 0, day(x.from)
+		}
+		last = x
+		if sitting += x.to - x.from; sitting > longest {
+			longest, out.LongestDay = sitting, begun
 		}
 		for a := x.from; a < x.to; { // hour by hour
 			t := time.Unix(a, 0).In(loc)
@@ -777,20 +834,24 @@ func (s *Service) sittings(ctx context.Context, loc *time.Location, from, to str
 			a = next
 		}
 	}
+	if out.Count == 0 {
+		return nil
+	}
 	out.LongestMinutes = int(math.Round(float64(longest) / 60))
-	best := -1.0
+	best, middle := -1.0, 0.0
 	for h := range hours {
 		out.Hours = append(out.Hours, int(math.Round(hours[h])))
 		sum := 0.0
 		for i := range bestHours {
 			sum += hours[(h+i)%24]
 		}
-		if sum > best {
-			best, out.BestFrom = sum, h
+		// Of two with the same, the one with more in its middle.
+		if m := hours[(h+1)%24]; sum > best+1e-6 || sum > best-1e-6 && m > middle {
+			best, middle, out.BestFrom = sum, m, h
 		}
 	}
 	out.BestShare = math.Round(best/total*100) / 100
-	return out, nil
+	return out
 }
 
 // ---- books ----
@@ -1083,6 +1144,10 @@ func (s *Service) yearGoals(ctx context.Context) (map[int]Goal, error) {
 	return out, nil
 }
 
+// forecastWindow is how many days the forecast looks back on at least: a book
+// finished on 1 January does not make 365 a year.
+const forecastWindow = 90
+
 // StatsGoal follows a year's goal by finish dates. Hardcover's own count is
 // not used: it can miss books given their dates later.
 func (s *Service) StatsGoal(ctx context.Context, year *int) (GoalStats, error) {
@@ -1153,9 +1218,12 @@ func (s *Service) StatsGoal(ctx context.Context, year *int) (GoalStats, error) {
 		next = append(next, n)
 	}
 	slices.SortStableFunc(next, func(a, b NextFinish) int { return cmp.Compare(a.MinutesLeft, b.MinutesLeft) })
-	// The year goes on as it went so far; near its end that says little, so
-	// the books that can still be finished in the time left count at least.
-	out.Forecast = int(math.Round(float64(len(done)) * float64(total) / float64(passed)))
+	// The year goes on as it went so far; in its first weeks, as the last
+	// months went. Near its end that says little, so the books that can still
+	// be finished in the time left count at least.
+	window := max(passed, forecastWindow)
+	lately := len(l.finished(addDays(l.today, 1-window), l.today))
+	out.Forecast = int(math.Round(float64(len(done)) + float64(lately)/float64(window)*float64(out.DaysLeft)))
 	left := float64(minutes) / habitWindow * float64(out.DaysLeft+1)
 	reach := len(done)
 	for _, n := range next {
@@ -1175,12 +1243,8 @@ func (s *Service) StatsGoal(ctx context.Context, year *int) (GoalStats, error) {
 
 // ---- the book page ----
 
-// listened tells whether a Read book was listened to.
-func (s *Service) listened(ctx context.Context, bookID int64) (bool, error) {
-	l, err := s.library(ctx)
-	if err != nil {
-		return false, err
-	}
+// heardBook tells whether a Read book was listened to.
+func (l *library) heardBook(bookID int64) bool {
 	b := l.books[l.key(bookID)]
-	return b != nil && b.Listened, nil
+	return b != nil && b.Listened
 }

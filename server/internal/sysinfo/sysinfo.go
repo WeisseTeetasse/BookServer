@@ -306,7 +306,19 @@ func text(root fs.FS, name string) string {
 	return strings.TrimSpace(strings.Trim(string(b), "\x00\n"))
 }
 
-func model(root fs.FS) string { return text(root, "proc/device-tree/model") }
+// model is what the computer calls itself. Docker hides the device tree; a
+// Raspberry Pi says it in /proc/cpuinfo too.
+func model(root fs.FS) string {
+	if m := text(root, "proc/device-tree/model"); m != "" {
+		return m
+	}
+	for _, line := range strings.Split(text(root, "proc/cpuinfo"), "\n") {
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "Model" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
 
 // cores counts the computer's processors in /proc/stat, which the whole
 // computer's share is of. runtime.NumCPU is only what this process may use.

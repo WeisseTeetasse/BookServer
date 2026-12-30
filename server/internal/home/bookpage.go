@@ -155,10 +155,11 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 	if spent.Valid && spent.Int64 > 0 {
 		st.MinutesSpent = int(spent.Int64)
 	}
-	h, err := s.Habits(ctx)
+	l, err := s.library(ctx)
 	if err != nil {
 		return st, err
 	}
+	h := l.habits(today)
 	pageAt := func(p float64) int { return int(math.Round(p * float64(st.PageCount))) }
 	forecast := func(left int, pace float64) *time.Time {
 		if pace <= 0 {
@@ -208,10 +209,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 				st.PagesPerDay = float64(st.PageCount) / float64(st.Days)
 			}
 		}
-		heard, err := s.listened(ctx, bookID)
-		if err != nil {
-			return st, err
-		}
+		heard := l.heardBook(bookID)
 		if st.Listened = &heard; heard {
 			st.PagesPerDay = 0
 		}

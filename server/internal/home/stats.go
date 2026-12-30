@@ -72,7 +72,7 @@ func (s *Service) bookDays(ctx context.Context, l *library, from time.Time) (map
 	type side struct {
 		lib, hc   float64
 		minutes   int
-		estimated bool // the position jumped: Hardcover's journal has the jump, not the reading
+		estimated bool // the position jumped: Hardcover's journal has the jump, not the reading, and does not count
 	}
 	acc := map[key]*side{}
 	type journalDay struct {
@@ -132,20 +132,37 @@ func (s *Service) bookDays(ctx context.Context, l *library, from time.Time) (map
 		return nil, err
 	}
 
-	// The journal names the work: its step belongs to the copy read that day.
+	// The journal names the work, and has the steps of all its copies in one:
+	// what the copies logged that day comes off, and the rest belongs to the
+	// one that gained pages, else to the one with reading time.
 	for j, pages := range journal {
 		k := key{fmt.Sprintf("hc%d", j.hc), j.day}
-		for i, id := range libOf[j.hc] {
+		best, logged, jumped := -1, 0.0, false
+		seen := map[key]bool{}
+		for _, id := range libOf[j.hc] {
 			copy := key{l.key(id), j.day}
-			if i == 0 {
-				k = copy
+			if seen[copy] {
+				continue
 			}
-			if sd := acc[copy]; sd != nil && (sd.lib > 0 || sd.minutes > 0) {
-				k = copy
-				break
+			seen[copy] = true
+			evidence := 0
+			if sd := acc[copy]; sd != nil {
+				logged += sd.lib
+				jumped = jumped || sd.estimated
+				if sd.minutes > 0 {
+					evidence = 1
+				}
+				if sd.lib > 0 {
+					evidence = 2
+				}
+			}
+			if evidence > best {
+				best, k = evidence, copy
 			}
 		}
-		get(k).hc += pages
+		if sd := get(k); !jumped {
+			sd.hc = sd.lib + math.Max(pages-logged, 0)
+		}
 	}
 
 	archived, err := s.Store.R.QueryContext(ctx, `SELECT book_id,at,pages,minutes FROM removed_reading WHERE at>=?`, from.Add(-36*time.Hour).UTC())
@@ -172,9 +189,6 @@ func (s *Service) bookDays(ctx context.Context, l *library, from time.Time) (map
 	}
 	out := make(map[dayKey]daySum, len(acc))
 	for k, sd := range acc {
-		if sd.estimated {
-			sd.hc = 0
-		}
 		out[k] = daySum{pages: int(math.Round(math.Max(sd.lib, sd.hc))), minutes: sd.minutes}
 	}
 	return out, nil

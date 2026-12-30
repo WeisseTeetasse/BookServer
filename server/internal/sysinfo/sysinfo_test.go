@@ -212,3 +212,14 @@ func TestStorageSaysWhenItCouldNotReadEverything(t *testing.T) {
 		t.Errorf("%+v, %v", got, err)
 	}
 }
+
+// Docker hides the device tree, where a Raspberry Pi has its name.
+func TestModelInAContainer(t *testing.T) {
+	root := fstest.MapFS{"proc/cpuinfo": file("processor\t: 0\nmodel name\t: ARMv8\n\nHardware\t: BCM2835\nModel\t\t: Raspberry Pi 4 Model B Rev 1.4\n")}
+	if got := model(root); got != "Raspberry Pi 4 Model B Rev 1.4" {
+		t.Errorf("model = %q", got)
+	}
+	if got := model(fstest.MapFS{}); got != "" {
+		t.Errorf("model of nothing = %q", got)
+	}
+}

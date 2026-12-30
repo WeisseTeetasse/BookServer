@@ -1723,8 +1723,8 @@ export interface paths {
          * When and how fast the owner reads
          * @description `sittings` comes from the Kobo's syncs, which tell when a book was
          *     last read and for how many minutes, and from the Kobo's own list
-         *     where its database was uploaded (POST /highlights/import). Absent
-         *     when neither has any times.
+         *     where its database was uploaded (POST /highlights/import). The web
+         *     reader's reports count as well. Absent when there are no times.
          */
         get: operations["getStatsHabits"];
         put?: never;
@@ -4386,6 +4386,7 @@ export interface components {
             from: string;
             /** Format: date */
             to: string;
+            /** @description Sittings: one book, with breaks of up to a minute */
             count: number;
             /** @description Minutes by hour of the day, 0 to 23 */
             hours: number[];

@@ -13,11 +13,15 @@ import { ShelfPage } from "./library/ShelvesPage";
 import { Navigate } from "react-router";
 import { HighlightsPage } from "./highlights/HighlightsPage";
 import { LogPage } from "./activity/LogPage";
+import { loadPart, PartFailed } from "./components/part";
 import { ServerPage } from "./settings/ServerPage";
 import { MoveTo, SettingsLayout } from "./settings/SettingsLayout";
 
 /** The Stats pages, a part of their own that loads with the first one opened. */
-const stats = (page: keyof typeof import("./stats/StatsRoutes")) => async () => ({ Component: (await import("./stats/StatsRoutes"))[page] });
+const stats = (path: string, page: keyof typeof import("./stats/StatsRoutes")) => ({
+  path,
+  lazy: async () => ({ Component: (await loadPart(() => import("./stats/StatsRoutes"), path))[page] }),
+});
 
 export const router = createBrowserRouter([
   // The web reader: a window of its own, loaded only when one opens.
@@ -41,13 +45,18 @@ export const router = createBrowserRouter([
       { path: "/series/:seriesId", element: <SeriesPage /> },
       { path: "/review", element: <ReviewPage /> },
       { path: "/highlights", element: <HighlightsPage /> },
-      { path: "/stats", lazy: stats("MonthPage") },
-      { path: "/stats/recap", lazy: stats("RecapPage") },
-      { path: "/stats/year", lazy: stats("YearPage") },
-      { path: "/stats/habits", lazy: stats("HabitsPage") },
-      { path: "/stats/books", lazy: stats("BooksPage") },
-      { path: "/stats/taste", lazy: stats("TastePage") },
-      { path: "/stats/goal", lazy: stats("GoalPage") },
+      {
+        errorElement: <PartFailed what="The Stats pages" />,
+        children: [
+          stats("/stats", "MonthPage"),
+          stats("/stats/recap", "RecapPage"),
+          stats("/stats/year", "YearPage"),
+          stats("/stats/habits", "HabitsPage"),
+          stats("/stats/books", "BooksPage"),
+          stats("/stats/taste", "TastePage"),
+          stats("/stats/goal", "GoalPage"),
+        ],
+      },
       {
         path: "/settings",
         element: <SettingsLayout />,

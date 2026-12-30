@@ -225,8 +225,11 @@ and the logged pages and Kobo minutes per book and day.
   sittings without Wi-Fi arrive as one that ends with the last. For the time
   before the syncs, the import of KoboReader.sqlite reads the opened and
   closed events into `kobo_sessions` (`kobo/sessions.go`; importing again
-  adds only new ones); they replace the reports they overlap. Hardcover's
-  journal is not used: it has the time of a post and no duration.
+  adds only new ones); they replace the reports of the same book they
+  overlap, and take their time off the reports of others. The web reader's
+  reports count too, and those of deleted books stay. Reading one book on
+  within a minute is the same sitting. Hardcover's journal is not used: it
+  has the time of a post and no duration.
 
 **Home widgets.** The widget board, its layout storage and how to add a
 widget are described in [widgets.md](widgets.md).
