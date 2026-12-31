@@ -14,7 +14,7 @@ async function open(page: Page, id: number, quotes: number) {
     r.fulfill({
       json: {
         status: "read", highlights: quotes, startedAt: day(0), finishedAt: day(DAYS - 1), days: DAYS, minutesSpent: 3000, accent: "#885900",
-        lookBack: { timed: true, days, longestDay: days[DAYS - 1], fastestDay: days[3], pagesPerHour: 100, longestRun: { days: DAYS, from: day(0), to: day(DAYS - 1) }, speed: { pagesPer: "hour", speed: 48, usual: 121, percent: -160 } },
+        lookBack: { timed: true, days, longestDay: days[DAYS - 1], usualDay: 1135, longestRun: { days: DAYS, from: day(0), to: day(DAYS - 1) }, speed: { pagesPer: "hour", speed: 48, usual: 121, percent: -160 } },
       },
     }),
   );

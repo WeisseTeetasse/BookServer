@@ -2858,16 +2858,8 @@ export interface components {
             /** @description The days with reading, from startedAt to finishedAt, oldest first */
             days: components["schemas"]["LookBackDay"][];
             longestDay: components["schemas"]["LookBackDay"];
-            /**
-             * @description The day with the most pages an hour. Only days whose pages and time
-             *     belong together count: at least 20 of each, at most 100 pages an
-             *     hour, not the day of the finish (its pages include what was skipped
-             *     at the end) and not the one after reading time without pages (an
-             *     offline Kobo brings the pages of several days at once).
-             */
-            fastestDay?: components["schemas"]["LookBackDay"];
-            /** @description On fastestDay */
-            pagesPerHour?: number;
+            /** @description The middle one of the days' minutes (pages when not timed) */
+            usualDay: number;
             longestRun?: components["schemas"]["LookBackRun"];
             speed?: components["schemas"]["LookBackSpeed"];
         };
@@ -2881,8 +2873,9 @@ export interface components {
          * @description How fast the book was read next to the middle one of the other read
          *     books. By the hour when timed: the page count, less the pages of days
          *     without any time, over the reading time. Else by the day, from start
-         *     to finish. Absent when this read tells no speed or fewer than five other
-         *     books do.
+         *     to finish. Absent when this read tells no speed, fewer than five other
+         *     books do, or it is more than 50 percent above the usual pages an hour:
+         *     part of the book was then listened to or read elsewhere.
          */
         LookBackSpeed: {
             /** @enum {string} */

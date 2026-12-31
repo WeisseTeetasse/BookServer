@@ -1,7 +1,7 @@
 package home
 
 // The look back at a finished book on its page (owner, 2026-12-31): the days
-// it was read on, the longest and the fastest of them, and the longest run.
+// it was read on, the longest and the usual one of them, and the longest run.
 // All of it comes from the kept picture of the library (library.go), so a
 // book page costs no further query (one, for a book read twice).
 
@@ -22,15 +22,14 @@ type LookBackDay struct {
 
 // LookBack is what the days of one finished read add up to.
 type LookBack struct {
-	Timed        bool          // the days have minutes; false: only pages
-	Days         []LookBackDay // with reading only, oldest first
-	Longest      LookBackDay   // the most minutes (pages when not Timed)
-	Fastest      *LookBackDay  // nil: no day to tell by
-	PagesPerHour int           // on Fastest
-	RunDays      int           // the most days in a row
-	RunFrom      string
-	RunTo        string
-	Speed        *SpeedCompared // nil: nothing to compare, or too few books to compare with
+	Timed   bool          // the days have minutes; false: only pages
+	Days    []LookBackDay // with reading only, oldest first
+	Longest LookBackDay   // the most minutes (pages when not Timed)
+	Usual   int           // the middle one of the days' minutes (pages when not Timed)
+	RunDays int           // the most days in a row
+	RunFrom string
+	RunTo   string
+	Speed   *SpeedCompared // nil: nothing to compare, or too few books to compare with
 }
 
 // SpeedCompared is how fast a book was read next to the other books: in pages
@@ -47,23 +46,26 @@ const (
 	// Nobody reads more pages a minute than this over a whole book: with
 	// fewer minutes than that, part of the reading was not logged.
 	maxPagesPerMinute = 2
-	// A day tells how fast the book was read from this many pages and
-	// minutes on, and up to this speed. Faster ones brought pages read, or
-	// skipped, at another time.
-	fastPages, fastMinutes, fastPerHour = 20, 20, 100
 	// A read tells its speed from this many minutes on, and there is a usual
 	// speed from this many other books on.
 	tellMinutes, usualBooks = 60, 5
+	// Pages listened to, or read on another device, come without a time and
+	// make a book look read faster than it was. More than this many percent
+	// above the usual pages an hour is taken for that, and not shown. (Checked
+	// with the page turns of 15 books on a Kobo, 2026-12-31: really read, the
+	// fastest was 38 percent above. Leaving single fast days out, or taking
+	// the middle one of the days' speeds, was further off for the other
+	// books: a day's pages and minutes do not always belong together.)
+	mostFaster = 50
 )
 
 // readDays is the logged reading of one book.
 type readDays struct {
-	days     []LookBackDay // from start to finish
-	minutes  int           // in days
-	pages    int           // in days
-	reread   bool          // it was read at another time too (see earlier)
-	other    int           // minutes of the running total that belong to that
-	finished string
+	days    []LookBackDay // from start to finish
+	minutes int           // in days
+	pages   int           // in days
+	reread  bool          // it was read at another time too (see earlier)
+	other   int           // minutes of the running total that belong to that
 }
 
 // daysOf picks the days of one read from the picture. Without a start or a
@@ -75,8 +77,7 @@ func (l *library) daysOf(bookID int64, started, finished *time.Time) readDays {
 		from = started.Format(time.DateOnly)
 	}
 	if finished != nil {
-		r.finished = finished.Format(time.DateOnly)
-		to = r.finished
+		to = finished.Format(time.DateOnly)
 	}
 	key := l.key(bookID)
 	// The logged days are far fewer than the days of an old start date.
@@ -172,8 +173,11 @@ func (r readDays) lookBack(pages int) *LookBack {
 		return d.Pages
 	}
 	var run int
-	var best float64
+	var sizes []float64
 	for i, d := range r.days {
+		if n := size(d); n > 0 { // a sync can bring pages on a day without reading
+			sizes = append(sizes, float64(n))
+		}
 		if i == 0 || size(d) > size(lb.Longest) {
 			lb.Longest = d
 		}
@@ -185,15 +189,8 @@ func (r readDays) lookBack(pages int) *LookBack {
 		if run > lb.RunDays {
 			lb.RunDays, lb.RunFrom, lb.RunTo = run, addDays(d.Day, 1-run), d.Day
 		}
-		if !lb.Timed || d.Pages < fastPages || d.Minutes < fastMinutes || d.Day == r.finished ||
-			i > 0 && r.days[i-1].Pages == 0 { // its pages came with this day's
-			continue
-		}
-		if perHour := float64(d.Pages) / float64(d.Minutes) * 60; perHour <= fastPerHour && perHour > best {
-			best = perHour
-			lb.Fastest, lb.PagesPerHour = &r.days[i], int(math.Round(perHour))
-		}
 	}
+	lb.Usual = int(math.Round(middle(sizes)))
 	return lb
 }
 
@@ -226,7 +223,7 @@ func (l *library) readSpeeds() {
 			}
 			r := reads[d.Key]
 			if r == nil {
-				r = &readDays{finished: b.Finished}
+				r = &readDays{}
 				reads[d.Key] = r
 			}
 			r.add(LookBackDay{Day: day, Pages: d.Pages, Minutes: d.Minutes})
@@ -243,7 +240,8 @@ func (l *library) readSpeeds() {
 }
 
 // compareSpeed sets the speed of one read against the middle one of the other
-// books: pages an hour when timed, else a day.
+// books: pages an hour when timed, else a day. nil also when the read cannot
+// have been that fast (mostFaster).
 func (l *library) compareSpeed(key string, own float64, timed bool) *SpeedCompared {
 	of := func(s speed) float64 {
 		if timed {
@@ -260,8 +258,17 @@ func (l *library) compareSpeed(key string, own float64, timed bool) *SpeedCompar
 	if own <= 0 || len(others) < usualBooks {
 		return nil
 	}
-	slices.Sort(others)
-	n := len(others)
-	usual := (others[(n-1)/2] + others[n/2]) / 2
-	return &SpeedCompared{Speed: own, Usual: usual, Percent: int(math.Round((own/usual - 1) * 100))}
+	v := &SpeedCompared{Speed: own, Usual: middle(others)}
+	v.Percent = int(math.Round((own/v.Usual - 1) * 100))
+	if timed && v.Percent > mostFaster {
+		return nil
+	}
+	return v
+}
+
+// middle is the median of v (not empty), which it sorts.
+func middle(v []float64) float64 {
+	slices.Sort(v)
+	n := len(v)
+	return (v[(n-1)/2] + v[n/2]) / 2
 }

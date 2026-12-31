@@ -64,23 +64,16 @@ function Quotes({ quotes, on }: { quotes: Highlight[]; on: number }) {
 }
 
 function Figures({ s, lb }: { s: BookStats; lb: NonNullable<BookStats["lookBack"]> }) {
-  const { longestDay: long, fastestDay: fast, longestRun: run } = lb;
+  const { longestDay: long, longestRun: run } = lb;
   const pages = (n: number) => (n > 0 ? `, ${n} ${n === 1 ? "page" : "pages"}` : "");
   return (
     <div className="lb-figs">
       <Fig hi label="Longest day" sub={`${fmtDayLong(long.day)}${lb.timed ? pages(long.pages) : ""}`}>
         {lb.timed ? fmtMinutes(long.minutes) : <Unit n={long.pages} unit="pages" />}
       </Fig>
-      {!lb.timed && (
-        <Fig label="Read on" sub={`of ${s.days} days`}>
-          <Unit n={lb.days.length} unit="days" />
-        </Fig>
-      )}
-      {fast && (
-        <Fig label="Fastest day" sub={`${fmtDayLong(fast.day)}${pages(fast.pages)}`}>
-          <Unit n={lb.pagesPerHour!} unit="pages/h" />
-        </Fig>
-      )}
+      <Fig label="Usual day" sub={`read on ${lb.days.length} of ${s.days} days`}>
+        {lb.timed ? fmtMinutes(lb.usualDay) : <Unit n={lb.usualDay} unit={lb.usualDay === 1 ? "page" : "pages"} />}
+      </Fig>
       {run && (
         <Fig label="Longest run" sub={`${fmtDay(run.from)} to ${fmtDay(run.to)}`}>
           <Unit n={run.days} unit="days in a row" />

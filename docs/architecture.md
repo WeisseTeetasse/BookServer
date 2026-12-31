@@ -248,7 +248,9 @@ is the larger of the Kobo's running total and the logged minutes from start to
 finish: the total begins when the book is first sent, the log may be older (an
 import). Times that cannot be all of the reading (more than 2 pages a minute,
 or under half of the pages logged) are not shown, and the days then count
-pages. The details are in the cover's
+pages. The speed is that of the whole book: by the day, pages (synced later,
+listened to) and minutes often do not belong together. More than half again as
+fast as usual means that part of it was not read on the Kobo; no speed then. The details are in the cover's
 strongest colour (`palette.Accent`), worked out once per cover next to the
 palette and stored in `cover_palettes.accent`.
 

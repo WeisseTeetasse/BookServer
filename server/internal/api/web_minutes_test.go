@@ -48,7 +48,7 @@ func TestBookStatsLookBack(t *testing.T) {
 	}
 	e.must(200, "GET", "/api/books/1/stats", nil, &got)
 	want := `{"days":[{"day":"2026-06-01","minutes":90,"pages":60},{"day":"2026-06-03","minutes":50,"pages":40}],` +
-		`"fastestDay":{"day":"2026-06-01","minutes":90,"pages":60},"longestDay":{"day":"2026-06-01","minutes":90,"pages":60},"pagesPerHour":40,"timed":true}`
+		`"longestDay":{"day":"2026-06-01","minutes":90,"pages":60},"timed":true,"usualDay":70}`
 	if string(got.LookBack) != want || got.Accent != "#885900" || got.MinutesSpent != 140 {
 		t.Errorf("accent %s, %d min, look back\n%s\nwant\n%s", got.Accent, got.MinutesSpent, got.LookBack, want)
 	}

@@ -79,13 +79,9 @@ func lookBackOut(lb *home.LookBack) *LookBack {
 	day := func(d home.LookBackDay) LookBackDay {
 		return LookBackDay{Day: dayDate(d.Day), Pages: d.Pages, Minutes: d.Minutes}
 	}
-	out := &LookBack{Timed: lb.Timed, Days: make([]LookBackDay, len(lb.Days)), LongestDay: day(lb.Longest)}
+	out := &LookBack{Timed: lb.Timed, Days: make([]LookBackDay, len(lb.Days)), LongestDay: day(lb.Longest), UsualDay: lb.Usual}
 	for i, d := range lb.Days {
 		out.Days[i] = day(d)
-	}
-	if lb.Fastest != nil {
-		f := day(*lb.Fastest)
-		out.FastestDay, out.PagesPerHour = &f, &lb.PagesPerHour
 	}
 	if lb.RunDays > 1 {
 		out.LongestRun = &LookBackRun{Days: lb.RunDays, From: dayDate(lb.RunFrom), To: dayDate(lb.RunTo)}

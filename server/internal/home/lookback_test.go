@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"fmt"
+	"math"
 	"testing"
 	"time"
 )
@@ -40,20 +41,20 @@ func bookStats(t *testing.T, s *Service, id int64) BookStats {
 }
 
 // The figures of a read: days in order, the one with the most minutes, the
-// fastest that can be told, the most days in a row. Reading outside the
+// usual one, the most days in a row. Reading outside the
 // dates is not part of it.
 func TestLookBack(t *testing.T) {
 	s, _ := newService(t, june(t, 20))
 	readBook(t, s, 1, map[int][2]int{
-		1:  {30, 60},  // 30 an hour
-		2:  {0, 70},   // offline: the pages come with the next sync
-		3:  {90, 60},  // 90 an hour, but some are of the 2nd
-		5:  {55, 50},  // 66 an hour: the fastest
-		6:  {15, 10},  // too short to tell
+		1:  {30, 60},
+		2:  {0, 70}, // offline: the pages come with the next sync
+		3:  {90, 60},
+		5:  {55, 50},
+		6:  {15, 10},
 		7:  {60, 120}, // the longest
-		8:  {80, 40},  // 120 an hour: jumped
-		12: {70, 45},  // 93 an hour, but the day of the finish
-		14: {20, 30},  // after it
+		8:  {80, 40},
+		12: {70, 45},
+		14: {20, 30}, // after it
 	})
 	st := bookStats(t, s, 1)
 	lb := st.LookBack
@@ -70,8 +71,8 @@ func TestLookBack(t *testing.T) {
 	if lb.Longest != (LookBackDay{"2026-06-07", 60, 120}) {
 		t.Errorf("longest %+v", lb.Longest)
 	}
-	if lb.Fastest == nil || lb.Fastest.Day != "2026-06-05" || lb.PagesPerHour != 66 {
-		t.Errorf("fastest %+v, %d an hour", lb.Fastest, lb.PagesPerHour)
+	if lb.Usual != 55 { // between the 50 and the 60 of 10, 40, 45, 50, 60, 60, 70, 120
+		t.Errorf("usual day %d min", lb.Usual)
 	}
 	if lb.RunDays != 4 || lb.RunFrom != "2026-06-05" || lb.RunTo != "2026-06-08" {
 		t.Errorf("run %d from %s to %s", lb.RunDays, lb.RunFrom, lb.RunTo)
@@ -87,7 +88,7 @@ func TestLookBackPagesOnly(t *testing.T) {
 	s, _ := newService(t, june(t, 20))
 	readBook(t, s, 1, map[int][2]int{1: {100, 0}, 3: {150, 5}, 4: {50, 0}})
 	st := bookStats(t, s, 1)
-	if lb := st.LookBack; lb == nil || lb.Timed || lb.Longest.Day != "2026-06-03" || lb.Fastest != nil || lb.RunDays != 2 {
+	if lb := st.LookBack; lb == nil || lb.Timed || lb.Longest.Day != "2026-06-03" || lb.Usual != 100 || lb.RunDays != 2 {
 		t.Errorf("look back %+v", lb)
 	}
 	if st.MinutesSpent != 0 {
@@ -204,7 +205,7 @@ func TestCompareSpeed(t *testing.T) {
 	hours := func(id int64, n int) { // 400 pages in n hours
 		readBook(t, s, id, map[int][2]int{2: {150, n * 30}, 3: {150, n * 30}})
 	}
-	hours(1, 5)
+	hours(1, 6)
 	for i, n := range []int{8, 10, 4, 8} {
 		hours(int64(i+2), n)
 	}
@@ -215,9 +216,13 @@ func TestCompareSpeed(t *testing.T) {
 	readBook(t, s, 6, map[int][2]int{2: {100, 200}, 3: {0, 232}, 4: {200, 0}, 6: {40, 0}})
 	hours(7, 4)
 	mustExec(t, st, `UPDATE listened_books SET listened = 1 WHERE book_id = 7`)
-	want := SpeedCompared{Speed: 80, Usual: 50, Percent: 60} // of 40, 50, 50, 50, 100
-	if v := bookStats(t, s, 1).LookBack.Speed; v == nil || *v != want {
-		t.Errorf("%+v, want %+v", v, want)
+	// 400 in 6 hours, of 40, 50, 50, 50, 100
+	if v := bookStats(t, s, 1).LookBack.Speed; v == nil || math.Round(v.Speed) != 67 || v.Usual != 50 || v.Percent != 33 {
+		t.Errorf("%+v, want 67 of 50, 33 percent", v)
+	}
+	// Twice as fast as usual: part of it was listened to or read elsewhere.
+	if v := bookStats(t, s, 4).LookBack.Speed; v != nil {
+		t.Errorf("a speed nobody read at: %+v", v)
 	}
 	if v := bookStats(t, s, 6).LookBack.Speed; v == nil || v.Speed != 50 || v.Usual != 50 || v.Percent != 0 {
 		t.Errorf("book with offline days: %+v", v)

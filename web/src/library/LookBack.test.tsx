@@ -23,8 +23,7 @@ const back: NonNullable<BookStats["lookBack"]> = {
     { day: d(4), pages: 1, minutes: 1 },
   ],
   longestDay: { day: d(2), pages: 60, minutes: 125 },
-  fastestDay: { day: d(1), pages: 30, minutes: 60 },
-  pagesPerHour: 30,
+  usualDay: 60,
   longestRun: { days: 2, from: d(1), to: d(2) },
 };
 const stats: BookStats = { status: "read", highlights: 0, startedAt: d(1), finishedAt: d(4), days: 4, minutesSpent: 186, accent: "#00786f", lookBack: back };
@@ -61,7 +60,7 @@ describe("Looking back", () => {
     const c = await card();
     expect(figures(c)).toEqual([
       `Longest day|2 h 05|${week(2)} 2 Jun, 60 pages`,
-      `Fastest day|30pages/h|${week(1)} 1 Jun, 30 pages`,
+      "Usual day|1 h|read on 3 of 4 days",
       "Longest run|2days in a row|1 Jun to 2 Jun",
     ]);
     const bars = [...c.querySelectorAll(".lb-bars i")];
@@ -152,9 +151,9 @@ describe("Looking back", () => {
   });
 
   it("speaks of pages where the times are not known", async () => {
-    show({ ...stats, minutesSpent: undefined, lookBack: { ...back, timed: false, fastestDay: undefined, pagesPerHour: undefined, longestRun: undefined } });
+    show({ ...stats, minutesSpent: undefined, lookBack: { ...back, timed: false, usualDay: 30, longestRun: undefined } });
     const c = await card();
-    expect(figures(c)).toEqual([`Longest day|60pages|${week(2)} 2 Jun`, "Read on|3days|of 4 days"]);
+    expect(figures(c)).toEqual([`Longest day|60pages|${week(2)} 2 Jun`, "Usual day|30pages|read on 3 of 4 days"]);
     await userEvent.hover(c.querySelectorAll(".lb-bars i")[1]);
     expect(c.querySelector(".lb-tip span")).toHaveTextContent(/^60 pages$/);
   });
