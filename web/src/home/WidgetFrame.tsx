@@ -46,7 +46,8 @@ export const WidgetBody = memo(function WidgetBody({
   const opts = { ...def.defaults, ...item.opts };
   const C = def.Component;
   return (
-    <div className="w-body">
+    // While arranging, nothing inside opens: not by pointer, not by keyboard.
+    <div className="w-body" inert={arranging}>
       <Boundary name={def.type}>
         <C
           id={item.id}

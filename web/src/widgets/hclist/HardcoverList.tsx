@@ -80,14 +80,17 @@ function HardcoverList({ opts, arranging }: WidgetProps<Opts>) {
           {src?.kind === "list" ? `Add books to “${src.name}” on Hardcover.` : "Books you want to read on Hardcover show up here."}
         </WidgetEmpty>
       );
-  else
+  else {
+    // Books not in the library are no links: the row takes the focus, so the arrow keys can scroll to them.
+    const focusable = data.books.some((e) => !e.libraryBook) && { tabIndex: 0, role: "group", "aria-label": src?.name };
     body = (
-      <div className={`strip hl ${src?.ranked ? "hl-ranked" : ""}`}>
+      <div className={`strip hl ${src?.ranked ? "hl-ranked" : ""}`} {...focusable}>
         {data.books.map((e) => (
           <Entry key={e.hardcoverBookId} e={e} ranked={!!src?.ranked} arranging={arranging} />
         ))}
       </div>
     );
+  }
 
   return (
     <>

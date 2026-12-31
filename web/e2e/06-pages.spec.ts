@@ -48,6 +48,8 @@ for (const [label, size] of [["1440 px", { width: 1440, height: 900 }], ["1024 p
       await expect(ready(page), `${p} shows its content`).toBeVisible();
       await expect(loaders(page), `${p} has nothing left loading`).toHaveCount(0);
       await page.waitForLoadState("networkidle").catch(() => {}); // the event stream never idles; best effort
+      // Home's tiles slide to their places: measure when they stand still.
+      await expect.poll(() => page.evaluate(() => document.getAnimations().filter((a) => !(a instanceof CSSAnimation)).length), `${p} stands still`).toBe(0);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `${p} scrolls sideways at ${size.width} px`).toBeLessThanOrEqual(0);
     }

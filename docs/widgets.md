@@ -14,7 +14,10 @@ or **large** (the whole row), and **one row tall** (`ROW_SPAN` = 4
 grid rows, about 360 px: one row of covers with titles). A wider widget shows
 more books, never a taller one. Cover rows (`.strip`) reach the card's edges:
 when the books don't all fit, one is cut off at the right edge and the row
-scrolls sideways (a swipe, or Shift + wheel with a mouse).
+scrolls sideways (a swipe, Shift + wheel with a mouse, or the keyboard: Tab goes
+from book to book; a row with books that are no links takes the focus itself, for
+the arrow keys). While arranging, `inert` keeps everything inside a widget from
+being opened.
 
 Rows are always full (`packRows` in `layout.ts`). A row takes the next widget
 that still fits, also a later one if the next is too wide. The space left

@@ -1,7 +1,7 @@
 // A widget's row of covers fills the card: books that don't fit are cut off at
 // the right edge and reached by scrolling the row; when all fit, none is cut.
 import { expect, type Page } from "@playwright/test";
-import { test } from "./helpers";
+import { addBooks, test } from "./helpers";
 
 const COVER = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="300"><rect width="200" height="300" fill="#456"/></svg>';
 
@@ -78,3 +78,35 @@ for (const [width, w, n] of [[1440, 4, 2], [1440, 6, 3], [390, 12, 1]]) {
     expect(m.scrollable).toBe(0);
   });
 }
+
+// Books not in the library are no links: the row itself takes the focus.
+test("the keyboard reaches the last book of a list, also without any link in it", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await show(page, 12, 6);
+  const strip = page.locator(".strip");
+  for (let i = 0; i < 40 && !(await strip.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press("Alt+Tab");
+  await expect(strip).toBeFocused();
+  await expect(async () => {
+    await page.keyboard.down("ArrowRight"); // held: every further "down" is a key repeat
+    expect((await measure(page)).lastRight).toBeGreaterThanOrEqual(0);
+  }).toPass({ timeout: 10_000, intervals: [100] });
+  await page.keyboard.up("ArrowRight");
+});
+
+test("while arranging, the keyboard opens no book", async ({ page, request }) => {
+  await addBooks(request, "lighthouse.epub");
+  const items = [{ id: "r", type: "recent", w: 12, h: 4, opts: {} }];
+  await page.route("**/api/prefs/web.home.layout", (r) =>
+    r.fulfill({ json: { key: "web.home.layout", updatedAt: "2026-12-22T00:00:00Z", value: { version: 3, items } } }),
+  );
+  await page.goto("/");
+  const book = page.locator(".strip-item").first();
+  await book.focus();
+  await expect(book).toBeFocused();
+  await page.getByRole("button", { name: "Arrange" }).click();
+  await book.evaluate((el: HTMLElement) => el.focus());
+  await expect(book).not.toBeFocused();
+  await page.getByRole("button", { name: "Done" }).first().click();
+  await book.focus();
+  await expect(book).toBeFocused();
+});
