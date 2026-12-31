@@ -22,7 +22,7 @@ func TestRoutesServeTheApp(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "assets", "app-1a2b.js"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(dir)
+	h := Handler(dir, false)
 	get := func(p string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, p, nil))

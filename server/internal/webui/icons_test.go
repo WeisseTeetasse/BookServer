@@ -17,6 +17,11 @@ import (
 // home screen icon must be opaque: iOS shows transparent parts black and
 // rounds the corners itself.
 func TestIconsAreServed(t *testing.T) {
+	t.Run("real server", func(t *testing.T) { testIcons(t, false) })
+	t.Run("test server", func(t *testing.T) { testIcons(t, true) })
+}
+
+func testIcons(t *testing.T, testServer bool) {
 	web := filepath.Join("..", "..", "..", "web")
 	index, err := os.ReadFile(filepath.Join(web, "index.html"))
 	if err != nil {
@@ -30,7 +35,13 @@ func TestIconsAreServed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "index.html"), index, fs.FileMode(0o644)); err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(dir)
+	h := Handler(dir, testServer)
+	served := httptest.NewRecorder()
+	h.ServeHTTP(served, httptest.NewRequest(http.MethodGet, "/books/12", nil))
+	index = served.Body.Bytes()
+	if got := strings.Contains(string(index), "<title>BookServer Test</title>"); served.Code != http.StatusOK || got != testServer {
+		t.Fatalf("%d, named as a test server: %v", served.Code, got)
+	}
 
 	attr := func(tag, name string) string {
 		m := regexp.MustCompile(`\b` + name + `="([^"]*)"`).FindStringSubmatch(tag)
@@ -46,6 +57,9 @@ func TestIconsAreServed(t *testing.T) {
 			continue
 		}
 		seen[rel+" "+filepath.Ext(href)] = true
+		if strings.HasPrefix(href, "/icons/test/") != testServer {
+			t.Errorf("icon %s", href)
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, href, nil))
 		if w.Code != http.StatusOK {

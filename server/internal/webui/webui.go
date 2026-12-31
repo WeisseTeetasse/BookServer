@@ -4,20 +4,23 @@
 package webui
 
 import (
+	"bytes"
 	"embed"
 	"io/fs"
 	"net/http"
 	"os"
 	"path"
 	"strings"
+	"time"
 )
 
 //go:embed all:dist
 var embedded embed.FS
 
 // Handler serves a single-page app: real files as they are, any other path
-// gets index.html so client-side routes work on reload.
-func Handler(dir string) http.Handler {
+// gets index.html so client-side routes work on reload. A test server shows
+// other icons and another name, to tell it from the real one at a glance.
+func Handler(dir string, testServer bool) http.Handler {
 	var root fs.FS
 	if dir != "" {
 		root = os.DirFS(dir)
@@ -48,6 +51,19 @@ func Handler(dir string) http.Handler {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 		} else {
 			w.Header().Set("Cache-Control", "no-cache")
+		}
+		if testServer && p == "index.html" {
+			page, err := fs.ReadFile(root, p)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			// The top bar takes its icon from this page's links too.
+			page = bytes.ReplaceAll(page, []byte(`"/icons/`), []byte(`"/icons/test/`))
+			page = bytes.ReplaceAll(page, []byte(`content="BookServer"`), []byte(`content="BookServer Test"`))
+			page = bytes.ReplaceAll(page, []byte(`<title>BookServer<`), []byte(`<title>BookServer Test<`))
+			http.ServeContent(w, r, p, time.Time{}, bytes.NewReader(page))
+			return
 		}
 		files.ServeHTTP(w, r)
 	})

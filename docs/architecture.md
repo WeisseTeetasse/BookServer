@@ -653,6 +653,9 @@ cd server && go run ./cmd/devseed -data $BS_ROOT/tmp/devdata -covers $BS_ROOT/pr
 ## Running another UI
 
 - Serve a different folder from the same server: `-ui-dir /path/to/ui`.
+- A second server for tests: `-test-server` (or `BOOKSERVER_TEST_SERVER=1`)
+  gives it orange icons and the name "BookServer Test". Set it where that server is
+  started, not in its data, so that a copy of the data can never carry it along.
 - Or host it anywhere and allow its origin: `-cors https://other-ui.example`
   (or `BOOKSERVER_CORS`). The spec is served at `/api/openapi.json`.
 

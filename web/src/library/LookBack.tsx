@@ -15,13 +15,25 @@ export const CARD_QUOTES = 7;
 
 export function LookBack({ stats: s, quotes }: { stats: BookStats; quotes: Highlight[] }) {
   const lb = s.lookBack;
+  const [picked, setPicked] = useState(0);
+  const shown = quotes.slice(0, CARD_QUOTES);
+  const on = Math.min(picked, shown.length - 1); // one may have been deleted meanwhile
   if (!lb && quotes.length === 0) return null;
   return (
     <section className="bp-sec lb" style={s.accent ? ({ "--lb-hi": s.accent } as CSSProperties) : undefined}>
-      <p className="bp-lbl">Looking back</p>
+      <div className="bp-lbl">
+        Looking back
+        {shown.length > 1 && (
+          <span className="lb-dots">
+            {shown.map((h, i) => (
+              <button key={h.id} type="button" className={i === on ? "on" : ""} aria-label={`Highlight ${i + 1} of ${shown.length}`} aria-current={i === on} onClick={() => setPicked(i)} />
+            ))}
+          </span>
+        )}
+      </div>
       <div className={`lb-box ${quotes.length ? "" : "noq"} ${lb ? "" : "nodays"}`}>
         <div className="lb-top">
-          {quotes.length > 0 && <Quotes quotes={quotes.slice(0, CARD_QUOTES)} />}
+          {shown.length > 0 && <Quotes quotes={shown} on={on} />}
           {lb && <Figures s={s} lb={lb} />}
         </div>
         {lb && s.startedAt && s.finishedAt && <Days lb={lb} from={s.startedAt} to={s.finishedAt} />}
@@ -30,9 +42,7 @@ export function LookBack({ stats: s, quotes }: { stats: BookStats; quotes: Highl
   );
 }
 
-function Quotes({ quotes }: { quotes: Highlight[] }) {
-  const [picked, setPicked] = useState(0);
-  const on = Math.min(picked, quotes.length - 1); // one may have been deleted meanwhile
+function Quotes({ quotes, on }: { quotes: Highlight[]; on: number }) {
   return (
     <div className="lb-quotes">
       {/* All in one grid cell: the card keeps its height when another one shows. */}
@@ -49,13 +59,6 @@ function Quotes({ quotes }: { quotes: Highlight[] }) {
           );
         })}
       </div>
-      {quotes.length > 1 && (
-        <div className="lb-dots">
-          {quotes.map((h, i) => (
-            <button key={h.id} type="button" className={i === on ? "on" : ""} aria-label={`Highlight ${i + 1} of ${quotes.length}`} aria-current={i === on} onClick={() => setPicked(i)} />
-          ))}
-        </div>
-      )}
     </div>
   );
 }

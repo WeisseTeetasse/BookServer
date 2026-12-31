@@ -69,6 +69,19 @@ describe("Shell logo", () => {
     const icons = import.meta.glob("../../public/icons/*.svg", { query: "?raw", eager: true });
     expect(Object.keys(icons)).toContain("../../public/icons/tab.svg");
   });
+
+  it("follows the page's tab icon, which a test server changes", () => {
+    serve(() => apiError(503));
+    const link = Object.assign(document.createElement("link"), { rel: "icon", type: "image/svg+xml" });
+    link.setAttribute("href", "/icons/test/tab.svg");
+    document.head.append(link);
+    try {
+      const { container } = renderAt(<Shell />, { url: "/library" });
+      expect(container.querySelector(".brand img")).toHaveAttribute("src", "/icons/test/tab.svg");
+    } finally {
+      link.remove();
+    }
+  });
 });
 
 describe("Shell navigation", () => {

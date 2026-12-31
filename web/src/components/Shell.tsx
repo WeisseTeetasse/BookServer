@@ -13,6 +13,9 @@ import { SearchBox } from "../search/SearchBox";
 import { useSettingFocus } from "../search/focus";
 import { useAhead } from "../stats/ahead";
 
+/** The browser tab's icon: a test server links another one in index.html. */
+const tabIcon = () => document.querySelector('link[rel="icon"][type="image/svg+xml"]')?.getAttribute("href") ?? "/icons/tab.svg";
+
 // The top bar floats over the landscape (the Vista look): no bar of its own,
 // just the brand and glass pills. On the home page the landscape is the big
 // picture; on other pages a low band of it sits behind the bar (not on book pages).
@@ -33,7 +36,7 @@ export function Shell() {
       )}
       <header className="topbar">
         <NavLink to="/" className="brand">
-          <img src="/icons/tab.svg" alt="" width={28} height={28} />
+          <img src={tabIcon()} alt="" width={28} height={28} />
           <span>BookServer</span>
         </NavLink>
         {/* aria-labels: narrow windows show only the icons. */}

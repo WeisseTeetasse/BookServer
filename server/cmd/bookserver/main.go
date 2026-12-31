@@ -51,6 +51,7 @@ func main() {
 	flag.StringVar(&cfg.UIDir, "ui-dir", env("BOOKSERVER_UI_DIR", ""), `serve the UI from this folder instead of the built-in one ("-" = API only)`)
 	cors := flag.String("cors", env("BOOKSERVER_CORS", ""), `comma separated origins allowed to use the API from another host ("*" = any)`)
 	flag.IntVar(&cfg.Workers, "workers", envInt("BOOKSERVER_WORKERS", 2), "background job workers")
+	flag.BoolVar(&cfg.TestServer, "test-server", os.Getenv("BOOKSERVER_TEST_SERVER") != "", "show other icons, to tell this server from the real one")
 	debug := flag.Bool("debug", os.Getenv("BOOKSERVER_DEBUG") != "", "debug logging")
 	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
@@ -172,7 +173,7 @@ func run(cfg config.Config, logger *logs.Logger) error {
 	mux.Handle(kobo.Prefix, srv.Kobo.Handler(kobo.Prefix)) // Kobo eReader sync (api_endpoint)
 	mux.Handle("/api/v3/content/", srv.Kobo.RootHandler()) // Kobo highlights, when the Kobo drops the path
 	if cfg.UIDir != "-" {
-		mux.Handle("/", webui.Handler(cfg.UIDir))
+		mux.Handle("/", webui.Handler(cfg.UIDir, cfg.TestServer))
 	}
 
 	hs := &http.Server{

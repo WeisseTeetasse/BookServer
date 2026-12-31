@@ -17,6 +17,7 @@ type Config struct {
 	UIDir       string   // serve the UI from this folder instead of the embedded one ("" = embedded, "-" = none)
 	CORSOrigins []string // origins allowed to call the API from another host ("*" = any)
 	Workers     int      // background job workers
+	TestServer  bool     // shows other icons, to tell it from the real server
 }
 
 // Paths is the fixed layout inside the data directory. Feature code must use
