@@ -12,5 +12,7 @@ ORDER BY b.id
 LIMIT ?;
 
 -- name: UpsertPalette :exec
+-- No accent: the cover could not be read. Colours it gave before stay.
 INSERT INTO cover_palettes (book_id, cover_version, colors, accent) VALUES (?, ?, ?, ?)
-ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors, accent = excluded.accent;
+ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version,
+  colors = CASE WHEN excluded.accent = '' AND cover_version = excluded.cover_version THEN colors ELSE excluded.colors END, accent = excluded.accent;

@@ -3,10 +3,11 @@ package home
 // The look back at a finished book on its page (owner, 2026-12-31): the days
 // it was read on, the longest and the fastest of them, and the longest run.
 // All of it comes from the kept picture of the library (library.go), so a
-// book page costs no further query.
+// book page costs no further query (one, for a book read twice).
 
 import (
 	"cmp"
+	"context"
 	"math"
 	"slices"
 	"time"
@@ -46,7 +47,8 @@ type readDays struct {
 	days     []LookBackDay // from start to finish
 	minutes  int           // in days
 	pages    int           // in days
-	other    int           // minutes that belong to another read of the book
+	reread   bool          // it was read at another time too (see earlier)
+	other    int           // minutes of the running total that belong to that
 	finished string
 }
 
@@ -74,7 +76,7 @@ func (l *library) daysOf(bookID int64, started, finished *time.Time) readDays {
 				r.minutes += b.Minutes
 				r.pages += b.Pages
 			} else if from != "" && day < addDays(from, -nearDays) || day > addDays(to, nearDays) {
-				r.other += b.Minutes
+				r.reread = r.reread || b.Minutes > 0
 			}
 		}
 	}
@@ -82,11 +84,44 @@ func (l *library) daysOf(bookID int64, started, finished *time.Time) readDays {
 	return r
 }
 
-// timed tells whether the minutes logged can be all of the reading of that
-// many pages.
-func (r readDays) timed(pages int) bool {
-	return r.minutes > 0 && r.minutes*maxPagesPerMinute >= pages
+// otherMinutes adds up what the running total of this copy has from other
+// reads of it. The days in the picture cannot tell: they have all copies of
+// the book in one, and imported times, which never were in the total.
+func (s *Service) otherMinutes(ctx context.Context, bookID int64, started, finished *time.Time) (int, error) {
+	loc := s.now().Location()
+	from, to := time.Time{}, s.now()
+	if started != nil {
+		from = started.In(loc).AddDate(0, 0, -nearDays)
+	}
+	if finished != nil {
+		to = finished.In(loc).AddDate(0, 0, nearDays+1)
+	}
+	rows, err := s.Store.R.QueryContext(ctx, `SELECT at, minutes FROM reading_log WHERE book_id = ? AND source = 'library' AND minutes > 0`, bookID)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	sum := 0
+	for rows.Next() {
+		var at time.Time
+		var minutes int
+		if err := rows.Scan(&at, &minutes); err != nil {
+			return 0, err
+		}
+		if at = at.In(loc); !importedByDay(at) && (at.Before(from) || !at.Before(to)) {
+			sum += minutes
+		}
+	}
+	return sum, rows.Err()
 }
+
+// timed tells whether the times logged can be those of the whole read of that
+// many pages: half of the pages at least, at a speed that is possible.
+func (r readDays) timed(pages int) bool {
+	return r.minutes > 0 && r.minutes*maxPagesPerMinute >= pages && r.half(pages)
+}
+
+func (r readDays) half(pages int) bool { return r.pages*2 >= pages }
 
 // minutesSpent is the reading time of the read. reported is the running total
 // of the Kobo and the web reader. It begins when BookServer first sent the
@@ -105,7 +140,7 @@ func (r readDays) minutesSpent(reported, pages int) int {
 // the read.
 func (r readDays) lookBack(pages int) *LookBack {
 	lb := &LookBack{Timed: r.timed(pages), Days: r.days}
-	if len(r.days) < 2 || !lb.Timed && (r.pages == 0 || r.pages*2 < pages) {
+	if len(r.days) < 2 || !lb.Timed && (r.pages == 0 || !r.half(pages)) {
 		return nil
 	}
 	size := func(d LookBackDay) int {

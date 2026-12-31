@@ -95,7 +95,8 @@ func (q *Queries) PalettesForBooks(ctx context.Context, bookIds []int64) ([]Pale
 
 const upsertPalette = `-- name: UpsertPalette :exec
 INSERT INTO cover_palettes (book_id, cover_version, colors, accent) VALUES (?, ?, ?, ?)
-ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors, accent = excluded.accent
+ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version,
+  colors = CASE WHEN excluded.accent = '' AND cover_version = excluded.cover_version THEN colors ELSE excluded.colors END, accent = excluded.accent
 `
 
 type UpsertPaletteParams struct {
@@ -105,6 +106,7 @@ type UpsertPaletteParams struct {
 	Accent       sql.NullString
 }
 
+// No accent: the cover could not be read. Colours it gave before stay.
 func (q *Queries) UpsertPalette(ctx context.Context, arg UpsertPaletteParams) error {
 	_, err := q.db.ExecContext(ctx, upsertPalette,
 		arg.BookID,

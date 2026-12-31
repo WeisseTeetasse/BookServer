@@ -110,8 +110,10 @@ func TestLookBackAbsent(t *testing.T) {
 	mustExec(t, st, `UPDATE reading_states SET started_at = NULL WHERE book_id = 5`)
 	readBook(t, s, 6, nil)
 	readBook(t, s, 7, full)
-	for id := int64(1); id <= 7; id++ {
-		if lb := bookStats(t, s, id).LookBack; (lb != nil) != (id == 7) {
+	readBook(t, s, 8, map[int][2]int{3: {99, 110}, 4: {100, 110}}) // enough minutes, but not half of the pages
+	readBook(t, s, 9, map[int][2]int{3: {100, 110}, 4: {100, 110}})
+	for id := int64(1); id <= 9; id++ {
+		if lb := bookStats(t, s, id).LookBack; (lb != nil) != (id == 7 || id == 9) {
 			t.Errorf("book %d: %+v", id, lb)
 		}
 	}
@@ -160,5 +162,37 @@ func TestBookStatsAccent(t *testing.T) {
 	mustExec(t, st, `UPDATE cover_palettes SET cover_version = 2`)
 	if got := bookStats(t, s, 1).Accent; got != "#885900" {
 		t.Errorf("accent %q", got)
+	}
+}
+
+// Only what this copy's running total really counted comes off it: not the
+// times of another copy, and not imported ones.
+func TestMinutesSpentOther(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	total := func(id int64, minutes int) {
+		mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, spent_minutes, last_modified) VALUES (?, 'Finished', ?, ?)`, id, minutes, june(t, 12).UTC())
+	}
+	march := time.Date(2026, 3, 5, 21, 0, 0, 0, vienna(t))
+	days := map[int][2]int{2: {200, 40}, 3: {200, 40}} // too fast to be all of the reading
+	for id := int64(1); id <= 4; id++ {
+		readBook(t, s, id, days)
+	}
+	mustExec(t, st, `INSERT INTO hc_books (id, title, fetched_at) VALUES (900, 'T', current_timestamp)`)
+	mustExec(t, st, `INSERT INTO hc_user_books (hc_book_id, user_book_id, status, fetched_at) VALUES (900, 900, 'read', current_timestamp)`)
+	mustExec(t, st, `UPDATE books SET hardcover_id = 900 WHERE id IN (1, 2)`)
+	logDay(t, s, 1, march, 400, 300) // the other copy
+	total(2, 260)
+	logDay(t, s, 3, time.Date(2026, 3, 5, 12, 0, 0, 0, vienna(t)), 0, 14) // imported by day
+	total(3, 260)
+	logDay(t, s, 4, march, 400, 100) // this copy, on this total
+	total(4, 260)
+	for id, want := range map[int64]int{2: 260, 3: 260, 4: 160} {
+		if got := bookStats(t, s, id).MinutesSpent; got != want {
+			t.Errorf("book %d: %d min, want %d", id, got, want)
+		}
+	}
+	l, err := s.library(t.Context())
+	if err != nil || l.key(1) != l.key(2) {
+		t.Fatalf("books 1 and 2 are not copies of one: %v", err)
 	}
 }

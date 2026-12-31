@@ -662,6 +662,13 @@ const (
 	sameEnd = 2
 )
 
+// importedByDay tells a time that was imported with its day only (local
+// time): those stand at noon.
+func importedByDay(at time.Time) bool {
+	h, m, sec := at.Clock()
+	return h == 12 && m == 0 && sec == 0
+}
+
 // spans lists all times read, oldest first, without overlaps.
 //
 // A Kobo reports a book when it is closed or the Kobo goes to sleep: with the
@@ -714,8 +721,8 @@ func (s *Service) spans(ctx context.Context, loc *time.Location) ([]span, error)
 		if err := reports.Scan(&x.book, &at, &minutes); err != nil {
 			return nil, err
 		}
-		if h, m, sec := at.In(loc).Clock(); h == 12 && m == 0 && sec == 0 {
-			continue // imported by day, which has no time and stands at noon
+		if importedByDay(at.In(loc)) {
+			continue
 		}
 		x.from, x.to = at.Unix()-minutes*60, at.Unix()
 		// How much of it the Kobo's own list has. Under a minute can be the

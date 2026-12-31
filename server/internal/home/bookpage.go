@@ -244,6 +244,11 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 		}
 	}
 	read := l.daysOf(bookID, st.Started, st.Finished)
+	if read.reread && spent.Int64 > 0 {
+		if read.other, err = s.otherMinutes(ctx, bookID, st.Started, st.Finished); err != nil {
+			return st, err
+		}
+	}
 	pagesRead := st.Page
 	if st.Status == "read" {
 		pagesRead = st.PageCount

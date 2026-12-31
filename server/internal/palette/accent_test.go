@@ -76,7 +76,7 @@ func TestWorkerFillsAccent(t *testing.T) {
 		(1, 'u1', 'Red', 'Red', 1, ?1, ?1), (2, 'u2', 'Gone', 'Gone', 1, ?1, ?1)`, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.W.ExecContext(ctx, `INSERT INTO cover_palettes (book_id, cover_version, colors) VALUES (1, 1, '["#c80a0a"]'), (2, 1, '[]')`); err != nil {
+	if _, err := st.W.ExecContext(ctx, `INSERT INTO cover_palettes (book_id, cover_version, colors) VALUES (1, 1, '["#c80a0a"]'), (2, 1, '["#123456"]')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Dir(paths.CoverPath("u1", "thumb")), 0o755); err != nil {
@@ -94,6 +94,10 @@ func TestWorkerFillsAccent(t *testing.T) {
 	}
 	if r, g, b := rgb(t, accent(1)); r < 130 || g > 80 || b > 80 {
 		t.Errorf("accent of the red cover: %s", accent(1))
+	}
+	var kept string
+	if err := st.R.QueryRowContext(ctx, `SELECT colors FROM cover_palettes WHERE book_id = 2`).Scan(&kept); err != nil || kept != `["#123456"]` {
+		t.Errorf("colours of a cover that cannot be read now: %s %v", kept, err)
 	}
 	if accent(2) != "" {
 		t.Errorf("accent without a cover file: %s", accent(2))
