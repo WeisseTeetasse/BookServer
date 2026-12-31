@@ -255,7 +255,13 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 	}
 	st.MinutesSpent = read.minutesSpent(int(spent.Int64), pagesRead)
 	if st.Status == "read" && !*st.Listened && st.Started != nil && st.Finished != nil {
-		st.LookBack = read.lookBack(pagesRead)
+		if st.LookBack = read.lookBack(pagesRead); st.LookBack != nil {
+			own := st.PagesPerDay
+			if st.LookBack.Timed {
+				own = read.perHour(pagesRead, st.MinutesSpent)
+			}
+			st.LookBack.Speed = l.compareSpeed(l.key(bookID), own, st.LookBack.Timed)
+		}
 	}
 	return st, nil
 }

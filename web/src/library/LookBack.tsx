@@ -63,18 +63,13 @@ function Quotes({ quotes }: { quotes: Highlight[] }) {
 function Figures({ s, lb }: { s: BookStats; lb: NonNullable<BookStats["lookBack"]> }) {
   const { longestDay: long, fastestDay: fast, longestRun: run } = lb;
   const pages = (n: number) => (n > 0 ? `, ${n} ${n === 1 ? "page" : "pages"}` : "");
-  const span = `of ${s.days} days`;
   return (
     <div className="lb-figs">
       <Fig hi label="Longest day" sub={`${fmtDayLong(long.day)}${lb.timed ? pages(long.pages) : ""}`}>
         {lb.timed ? fmtMinutes(long.minutes) : <Unit n={long.pages} unit="pages" />}
       </Fig>
-      {lb.timed && s.minutesSpent ? (
-        <Fig label="Reading time" sub={`on ${lb.days.length} ${span}`}>
-          {fmtMinutes(s.minutesSpent)}
-        </Fig>
-      ) : (
-        <Fig label="Read on" sub={span}>
+      {!lb.timed && (
+        <Fig label="Read on" sub={`of ${s.days} days`}>
           <Unit n={lb.days.length} unit="days" />
         </Fig>
       )}
@@ -88,11 +83,25 @@ function Figures({ s, lb }: { s: BookStats; lb: NonNullable<BookStats["lookBack"
           <Unit n={run.days} unit="days in a row" />
         </Fig>
       )}
+      {lb.speed && <Speed v={lb.speed} />}
     </div>
   );
 }
 
-const Unit = ({ n, unit }: { n: number; unit: string }) => (
+/** This near to the usual speed is the usual speed. */
+const SAME_SPEED = 5;
+
+function Speed({ v }: { v: NonNullable<NonNullable<BookStats["lookBack"]>["speed"]> }) {
+  const unit = v.pagesPer === "hour" ? "pages/h" : "pages a day";
+  const same = Math.abs(v.percent) <= SAME_SPEED;
+  return (
+    <Fig label="Speed" sub={`${Math.round(v.speed)} ${unit}, usually ${Math.round(v.usual)}`}>
+      {same ? "As usual" : <Unit n={`${Math.abs(v.percent)}%`} unit={v.percent > 0 ? "faster" : "slower"} />}
+    </Fig>
+  );
+}
+
+const Unit = ({ n, unit }: { n: number | string; unit: string }) => (
   <>
     {n}
     <small>{unit}</small>

@@ -2869,12 +2869,33 @@ export interface components {
             /** @description On fastestDay */
             pagesPerHour?: number;
             longestRun?: components["schemas"]["LookBackRun"];
+            speed?: components["schemas"]["LookBackSpeed"];
         };
         LookBackDay: {
             /** Format: date */
             day: string;
             pages: number;
             minutes: number;
+        };
+        /**
+         * @description How fast the book was read next to the middle one of the other read
+         *     books. By the hour when timed: the page count, less the pages of days
+         *     without any time, over the reading time. Else by the day, from start
+         *     to finish. Absent when this read tells no speed or fewer than five other
+         *     books do.
+         */
+        LookBackSpeed: {
+            /** @enum {string} */
+            pagesPer: "hour" | "day";
+            /**
+             * Format: double
+             * @description Pages an hour or a day
+             */
+            speed: number;
+            /** Format: double */
+            usual: number;
+            /** @description Faster than usual by this much; negative: slower */
+            percent: number;
         };
         /** @description The most days in a row with reading (two or more) */
         LookBackRun: {

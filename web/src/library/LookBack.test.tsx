@@ -56,12 +56,11 @@ const figures = (c: HTMLElement) => [...c.querySelectorAll(".lb-fig")].map((f) =
 const week = (day: number) => new Date(Y, 5, day).toLocaleDateString("en-GB", { weekday: "short" });
 
 describe("Looking back", () => {
-  it("shows the four figures and a bar for every day, the longest marked", async () => {
+  it("shows the figures and a bar for every day, the longest marked", async () => {
     show(stats);
     const c = await card();
     expect(figures(c)).toEqual([
       `Longest day|2 h 05|${week(2)} 2 Jun, 60 pages`,
-      "Reading time|3 h 06|on 3 of 4 days",
       `Fastest day|30pages/h|${week(1)} 1 Jun, 30 pages`,
       "Longest run|2days in a row|1 Jun to 2 Jun",
     ]);
@@ -135,6 +134,21 @@ describe("Looking back", () => {
     const c = await card();
     expect(c).toHaveTextContent("Quote 1");
     expect(c.querySelector(".lb-figs, .lb-days")).toBeNull();
+  });
+
+  it("compares the speed with the usual one", async () => {
+    const speed = { pagesPer: "hour" as const, speed: 48.4, usual: 43.2, percent: 12 };
+    const last = async (v: Partial<typeof speed> | { pagesPer: "day" }) => {
+      const { unmount } = show({ ...stats, lookBack: { ...back, speed: { ...speed, ...v } } });
+      const text = figures(await card()).at(-1);
+      unmount();
+      return text;
+    };
+    expect(await last({})).toBe("Speed|12%faster|48 pages/h, usually 43");
+    expect(await last({ percent: -20 })).toContain("20%slower");
+    expect(await last({ percent: 6 })).toContain("6%faster");
+    expect(await last({ percent: -5 })).toContain("As usual");
+    expect(await last({ pagesPer: "day" })).toContain("48 pages a day, usually 43");
   });
 
   it("speaks of pages where the times are not known", async () => {

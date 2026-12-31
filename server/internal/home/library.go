@@ -69,6 +69,7 @@ type library struct {
 	days      map[string][]BookDay // by day; without the pages of books listened to
 	estimated map[string]float64   // pages by day, see estimate
 	since     string               // first day of steady daily logging ("": not yet)
+	speeds    map[string]speed     // of the finished reads that tell one, see readSpeeds
 }
 
 const (
@@ -176,6 +177,7 @@ func (s *Service) makeLibrary(ctx context.Context, now time.Time) (*library, err
 		})
 	}
 	l.estimate(byBook)
+	l.readSpeeds()
 	return l, nil
 }
 

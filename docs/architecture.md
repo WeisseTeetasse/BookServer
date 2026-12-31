@@ -240,14 +240,15 @@ and the logged pages and Kobo minutes per book and day.
   within a minute is the same sitting. Hardcover's journal is not used: it
   has the time of a post and no duration.
 
-**Look back.** A Read book's page shows its highlights, four figures and its
-days as bars (`web/src/library/LookBack.tsx`; `lookBack` in
+**Look back.** A Read book's page shows its highlights, a few figures and
+its days as bars (`web/src/library/LookBack.tsx`; `lookBack` in
 `GET /api/books/{id}/stats`, `home/lookback.go`). The days come from the kept
 picture above, so the page asks the database for nothing more. The reading time
 is the larger of the Kobo's running total and the logged minutes from start to
 finish: the total begins when the book is first sent, the log may be older (an
-import). Minutes that cannot be all of the reading (more than 2 pages a minute)
-are not shown, and the days then count pages. The details are in the cover's
+import). Times that cannot be all of the reading (more than 2 pages a minute,
+or under half of the pages logged) are not shown, and the days then count
+pages. The details are in the cover's
 strongest colour (`palette.Accent`), worked out once per cover next to the
 palette and stored in `cover_palettes.accent`.
 

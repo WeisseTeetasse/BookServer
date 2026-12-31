@@ -90,6 +90,12 @@ func lookBackOut(lb *home.LookBack) *LookBack {
 	if lb.RunDays > 1 {
 		out.LongestRun = &LookBackRun{Days: lb.RunDays, From: dayDate(lb.RunFrom), To: dayDate(lb.RunTo)}
 	}
+	if v := lb.Speed; v != nil {
+		out.Speed = &LookBackSpeed{PagesPer: Day, Speed: v.Speed, Usual: v.Usual, Percent: v.Percent}
+		if lb.Timed {
+			out.Speed.PagesPer = Hour
+		}
+	}
 	return out
 }
 

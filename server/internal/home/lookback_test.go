@@ -196,3 +196,41 @@ func TestMinutesSpentOther(t *testing.T) {
 		t.Fatalf("books 1 and 2 are not copies of one: %v", err)
 	}
 }
+
+// The speed of a read against the middle one of the others: by the hour with
+// reading times, else by the day. Books listened to say nothing.
+func TestCompareSpeed(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	hours := func(id int64, n int) { // 400 pages in n hours
+		readBook(t, s, id, map[int][2]int{2: {150, n * 30}, 3: {150, n * 30}})
+	}
+	hours(1, 5)
+	for i, n := range []int{8, 10, 4, 8} {
+		hours(int64(i+2), n)
+	}
+	if v := bookStats(t, s, 1).LookBack.Speed; v != nil {
+		t.Errorf("compared with four books: %+v", v)
+	}
+	// Day 4 brought the pages of day 3 (offline); the 40 of day 6 have no time.
+	readBook(t, s, 6, map[int][2]int{2: {100, 200}, 3: {0, 232}, 4: {200, 0}, 6: {40, 0}})
+	hours(7, 4)
+	mustExec(t, st, `UPDATE listened_books SET listened = 1 WHERE book_id = 7`)
+	want := SpeedCompared{Speed: 80, Usual: 50, Percent: 60} // of 40, 50, 50, 50, 100
+	if v := bookStats(t, s, 1).LookBack.Speed; v == nil || *v != want {
+		t.Errorf("%+v, want %+v", v, want)
+	}
+	if v := bookStats(t, s, 6).LookBack.Speed; v == nil || v.Speed != 50 || v.Usual != 50 || v.Percent != 0 {
+		t.Errorf("book with offline days: %+v", v)
+	}
+	// The time shown on the page is the one that counts.
+	mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, spent_minutes, last_modified) VALUES (1, 'Finished', 600, ?)`, june(t, 12).UTC())
+	if v := bookStats(t, s, 1).LookBack.Speed; v == nil || v.Speed != 40 || v.Percent != -20 {
+		t.Errorf("with the Kobo's total: %+v", v)
+	}
+	// Only pages: 400 in 4 days, the others in 12.
+	readBook(t, s, 8, map[int][2]int{1: {200, 0}, 3: {200, 0}})
+	mustExec(t, st, `UPDATE reading_states SET finished_at = ? WHERE book_id = 8`, june(t, 4).UTC())
+	if v := bookStats(t, s, 8).LookBack.Speed; v == nil || v.Speed != 100 || v.Percent != 200 {
+		t.Errorf("by the day: %+v", v)
+	}
+}

@@ -3604,6 +3604,7 @@ components:
           allOf: [{ $ref: "#/components/schemas/LookBackDay" }]
         pagesPerHour: { type: integer, description: On fastestDay }
         longestRun: { $ref: "#/components/schemas/LookBackRun" }
+        speed: { $ref: "#/components/schemas/LookBackSpeed" }
 
     LookBackDay:
       type: object
@@ -3612,6 +3613,21 @@ components:
         day: { type: string, format: date }
         pages: { type: integer }
         minutes: { type: integer }
+
+    LookBackSpeed:
+      description: |
+        How fast the book was read next to the middle one of the other read
+        books. By the hour when timed: the page count, less the pages of days
+        without any time, over the reading time. Else by the day, from start
+        to finish. Absent when this read tells no speed or fewer than five other
+        books do.
+      type: object
+      required: [pagesPer, speed, usual, percent]
+      properties:
+        pagesPer: { type: string, enum: [hour, day] }
+        speed: { type: number, format: double, description: Pages an hour or a day }
+        usual: { type: number, format: double }
+        percent: { type: integer, description: "Faster than usual by this much; negative: slower" }
 
     LookBackRun:
       description: The most days in a row with reading (two or more)

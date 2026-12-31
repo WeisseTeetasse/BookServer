@@ -30,7 +30,18 @@ type LookBack struct {
 	RunDays      int           // the most days in a row
 	RunFrom      string
 	RunTo        string
+	Speed        *SpeedCompared // nil: nothing to compare, or too few books to compare with
 }
+
+// SpeedCompared is how fast a book was read next to the other books: in pages
+// an hour, or in pages a day when the times of the read are not known.
+type SpeedCompared struct {
+	Speed, Usual float64
+	Percent      int // faster than usual; negative: slower
+}
+
+// speed is how fast one book was read; 0 where that cannot be told.
+type speed struct{ perHour, perDay float64 }
 
 const (
 	// Nobody reads more pages a minute than this over a whole book: with
@@ -40,6 +51,9 @@ const (
 	// minutes on, and up to this speed. Faster ones brought pages read, or
 	// skipped, at another time.
 	fastPages, fastMinutes, fastPerHour = 20, 20, 100
+	// A read tells its speed from this many minutes on, and there is a usual
+	// speed from this many other books on.
+	tellMinutes, usualBooks = 60, 5
 )
 
 // readDays is the logged reading of one book.
@@ -72,16 +86,24 @@ func (l *library) daysOf(bookID int64, started, finished *time.Time) readDays {
 				continue
 			}
 			if day >= from && day <= to {
-				r.days = append(r.days, LookBackDay{Day: day, Pages: b.Pages, Minutes: b.Minutes})
-				r.minutes += b.Minutes
-				r.pages += b.Pages
+				r.add(LookBackDay{Day: day, Pages: b.Pages, Minutes: b.Minutes})
 			} else if from != "" && day < addDays(from, -nearDays) || day > addDays(to, nearDays) {
 				r.reread = r.reread || b.Minutes > 0
 			}
 		}
 	}
-	slices.SortFunc(r.days, func(a, b LookBackDay) int { return cmp.Compare(a.Day, b.Day) })
+	r.sort()
 	return r
+}
+
+func (r *readDays) add(d LookBackDay) {
+	r.days = append(r.days, d)
+	r.minutes += d.Minutes
+	r.pages += d.Pages
+}
+
+func (r *readDays) sort() {
+	slices.SortFunc(r.days, func(a, b LookBackDay) int { return cmp.Compare(a.Day, b.Day) })
 }
 
 // otherMinutes adds up what the running total of this copy has from other
@@ -173,4 +195,73 @@ func (r readDays) lookBack(pages int) *LookBack {
 		}
 	}
 	return lb
+}
+
+// perHour is the speed of the whole read in pages an hour, 0 when it cannot be
+// told. It takes the book's page count, not the logged pages: those have gaps
+// where the times have none, and an offline Kobo brings them on another day.
+// Pages of days without any time are left out.
+func (r readDays) perHour(pages, minutes int) float64 {
+	if !r.timed(pages) || minutes < tellMinutes {
+		return 0
+	}
+	for i, d := range r.days {
+		if d.Minutes == 0 && (i == 0 || r.days[i-1].Pages > 0) { // else it brought the pages of an offline day
+			pages -= d.Pages
+		}
+	}
+	return max(float64(pages)/float64(minutes)*60, 0)
+}
+
+// readSpeeds works out the speed of every finished book that was read, not
+// listened to, and has at least half of its pages logged.
+func (l *library) readSpeeds() {
+	l.speeds = map[string]speed{}
+	reads := map[string]*readDays{}
+	for day, books := range l.days {
+		for _, d := range books {
+			b := l.books[d.Key]
+			if b == nil || b.status != "read" || b.Listened || b.Days == 0 || b.Pages == 0 || day < b.Started || day > b.Finished {
+				continue
+			}
+			r := reads[d.Key]
+			if r == nil {
+				r = &readDays{finished: b.Finished}
+				reads[d.Key] = r
+			}
+			r.add(LookBackDay{Day: day, Pages: d.Pages, Minutes: d.Minutes})
+		}
+	}
+	for key, r := range reads {
+		b := l.books[key]
+		if len(r.days) < 2 || !r.half(b.Pages) {
+			continue
+		}
+		r.sort()
+		l.speeds[key] = speed{perHour: r.perHour(b.Pages, r.minutes), perDay: float64(b.Pages) / float64(b.Days)}
+	}
+}
+
+// compareSpeed sets the speed of one read against the middle one of the other
+// books: pages an hour when timed, else a day.
+func (l *library) compareSpeed(key string, own float64, timed bool) *SpeedCompared {
+	of := func(s speed) float64 {
+		if timed {
+			return s.perHour
+		}
+		return s.perDay
+	}
+	var others []float64
+	for k, s := range l.speeds {
+		if v := of(s); k != key && v > 0 {
+			others = append(others, v)
+		}
+	}
+	if own <= 0 || len(others) < usualBooks {
+		return nil
+	}
+	slices.Sort(others)
+	n := len(others)
+	usual := (others[(n-1)/2] + others[n/2]) / 2
+	return &SpeedCompared{Speed: own, Usual: usual, Percent: int(math.Round((own/usual - 1) * 100))}
 }
