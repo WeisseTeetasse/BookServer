@@ -239,3 +239,32 @@ func TestCompareSpeed(t *testing.T) {
 		t.Errorf("by the day: %+v", v)
 	}
 }
+
+// A book partly listened to is in neither the speeds nor the average of the
+// Habits page, also while it is still being read.
+func TestHabitsLeaveOutListened(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	hours := func(id int64, n int) { // 400 pages in n hours
+		readBook(t, s, id, map[int][2]int{2: {200, n * 30}, 3: {200, n * 30}})
+	}
+	speeds := func() string {
+		h, err := s.StatsHabits(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fmt.Sprint(h.Speeds, h.PagesPerHour)
+	}
+	hours(1, 4)
+	for id := int64(2); id <= 5; id++ {
+		hours(id, 8)
+	}
+	if got, want := speeds(), "[{1 100} {2 50} {3 50} {4 50} {5 50}] 55.6"; got != want {
+		t.Errorf("with four books to compare with: %s, want %s", got, want)
+	}
+	hours(6, 8)
+	hours(7, 4)
+	mustExec(t, st, `UPDATE reading_states SET status = 'reading', finished_at = NULL WHERE book_id = 7`)
+	if got, want := speeds(), "[{2 50} {3 50} {4 50} {5 50} {6 50}] 50"; got != want {
+		t.Errorf("%s, want %s", got, want)
+	}
+}

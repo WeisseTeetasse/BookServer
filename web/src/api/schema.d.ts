@@ -4515,7 +4515,7 @@ export interface components {
              * @description 0 when not known
              */
             pagesPerHour: number;
-            /** @description Fastest first */
+            /** @description Fastest first; without books more than 50 percent above the usual speed (see LookBackSpeed), which pagesPerHour leaves out too */
             speeds: components["schemas"]["StatsSpeed"][];
             /** @description Every book named by key in this answer */
             books: components["schemas"]["StatsBook"][];

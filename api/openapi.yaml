@@ -5286,7 +5286,7 @@ components:
         days: { type: array, description: "Of the year up to today; empty for all years", items: { $ref: "#/components/schemas/StatsPageDay" } }
         byYear: { type: array, description: "All years only", items: { $ref: "#/components/schemas/StatsYearReading" } }
         pagesPerHour: { type: number, format: double, description: "0 when not known" }
-        speeds: { type: array, description: "Fastest first", items: { $ref: "#/components/schemas/StatsSpeed" } }
+        speeds: { type: array, description: "Fastest first; without books more than 50 percent above the usual speed (see LookBackSpeed), which pagesPerHour leaves out too", items: { $ref: "#/components/schemas/StatsSpeed" } }
         books: { type: array, description: "Every book named by key in this answer", items: { $ref: "#/components/schemas/StatsBook" } }
     StatsRecord:
       type: object

@@ -239,27 +239,46 @@ func (l *library) readSpeeds() {
 	}
 }
 
+// usualSpeed is the middle speed of the books other than key, in pages an hour
+// or a day; 0 with too few of them.
+func (l *library) usualSpeed(key string, hour bool) float64 {
+	var others []float64
+	for k, s := range l.speeds {
+		v := s.perDay
+		if hour {
+			v = s.perHour
+		}
+		if k != key && v > 0 {
+			others = append(others, v)
+		}
+	}
+	if len(others) < usualBooks {
+		return 0
+	}
+	return middle(others)
+}
+
+func percentAbove(v, usual float64) int { return int(math.Round((v/usual - 1) * 100)) }
+
+// tooFast tells a book of which a part was listened to or read elsewhere (see
+// mostFaster). perHour counts for a book whose whole read tells no speed.
+func (l *library) tooFast(key string, perHour float64) bool {
+	if v := l.speeds[key].perHour; v > 0 {
+		perHour = v
+	}
+	usual := l.usualSpeed(key, true)
+	return usual > 0 && percentAbove(perHour, usual) > mostFaster
+}
+
 // compareSpeed sets the speed of one read against the middle one of the other
 // books: pages an hour when timed, else a day. nil also when the read cannot
 // have been that fast (mostFaster).
 func (l *library) compareSpeed(key string, own float64, timed bool) *SpeedCompared {
-	of := func(s speed) float64 {
-		if timed {
-			return s.perHour
-		}
-		return s.perDay
-	}
-	var others []float64
-	for k, s := range l.speeds {
-		if v := of(s); k != key && v > 0 {
-			others = append(others, v)
-		}
-	}
-	if own <= 0 || len(others) < usualBooks {
+	usual := l.usualSpeed(key, timed)
+	if own <= 0 || usual == 0 {
 		return nil
 	}
-	v := &SpeedCompared{Speed: own, Usual: middle(others)}
-	v.Percent = int(math.Round((own/v.Usual - 1) * 100))
+	v := &SpeedCompared{Speed: own, Usual: usual, Percent: percentAbove(own, usual)}
 	if timed && v.Percent > mostFaster {
 		return nil
 	}

@@ -622,6 +622,9 @@ func (s *Service) StatsHabits(ctx context.Context, year *int) (HabitStats, error
 		if b := l.books[key]; b.Pages == 0 || x.minutes < speedMinutes || float64(x.pages) < speedShare*float64(b.Pages) {
 			continue
 		}
+		if l.tooFast(key, float64(x.pages)/float64(x.minutes)*60) {
+			continue
+		}
 		all = daySum{all.pages + x.pages, all.minutes + x.minutes}
 		out.Speeds = append(out.Speeds, Speed{Key: key, PagesPerHour: math.Round(float64(x.pages)/float64(x.minutes)*600) / 10})
 	}
