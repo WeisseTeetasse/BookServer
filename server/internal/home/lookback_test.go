@@ -1,0 +1,164 @@
+package home
+
+import (
+	"context"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// at is an evening in June 2026, in Vienna.
+func june(t *testing.T, day int) time.Time {
+	return time.Date(2026, 6, day, 21, 0, 0, 0, vienna(t))
+}
+
+// readBook is a finished book of 400 pages, read from 1 to 12 June, with a
+// day's pages and minutes per entry of days.
+func readBook(t *testing.T, s *Service, id int64, days map[int][2]int) {
+	t.Helper()
+	addBook(t, s, id, 400, nil)
+	setState(t, s.Store, id, "read", tp(june(t, 1)), tp(june(t, 12)), nil)
+	mustExec(t, s.Store, `INSERT INTO listened_books (book_id, listened, updated_at) VALUES (?, 0, ?)`, id, s.now().UTC())
+	for d, x := range days {
+		logDay(t, s, id, june(t, d), x[0], x[1])
+	}
+}
+
+func logDay(t *testing.T, s *Service, id int64, at time.Time, pages, minutes int) {
+	t.Helper()
+	mustExec(t, s.Store, `INSERT INTO reading_log (source, at, book_id, progress_was, progress, minutes) VALUES ('library', ?, ?, 0, ?, ?)`,
+		at.UTC(), id, float64(pages)/400, minutes)
+}
+
+func bookStats(t *testing.T, s *Service, id int64) BookStats {
+	t.Helper()
+	st, err := s.BookStats(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// The figures of a read: days in order, the one with the most minutes, the
+// fastest that can be told, the most days in a row. Reading outside the
+// dates is not part of it.
+func TestLookBack(t *testing.T) {
+	s, _ := newService(t, june(t, 20))
+	readBook(t, s, 1, map[int][2]int{
+		1:  {30, 60},  // 30 an hour
+		2:  {0, 70},   // offline: the pages come with the next sync
+		3:  {90, 60},  // 90 an hour, but some are of the 2nd
+		5:  {55, 50},  // 66 an hour: the fastest
+		6:  {15, 10},  // too short to tell
+		7:  {60, 120}, // the longest
+		8:  {80, 40},  // 120 an hour: jumped
+		12: {70, 45},  // 93 an hour, but the day of the finish
+		14: {20, 30},  // after it
+	})
+	st := bookStats(t, s, 1)
+	lb := st.LookBack
+	if lb == nil || !lb.Timed {
+		t.Fatalf("look back %+v", lb)
+	}
+	got := ""
+	for _, d := range lb.Days {
+		got += fmt.Sprintf("%s:%d/%d ", d.Day[8:], d.Pages, d.Minutes)
+	}
+	if want := "01:30/60 02:0/70 03:90/60 05:55/50 06:15/10 07:60/120 08:80/40 12:70/45 "; got != want {
+		t.Errorf("days %s\nwant %s", got, want)
+	}
+	if lb.Longest != (LookBackDay{"2026-06-07", 60, 120}) {
+		t.Errorf("longest %+v", lb.Longest)
+	}
+	if lb.Fastest == nil || lb.Fastest.Day != "2026-06-05" || lb.PagesPerHour != 66 {
+		t.Errorf("fastest %+v, %d an hour", lb.Fastest, lb.PagesPerHour)
+	}
+	if lb.RunDays != 4 || lb.RunFrom != "2026-06-05" || lb.RunTo != "2026-06-08" {
+		t.Errorf("run %d from %s to %s", lb.RunDays, lb.RunFrom, lb.RunTo)
+	}
+	if st.MinutesSpent != 455 {
+		t.Errorf("%d min, want the 455 from start to finish", st.MinutesSpent)
+	}
+}
+
+// Before the times were logged only the pages of a day are known: they take
+// the minutes' place, and nothing is said about time or speed.
+func TestLookBackPagesOnly(t *testing.T) {
+	s, _ := newService(t, june(t, 20))
+	readBook(t, s, 1, map[int][2]int{1: {100, 0}, 3: {150, 5}, 4: {50, 0}})
+	st := bookStats(t, s, 1)
+	if lb := st.LookBack; lb == nil || lb.Timed || lb.Longest.Day != "2026-06-03" || lb.Fastest != nil || lb.RunDays != 2 {
+		t.Errorf("look back %+v", lb)
+	}
+	if st.MinutesSpent != 0 {
+		t.Errorf("5 minutes for 300 pages shown as reading time: %d", st.MinutesSpent)
+	}
+}
+
+// No look back without enough to look at: one day only, less than half
+// logged, listened to, not finished, no dates.
+func TestLookBackAbsent(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	readBook(t, s, 1, map[int][2]int{3: {400, 300}})
+	readBook(t, s, 2, map[int][2]int{3: {90, 20}, 4: {100, 20}})
+	full := map[int][2]int{3: {200, 200}, 4: {200, 200}}
+	readBook(t, s, 3, full)
+	mustExec(t, st, `UPDATE listened_books SET listened = 1 WHERE book_id = 3`)
+	readBook(t, s, 4, full)
+	mustExec(t, st, `UPDATE reading_states SET status = 'reading', finished_at = NULL WHERE book_id = 4`)
+	readBook(t, s, 5, full)
+	mustExec(t, st, `UPDATE reading_states SET started_at = NULL WHERE book_id = 5`)
+	readBook(t, s, 6, nil)
+	readBook(t, s, 7, full)
+	for id := int64(1); id <= 7; id++ {
+		if lb := bookStats(t, s, id).LookBack; (lb != nil) != (id == 7) {
+			t.Errorf("book %d: %+v", id, lb)
+		}
+	}
+}
+
+// The Kobo's running total begins when the book is sent to it and does not
+// end with a read; the log knows the days. The more complete one counts.
+func TestMinutesSpent(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	total := func(id int64, minutes int) {
+		mustExec(t, st, `INSERT INTO kobo_reading (book_id, status, spent_minutes, last_modified) VALUES (?, 'Finished', ?, ?)`, id, minutes, june(t, 12).UTC())
+	}
+	// Times imported from before the Kobo's total: the log has more.
+	readBook(t, s, 1, map[int][2]int{2: {200, 200}, 3: {200, 180}})
+	total(1, 100)
+	// The total has minutes that belong to no day.
+	readBook(t, s, 2, map[int][2]int{2: {200, 200}, 3: {200, 180}})
+	total(2, 390)
+	// Read once before, in March: that time is not this read's.
+	readBook(t, s, 3, map[int][2]int{2: {200, 200}, 3: {200, 180}})
+	logDay(t, s, 3, time.Date(2026, 3, 5, 21, 0, 0, 0, vienna(t)), 400, 300)
+	total(3, 685)
+	// A little before the start is not another read: dates are typed in later.
+	readBook(t, s, 4, map[int][2]int{2: {200, 200}, 3: {200, 180}})
+	logDay(t, s, 4, june(t, 1).AddDate(0, 0, -2), 10, 15)
+	total(4, 395)
+	// Hardly anything logged: the Kobo's total stands, as it always did.
+	readBook(t, s, 5, map[int][2]int{2: {20, 10}})
+	total(5, 60)
+	for id, want := range map[int64]int{1: 380, 2: 390, 3: 385, 4: 395, 5: 60} {
+		if got := bookStats(t, s, id).MinutesSpent; got != want {
+			t.Errorf("book %d: %d min, want %d", id, got, want)
+		}
+	}
+}
+
+// The accent is that of the cover the book has now.
+func TestBookStatsAccent(t *testing.T) {
+	s, st := newService(t, june(t, 20))
+	addBook(t, s, 1, 100, nil)
+	mustExec(t, st, `UPDATE books SET cover_version = 2`)
+	mustExec(t, st, `INSERT INTO cover_palettes (book_id, cover_version, colors, accent) VALUES (1, 1, '[]', '#885900')`)
+	if got := bookStats(t, s, 1).Accent; got != "" {
+		t.Errorf("accent %q of the old cover", got)
+	}
+	mustExec(t, st, `UPDATE cover_palettes SET cover_version = 2`)
+	if got := bookStats(t, s, 1).Accent; got != "#885900" {
+		t.Errorf("accent %q", got)
+	}
+}

@@ -2,6 +2,7 @@ package palette
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -97,12 +98,12 @@ func (w Worker) fill(ctx context.Context) error {
 		}
 		var done []int64
 		for _, r := range rows {
-			colors := FromFile(w.Paths.CoverPath(r.Uuid, "thumb"))
+			colors, accent := FromFile(w.Paths.CoverPath(r.Uuid, "thumb"))
 			if colors == nil {
 				colors = []string{} // unreadable cover: store empty so we don't retry forever
 			}
 			js, _ := json.Marshal(colors)
-			if err := w.Store.WQ.UpsertPalette(ctx, dbq.UpsertPaletteParams{BookID: r.ID, CoverVersion: r.CoverVersion, Colors: string(js)}); err != nil {
+			if err := w.Store.WQ.UpsertPalette(ctx, dbq.UpsertPaletteParams{BookID: r.ID, CoverVersion: r.CoverVersion, Colors: string(js), Accent: sql.NullString{String: accent, Valid: true}}); err != nil {
 				return err
 			}
 			done = append(done, r.ID)
@@ -113,19 +114,20 @@ func (w Worker) fill(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// FromFile reads an image file and returns its palette, or nil if it cannot be read.
-func FromFile(path string) []string {
+// FromFile reads an image file and returns its palette and accent, or nil and
+// "" if it cannot be read.
+func FromFile(path string) (colors []string, accent string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil
+		return nil, ""
 	}
 	defer f.Close()
 	img, _, err := image.Decode(f)
 	if err != nil {
 		slog.Warn("Could not read a cover image to work out its colours", "code", "PAL-210", "file", path, "err", err)
-		return nil
+		return nil, ""
 	}
-	return FromImage(img, MaxColors)
+	return FromImage(img, MaxColors), Accent(img)
 }
 
 // Decode turns a stored palette (JSON) into colours; bad data gives nil.

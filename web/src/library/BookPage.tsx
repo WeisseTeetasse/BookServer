@@ -18,6 +18,7 @@ import { useBookShelves } from "../api/shelves";
 import { useBookUpNext, useSetUpNext } from "../api/upnext";
 import { MetadataSourceNote } from "../review/MetadataSettings";
 import { EditBook } from "./EditBook";
+import { CARD_QUOTES, LookBack } from "./LookBack";
 import { ChangeMatch } from "./ChangeMatch";
 import { OpenBook, openWidth, textWidth } from "../components/OpenBook";
 import { Icon } from "./icons";
@@ -39,7 +40,9 @@ export function BookPage() {
 function BookView({ id }: { id: number }) {
   const q = useBook(id);
   const b = q.data;
-  const stats = useBookStats(id).data;
+  const statsQ = useBookStats(id);
+  const stats = statsQ.data;
+  const highlights = useBookHighlights(id);
   const related = useBookRelated(id).data;
   const sentinel = useRef<HTMLDivElement>(null);
   const slim = useSlim(sentinel);
@@ -71,6 +74,11 @@ function BookView({ id }: { id: number }) {
   const series = related?.series;
   const review = b.status === "read" ? stats?.review : undefined;
   const author = related?.author;
+  // A Read book's highlights stand in its look back; more than fit there keep
+  // their list below as well. The card waits for them, or it would jump.
+  const back = b.status === "read" && stats && !highlights.isPending;
+  const quotes = highlights.data?.pages[0];
+  const listed = b.status !== "read" || (back ? (quotes?.total ?? 0) > CARD_QUOTES : statsQ.isError);
 
   return (
     <article className={`bp st-${b.status} ${readable(b) ? "has-open" : ""}`} style={style}>
@@ -99,6 +107,8 @@ function BookView({ id }: { id: number }) {
         {fromSearch && <BookTextSearch bookId={b.id} />}
       </section>
 
+      {back && <LookBack stats={stats} quotes={quotes?.items ?? []} />}
+
       {(series || review || author) && (
         <section className="bp-sec bp-rowx">
           {series && <SeriesRow b={b} series={series} stats={stats} />}
@@ -110,7 +120,7 @@ function BookView({ id }: { id: number }) {
           <Piles author={author} beside={false} />
         </section>
       )}
-      <Highlights bookId={b.id} />
+      {listed && <Highlights bookId={b.id} />}
 
       <SlimBar b={b} stats={stats} on={slim} />
     </article>

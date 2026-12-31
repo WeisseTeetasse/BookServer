@@ -3549,7 +3549,13 @@ components:
             from start to finish, both counted. dnf: days from start to the
             last progress.
         pagesPerDay: { type: number, format: double, description: "This read's pace (reading, read, dnf): pages / days" }
-        minutesSpent: { type: integer, description: Reading time the Kobo reported for this book }
+        minutesSpent:
+          type: integer
+          description: |
+            Reading time of this read: what the Kobo and the web reader
+            reported, or the logged minutes from start to finish where those
+            are more (imported times, times synced before). Absent when far
+            too little was logged for the pages read.
         minutesLeft:
           type: integer
           description: |
@@ -3567,6 +3573,54 @@ components:
         listened: { type: boolean, description: "read: listened to instead of read; see PUT /stats/listened" }
         hardcoverUrl: { type: string, description: "The book on hardcover.app, when linked" }
         review: { $ref: "#/components/schemas/BookReview" }
+        accent:
+          type: string
+          description: |
+            #rrggbb: the cover's strongest colour, for details on light paper
+            (always the same lightness). Absent without a readable cover.
+        lookBack: { $ref: "#/components/schemas/LookBack" }
+
+    LookBack:
+      description: |
+        The days of a finished read (Read books only). Absent when the book was
+        listened to, was read on fewer than two logged days, or when less than
+        half of it was logged.
+      type: object
+      required: [timed, days, longestDay]
+      properties:
+        timed: { type: boolean, description: "The days have reading times; false: only pages are known (before the times were logged)" }
+        days:
+          type: array
+          description: The days with reading, from startedAt to finishedAt, oldest first
+          items: { $ref: "#/components/schemas/LookBackDay" }
+        longestDay: { $ref: "#/components/schemas/LookBackDay" }
+        fastestDay:
+          description: |
+            The day with the most pages an hour. Only days whose pages and time
+            belong together count: at least 20 of each, at most 100 pages an
+            hour, not the day of the finish (its pages include what was skipped
+            at the end) and not the one after reading time without pages (an
+            offline Kobo brings the pages of several days at once).
+          allOf: [{ $ref: "#/components/schemas/LookBackDay" }]
+        pagesPerHour: { type: integer, description: On fastestDay }
+        longestRun: { $ref: "#/components/schemas/LookBackRun" }
+
+    LookBackDay:
+      type: object
+      required: [day, pages, minutes]
+      properties:
+        day: { type: string, format: date }
+        pages: { type: integer }
+        minutes: { type: integer }
+
+    LookBackRun:
+      description: The most days in a row with reading (two or more)
+      type: object
+      required: [days, from, to]
+      properties:
+        days: { type: integer }
+        from: { type: string, format: date }
+        to: { type: string, format: date }
 
     BookReview:
       description: The owner's own review on Hardcover (Read books only).

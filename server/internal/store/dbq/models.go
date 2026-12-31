@@ -161,6 +161,7 @@ type CoverPalette struct {
 	BookID       int64
 	CoverVersion int64
 	Colors       string
+	Accent       sql.NullString
 }
 
 type EditionDirty struct {

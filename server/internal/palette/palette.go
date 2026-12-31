@@ -20,6 +20,15 @@ func toLinear(c uint32) float64 {
 	return math.Pow((v+0.055)/1.055, 2.4)
 }
 
+// linear is toLinear for the 256 values an 8-bit channel can have: a cover
+// asks for tens of thousands of them.
+var linear = func() (t [256]float64) {
+	for i := range t {
+		t[i] = toLinear(uint32(i) * 0x101)
+	}
+	return t
+}()
+
 func fromLinear(v float64) uint8 {
 	if v <= 0.0031308 {
 		v *= 12.92
@@ -30,7 +39,7 @@ func fromLinear(v float64) uint8 {
 }
 
 func toLab(r, g, b uint32) lab {
-	lr, lg, lb := toLinear(r), toLinear(g), toLinear(b)
+	lr, lg, lb := linear[r>>8], linear[g>>8], linear[b>>8]
 	l := math.Cbrt(0.4122214708*lr + 0.5363325363*lg + 0.0514459929*lb)
 	m := math.Cbrt(0.2119034982*lr + 0.6806995451*lg + 0.1073969566*lb)
 	s := math.Cbrt(0.0883024619*lr + 0.2817188376*lg + 0.6299787005*lb)

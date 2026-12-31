@@ -65,6 +65,31 @@ func bookStatsOut(st home.BookStats) BookStats {
 			out.Review.ReviewedAt = &d
 		}
 	}
+	if st.Accent != "" {
+		out.Accent = &st.Accent
+	}
+	out.LookBack = lookBackOut(st.LookBack)
+	return out
+}
+
+func lookBackOut(lb *home.LookBack) *LookBack {
+	if lb == nil {
+		return nil
+	}
+	day := func(d home.LookBackDay) LookBackDay {
+		return LookBackDay{Day: dayDate(d.Day), Pages: d.Pages, Minutes: d.Minutes}
+	}
+	out := &LookBack{Timed: lb.Timed, Days: make([]LookBackDay, len(lb.Days)), LongestDay: day(lb.Longest)}
+	for i, d := range lb.Days {
+		out.Days[i] = day(d)
+	}
+	if lb.Fastest != nil {
+		f := day(*lb.Fastest)
+		out.FastestDay, out.PagesPerHour = &f, &lb.PagesPerHour
+	}
+	if lb.RunDays > 1 {
+		out.LongestRun = &LookBackRun{Days: lb.RunDays, From: dayDate(lb.RunFrom), To: dayDate(lb.RunTo)}
+	}
 	return out
 }
 

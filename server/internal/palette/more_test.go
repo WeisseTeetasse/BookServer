@@ -118,19 +118,19 @@ func TestFromImageSmallAndSimilar(t *testing.T) {
 // FromFile reads an image file; missing or unreadable files give nil.
 func TestFromFile(t *testing.T) {
 	dir := t.TempDir()
-	if FromFile(filepath.Join(dir, "missing.jpg")) != nil {
+	if c, a := FromFile(filepath.Join(dir, "missing.jpg")); c != nil || a != "" {
 		t.Error("missing file")
 	}
 	bad := filepath.Join(dir, "bad.jpg")
 	if err := os.WriteFile(bad, []byte("not an image"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if FromFile(bad) != nil {
+	if c, a := FromFile(bad); c != nil || a != "" {
 		t.Error("garbage file")
 	}
 	good := filepath.Join(dir, "thumb.png")
 	writePNG(t, good, color.RGBA{200, 10, 10, 255})
-	if got := FromFile(good); !reflect.DeepEqual(got, []string{"#c80a0a"}) {
+	if got, accent := FromFile(good); !reflect.DeepEqual(got, []string{"#c80a0a"}) || accent == "" {
 		t.Errorf("png: %v", got)
 	}
 }

@@ -7,13 +7,14 @@ package dbq
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 )
 
 const booksMissingPalette = `-- name: BooksMissingPalette :many
 SELECT b.id, b.uuid, b.cover_version
 FROM books b LEFT JOIN cover_palettes p ON p.book_id = b.id
-WHERE b.cover_version > 0 AND (p.book_id IS NULL OR p.cover_version != b.cover_version)
+WHERE b.cover_version > 0 AND (p.book_id IS NULL OR p.cover_version != b.cover_version OR p.accent IS NULL)
 ORDER BY b.id
 LIMIT ?
 `
@@ -93,17 +94,23 @@ func (q *Queries) PalettesForBooks(ctx context.Context, bookIds []int64) ([]Pale
 }
 
 const upsertPalette = `-- name: UpsertPalette :exec
-INSERT INTO cover_palettes (book_id, cover_version, colors) VALUES (?, ?, ?)
-ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors
+INSERT INTO cover_palettes (book_id, cover_version, colors, accent) VALUES (?, ?, ?, ?)
+ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors, accent = excluded.accent
 `
 
 type UpsertPaletteParams struct {
 	BookID       int64
 	CoverVersion int64
 	Colors       string
+	Accent       sql.NullString
 }
 
 func (q *Queries) UpsertPalette(ctx context.Context, arg UpsertPaletteParams) error {
-	_, err := q.db.ExecContext(ctx, upsertPalette, arg.BookID, arg.CoverVersion, arg.Colors)
+	_, err := q.db.ExecContext(ctx, upsertPalette,
+		arg.BookID,
+		arg.CoverVersion,
+		arg.Colors,
+		arg.Accent,
+	)
 	return err
 }

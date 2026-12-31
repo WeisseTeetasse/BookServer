@@ -2812,7 +2812,12 @@ export interface components {
              * @description This read's pace (reading, read, dnf): pages / days
              */
             pagesPerDay?: number;
-            /** @description Reading time the Kobo reported for this book */
+            /**
+             * @description Reading time of this read: what the Kobo and the web reader
+             *     reported, or the logged minutes from start to finish where those
+             *     are more (imported times, times synced before). Absent when far
+             *     too little was logged for the pages read.
+             */
             minutesSpent?: number;
             /**
              * @description reading: the Kobo's estimate, else pages left at the usual minutes
@@ -2835,6 +2840,49 @@ export interface components {
             /** @description The book on hardcover.app, when linked */
             hardcoverUrl?: string;
             review?: components["schemas"]["BookReview"];
+            /**
+             * @description #rrggbb: the cover's strongest colour, for details on light paper
+             *     (always the same lightness). Absent without a readable cover.
+             */
+            accent?: string;
+            lookBack?: components["schemas"]["LookBack"];
+        };
+        /**
+         * @description The days of a finished read (Read books only). Absent when the book was
+         *     listened to, was read on fewer than two logged days, or when less than
+         *     half of it was logged.
+         */
+        LookBack: {
+            /** @description The days have reading times; false: only pages are known (before the times were logged) */
+            timed: boolean;
+            /** @description The days with reading, from startedAt to finishedAt, oldest first */
+            days: components["schemas"]["LookBackDay"][];
+            longestDay: components["schemas"]["LookBackDay"];
+            /**
+             * @description The day with the most pages an hour. Only days whose pages and time
+             *     belong together count: at least 20 of each, at most 100 pages an
+             *     hour, not the day of the finish (its pages include what was skipped
+             *     at the end) and not the one after reading time without pages (an
+             *     offline Kobo brings the pages of several days at once).
+             */
+            fastestDay?: components["schemas"]["LookBackDay"];
+            /** @description On fastestDay */
+            pagesPerHour?: number;
+            longestRun?: components["schemas"]["LookBackRun"];
+        };
+        LookBackDay: {
+            /** Format: date */
+            day: string;
+            pages: number;
+            minutes: number;
+        };
+        /** @description The most days in a row with reading (two or more) */
+        LookBackRun: {
+            days: number;
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
         };
         /** @description The owner's own review on Hardcover (Read books only). */
         BookReview: {

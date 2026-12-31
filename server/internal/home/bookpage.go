@@ -95,6 +95,8 @@ type BookStats struct {
 	HardcoverSlug  string
 	Listened       *bool       // read books: listened to, so no reading pace
 	Review         *BookReview // read books with a review only
+	Accent         string      // the cover's strongest colour, "" without one
+	LookBack       *LookBack   // read books with enough logged days only
 }
 
 // BookStats works the figures out for one book; sql.ErrNoRows if there is
@@ -113,20 +115,22 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 		ownText           sql.NullString
 		ownAt             sql.NullTime
 		ownSpoilers       sql.NullInt64
+		accent            sql.NullString
 	)
 	err := s.Store.R.QueryRowContext(ctx, `SELECT COALESCE(rs.status, 'want'), rs.progress, rs.started_at, rs.finished_at, rs.updated_at,
 			COALESCE(NULLIF(b.page_count, 0), hu.edition_pages, hb.pages),
 			CASE WHEN kr.spent_minutes IS NOT NULL OR kr.web_minutes > 0 THEN MAX(COALESCE(kr.spent_minutes, 0) + kr.web_minutes - kr.look_minutes, 0) END, CASE WHEN rs.progress_seed IS NULL THEN kr.remaining_minutes END, hb.slug,
 			hu.review, hu.reviewed_at, hu.review_spoilers, ow.body, ow.written_at, ow.spoilers,
-			(SELECT COUNT(*) FROM annotations a WHERE a.book_id = b.id AND a.kind != 'bookmark' AND a.deleted_at IS NULL)
+			(SELECT COUNT(*) FROM annotations a WHERE a.book_id = b.id AND a.kind != 'bookmark' AND a.deleted_at IS NULL), cp.accent
 		FROM books b
 		LEFT JOIN reading_states rs ON rs.book_id = b.id
 		LEFT JOIN hc_user_books hu ON hu.hc_book_id = b.hardcover_id
 		LEFT JOIN hc_books hb ON hb.id = b.hardcover_id
 		LEFT JOIN kobo_reading kr ON kr.book_id = b.id
 		LEFT JOIN own_reviews ow ON ow.book_id = b.id AND (ow.state != 'sent' OR hu.hc_book_id IS NULL)
+		LEFT JOIN cover_palettes cp ON cp.book_id = b.id AND cp.cover_version = b.cover_version
 		WHERE b.id = ?`, bookID).Scan(&st.Status, &progress, &started, &finished, &updated, &pages,
-		&spent, &remaining, &slug, &review, &reviewedAt, &spoilers, &ownText, &ownAt, &ownSpoilers, &st.Highlights)
+		&spent, &remaining, &slug, &review, &reviewedAt, &spoilers, &ownText, &ownAt, &ownSpoilers, &st.Highlights, &accent)
 	if err != nil {
 		return st, err
 	}
@@ -142,6 +146,7 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 
 	st.PageCount = int(pages.Int64)
 	st.HardcoverSlug = slug.String
+	st.Accent = accent.String
 	if progress.Valid {
 		p := progress.Float64
 		st.Progress = &p
@@ -151,9 +156,6 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 	}
 	if finished.Valid {
 		st.Finished = ptime(day(finished.Time))
-	}
-	if spent.Valid && spent.Int64 > 0 {
-		st.MinutesSpent = int(spent.Int64)
 	}
 	l, err := s.library(ctx)
 	if err != nil {
@@ -240,6 +242,15 @@ func (s *Service) BookStats(ctx context.Context, bookID int64) (BookStats, error
 				st.PagesPerDay = float64(st.Page) / float64(st.Days)
 			}
 		}
+	}
+	read := l.daysOf(bookID, st.Started, st.Finished)
+	pagesRead := st.Page
+	if st.Status == "read" {
+		pagesRead = st.PageCount
+	}
+	st.MinutesSpent = read.minutesSpent(int(spent.Int64), pagesRead)
+	if st.Status == "read" && !*st.Listened && st.Started != nil && st.Finished != nil {
+		st.LookBack = read.lookBack(pagesRead)
 	}
 	return st, nil
 }

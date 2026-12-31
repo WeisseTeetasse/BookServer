@@ -7,10 +7,10 @@ WHERE p.book_id IN (sqlc.slice('book_ids'));
 -- name: BooksMissingPalette :many
 SELECT b.id, b.uuid, b.cover_version
 FROM books b LEFT JOIN cover_palettes p ON p.book_id = b.id
-WHERE b.cover_version > 0 AND (p.book_id IS NULL OR p.cover_version != b.cover_version)
+WHERE b.cover_version > 0 AND (p.book_id IS NULL OR p.cover_version != b.cover_version OR p.accent IS NULL)
 ORDER BY b.id
 LIMIT ?;
 
 -- name: UpsertPalette :exec
-INSERT INTO cover_palettes (book_id, cover_version, colors) VALUES (?, ?, ?)
-ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors;
+INSERT INTO cover_palettes (book_id, cover_version, colors, accent) VALUES (?, ?, ?, ?)
+ON CONFLICT (book_id) DO UPDATE SET cover_version = excluded.cover_version, colors = excluded.colors, accent = excluded.accent;

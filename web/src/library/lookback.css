@@ -1,0 +1,81 @@
+/* "Looking back" on a Read book's page (LookBack.tsx). Plain colours: nothing
+   here is blurred or drawn on a layer of its own. */
+.lb { --lb-hi: var(--l-ink2); }
+.lb-box {
+  position: relative; overflow: hidden; border-radius: 26px; border: 1px solid #2b2a2612;
+  background: #fbf2df; box-shadow: 0 24px 40px -30px #0008;
+}
+.lb-top { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 64px; align-items: center; padding: 52px 56px 36px; }
+.lb-figs { display: grid; grid-template-columns: 1fr 1fr; gap: 34px 26px; }
+.noq .lb-top, .nodays .lb-top { grid-template-columns: minmax(0, 1fr); }
+.noq .lb-figs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.nodays .lb-top { padding-bottom: 52px; }
+
+.lb-stack { display: grid; align-items: center; }
+.lb-stack figure { grid-area: 1 / 1; margin: 0; min-width: 0; visibility: hidden; }
+.lb-stack figure.on { visibility: visible; }
+.lb-stack blockquote { margin: 0; font: 400 33px/1.45 var(--serif); overflow-wrap: break-word; }
+.lb-stack blockquote.s { font-size: 25px; }
+.lb-stack blockquote.xs { font-size: 19px; line-height: 1.5; }
+.lb-note { margin: 14px 0 0; font: 400 16px/1.5 var(--sans); color: var(--l-ink); }
+.lb-stack figcaption { margin-top: 20px; font: 500 14px var(--sans); color: #69645a; }
+.lb-dots { display: flex; margin: 10px 0 0 -4px; }
+.lb-dots button { padding: 8px 4px; border: 0; background: none; cursor: pointer; }
+.lb-dots button::before { content: ""; display: block; width: 8px; height: 8px; border-radius: 9px; background: #69645a80; }
+.lb-dots button.on::before { width: 22px; background: var(--l-ink); }
+.lb-dots button:focus-visible, .lb-days:focus-visible { outline: 2px solid var(--lb-hi); outline-offset: -2px; border-radius: 8px; }
+
+.lb-fig { min-width: 0; }
+.lb-fig span { display: block; font: 600 10.5px var(--sans); letter-spacing: .09em; text-transform: uppercase; color: #69645a; }
+.lb-fig b { display: block; margin: 6px 0 4px; font: 600 38px/1.15 var(--serif); white-space: nowrap; font-variant-numeric: lining-nums; }
+.lb-fig b small { margin-left: 6px; font: 500 14px var(--sans); color: #69645a; }
+.lb-fig em { display: block; font: 400 14px var(--sans); color: #69645a; }
+.lb-fig.hi b { color: var(--lb-hi); }
+
+/* The whole column of a day answers to the mouse, not only its bar. */
+.lb-days { position: relative; margin: 0 56px; height: 96px; -webkit-tap-highlight-color: transparent; }
+.lb-bars { --gap: 7px; display: flex; align-items: stretch; height: 100%; }
+.lb-bars.many { --gap: 2px; }
+.lb-bars i { flex: 1 1 0; max-width: 71px; min-width: 0; display: flex; align-items: flex-end; padding-right: var(--gap); }
+.lb-bars u { display: block; width: 100%; border-radius: 7px 7px 0 0; background: var(--lb-hi); opacity: .28; }
+.lb-bars.many u { border-radius: 2px 2px 0 0; }
+.lb-bars i.on u { opacity: 1; }
+@media (hover: hover) {
+  .lb-bars i:not(.on):hover u { opacity: .5; }
+}
+.lb-tipline { position: absolute; inset: 0; pointer-events: none; }
+.lb-tip {
+  /* bars are at most 71px wide, so few of them do not fill the row */
+  --x: calc(min(100%, var(--n) * 71px) * var(--at));
+  position: absolute; left: var(--x); transform: translateX(calc(var(--at) * -100%)); width: max-content; padding: 8px 12px 9px;
+  border-radius: 10px; background: var(--l-ink); color: #fff; font: 500 13px/1.35 var(--sans); white-space: nowrap; box-shadow: 0 8px 18px -8px #0008;
+}
+.lb-tip b { display: block; font-weight: 600; }
+.lb-tip span { color: #ffffffc8; }
+
+@media (max-width: 1180px) {
+  .lb-top { gap: 40px; padding: 40px 40px 32px; }
+  .lb-days { margin: 0 40px; }
+  .lb-stack blockquote { font-size: 28px; }
+  .noq .lb-figs { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 900px) {
+  .lb-top { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .lb-stack figure:not(.on) { display: none; } /* one column: a long one must not leave a hole under a short one */
+}
+@media (max-width: 700px) {
+  .lb-box { border-radius: 20px; }
+  .lb-top { gap: 28px; padding: 26px 20px 26px; }
+  .nodays .lb-top { padding-bottom: 26px; }
+  .lb-stack blockquote { font-size: 22px; line-height: 1.42; }
+  .lb-stack blockquote.s { font-size: 19px; }
+  .lb-stack blockquote.xs { font-size: 17px; }
+  .lb-stack figcaption { margin-top: 14px; font-size: 13px; }
+  .lb-figs { gap: 22px 14px; }
+  .lb-fig b { font-size: 28px; }
+  .lb-fig b small { font-size: 12.5px; margin-left: 4px; }
+  .lb-fig em { font-size: 13px; }
+  .lb-days { margin: 0 20px; height: 84px; }
+  .lb-bars { --gap: 3px; }
+  .lb-bars.many { --gap: 1px; }
+}
