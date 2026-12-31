@@ -12,8 +12,9 @@ grip move it, Shift + left/right change its width, Esc leaves arranging.
 Every widget on the grid is **small** (a third of the row), **medium** (half)
 or **large** (the whole row), and **one row tall** (`ROW_SPAN` = 4
 grid rows, about 360 px: one row of covers with titles). A wider widget shows
-more books, never a taller one. Cover rows (`.strip`) show only covers that
-fit whole: the ones that don't wrap onto a hidden second line.
+more books, never a taller one. Cover rows (`.strip`) reach the card's edges:
+when the books don't all fit, one is cut off at the right edge and the row
+scrolls sideways (a swipe, or Shift + wheel with a mouse).
 
 Rows are always full (`packRows` in `layout.ts`). A row takes the next widget
 that still fits, also a later one if the next is too wide. The space left
@@ -34,8 +35,8 @@ widget row, so it can stack what no longer fits side by side (`rowsFor`).
 Stats shows all its figures there, two by two: six figures take 6 rows. This
 is worked out on screen and never stored; the widget sees it as `size.h`.
 
-On phones cover rows (`.strip`) are swiped sideways, and while arranging a
-finger scrolls the page: tiles are picked up by the grip in their toolbar.
+On phones, while arranging, a finger scrolls the page: tiles are picked up by
+the grip in their toolbar.
 
 On a 6-column
 board (tablets) small is half a row and medium or large a whole row; on

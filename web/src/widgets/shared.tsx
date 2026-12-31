@@ -46,7 +46,7 @@ export function BookCover({ book, size = "thumb" }: { book: BookSummary; size?: 
   );
 }
 
-/** A row of covers that fills the widget's height; as many as fit whole, at most `max` (0 = no limit). */
+/** A row of covers that fills the widget's height, scrolled sideways if they don't all fit; at most `max` books (0 = no limit). */
 export function CoverStrip({ books, max = 0 }: { books: BookSummary[]; max?: number }) {
   return (
     <div className="strip">

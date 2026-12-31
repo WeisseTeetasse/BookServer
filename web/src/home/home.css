@@ -105,7 +105,8 @@
   background: #fffdf8e6; border: 1px solid var(--line); border-radius: var(--home-r); box-shadow: var(--w-shadow);
 }
 .w-body {
-  position: absolute; inset: 0; padding: 18px 20px; display: flex; flex-direction: column;
+  --w-px: 20px; /* side padding; a cover row (.strip) reaches through it to the card's edges */
+  position: absolute; inset: 0; padding: 18px var(--w-px); display: flex; flex-direction: column;
   overflow: hidden; border-radius: inherit; container-type: size;
 }
 .w-tools {
@@ -272,13 +273,15 @@ body.home-arranging .tray { bottom: 150px; }
 }
 .bc-prog { position: absolute; left: 0; bottom: 0; height: 3px; background: #fff; box-shadow: 0 0 4px #0006; }
 
-/* a row of covers that fills the widget's height. Covers that do not fit
-   whole wrap onto a second line, which is cut off: a wider widget shows more
-   books, and never half a cover. */
+/* a row of covers that fills the widget's height and reaches the card's edges.
+   Books that do not fit are cut off at the right edge and reached by scrolling
+   the row sideways; a wider widget shows more of them. When all fit, none is cut. */
 .strip {
-  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 40px 16px; flex: 1; min-height: 0;
-  overflow: hidden; padding: 4px 2px 0;
+  display: flex; gap: 16px; flex: 1; min-height: 0;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  margin: 0 calc(-1 * var(--w-px)); padding: 4px var(--w-px) 0 calc(var(--w-px) + 2px);
 }
+.strip::-webkit-scrollbar { display: none; }
 .strip-item { flex: none; height: 100%; display: flex; flex-direction: column; gap: 8px; text-decoration: none; color: inherit; min-width: 0; }
 .strip-item .bc { height: calc(100% - 44px); width: auto; flex: none; transition: transform .15s; }
 .strip-item .bc img { position: absolute; inset: 0; }
@@ -345,10 +348,7 @@ body.home-arranging .tray { bottom: 150px; }
 
 /* Phones */
 @media (max-width: 600px) {
-  .w-body { padding: 16px; }
-  /* Two covers rarely fit side by side: the row is swiped instead of cut to whole covers. */
-  .strip { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
-  .strip::-webkit-scrollbar { display: none; }
+  .w-body { --w-px: 16px; padding: 16px var(--w-px); }
   .layout-unsaved { flex-wrap: wrap; padding: 12px; }
   .layout-unsaved > span { flex-basis: 70%; }
 }

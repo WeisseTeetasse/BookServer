@@ -15,4 +15,4 @@
 .hl-own { font-size: 12.5px; color: var(--ink-3); white-space: nowrap; }
 @container (max-height: 230px) { .hl-c { height: 100%; } }
 @container (max-width: 420px) { .hl-own { display: none; } }
-.strip.hl-ranked { padding: 8px 2px 0 8px; }
+.strip.hl-ranked { padding-top: 8px; padding-left: calc(var(--w-px) + 8px); }

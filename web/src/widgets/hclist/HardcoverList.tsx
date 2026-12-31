@@ -14,7 +14,7 @@ import "./hclist.css";
 
 type Opts = { source: string; max?: number };
 
-/** Books asked for when "max books" is empty: more than any width shows. */
+/** Books asked for when "max books" is empty: more than any width shows without scrolling. */
 const AS_MANY_AS_FIT = 40;
 
 function Entry({ e, ranked, arranging }: { e: HomeListBook; ranked: boolean; arranging: boolean }) {
